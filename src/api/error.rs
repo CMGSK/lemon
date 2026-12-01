@@ -2,6 +2,8 @@ use std::fmt;
 
 use serde::Deserialize;
 
+use super::CaptchaError;
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
@@ -10,6 +12,8 @@ pub enum Error {
     Network(#[from] reqwest::Error),
     #[error(transparent)]
     Api(#[from] ApiError),
+    #[error("Couldn't solve the captcha: {0}")]
+    Captcha(#[from] CaptchaError),
 }
 
 #[derive(Debug, Deserialize, thiserror::Error)]
