@@ -3,7 +3,7 @@ use gpui_kit::*;
 
 use crate::api::Authenticated;
 use crate::components::login::LoginView;
-use crate::components::sidebar::ServerSidebar;
+use crate::components::main_view::MainView;
 
 pub struct Lemon {
     screen: Screen,
@@ -14,7 +14,7 @@ enum Screen {
         view: Entity<LoginView>,
         _signed_in: Subscription,
     },
-    Main(Entity<ServerSidebar>),
+    Main(Entity<MainView>),
 }
 
 impl Lemon {
@@ -36,7 +36,7 @@ impl Lemon {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.screen = Screen::Main(cx.new(|cx| ServerSidebar::new(auth, window, cx)));
+        self.screen = Screen::Main(cx.new(|cx| MainView::new(auth, window, cx)));
         cx.notify();
     }
 }
