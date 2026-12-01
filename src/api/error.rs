@@ -24,6 +24,8 @@ pub enum Error {
         "This account only allows security keys for two-factor sign-in, which lemon doesn't support yet."
     )]
     WebAuthnOnly,
+    #[error("The request stopped unexpectedly: {0}")]
+    Interrupted(#[from] tokio::task::JoinError),
 }
 
 #[derive(Debug, Deserialize, thiserror::Error)]
