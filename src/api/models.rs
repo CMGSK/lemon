@@ -1,0 +1,240 @@
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(transparent)]
+pub struct GuildId(String);
+
+impl GuildId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(transparent)]
+pub struct ChannelId(String);
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct User {
+    pub username: String,
+    pub global_name: Option<String>,
+}
+
+impl User {
+    pub fn display_name(&self) -> &str {
+        self.global_name.as_deref().unwrap_or(&self.username)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Guild {
+    pub id: GuildId,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(from = "u16")]
+pub enum ChannelKind {
+    Text,
+    Voice,
+    Category,
+    Announcement,
+    Forum,
+    Media,
+    Link,
+    Other(u16),
+}
+
+impl From<u16> for ChannelKind {
+    fn from(kind: u16) -> Self {
+        match kind {
+            0 => Self::Text,
+            2 => Self::Voice,
+            4 => Self::Category,
+            5 => Self::Announcement,
+            15 => Self::Forum,
+            16 => Self::Media,
+            998 => Self::Link,
+            other => Self::Other(other),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Channel {
+    pub id: ChannelId,
+    #[serde(rename = "type")]
+    pub kind: ChannelKind,
+    pub name: Option<String>,
+    pub parent_id: Option<ChannelId>,
+    #[serde(default)]
+    pub position: i32,
+}
+
+#[derive(Debug, Default)]
+pub struct ChannelTree {
+    pub uncategorized: Vec<Channel>,
+    pub categories: Vec<Category>,
+}
+
+#[derive(Debug)]
+pub struct Category {
+    pub name: String,
+    pub channels: Vec<Channel>,
+}
+
+impl ChannelTree {
+    pub fn new(mut channels: Vec<Channel>) -> Self {
+        channels.sort_by_key(|channel| channel.position);
+        let (categories, channels): (Vec<_>, Vec<_>) = channels
+            .into_iter()
+            .partition(|channel| channel.kind == ChannelKind::Category);
+
+        let slots: HashMap<&ChannelId, usize> = categories
+            .iter()
+            .enumerate()
+            .map(|(slot, category)| (&category.id, slot))
+            .collect();
+        let mut buckets: Vec<Vec<Channel>> = std::iter::repeat_with(Vec::new)
+            .take(categories.len())
+            .collect();
+        let mut uncategorized = Vec::new();
+        for channel in channels {
+            match channel
+                .parent_id
+                .as_ref()
+                .and_then(|parent| slots.get(parent))
+            {
+                Some(&slot) => buckets[slot].push(channel),
+                None => uncategorized.push(channel),
+            }
+        }
+
+        let categories = categories
+            .into_iter()
+            .zip(buckets)
+            .map(|(category, channels)| Category {
+                name: category.name.unwrap_or_default(),
+                channels,
+            })
+            .collect();
+        Self {
+            uncategorized,
+            categories,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct WellKnown {
+    pub api_code_version: u32,
+    pub endpoints: Endpoints,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Endpoints {
+    pub api: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct LoginRequest<'a> {
+    pub login: &'a str,
+    pub password: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct TotpRequest<'a> {
+    pub code: &'a str,
+    pub ticket: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum LoginResponse {
+    Mfa(MfaRequired),
+    Token(TokenResponse),
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct MfaRequired {
+    pub ticket: String,
+    pub totp: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct TokenResponse {
+    pub token: String,
+    pub user: User,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn tree(channels: serde_json::Value) -> ChannelTree {
+        ChannelTree::new(serde_json::from_value(channels).expect("valid channels"))
+    }
+
+    fn names(channels: &[Channel]) -> Vec<&str> {
+        channels
+            .iter()
+            .map(|channel| channel.name.as_deref().unwrap_or_default())
+            .collect()
+    }
+
+    #[test]
+    fn groups_channels_under_categories_in_position_order() {
+        let tree = tree(json!([
+            {"id": "10", "type": 4, "name": "Voice", "position": 2},
+            {"id": "11", "type": 2, "name": "lounge", "parent_id": "10", "position": 0},
+            {"id": "20", "type": 4, "name": "Text", "position": 1},
+            {"id": "21", "type": 0, "name": "random", "parent_id": "20", "position": 1},
+            {"id": "22", "type": 0, "name": "general", "parent_id": "20", "position": 0},
+            {"id": "30", "type": 5, "name": "news", "position": 0},
+            {"id": "31", "type": 0, "name": "orphan", "parent_id": "99", "position": 3},
+        ]));
+
+        assert_eq!(names(&tree.uncategorized), ["news", "orphan"]);
+        let categories: Vec<_> = tree
+            .categories
+            .iter()
+            .map(|category| (category.name.as_str(), names(&category.channels)))
+            .collect();
+        assert_eq!(
+            categories,
+            [
+                ("Text", vec!["general", "random"]),
+                ("Voice", vec!["lounge"])
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_unknown_channel_types() {
+        let tree = tree(json!([{"id": "1", "type": 42, "position": 0}]));
+        assert_eq!(tree.uncategorized[0].kind, ChannelKind::Other(42));
+    }
+
+    #[test]
+    fn login_response_tells_mfa_from_token() {
+        let mfa: LoginResponse = serde_json::from_value(json!({
+            "mfa": true, "ticket": "t", "allowed_methods": ["totp"],
+            "totp": true, "webauthn": false, "backup_codes": true,
+        }))
+        .expect("mfa response");
+        assert!(matches!(
+            mfa,
+            LoginResponse::Mfa(MfaRequired { totp: true, .. })
+        ));
+
+        let token: LoginResponse = serde_json::from_value(json!({
+            "token": "flx_x", "user_id": "1", "user": {"username": "ame"},
+        }))
+        .expect("token response");
+        assert!(matches!(token, LoginResponse::Token(_)));
+    }
+}

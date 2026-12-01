@@ -1,0 +1,176 @@
+use std::sync::Arc;
+
+use reqwest::header::{AUTHORIZATION, HeaderValue};
+use reqwest::{Method, RequestBuilder, Response};
+use serde::de::DeserializeOwned;
+
+use super::captcha;
+use super::models::{
+    ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, TokenResponse, TotpRequest, User,
+    WellKnown,
+};
+use super::{ApiError, Error, Result};
+
+const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
+const CAPTCHA_HEADER: &str = "x-captcha-token";
+/// The server sends a new challenge when it rejects a token. Stop after
+/// solving this many.
+const MAX_CAPTCHAS: usize = 2;
+
+#[derive(Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    api: Arc<str>,
+}
+
+pub enum LoginOutcome {
+    LoggedIn(Authenticated),
+    TotpRequired(TotpChallenge),
+}
+
+pub struct Authenticated {
+    pub session: Session,
+    pub user: User,
+}
+
+#[derive(Clone)]
+pub struct TotpChallenge {
+    client: Client,
+    ticket: Arc<str>,
+}
+
+#[derive(Clone)]
+pub struct Session {
+    client: Client,
+    token: HeaderValue,
+}
+
+impl Client {
+    pub async fn connect(instance: &str) -> Result<Self> {
+        let instance = instance.trim().trim_end_matches('/');
+        let origin = if instance.contains("://") {
+            instance.to_owned()
+        } else {
+            format!("https://{instance}")
+        };
+        let http = reqwest::Client::builder().user_agent(USER_AGENT).build()?;
+        let response = http
+            .get(format!("{origin}/.well-known/fluxer"))
+            .send()
+            .await?;
+        let well_known: WellKnown = match response.error_for_status() {
+            Ok(response) => response.json().await.ok(),
+            Err(_) => None,
+        }
+        .ok_or(Error::NotAnInstance { origin })?;
+        let api = format!(
+            "{}/v{}",
+            well_known.endpoints.api.trim_end_matches('/'),
+            well_known.api_code_version
+        );
+        Ok(Self {
+            http,
+            api: api.into(),
+        })
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.http.request(method, format!("{}{path}", self.api))
+    }
+
+    pub async fn login(&self, login: &str, password: &str) -> Result<LoginOutcome> {
+        let body = LoginRequest { login, password };
+        let mut captcha_token = None;
+        let mut captchas_solved = 0;
+        loop {
+            let mut request = self.request(Method::POST, "/auth/login").json(&body);
+            if let Some(token) = &captcha_token {
+                request = request.header(CAPTCHA_HEADER, token);
+            }
+            match parse(request.send().await?).await {
+                Err(Error::Api(ApiError {
+                    altcha_challenge: Some(challenge),
+                    ..
+                })) if captchas_solved < MAX_CAPTCHAS => {
+                    captcha_token = Some(captcha::solve(*challenge).await?);
+                    captchas_solved += 1;
+                }
+                Ok(LoginResponse::Token(token)) => {
+                    return self.authenticate(token).map(LoginOutcome::LoggedIn);
+                }
+                Ok(LoginResponse::Mfa(mfa)) if mfa.totp => {
+                    return Ok(LoginOutcome::TotpRequired(TotpChallenge {
+                        client: self.clone(),
+                        ticket: mfa.ticket.into(),
+                    }));
+                }
+                Ok(LoginResponse::Mfa(_)) => return Err(Error::WebAuthnOnly),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn authenticate(&self, response: TokenResponse) -> Result<Authenticated> {
+        let mut token = HeaderValue::try_from(response.token)?;
+        token.set_sensitive(true);
+        Ok(Authenticated {
+            session: Session {
+                client: self.clone(),
+                token,
+            },
+            user: response.user,
+        })
+    }
+}
+
+impl TotpChallenge {
+    pub async fn verify(&self, code: &str) -> Result<Authenticated> {
+        let body = TotpRequest {
+            code,
+            ticket: &self.ticket,
+        };
+        let response = self
+            .client
+            .request(Method::POST, "/auth/login/mfa/totp")
+            .json(&body)
+            .send()
+            .await?;
+        self.client.authenticate(parse(response).await?)
+    }
+}
+
+impl Session {
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        // Session tokens go in raw, with no "Bearer " prefix.
+        let response = self
+            .client
+            .request(Method::GET, path)
+            .header(AUTHORIZATION, &self.token)
+            .send()
+            .await?;
+        parse(response).await
+    }
+
+    pub async fn guilds(&self) -> Result<Vec<Guild>> {
+        self.get("/users/@me/guilds?limit=200").await
+    }
+
+    pub async fn channels(&self, guild: &GuildId) -> Result<ChannelTree> {
+        let channels = self
+            .get(&format!("/guilds/{}/channels", guild.as_str()))
+            .await?;
+        Ok(ChannelTree::new(channels))
+    }
+}
+
+async fn parse<T: DeserializeOwned>(response: Response) -> Result<T> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response.json().await?);
+    }
+    let body = response.bytes().await?;
+    match serde_json::from_slice::<ApiError>(&body) {
+        Ok(error) => Err(error.into()),
+        Err(_) => Err(Error::Status(status)),
+    }
+}

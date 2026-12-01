@@ -1,13 +1,17 @@
+mod api;
+mod app;
 mod components;
-use components::sidebar::ServerSidebar;
+mod runtime;
+
+use app::Lemon;
 use gpui_kit::*;
 
 fn main() {
-    application().with_assets(assets::Assets).run(|cx| {
+    application().with_assets(assets::AllAssets).run(|cx| {
         init(cx);
 
-        open_window(WindowOptions::default(), cx, |_, cx| {
-            cx.new(|_| ServerSidebar)
+        open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Lemon::new(window, cx))
         })
         .expect("Failed to open window");
     });
