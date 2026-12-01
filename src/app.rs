@@ -32,11 +32,11 @@ impl Lemon {
     fn signed_in(
         &mut self,
         _: &Entity<LoginView>,
-        _: &Authenticated,
-        _: &mut Window,
+        auth: &Authenticated,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.screen = Screen::Main(cx.new(|_| ServerSidebar));
+        self.screen = Screen::Main(cx.new(|cx| ServerSidebar::new(auth, window, cx)));
         cx.notify();
     }
 }

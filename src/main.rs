@@ -7,7 +7,7 @@ use app::Lemon;
 use gpui_kit::*;
 
 fn main() {
-    application().with_assets(assets::Assets).run(|cx| {
+    application().with_assets(assets::AllAssets).run(|cx| {
         init(cx);
 
         open_window(WindowOptions::default(), cx, |window, cx| {
