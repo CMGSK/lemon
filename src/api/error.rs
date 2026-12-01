@@ -10,10 +10,20 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("Couldn't reach the server: {0}")]
     Network(#[from] reqwest::Error),
+    #[error("{origin} doesn't look like a Fluxer instance")]
+    NotAnInstance { origin: String },
+    #[error("The server answered {0}")]
+    Status(reqwest::StatusCode),
     #[error(transparent)]
     Api(#[from] ApiError),
     #[error("Couldn't solve the captcha: {0}")]
     Captcha(#[from] CaptchaError),
+    #[error("The server sent an unusable session token")]
+    InvalidToken(#[from] reqwest::header::InvalidHeaderValue),
+    #[error(
+        "This account only allows security keys for two-factor sign-in, which lemon doesn't support yet."
+    )]
+    WebAuthnOnly,
 }
 
 #[derive(Debug, Deserialize, thiserror::Error)]
@@ -21,6 +31,7 @@ pub struct ApiError {
     pub message: String,
     #[serde(default)]
     pub errors: Vec<FieldError>,
+    pub(crate) altcha_challenge: Option<Box<altcha::Challenge>>,
 }
 
 #[derive(Debug, Deserialize)]
