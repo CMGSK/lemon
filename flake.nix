@@ -1,0 +1,48 @@
+{
+  description = "lemon: a GPUI desktop client for Fluxer";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    { nixpkgs, rust-overlay, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = import nixpkgs {
+        inherit system;
+        overlays = [ (import rust-overlay) ];
+      };
+      # gpui-pre needs Rust >= 1.100, newer than nixpkgs' rustc.
+      rust = pkgs.rust-bin.stable.latest.default.override {
+        extensions = [
+          "rust-src"
+          "clippy"
+          "rustfmt"
+        ];
+      };
+      runtimeLibs = with pkgs; [
+        wayland
+        vulkan-loader
+        libxcb
+        libxkbcommon
+        libx11
+        fontconfig
+        freetype
+      ];
+    in
+    {
+      devShells.${system}.default = pkgs.mkShell {
+        nativeBuildInputs = [
+          rust
+          pkgs.pkg-config
+        ];
+        buildInputs = runtimeLibs ++ [ pkgs.vulkan-headers ];
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+      };
+    };
+}
