@@ -1,0 +1,85 @@
+use std::fmt;
+
+use serde::Deserialize;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Couldn't reach the server: {0}")]
+    Network(#[from] reqwest::Error),
+    #[error(transparent)]
+    Api(#[from] ApiError),
+}
+
+#[derive(Debug, Deserialize, thiserror::Error)]
+pub struct ApiError {
+    pub message: String,
+    #[serde(default)]
+    pub errors: Vec<FieldError>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FieldError {
+    pub path: String,
+    pub message: String,
+    pub code: Option<String>,
+}
+
+impl ApiError {
+    fn has_field_code(&self, code: &str) -> bool {
+        self.errors
+            .iter()
+            .any(|error| error.code.as_deref() == Some(code))
+    }
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.has_field_code("INVALID_LOGIN_OR_PASSWORD") {
+            return f.write_str("Wrong username or password.");
+        }
+        match self.errors.as_slice() {
+            [] => f.write_str(&self.message),
+            errors => {
+                for (index, error) in errors.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str("\n")?;
+                    }
+                    write!(f, "{}: {}", error.path, error.message)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn api_error(body: serde_json::Value) -> ApiError {
+        serde_json::from_value(body).expect("valid error body")
+    }
+
+    #[test]
+    fn wrong_credentials_read_as_one_sentence() {
+        let error = api_error(json!({
+            "code": "INVALID_FORM_BODY",
+            "message": "Input Validation Error",
+            "errors": [
+                {"path": "login", "message": "Invalid login or password", "code": "INVALID_LOGIN_OR_PASSWORD"},
+                {"path": "password", "message": "Invalid login or password", "code": "INVALID_LOGIN_OR_PASSWORD"},
+            ],
+        }));
+        assert_eq!(error.to_string(), "Wrong username or password.");
+    }
+
+    #[test]
+    fn other_errors_show_the_server_message() {
+        let error = api_error(json!({"code": "RATE_LIMITED", "message": "Slow down."}));
+        assert_eq!(error.to_string(), "Slow down.");
+    }
+}
