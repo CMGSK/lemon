@@ -37,11 +37,12 @@ impl Media {
         Self(base.trim_end_matches('/').into())
     }
 
-    /// A still image of the user's avatar, or `None` when they never set one.
+    /// The user's avatar, or `None` when they never set one. The proxy
+    /// animates `a_` hashes.
     pub fn avatar(&self, user: &User) -> Option<String> {
         let hash = user.avatar.as_deref()?;
         Some(format!(
-            "{}/avatars/{}/{hash}.webp?size={AVATAR_PIXELS}&animated=false",
+            "{}/avatars/{}/{hash}.webp?size={AVATAR_PIXELS}",
             self.0,
             user.id.as_str()
         ))

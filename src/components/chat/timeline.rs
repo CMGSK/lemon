@@ -338,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn authors_carry_a_still_avatar_url_when_they_set_one() {
+    fn authors_carry_an_avatar_url_when_they_set_one() {
         let user = |avatar: Option<&str>| -> User {
             serde_json::from_value(json!({"id": "7", "username": "kit", "avatar": avatar}))
                 .expect("user")
@@ -347,7 +347,7 @@ mod tests {
             Author::new(&user(Some("a_2f1c")), &media())
                 .avatar
                 .as_deref(),
-            Some("https://media.test/avatars/7/a_2f1c.webp?size=80&animated=false"),
+            Some("https://media.test/avatars/7/a_2f1c.webp?size=80"),
         );
         assert_eq!(Author::new(&user(None), &media()).avatar, None);
     }
