@@ -7,9 +7,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::timeline::{Body, Delivery, Entry};
+use crate::components::ClickHandler;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
 
-type RetryHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
 /// One message: a header with avatar, name and time, or just the body when it
@@ -23,7 +23,7 @@ pub struct MessageRow {
     body: Body,
     status: Status,
     continues_group: bool,
-    on_retry: Option<RetryHandler>,
+    on_retry: Option<ClickHandler>,
     playing: bool,
     on_hover: Option<HoverHandler>,
 }
