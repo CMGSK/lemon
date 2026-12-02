@@ -1,7 +1,6 @@
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::*;
 
-/// The guild's name, over its banner when it has one.
 #[derive(IntoElement)]
 pub struct GuildHeader {
     name: SharedString,
@@ -38,7 +37,6 @@ impl RenderOnce for GuildHeader {
             .overflow_hidden()
             .child(img(banner).size_full().object_fit(ObjectFit::Cover))
             .child(
-                // Darken the top so the name reads on any banner.
                 title
                     .absolute()
                     .top_0()

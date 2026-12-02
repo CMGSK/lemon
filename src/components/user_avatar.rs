@@ -6,7 +6,6 @@ use crate::api::AvatarUrls;
 #[derive(Clone)]
 pub struct AvatarSource {
     pub still: SharedString,
-    /// Set only for animated uploads.
     pub animated: Option<SharedString>,
 }
 
@@ -19,8 +18,6 @@ impl From<AvatarUrls> for AvatarSource {
     }
 }
 
-/// A user's picture, or their initials when they have none. Animated
-/// pictures hold still until `playing` is set.
 #[derive(IntoElement)]
 pub struct UserAvatar {
     name: SharedString,

@@ -5,7 +5,6 @@ use crate::components::chat::Author;
 use crate::components::theme_toggle::ThemeToggle;
 use crate::components::user_avatar::UserAvatar;
 
-/// The signed-in user, pinned to the bottom of the channel list.
 #[derive(IntoElement)]
 pub struct UserPanel {
     user: Author,

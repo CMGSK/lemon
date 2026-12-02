@@ -17,7 +17,6 @@ use category_header::CategoryHeader;
 use channel_row::ChannelRow;
 use guild_header::GuildHeader;
 
-/// The open guild's channels, with the signed-in user at the bottom.
 pub struct ChannelList {
     session: Session,
     me: Author,
@@ -29,7 +28,6 @@ struct GuildView {
     banner: Option<SharedString>,
     channels: Loadable<ChannelTree>,
     selected: Option<ChannelId>,
-    /// Indices of folded categories.
     collapsed: HashSet<usize>,
     _load: Task<()>,
 }
@@ -129,7 +127,6 @@ impl ChannelList {
                 )
                 .into_any_element(),
             );
-            // A folded category still shows the open channel.
             rows.extend(
                 category
                     .channels

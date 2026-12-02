@@ -4,7 +4,6 @@ use gpui_kit::*;
 
 use crate::components::ClickHandler;
 
-/// A foldable category heading above its channels.
 #[derive(IntoElement)]
 pub struct CategoryHeader {
     id: ElementId,

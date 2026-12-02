@@ -1,5 +1,3 @@
-//! The realtime connection that tells lemon about messages as they happen.
-
 use std::time::Duration;
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -18,8 +16,8 @@ use super::models::{ChannelId, GuildId, Message, MessageId};
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Close codes after which reconnecting would fail the same way: bad token,
-/// bad shard, disallowed intents.
-const FATAL_CLOSES: [u16; 3] = [4004, 4010, 4012];
+/// bad shard, sharding required, unsupported API version.
+const FATAL_CLOSES: [u16; 4] = [4004, 4010, 4011, 4012];
 /// Close codes that end the session, so the next connection identifies anew.
 const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 
@@ -41,8 +39,6 @@ impl GatewayEvent {
     }
 }
 
-/// Keeps a gateway connection alive, reconnecting and resuming as needed,
-/// until dropped.
 pub struct Gateway {
     focus: UnboundedSender<GuildId>,
     task: JoinHandle<()>,
@@ -83,8 +79,6 @@ struct Connection {
     url: String,
     token: String,
     events: UnboundedSender<GatewayEvent>,
-    /// Set once the server accepts a session, so a reconnect can replay what
-    /// it missed.
     resume: Option<String>,
     seq: Option<u64>,
     focused: Option<GuildId>,
@@ -92,10 +86,8 @@ struct Connection {
 
 enum Disconnect {
     Retry(String),
-    /// The server forgot the session, so the next connection identifies.
     Expired(String),
     Fatal(String),
-    /// Nobody listens any more.
     Stop,
 }
 
@@ -217,7 +209,6 @@ impl Connection {
         }
     }
 
-    /// Identify, or resume the session the server already knows.
     async fn handshake(&self, socket: &mut Socket) -> Result<(), Disconnect> {
         let payload = match &self.resume {
             Some(session_id) => json!({"op": 6, "d": {

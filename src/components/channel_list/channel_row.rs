@@ -6,7 +6,6 @@ use gpui_kit::*;
 use crate::api::ChannelKind;
 use crate::components::ClickHandler;
 
-/// One channel in the list: its kind's icon and its name.
 #[derive(IntoElement)]
 pub struct ChannelRow {
     id: ElementId,

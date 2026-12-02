@@ -2,7 +2,6 @@ use gpui_kit::SharedString;
 
 use crate::api;
 
-/// Data a view fetched once and shows when it arrives.
 pub enum Loadable<T> {
     Loading,
     Loaded(T),

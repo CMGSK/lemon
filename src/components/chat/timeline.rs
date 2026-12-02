@@ -9,13 +9,8 @@ use jiff::{SignedDuration, Timestamp};
 use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
 use crate::components::user_avatar::AvatarSource;
 
-/// Consecutive messages from one author closer together than this share a
-/// header.
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
 
-/// A channel's messages, oldest first, with this client's unconfirmed sends
-/// at the end. Every display string is built once here so rendering a row
-/// only clones reference-counted strings.
 #[derive(Default)]
 pub struct Timeline {
     entries: Vec<Entry>,
@@ -39,12 +34,9 @@ pub struct Author {
 #[derive(Clone)]
 pub enum Body {
     Text(SharedString),
-    /// Something lemon describes instead of showing: joins, attachments,
-    /// message types it doesn't render yet.
     Notice(SharedString),
 }
 
-/// How a live event moved the rows, so the list can follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     Inserted(usize),
@@ -58,7 +50,6 @@ pub enum Delivery {
     Failed { nonce: Nonce, error: SharedString },
 }
 
-/// Ties a send to the message the server creates for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nonce(Arc<str>);
 
@@ -140,13 +131,10 @@ impl Timeline {
         self.entries.get(index)
     }
 
-    /// Where the next older page starts.
     pub fn oldest_id(&self) -> Option<&MessageId> {
         self.entries.iter().find_map(Entry::id)
     }
 
-    /// Insert an older page, given oldest first, and return how many rows it
-    /// added. Messages that already arrived live are skipped.
     pub fn prepend(&mut self, page: Vec<api::Message>, media: &Media) -> usize {
         let known: HashSet<&MessageId> = self.entries.iter().filter_map(Entry::id).collect();
         let page: Vec<Entry> = page
@@ -159,9 +147,6 @@ impl Timeline {
         count
     }
 
-    /// A message that just arrived live. It settles our own pending send when
-    /// the nonce matches, and otherwise goes after every sent message but
-    /// before the pending ones.
     pub fn receive(&mut self, message: api::Message, media: &Media) -> Change {
         let known = message
             .nonce
@@ -185,7 +170,6 @@ impl Timeline {
         Change::Inserted(index)
     }
 
-    /// An edit. Messages not loaded yet are ignored.
     pub fn update(&mut self, message: api::Message, media: &Media) -> Option<Change> {
         let index = self.find(&message.id)?;
         self.entries[index] = Entry::new(message, media);
@@ -205,8 +189,6 @@ impl Timeline {
         nonce
     }
 
-    /// The oldest send still waiting for the server, so sends go out in the
-    /// order they were written.
     pub fn next_to_send(&self) -> Option<(Nonce, SharedString)> {
         self.entries
             .iter()
@@ -218,7 +200,6 @@ impl Timeline {
             })
     }
 
-    /// Replace the pending send with the server's copy and return its row.
     pub fn confirm(
         &mut self,
         nonce: &Nonce,
@@ -245,8 +226,6 @@ impl Timeline {
         Some(index)
     }
 
-    /// Whether the row at `index` continues the previous row's group and so
-    /// goes without its own header.
     pub fn continues_group(&self, index: usize) -> bool {
         let Some(previous) = index.checked_sub(1).and_then(|i| self.entries.get(i)) else {
             return false;
@@ -260,8 +239,6 @@ impl Timeline {
             && entry.sent_at.duration_since(previous.sent_at) < GROUP_WINDOW
     }
 
-    /// Live events are almost always about recent messages, so search from
-    /// the end.
     fn find(&self, id: &MessageId) -> Option<usize> {
         self.entries
             .iter()

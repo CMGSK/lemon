@@ -17,11 +17,8 @@ use crate::components::channel_list::ChannelSelected;
 use crate::runtime::spawn_request;
 
 const PAGE_SIZE: usize = 50;
-/// Start fetching older messages once the top of the viewport is this many
-/// rows from the oldest one loaded.
 const PREFETCH_ROWS: usize = 15;
 
-/// A text channel: its history, newest at the bottom, and a box to write in.
 pub struct ChannelView {
     session: Session,
     channel: ChannelId,
@@ -33,7 +30,6 @@ pub struct ChannelView {
     history: History,
     /// One send at a time keeps messages in the order they were written.
     in_flight: Option<Nonce>,
-    /// The row under the pointer, whose animated avatar plays.
     hovered: Option<usize>,
     _subscriptions: [Subscription; 2],
 }
@@ -175,7 +171,6 @@ impl ChannelView {
         .detach();
     }
 
-    /// Applies a realtime event if it belongs to this channel.
     pub fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
         if *event.channel_id() != self.channel {
             return;
@@ -187,7 +182,6 @@ impl ChannelView {
             GatewayEvent::Deleted { id, .. } => self.timeline.remove(&id),
         };
         let Some(change) = change else { return };
-        // Keep the hovered index on the same message as rows shift.
         self.hovered = match (change, self.hovered) {
             (Change::Inserted(at), Some(hovered)) if at <= hovered => Some(hovered + 1),
             (Change::Removed(at), Some(hovered)) if at == hovered => None,
@@ -294,7 +288,6 @@ impl ChannelView {
             .into_any_element()
     }
 
-    /// Shown above the list while it pages in older messages.
     fn render_history_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.timeline.is_empty() {
             return None;

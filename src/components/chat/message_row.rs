@@ -12,8 +12,6 @@ use crate::components::user_avatar::{AvatarSource, UserAvatar};
 
 type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
-/// One message: a header with avatar, name and time, or just the body when it
-/// continues the previous message's group.
 #[derive(IntoElement)]
 pub struct MessageRow {
     id: ElementId,
@@ -55,7 +53,6 @@ impl MessageRow {
         }
     }
 
-    /// Plays an animated avatar, as while the row is hovered.
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
         self

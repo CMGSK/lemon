@@ -1,13 +1,11 @@
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::*;
 
-/// The message box. Enter sends, Shift+Enter starts a new line.
 pub struct Composer {
     input: Entity<TextareaState>,
     _enter: Subscription,
 }
 
-/// Text the user sent, trimmed and never empty.
 pub struct Submit(pub SharedString);
 
 impl EventEmitter<Submit> for Composer {}

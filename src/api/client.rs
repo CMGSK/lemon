@@ -25,7 +25,6 @@ pub struct Client {
     media: Media,
 }
 
-/// Builds URLs on the instance's media proxy.
 #[derive(Clone)]
 pub struct Media(Arc<str>);
 
@@ -34,8 +33,6 @@ pub struct AvatarUrls {
     pub animated: Option<String>,
 }
 
-/// Edge in pixels of the avatar image to fetch. Twice the drawn size keeps it
-/// sharp on HiDPI screens.
 const AVATAR_PIXELS: u32 = 80;
 const GUILD_ICON_PIXELS: u32 = 96;
 const GUILD_BANNER_PIXELS: u32 = 640;
@@ -45,7 +42,6 @@ impl Media {
         Self(base.trim_end_matches('/').into())
     }
 
-    /// The user's avatar, or `None` when they never set one.
     pub fn avatar(&self, user: &User) -> Option<AvatarUrls> {
         let hash = user.avatar.as_deref()?;
         let base = format!("{}/avatars/{}/{hash}", self.0, user.id.as_str());
@@ -58,7 +54,6 @@ impl Media {
         })
     }
 
-    /// The guild's icon, held still, or `None` when it has none.
     pub fn guild_icon(&self, guild: &Guild) -> Option<String> {
         let hash = guild.icon.as_deref()?;
         Some(format!(

@@ -8,7 +8,6 @@ use crate::components::loadable::Loadable;
 use crate::runtime::spawn_request;
 use guild_button::GuildButton;
 
-/// The narrow column of guild icons on the far left.
 pub struct GuildRail {
     guilds: Loadable<Vec<GuildSelected>>,
     selected: Option<GuildId>,
@@ -40,7 +39,6 @@ impl GuildRail {
                         .collect::<Vec<_>>()
                 });
                 this.guilds = guilds.into();
-                // Open the first guild so the window never starts empty.
                 if let Loadable::Loaded(guilds) = &this.guilds
                     && let Some(first) = guilds.first().cloned()
                 {

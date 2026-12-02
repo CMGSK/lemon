@@ -5,13 +5,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-/// Lemon starts dark.
 pub fn init(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
 }
 
-/// Switches between the light and dark themes. The icon shows the theme it
-/// switches to.
 #[derive(IntoElement)]
 pub struct ThemeToggle;
 

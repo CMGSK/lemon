@@ -6,8 +6,6 @@ use crate::components::ClickHandler;
 
 const SIZE: f32 = 48.;
 
-/// A guild's icon in the rail. The open guild gets a square tile and a pill
-/// on the left edge; hovering others previews both.
 #[derive(IntoElement)]
 pub struct GuildButton {
     id: ElementId,
@@ -113,7 +111,6 @@ impl RenderOnce for GuildButton {
     }
 }
 
-/// "Rust Lovers Club" becomes "RLC", like a guild icon with no picture.
 fn initials(name: &str) -> SharedString {
     name.split_whitespace()
         .filter_map(|word| word.chars().next())
