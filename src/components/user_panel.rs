@@ -1,0 +1,42 @@
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
+use gpui_kit::*;
+
+use crate::components::chat::Author;
+use crate::components::theme_toggle::ThemeToggle;
+use crate::components::user_avatar::UserAvatar;
+
+#[derive(IntoElement)]
+pub struct UserPanel {
+    user: Author,
+}
+
+impl UserPanel {
+    pub fn new(user: Author) -> Self {
+        Self { user }
+    }
+}
+
+impl RenderOnce for UserPanel {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .h(px(56.))
+            .flex_none()
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_t_1()
+            .border_color(cx.theme().sidebar_border)
+            .child(UserAvatar::new(self.user.name.clone(), self.user.avatar).size(px(32.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_semibold()
+                    .child(self.user.name),
+            )
+            .child(ThemeToggle)
+    }
+}

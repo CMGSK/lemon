@@ -11,4 +11,8 @@ serde_json = "1"
 thiserror = "2"
 altcha = "1.1"
 base64 = "0.22"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
+anyhow = "1"
+futures = "0.3"
+jiff = { version = "1", features = ["serde"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }

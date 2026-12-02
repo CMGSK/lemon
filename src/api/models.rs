@@ -16,10 +16,40 @@ impl GuildId {
 #[serde(transparent)]
 pub struct ChannelId(String);
 
+impl ChannelId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(transparent)]
+pub struct UserId(String);
+
+impl UserId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(transparent)]
+pub struct MessageId(String);
+
+impl MessageId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct User {
+    pub id: UserId,
     pub username: String,
     pub global_name: Option<String>,
+    /// Hash of the uploaded avatar. `None` means the default one.
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 impl User {
@@ -32,6 +62,10 @@ impl User {
 pub struct Guild {
     pub id: GuildId,
     pub name: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub banner: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -127,6 +161,43 @@ impl ChannelTree {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(from = "u16")]
+pub enum MessageKind {
+    Default,
+    UserJoin,
+    Reply,
+    Other(u16),
+}
+
+impl From<u16> for MessageKind {
+    fn from(kind: u16) -> Self {
+        match kind {
+            0 => Self::Default,
+            7 => Self::UserJoin,
+            19 => Self::Reply,
+            other => Self::Other(other),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Message {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    #[serde(rename = "type")]
+    pub kind: MessageKind,
+    pub author: User,
+    pub content: String,
+    pub timestamp: jiff::Timestamp,
+    #[serde(default)]
+    pub attachments: Vec<serde::de::IgnoredAny>,
+    /// Echoes the nonce this client sent, which ties a live event to a
+    /// pending send.
+    #[serde(default)]
+    pub nonce: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct WellKnown {
     pub api_code_version: u32,
@@ -136,6 +207,8 @@ pub(crate) struct WellKnown {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Endpoints {
     pub api: String,
+    pub media: String,
+    pub gateway: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -148,6 +221,12 @@ pub(crate) struct LoginRequest<'a> {
 pub(crate) struct TotpRequest<'a> {
     pub code: &'a str,
     pub ticket: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SendMessageRequest<'a> {
+    pub content: &'a str,
+    pub nonce: &'a str,
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,6 +299,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_a_message_and_skips_unknown_fields() {
+        let message: Message = serde_json::from_value(json!({
+            "id": "100", "channel_id": "5", "type": 19, "flags": 0,
+            "author": {"id": "1", "username": "ame", "global_name": null, "avatar": null},
+            "content": "hi", "timestamp": "2026-08-31T09:14:02.000Z",
+            "edited_timestamp": null, "pinned": false, "mentions": [], "embeds": [],
+            "attachments": [{"id": "9", "filename": "cat.png"}],
+        }))
+        .expect("message");
+        assert_eq!(message.kind, MessageKind::Reply);
+        assert_eq!(message.attachments.len(), 1);
+        assert_eq!(message.timestamp.as_second(), 1_788_167_642);
+    }
+
+    #[test]
     fn login_response_tells_mfa_from_token() {
         let mfa: LoginResponse = serde_json::from_value(json!({
             "mfa": true, "ticket": "t", "allowed_methods": ["totp"],
@@ -232,7 +326,7 @@ mod tests {
         ));
 
         let token: LoginResponse = serde_json::from_value(json!({
-            "token": "flx_x", "user_id": "1", "user": {"username": "ame"},
+            "token": "flx_x", "user_id": "1", "user": {"id": "1", "username": "ame"},
         }))
         .expect("token response");
         assert!(matches!(token, LoginResponse::Token(_)));

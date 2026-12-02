@@ -1,9 +1,14 @@
 mod captcha;
 mod client;
 mod error;
+mod gateway;
 mod models;
 
 pub use captcha::CaptchaError;
-pub use client::{Authenticated, Client, LoginOutcome, Session, TotpChallenge};
+pub use client::{Authenticated, AvatarUrls, Client, LoginOutcome, Media, Session, TotpChallenge};
 pub use error::{ApiError, Error, Result};
-pub use models::{Channel, ChannelKind, ChannelTree, Guild, GuildId};
+pub use gateway::{Gateway, GatewayEvent};
+pub use models::{
+    Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId, Message, MessageId, MessageKind,
+    User, UserId,
+};

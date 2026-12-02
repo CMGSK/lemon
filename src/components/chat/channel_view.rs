@@ -1,0 +1,354 @@
+use gpui_kit::assets::IconName;
+use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    spinner::Spinner,
+    v_flex,
+};
+use gpui_kit::*;
+
+use super::composer::{Composer, Submit};
+use super::message_row::MessageRow;
+use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
+use crate::api::{ChannelId, GatewayEvent, Session};
+use crate::components::channel_list::ChannelSelected;
+use crate::runtime::spawn_request;
+
+const PAGE_SIZE: usize = 50;
+const PREFETCH_ROWS: usize = 15;
+
+pub struct ChannelView {
+    session: Session,
+    channel: ChannelId,
+    name: SharedString,
+    me: Author,
+    timeline: Timeline,
+    scroller: Entity<MessageScrollerState>,
+    composer: Entity<Composer>,
+    history: History,
+    /// One send at a time keeps messages in the order they were written.
+    in_flight: Option<Nonce>,
+    hovered: Option<usize>,
+    _subscriptions: [Subscription; 2],
+}
+
+enum History {
+    Idle,
+    Loading { _request: Task<()> },
+    Complete,
+    Failed(SharedString),
+}
+
+impl ChannelView {
+    pub fn new(
+        session: Session,
+        me: Author,
+        channel: &ChannelSelected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let composer = cx.new(|cx| Composer::new(format!("Message #{}", channel.name), window, cx));
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
+
+        let subscriptions = [
+            cx.subscribe_in(&composer, window, |this, _, Submit(text), window, cx| {
+                this.send(text.clone(), window, cx)
+            }),
+            // The scroller notifies on every scroll.
+            cx.observe_in(&scroller, window, |this, scroller, window, cx| {
+                if scroller.read(cx).logical_scroll_top().item_ix < PREFETCH_ROWS {
+                    this.load_older(window, cx);
+                }
+            }),
+        ];
+
+        let mut this = Self {
+            session,
+            channel: channel.id.clone(),
+            name: channel.name.clone(),
+            me,
+            timeline: Timeline::default(),
+            scroller,
+            composer,
+            history: History::Idle,
+            in_flight: None,
+            hovered: None,
+            _subscriptions: subscriptions,
+        };
+        this.load_older(window, cx);
+        this
+    }
+
+    fn load_older(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.history, History::Idle) {
+            return;
+        }
+        let (session, channel) = (self.session.clone(), self.channel.clone());
+        let before = self.timeline.oldest_id().cloned();
+        let load = spawn_request(
+            window,
+            cx,
+            async move { session.messages(&channel, before.as_ref(), PAGE_SIZE).await },
+            |this, result, _, cx| {
+                this.history = match result {
+                    Ok(page) => {
+                        let complete = page.len() < PAGE_SIZE;
+                        let added = this.timeline.prepend(page, this.session.media());
+                        this.hovered = this.hovered.map(|index| index + added);
+                        this.scroller
+                            .update(cx, |scroller, cx| scroller.prepend(added, cx));
+                        if complete {
+                            History::Complete
+                        } else {
+                            History::Idle
+                        }
+                    }
+                    Err(error) => History::Failed(error.to_string().into()),
+                };
+                cx.notify();
+            },
+        );
+        self.history = History::Loading { _request: load };
+        cx.notify();
+    }
+
+    fn retry_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = History::Idle;
+        self.load_older(window, cx);
+    }
+
+    fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.timeline.push_pending(self.me.clone(), text);
+        self.scroller.update(cx, |scroller, cx| {
+            scroller.append(1, cx);
+            scroller.scroll_to_end(cx);
+        });
+        self.send_next(window, cx);
+    }
+
+    fn retry_send(&mut self, nonce: &Nonce, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.timeline.retry(nonce) {
+            self.remeasure(index, cx);
+            self.send_next(window, cx);
+        }
+    }
+
+    fn send_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_flight.is_some() {
+            return;
+        }
+        let Some((nonce, content)) = self.timeline.next_to_send() else {
+            return;
+        };
+        self.in_flight = Some(nonce.clone());
+        let (session, channel, request_nonce) =
+            (self.session.clone(), self.channel.clone(), nonce.clone());
+        // Detached: a message the user sent should arrive even after they
+        // switch channels.
+        spawn_request(
+            window,
+            cx,
+            async move {
+                session
+                    .send_message(&channel, &content, request_nonce.as_str())
+                    .await
+            },
+            move |this, result, window, cx| {
+                this.in_flight = None;
+                let index = match result {
+                    Ok(message) => this.timeline.confirm(&nonce, message, this.session.media()),
+                    Err(error) => this.timeline.fail(&nonce, error.to_string().into()),
+                };
+                if let Some(index) = index {
+                    this.remeasure(index, cx);
+                }
+                this.send_next(window, cx);
+            },
+        )
+        .detach();
+    }
+
+    pub fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
+        if *event.channel_id() != self.channel {
+            return;
+        }
+        let media = self.session.media();
+        let change = match event {
+            GatewayEvent::Created(message) => Some(self.timeline.receive(message, media)),
+            GatewayEvent::Edited(message) => self.timeline.update(message, media),
+            GatewayEvent::Deleted { id, .. } => self.timeline.remove(&id),
+        };
+        let Some(change) = change else { return };
+        self.hovered = match (change, self.hovered) {
+            (Change::Inserted(at), Some(hovered)) if at <= hovered => Some(hovered + 1),
+            (Change::Removed(at), Some(hovered)) if at == hovered => None,
+            (Change::Removed(at), Some(hovered)) if at < hovered => Some(hovered - 1),
+            (_, hovered) => hovered,
+        };
+        // Splicing remeasures the neighbours, whose grouping may change, and
+        // keeps the list pinned to the bottom when it was there.
+        self.scroller.update(cx, |scroller, cx| match change {
+            Change::Inserted(at) => scroller.splice(at..at, 1, cx),
+            Change::Replaced(at) => scroller.remeasure_items(at..at + 1, cx),
+            Change::Removed(at) => scroller.splice(at..at + 1, 0, cx),
+        });
+        cx.notify();
+    }
+
+    fn set_hovered(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
+        let next = match (hovered, self.hovered) {
+            (true, _) => Some(index),
+            (false, Some(current)) if current == index => None,
+            (false, current) => current,
+        };
+        if next != self.hovered {
+            self.hovered = next;
+            cx.notify();
+        }
+    }
+
+    fn remeasure(&self, index: usize, cx: &mut Context<Self>) {
+        self.scroller.update(cx, |scroller, cx| {
+            scroller.remeasure_items(index..index + 1, cx);
+        });
+    }
+
+    fn render_messages(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.timeline.is_empty() {
+            return self.render_empty(cx);
+        }
+        let view = cx.entity();
+        MessageScroller::new("messages", self.scroller.clone(), move |index, _, cx| {
+            let this = view.read(cx);
+            let Some(entry) = this.timeline.get(index) else {
+                return div().into_any_element();
+            };
+            let continues_group = this.timeline.continues_group(index);
+            let mut row = MessageRow::new(index, entry, continues_group);
+            let animated = entry
+                .author
+                .avatar
+                .as_ref()
+                .is_some_and(|avatar| avatar.animated.is_some());
+            if animated && !continues_group {
+                let view = view.clone();
+                row = row
+                    .playing(this.hovered == Some(index))
+                    .on_hover(move |hovered, _, cx| {
+                        view.update(cx, |this, cx| this.set_hovered(index, *hovered, cx));
+                    });
+            }
+            if let Delivery::Failed { nonce, .. } = &entry.delivery {
+                let (view, nonce) = (view.clone(), nonce.clone());
+                row = row.on_retry(move |_, window, cx| {
+                    view.update(cx, |this, cx| this.retry_send(&nonce, window, cx));
+                });
+            }
+            row.into_any_element()
+        })
+        .with_row_style(StyleRefinement::default().px_0().pb_0())
+        .with_list_style(StyleRefinement::default().pt_0().pb_4())
+        .into_any_element()
+    }
+
+    fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let content = match &self.history {
+            History::Loading { .. } | History::Idle => Spinner::new().into_any_element(),
+            History::Failed(error) => self.render_history_error(error.clone(), cx),
+            History::Complete => div()
+                .text_color(muted)
+                .child(format!("This is the start of #{}. Say hi!", self.name))
+                .into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .child(content)
+            .into_any_element()
+    }
+
+    fn render_history_error(&self, error: SharedString, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .gap_2()
+            .text_sm()
+            .text_color(cx.theme().danger)
+            .child(error)
+            .child(
+                Button::new("retry-history")
+                    .ghost()
+                    .xsmall()
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, window, cx| this.retry_history(window, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_history_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.timeline.is_empty() {
+            return None;
+        }
+        let content = match &self.history {
+            History::Loading { .. } => h_flex()
+                .gap_2()
+                .text_xs()
+                .child(Spinner::new().xsmall())
+                .child("Loading older messages…")
+                .into_any_element(),
+            History::Failed(error) => self.render_history_error(error.clone(), cx),
+            History::Idle | History::Complete => return None,
+        };
+        Some(
+            h_flex()
+                .absolute()
+                .top_2()
+                .left_0()
+                .right_0()
+                .justify_center()
+                .child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .rounded_full()
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .shadow_sm()
+                        .child(content),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for ChannelView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let header = h_flex()
+            .h_12()
+            .flex_none()
+            .px_4()
+            .gap_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(Icon::new(IconName::Hash).text_color(cx.theme().muted_foreground))
+            .child(div().font_semibold().child(self.name.clone()));
+
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .child(header)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_messages(cx))
+                    .children(self.render_history_banner(cx)),
+            )
+            .child(self.composer.clone())
+    }
+}
