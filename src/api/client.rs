@@ -28,6 +28,11 @@ pub struct Client {
 #[derive(Clone)]
 pub struct Media(Arc<str>);
 
+pub struct AvatarUrls {
+    pub still: String,
+    pub animated: Option<String>,
+}
+
 /// Edge in pixels of the avatar image to fetch. Twice the drawn size keeps it
 /// sharp on HiDPI screens.
 const AVATAR_PIXELS: u32 = 80;
@@ -37,15 +42,17 @@ impl Media {
         Self(base.trim_end_matches('/').into())
     }
 
-    /// The user's avatar, or `None` when they never set one. The proxy
-    /// animates `a_` hashes.
-    pub fn avatar(&self, user: &User) -> Option<String> {
+    /// The user's avatar, or `None` when they never set one.
+    pub fn avatar(&self, user: &User) -> Option<AvatarUrls> {
         let hash = user.avatar.as_deref()?;
-        Some(format!(
-            "{}/avatars/{}/{hash}.webp?size={AVATAR_PIXELS}",
-            self.0,
-            user.id.as_str()
-        ))
+        let base = format!("{}/avatars/{}/{hash}", self.0, user.id.as_str());
+        Some(AvatarUrls {
+            still: format!("{base}.webp?size={AVATAR_PIXELS}&animated=false"),
+            // An `a_` hash marks an animated upload.
+            animated: hash
+                .starts_with("a_")
+                .then(|| format!("{base}.gif?size={AVATAR_PIXELS}")),
+        })
     }
 }
 

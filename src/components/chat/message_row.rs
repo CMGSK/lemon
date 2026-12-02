@@ -1,6 +1,5 @@
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, StyledExt as _,
-    avatar::Avatar,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -8,8 +7,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::timeline::{Body, Delivery, Entry};
+use crate::components::user_avatar::{AvatarSource, UserAvatar};
 
 type RetryHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
 /// One message: a header with avatar, name and time, or just the body when it
 /// continues the previous message's group.
@@ -17,12 +18,14 @@ type RetryHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 pub struct MessageRow {
     id: ElementId,
     author: SharedString,
-    avatar: Option<SharedString>,
+    avatar: Option<AvatarSource>,
     time: SharedString,
     body: Body,
     status: Status,
     continues_group: bool,
     on_retry: Option<RetryHandler>,
+    playing: bool,
+    on_hover: Option<HoverHandler>,
 }
 
 enum Status {
@@ -47,7 +50,20 @@ impl MessageRow {
             status,
             continues_group,
             on_retry: None,
+            playing: false,
+            on_hover: None,
         }
+    }
+
+    /// Plays an animated avatar, as while the row is hovered.
+    pub fn playing(mut self, playing: bool) -> Self {
+        self.playing = playing;
+        self
+    }
+
+    pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Box::new(handler));
+        self
     }
 
     pub fn on_retry(
@@ -68,12 +84,7 @@ impl RenderOnce for MessageRow {
             .w_10()
             .flex_none()
             .when(!self.continues_group, |this| {
-                this.child(
-                    Avatar::new()
-                        .name(self.author.clone())
-                        .when_some(self.avatar, |avatar, src| avatar.src(src))
-                        .with_size(px(40.)),
-                )
+                this.child(UserAvatar::new(self.author.clone(), self.avatar).playing(self.playing))
             });
 
         let header = h_flex()
@@ -121,6 +132,7 @@ impl RenderOnce for MessageRow {
             .py_0p5()
             .when(!self.continues_group, |this| this.mt_3())
             .hover(|this| this.bg(theme.muted.opacity(0.4)))
+            .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
             .child(gutter)
             .child(
                 v_flex()

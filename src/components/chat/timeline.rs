@@ -6,6 +6,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
+use crate::components::user_avatar::AvatarSource;
 
 /// Consecutive messages from one author closer together than this share a
 /// header.
@@ -31,7 +32,7 @@ pub struct Entry {
 pub struct Author {
     pub id: UserId,
     pub name: SharedString,
-    pub avatar: Option<SharedString>,
+    pub avatar: Option<AvatarSource>,
 }
 
 #[derive(Clone)]
@@ -338,17 +339,30 @@ mod tests {
     }
 
     #[test]
-    fn authors_carry_an_avatar_url_when_they_set_one() {
-        let user = |avatar: Option<&str>| -> User {
-            serde_json::from_value(json!({"id": "7", "username": "kit", "avatar": avatar}))
-                .expect("user")
+    fn only_animated_avatars_get_an_animated_url() {
+        let avatar = |hash: Option<&str>| {
+            let user: User =
+                serde_json::from_value(json!({"id": "7", "username": "kit", "avatar": hash}))
+                    .expect("user");
+            Author::new(&user, &media()).avatar.map(|source| {
+                (
+                    source.still.to_string(),
+                    source.animated.map(|url| url.to_string()),
+                )
+            })
         };
+        let base = "https://media.test/avatars/7";
         assert_eq!(
-            Author::new(&user(Some("a_2f1c")), &media())
-                .avatar
-                .as_deref(),
-            Some("https://media.test/avatars/7/a_2f1c.webp?size=80"),
+            avatar(Some("a_2f1c")),
+            Some((
+                format!("{base}/a_2f1c.webp?size=80&animated=false"),
+                Some(format!("{base}/a_2f1c.gif?size=80")),
+            )),
         );
-        assert_eq!(Author::new(&user(None), &media()).avatar, None);
+        assert_eq!(
+            avatar(Some("2f1c")),
+            Some((format!("{base}/2f1c.webp?size=80&animated=false"), None)),
+        );
+        assert_eq!(avatar(None), None);
     }
 }

@@ -33,6 +33,8 @@ pub struct ChannelView {
     history: History,
     /// One send at a time keeps messages in the order they were written.
     in_flight: Option<Nonce>,
+    /// The row under the pointer, whose animated avatar plays.
+    hovered: Option<usize>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -77,6 +79,7 @@ impl ChannelView {
             composer,
             history: History::Idle,
             in_flight: None,
+            hovered: None,
             _subscriptions: subscriptions,
         };
         this.load_older(window, cx);
@@ -98,6 +101,8 @@ impl ChannelView {
                     Ok(page) => {
                         let complete = page.len() < PAGE_SIZE;
                         let added = this.timeline.prepend(page, this.session.media());
+                        // Rows moved down, so the hovered index is stale.
+                        this.hovered = None;
                         this.scroller
                             .update(cx, |scroller, cx| scroller.prepend(added, cx));
                         if complete {
@@ -171,6 +176,18 @@ impl ChannelView {
         .detach();
     }
 
+    fn set_hovered(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
+        let next = match (hovered, self.hovered) {
+            (true, _) => Some(index),
+            (false, Some(current)) if current == index => None,
+            (false, current) => current,
+        };
+        if next != self.hovered {
+            self.hovered = next;
+            cx.notify();
+        }
+    }
+
     fn remeasure(&self, index: usize, cx: &mut Context<Self>) {
         self.scroller.update(cx, |scroller, cx| {
             scroller.remeasure_items(index..index + 1, cx);
@@ -187,17 +204,28 @@ impl ChannelView {
             let Some(entry) = this.timeline.get(index) else {
                 return div().into_any_element();
             };
-            let row = MessageRow::new(index, entry, this.timeline.continues_group(index));
-            match &entry.delivery {
-                Delivery::Failed { nonce, .. } => {
-                    let (view, nonce) = (view.clone(), nonce.clone());
-                    row.on_retry(move |_, window, cx| {
-                        view.update(cx, |this, cx| this.retry_send(&nonce, window, cx));
-                    })
-                    .into_any_element()
-                }
-                _ => row.into_any_element(),
+            let continues_group = this.timeline.continues_group(index);
+            let mut row = MessageRow::new(index, entry, continues_group);
+            let animated = entry
+                .author
+                .avatar
+                .as_ref()
+                .is_some_and(|avatar| avatar.animated.is_some());
+            if animated && !continues_group {
+                let view = view.clone();
+                row = row
+                    .playing(this.hovered == Some(index))
+                    .on_hover(move |hovered, _, cx| {
+                        view.update(cx, |this, cx| this.set_hovered(index, *hovered, cx));
+                    });
             }
+            if let Delivery::Failed { nonce, .. } = &entry.delivery {
+                let (view, nonce) = (view.clone(), nonce.clone());
+                row = row.on_retry(move |_, window, cx| {
+                    view.update(cx, |this, cx| this.retry_send(&nonce, window, cx));
+                });
+            }
+            row.into_any_element()
         })
         .with_row_style(StyleRefinement::default().px_0().pb_0())
         .with_list_style(StyleRefinement::default().pt_0().pb_4())
