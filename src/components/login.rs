@@ -123,6 +123,11 @@ impl LoginView {
         cx.notify();
     }
 
+    pub fn show_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
+        self.error = Some(error);
+        cx.notify();
+    }
+
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.step = Step::Credentials;
         self.error = None;

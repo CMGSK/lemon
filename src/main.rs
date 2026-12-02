@@ -1,7 +1,9 @@
 mod api;
 mod app;
+mod auth;
 mod components;
 mod runtime;
+mod store;
 
 use app::Lemon;
 use gpui_kit::*;

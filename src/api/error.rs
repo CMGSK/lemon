@@ -18,6 +18,8 @@ pub enum Error {
     Api(#[from] ApiError),
     #[error("Couldn't solve the captcha: {0}")]
     Captcha(#[from] CaptchaError),
+    #[error("Your session has expired. Sign in again.")]
+    SessionExpired,
     #[error("The server sent an unusable session token")]
     InvalidToken(#[from] reqwest::header::InvalidHeaderValue),
     #[error(
