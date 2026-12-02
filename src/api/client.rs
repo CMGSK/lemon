@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use reqwest::header::{AUTHORIZATION, HeaderValue};
-use reqwest::{Method, RequestBuilder, Response};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
 use super::captcha;
@@ -20,6 +20,7 @@ const MAX_CAPTCHAS: usize = 2;
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
+    instance: Arc<str>,
     api: Arc<str>,
     gateway: Arc<str>,
     media: Media,
@@ -109,11 +110,12 @@ impl Client {
             .get(format!("{origin}/.well-known/fluxer"))
             .send()
             .await?;
-        let well_known: WellKnown = match response.error_for_status() {
-            Ok(response) => response.json().await.ok(),
+        let Some(well_known) = (match response.error_for_status() {
+            Ok(response) => response.json::<WellKnown>().await.ok(),
             Err(_) => None,
-        }
-        .ok_or(Error::NotAnInstance { origin })?;
+        }) else {
+            return Err(Error::NotAnInstance { origin });
+        };
         let api = format!(
             "{}/v{}",
             well_known.endpoints.api.trim_end_matches('/'),
@@ -121,6 +123,7 @@ impl Client {
         );
         Ok(Self {
             http,
+            instance: origin.into(),
             api: api.into(),
             gateway: well_known.endpoints.gateway.trim_end_matches('/').into(),
             media: Media::new(&well_known.endpoints.media),
@@ -163,16 +166,26 @@ impl Client {
         }
     }
 
+    pub async fn resume(&self, token: &str) -> Result<Authenticated> {
+        let session = self.session(token)?;
+        let user = session.get("/users/@me").await?;
+        Ok(Authenticated { session, user })
+    }
+
     fn authenticate(&self, response: TokenResponse) -> Result<Authenticated> {
-        let mut authorization = HeaderValue::from_str(&response.token)?;
-        authorization.set_sensitive(true);
         Ok(Authenticated {
-            session: Session {
-                client: self.clone(),
-                token: response.token.into(),
-                authorization,
-            },
+            session: self.session(&response.token)?,
             user: response.user,
+        })
+    }
+
+    fn session(&self, token: &str) -> Result<Session> {
+        let mut authorization = HeaderValue::from_str(token)?;
+        authorization.set_sensitive(true);
+        Ok(Session {
+            client: self.clone(),
+            token: token.into(),
+            authorization,
         })
     }
 }
@@ -202,7 +215,11 @@ impl Session {
         &self.client.gateway
     }
 
-    pub(super) fn token(&self) -> &str {
+    pub fn instance(&self) -> &str {
+        &self.client.instance
+    }
+
+    pub(crate) fn token(&self) -> &str {
         &self.token
     }
 
@@ -214,7 +231,15 @@ impl Session {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        parse(self.request(Method::GET, path).send().await?).await
+        self.send(self.request(Method::GET, path)).await
+    }
+
+    async fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
+        let response = request.send().await?;
+        if response.status() == StatusCode::UNAUTHORIZED {
+            return Err(Error::SessionExpired);
+        }
+        parse(response).await
     }
 
     pub async fn guilds(&self) -> Result<Vec<Guild>> {
@@ -255,15 +280,13 @@ impl Session {
         content: &str,
         nonce: &str,
     ) -> Result<Message> {
-        let response = self
+        let request = self
             .request(
                 Method::POST,
                 &format!("/channels/{}/messages", channel.as_str()),
             )
-            .json(&SendMessageRequest { content, nonce })
-            .send()
-            .await?;
-        parse(response).await
+            .json(&SendMessageRequest { content, nonce });
+        self.send(request).await
     }
 }
 
