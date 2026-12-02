@@ -6,4 +6,7 @@ mod models;
 pub use captcha::CaptchaError;
 pub use client::{Authenticated, Client, LoginOutcome, Session, TotpChallenge};
 pub use error::{ApiError, Error, Result};
-pub use models::{Channel, ChannelKind, ChannelTree, Guild, GuildId};
+pub use models::{
+    Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId, Message, MessageId, MessageKind,
+    User, UserId,
+};

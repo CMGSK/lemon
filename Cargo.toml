@@ -12,3 +12,4 @@ thiserror = "2"
 altcha = "1.1"
 base64 = "0.22"
 tokio = { version = "1", features = ["rt-multi-thread"] }
+jiff = { version = "1", features = ["serde"] }

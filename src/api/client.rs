@@ -6,8 +6,8 @@ use serde::de::DeserializeOwned;
 
 use super::captcha;
 use super::models::{
-    ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, TokenResponse, TotpRequest, User,
-    WellKnown,
+    ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId,
+    SendMessageRequest, TokenResponse, TotpRequest, User, WellKnown,
 };
 use super::{ApiError, Error, Result};
 
@@ -140,15 +140,15 @@ impl TotpChallenge {
 }
 
 impl Session {
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
         // Session tokens go in raw, with no "Bearer " prefix.
-        let response = self
-            .client
-            .request(Method::GET, path)
+        self.client
+            .request(method, path)
             .header(AUTHORIZATION, &self.token)
-            .send()
-            .await?;
-        parse(response).await
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        parse(self.request(Method::GET, path).send().await?).await
     }
 
     pub async fn guilds(&self) -> Result<Vec<Guild>> {
@@ -160,6 +160,44 @@ impl Session {
             .get(&format!("/guilds/{}/channels", guild.as_str()))
             .await?;
         Ok(ChannelTree::new(channels))
+    }
+
+    /// Up to `limit` messages sent before `before`, or the latest ones,
+    /// oldest first.
+    pub async fn messages(
+        &self,
+        channel: &ChannelId,
+        before: Option<&MessageId>,
+        limit: usize,
+    ) -> Result<Vec<Message>> {
+        let mut path = format!("/channels/{}/messages?limit={limit}", channel.as_str());
+        if let Some(before) = before {
+            path.push_str("&before=");
+            path.push_str(before.as_str());
+        }
+        let mut messages: Vec<Message> = self.get(&path).await?;
+        // The server answers newest first.
+        messages.reverse();
+        Ok(messages)
+    }
+
+    /// The server remembers `nonce` for a few minutes and answers a resend
+    /// with the message it already created, so retrying is safe.
+    pub async fn send_message(
+        &self,
+        channel: &ChannelId,
+        content: &str,
+        nonce: &str,
+    ) -> Result<Message> {
+        let response = self
+            .request(
+                Method::POST,
+                &format!("/channels/{}/messages", channel.as_str()),
+            )
+            .json(&SendMessageRequest { content, nonce })
+            .send()
+            .await?;
+        parse(response).await
     }
 }
 

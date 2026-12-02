@@ -3840,6 +3840,7 @@ dependencies = [
  "altcha",
  "base64 0.22.1",
  "gpui-kit",
+ "jiff",
  "reqwest",
  "serde",
  "serde_json",
