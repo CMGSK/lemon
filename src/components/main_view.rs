@@ -5,13 +5,13 @@ use gpui_kit::*;
 use crate::api::{Authenticated, Gateway, GatewayEvent, Session};
 use crate::components::channel_list::{ChannelList, ChannelSelected};
 use crate::components::chat::{Author, ChannelView};
-use crate::components::sidebar::{GuildSelected, ServerSidebar};
+use crate::components::guild_rail::{GuildRail, GuildSelected};
 
 pub struct MainView {
     session: Session,
     me: Author,
     gateway: Gateway,
-    servers: Entity<ServerSidebar>,
+    servers: Entity<GuildRail>,
     channels: Entity<ChannelList>,
     chat: Option<Entity<ChannelView>>,
     _live: Task<()>,
@@ -20,8 +20,9 @@ pub struct MainView {
 
 impl MainView {
     pub fn new(auth: &Authenticated, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let servers = cx.new(|cx| ServerSidebar::new(auth, window, cx));
-        let channels = cx.new(|_| ChannelList::new(auth.session.clone()));
+        let me = Author::new(&auth.user, auth.session.media());
+        let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), window, cx));
+        let channels = cx.new(|_| ChannelList::new(auth.session.clone(), me.clone()));
         let subscriptions = [
             cx.subscribe_in(
                 &servers,
@@ -60,7 +61,7 @@ impl MainView {
 
         Self {
             session: auth.session.clone(),
-            me: Author::new(&auth.user, auth.session.media()),
+            me,
             gateway,
             servers,
             channels,

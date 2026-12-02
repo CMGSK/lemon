@@ -26,6 +26,7 @@ pub struct UserAvatar {
     name: SharedString,
     source: Option<AvatarSource>,
     playing: bool,
+    size: Pixels,
 }
 
 impl UserAvatar {
@@ -34,6 +35,7 @@ impl UserAvatar {
             name,
             source,
             playing: false,
+            size: px(40.),
         }
     }
 
@@ -41,11 +43,16 @@ impl UserAvatar {
         self.playing = playing;
         self
     }
+
+    pub fn size(mut self, size: Pixels) -> Self {
+        self.size = size;
+        self
+    }
 }
 
 impl RenderOnce for UserAvatar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (name, size) = (self.name, px(40.));
+        let (name, size) = (self.name, self.size);
         let initials = move || {
             Avatar::new()
                 .name(name.clone())

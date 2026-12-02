@@ -37,6 +37,8 @@ pub struct AvatarUrls {
 /// Edge in pixels of the avatar image to fetch. Twice the drawn size keeps it
 /// sharp on HiDPI screens.
 const AVATAR_PIXELS: u32 = 80;
+const GUILD_ICON_PIXELS: u32 = 96;
+const GUILD_BANNER_PIXELS: u32 = 640;
 
 impl Media {
     pub fn new(base: &str) -> Self {
@@ -54,6 +56,25 @@ impl Media {
                 .starts_with("a_")
                 .then(|| format!("{base}.gif?size={AVATAR_PIXELS}")),
         })
+    }
+
+    /// The guild's icon, held still, or `None` when it has none.
+    pub fn guild_icon(&self, guild: &Guild) -> Option<String> {
+        let hash = guild.icon.as_deref()?;
+        Some(format!(
+            "{}/icons/{}/{hash}.webp?size={GUILD_ICON_PIXELS}&animated=false",
+            self.0,
+            guild.id.as_str()
+        ))
+    }
+
+    pub fn guild_banner(&self, guild: &Guild) -> Option<String> {
+        let hash = guild.banner.as_deref()?;
+        Some(format!(
+            "{}/banners/{}/{hash}.webp?size={GUILD_BANNER_PIXELS}&animated=false",
+            self.0,
+            guild.id.as_str()
+        ))
     }
 }
 
