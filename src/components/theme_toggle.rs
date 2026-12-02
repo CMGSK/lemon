@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 pub fn init(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
+    Theme::global_mut(cx).focus_ring = false;
 }
 
 #[derive(IntoElement)]
