@@ -67,9 +67,12 @@ impl RenderOnce for ChannelRow {
             .gap_1p5()
             .rounded_md()
             .text_color(theme.muted_foreground)
-            .map(|row| match self.selected {
-                true => row.bg(accent).text_color(foreground),
-                false => row.hover(|row| row.bg(accent.opacity(0.5)).text_color(foreground)),
+            .map(|row| {
+                if self.selected {
+                    row.bg(accent).text_color(foreground)
+                } else {
+                    row.hover(|row| row.bg(accent.opacity(0.5)).text_color(foreground))
+                }
             })
             .child(Icon::new(channel_icon(self.kind)).small())
             .child(div().flex_1().min_w_0().truncate().child(self.name))

@@ -97,7 +97,8 @@ pub struct TotpChallenge {
 #[derive(Clone)]
 pub struct Session {
     client: Client,
-    token: HeaderValue,
+    token: Arc<str>,
+    authorization: HeaderValue,
 }
 
 impl Client {
@@ -168,12 +169,13 @@ impl Client {
     }
 
     fn authenticate(&self, response: TokenResponse) -> Result<Authenticated> {
-        let mut token = HeaderValue::try_from(response.token)?;
-        token.set_sensitive(true);
+        let mut authorization = HeaderValue::from_str(&response.token)?;
+        authorization.set_sensitive(true);
         Ok(Authenticated {
             session: Session {
                 client: self.clone(),
-                token,
+                token: response.token.into(),
+                authorization,
             },
             user: response.user,
         })
@@ -206,15 +208,14 @@ impl Session {
     }
 
     pub(super) fn token(&self) -> &str {
-        // Built from a `String`, so it is valid UTF-8.
-        self.token.to_str().unwrap_or_default()
+        &self.token
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
         // Session tokens go in raw, with no "Bearer " prefix.
         self.client
             .request(method, path)
-            .header(AUTHORIZATION, &self.token)
+            .header(AUTHORIZATION, &self.authorization)
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {

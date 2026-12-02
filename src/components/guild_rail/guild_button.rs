@@ -66,25 +66,25 @@ impl RenderOnce for GuildButton {
                 .child(initials(&self.name))
                 .into_any_element(),
         };
-        let pill =
-            div()
-                .w_1()
-                .rounded_r_md()
-                .bg(theme.foreground)
-                .map(|pill| match self.selected {
-                    true => pill.h_10(),
-                    false => pill.h_0().group_hover(group.clone(), |pill| pill.h_5()),
-                });
+        let pill = div().w_1().rounded_r_md().bg(theme.foreground).map(|pill| {
+            if self.selected {
+                pill.h_10()
+            } else {
+                pill.h_0().group_hover(group.clone(), |pill| pill.h_5())
+            }
+        });
         let tile = div()
             .size(px(SIZE))
             .overflow_hidden()
             .bg(background)
             .text_color(foreground)
-            .map(|tile| match self.selected {
-                true => tile.rounded_xl(),
-                false => tile
-                    .rounded_full()
-                    .group_hover(group.clone(), |tile| tile.rounded_xl()),
+            .map(|tile| {
+                if self.selected {
+                    tile.rounded_xl()
+                } else {
+                    tile.rounded_full()
+                        .group_hover(group.clone(), |tile| tile.rounded_xl())
+                }
             })
             .child(picture);
         let name = self.name;
