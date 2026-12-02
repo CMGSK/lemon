@@ -12,6 +12,7 @@ fn main() {
         .with_http_client(runtime::ImageClient::new())
         .run(|cx| {
             init(cx);
+            components::theme_toggle::init(cx);
 
             open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Lemon::new(window, cx))

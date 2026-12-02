@@ -4,6 +4,7 @@ use gpui_kit::*;
 use crate::api::Authenticated;
 use crate::components::login::LoginView;
 use crate::components::main_view::MainView;
+use crate::components::theme_toggle::ThemeToggle;
 
 pub struct Lemon {
     screen: Screen,
@@ -44,7 +45,12 @@ impl Lemon {
 impl Render for Lemon {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.screen {
-            Screen::Login { view, .. } => view.clone().into_any_element(),
+            Screen::Login { view, .. } => div()
+                .size_full()
+                .relative()
+                .child(view.clone())
+                .child(div().absolute().top_2().right_2().child(ThemeToggle))
+                .into_any_element(),
             Screen::Main(view) => view.clone().into_any_element(),
         };
         div()

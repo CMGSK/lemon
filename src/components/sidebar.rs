@@ -4,6 +4,7 @@ use gpui_kit::component::{Icon, sidebar::*};
 use gpui_kit::*;
 
 use crate::api::{Authenticated, Guild, GuildId};
+use crate::components::theme_toggle::ThemeToggle;
 use crate::runtime::spawn_request;
 
 pub struct ServerSidebar {
@@ -108,9 +109,15 @@ impl Render for ServerSidebar {
             .footer(
                 SidebarFooter::new().child(
                     h_flex()
-                        .gap_2()
-                        .child(Icon::new(IconName::User))
-                        .child(self.user_name.clone()),
+                        .w_full()
+                        .justify_between()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(Icon::new(IconName::User))
+                                .child(self.user_name.clone()),
+                        )
+                        .child(ThemeToggle),
                 ),
             )
             .child(SidebarGroup::new("Servers").child(SidebarMenu::new().children(self.items(cx))))
