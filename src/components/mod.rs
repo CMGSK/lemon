@@ -1,4 +1,5 @@
 pub mod channel_list;
+pub mod chat;
 pub mod login;
 pub mod main_view;
 pub mod sidebar;

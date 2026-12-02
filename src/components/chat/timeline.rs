@@ -1,0 +1,313 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use gpui_kit::SharedString;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+
+use crate::api::{self, MessageId, MessageKind, User, UserId};
+
+/// Consecutive messages from one author closer together than this share a
+/// header.
+const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
+
+/// A channel's messages, oldest first, with this client's unconfirmed sends
+/// at the end. Every display string is built once here so rendering a row
+/// only clones reference-counted strings.
+#[derive(Default)]
+pub struct Timeline {
+    entries: Vec<Entry>,
+}
+
+pub struct Entry {
+    pub author: Author,
+    pub body: Body,
+    pub sent_at: Timestamp,
+    pub time_label: SharedString,
+    pub delivery: Delivery,
+}
+
+#[derive(Clone)]
+pub struct Author {
+    pub id: UserId,
+    pub name: SharedString,
+}
+
+#[derive(Clone)]
+pub enum Body {
+    Text(SharedString),
+    /// Something lemon describes instead of showing: joins, attachments,
+    /// message types it doesn't render yet.
+    Notice(SharedString),
+}
+
+pub enum Delivery {
+    Sent(MessageId),
+    Sending(Nonce),
+    Failed { nonce: Nonce, error: SharedString },
+}
+
+/// Ties a send to the message the server creates for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nonce(Arc<str>);
+
+impl Nonce {
+    fn generate() -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let micros = Timestamp::now().as_microsecond();
+        Self(format!("{micros}{count}").into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&User> for Author {
+    fn from(user: &User) -> Self {
+        Self {
+            id: user.id.clone(),
+            name: user.display_name().to_owned().into(),
+        }
+    }
+}
+
+impl From<api::Message> for Entry {
+    fn from(message: api::Message) -> Self {
+        let author = Author::from(&message.author);
+        let body = match (message.kind, message.content.is_empty()) {
+            (MessageKind::UserJoin, _) => Body::Notice(format!("{} joined.", author.name).into()),
+            (_, false) => Body::Text(message.content.into()),
+            (_, true) if !message.attachments.is_empty() => {
+                Body::Notice("Sent an attachment lemon can't show yet.".into())
+            }
+            (_, true) => Body::Notice("Sent a message lemon can't show yet.".into()),
+        };
+        Self {
+            author,
+            body,
+            sent_at: message.timestamp,
+            time_label: time_label(message.timestamp),
+            delivery: Delivery::Sent(message.id),
+        }
+    }
+}
+
+impl Entry {
+    fn pending(author: Author, content: SharedString, nonce: Nonce) -> Self {
+        let now = Timestamp::now();
+        Self {
+            author,
+            body: Body::Text(content),
+            sent_at: now,
+            time_label: time_label(now),
+            delivery: Delivery::Sending(nonce),
+        }
+    }
+
+    fn nonce(&self) -> Option<&Nonce> {
+        match &self.delivery {
+            Delivery::Sent(_) => None,
+            Delivery::Sending(nonce) | Delivery::Failed { nonce, .. } => Some(nonce),
+        }
+    }
+}
+
+impl Timeline {
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Entry> {
+        self.entries.get(index)
+    }
+
+    /// Where the next older page starts.
+    pub fn oldest_id(&self) -> Option<&MessageId> {
+        self.entries.iter().find_map(|entry| match &entry.delivery {
+            Delivery::Sent(id) => Some(id),
+            _ => None,
+        })
+    }
+
+    /// Insert an older page, given oldest first, and return how many rows it
+    /// added.
+    pub fn prepend(&mut self, page: Vec<api::Message>) -> usize {
+        let count = page.len();
+        self.entries.splice(0..0, page.into_iter().map(Entry::from));
+        count
+    }
+
+    pub fn push_pending(&mut self, author: Author, content: SharedString) -> Nonce {
+        let nonce = Nonce::generate();
+        self.entries
+            .push(Entry::pending(author, content, nonce.clone()));
+        nonce
+    }
+
+    /// The oldest send still waiting for the server, so sends go out in the
+    /// order they were written.
+    pub fn next_to_send(&self) -> Option<(Nonce, SharedString)> {
+        self.entries
+            .iter()
+            .find_map(|entry| match (&entry.delivery, &entry.body) {
+                (Delivery::Sending(nonce), Body::Text(content)) => {
+                    Some((nonce.clone(), content.clone()))
+                }
+                _ => None,
+            })
+    }
+
+    /// Replace the pending send with the server's copy and return its row.
+    pub fn confirm(&mut self, nonce: &Nonce, message: api::Message) -> Option<usize> {
+        let index = self.position(nonce)?;
+        self.entries[index] = Entry::from(message);
+        Some(index)
+    }
+
+    pub fn fail(&mut self, nonce: &Nonce, error: SharedString) -> Option<usize> {
+        let index = self.position(nonce)?;
+        self.entries[index].delivery = Delivery::Failed {
+            nonce: nonce.clone(),
+            error,
+        };
+        Some(index)
+    }
+
+    pub fn retry(&mut self, nonce: &Nonce) -> Option<usize> {
+        let index = self.position(nonce)?;
+        self.entries[index].delivery = Delivery::Sending(nonce.clone());
+        Some(index)
+    }
+
+    /// Whether the row at `index` continues the previous row's group and so
+    /// goes without its own header.
+    pub fn continues_group(&self, index: usize) -> bool {
+        let Some(previous) = index.checked_sub(1).and_then(|i| self.entries.get(i)) else {
+            return false;
+        };
+        let Some(entry) = self.entries.get(index) else {
+            return false;
+        };
+        matches!(previous.body, Body::Text(_))
+            && matches!(entry.body, Body::Text(_))
+            && previous.author.id == entry.author.id
+            && entry.sent_at.duration_since(previous.sent_at) < GROUP_WINDOW
+    }
+
+    fn position(&self, nonce: &Nonce) -> Option<usize> {
+        self.entries
+            .iter()
+            .rposition(|entry| entry.nonce() == Some(nonce))
+    }
+}
+
+fn time_label(timestamp: Timestamp) -> SharedString {
+    let tz = TimeZone::system();
+    let local = timestamp.to_zoned_datetime(tz.clone());
+    let today = Timestamp::now().to_zoned_datetime(tz).date();
+    let format = if local.date() == today {
+        "Today at %H:%M"
+    } else {
+        "%Y-%m-%d %H:%M"
+    };
+    local.strftime(format).to_string().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn message(id: &str, author: &str, at: &str, content: &str) -> api::Message {
+        serde_json::from_value(json!({
+            "id": id, "type": 0, "content": content, "timestamp": at,
+            "author": {"id": author, "username": format!("user{author}")},
+        }))
+        .expect("message")
+    }
+
+    fn me() -> Author {
+        Author {
+            id: serde_json::from_value(json!("1")).expect("user id"),
+            name: "me".into(),
+        }
+    }
+
+    fn texts(timeline: &Timeline) -> Vec<String> {
+        (0..timeline.entries.len())
+            .map(|index| match &timeline.get(index).expect("entry").body {
+                Body::Text(text) | Body::Notice(text) => text.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn older_pages_go_before_newer_ones() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(vec![message("3", "1", "2026-01-01T10:02:00Z", "c")]);
+        let added = timeline.prepend(vec![
+            message("1", "1", "2026-01-01T10:00:00Z", "a"),
+            message("2", "1", "2026-01-01T10:01:00Z", "b"),
+        ]);
+
+        assert_eq!(added, 2);
+        assert_eq!(texts(&timeline), ["a", "b", "c"]);
+        assert_eq!(timeline.oldest_id().map(MessageId::as_str), Some("1"));
+    }
+
+    #[test]
+    fn groups_one_authors_messages_within_the_window() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(vec![
+            message("1", "1", "2026-01-01T10:00:00Z", "hello"),
+            message("2", "1", "2026-01-01T10:05:00Z", "still me"),
+            message("3", "2", "2026-01-01T10:06:00Z", "someone else"),
+            message("4", "2", "2026-01-01T10:20:00Z", "much later"),
+        ]);
+
+        let grouped: Vec<bool> = (0..4).map(|i| timeline.continues_group(i)).collect();
+        assert_eq!(grouped, [false, true, false, false]);
+    }
+
+    #[test]
+    fn sends_go_out_in_order_and_confirm_in_place() {
+        let mut timeline = Timeline::default();
+        let first = timeline.push_pending(me(), "one".into());
+        let second = timeline.push_pending(me(), "two".into());
+        assert_eq!(timeline.next_to_send(), Some((first.clone(), "one".into())));
+
+        let index = timeline.confirm(&first, message("9", "1", "2026-01-01T10:00:00Z", "one"));
+
+        assert_eq!(index, Some(0));
+        assert!(matches!(
+            timeline.get(0).unwrap().delivery,
+            Delivery::Sent(_)
+        ));
+        assert_eq!(timeline.next_to_send(), Some((second, "two".into())));
+    }
+
+    #[test]
+    fn a_failed_send_waits_for_a_retry() {
+        let mut timeline = Timeline::default();
+        let nonce = timeline.push_pending(me(), "hi".into());
+
+        timeline.fail(&nonce, "offline".into());
+        assert_eq!(timeline.next_to_send(), None);
+
+        timeline.retry(&nonce);
+        assert_eq!(timeline.next_to_send(), Some((nonce, "hi".into())));
+    }
+
+    #[test]
+    fn describes_messages_it_cannot_show() {
+        let mut join = message("1", "2", "2026-01-01T10:00:00Z", "");
+        join.kind = MessageKind::UserJoin;
+        let mut timeline = Timeline::default();
+        timeline.prepend(vec![join]);
+
+        assert_eq!(texts(&timeline), ["user2 joined."]);
+    }
+}
