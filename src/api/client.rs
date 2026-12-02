@@ -21,6 +21,7 @@ const MAX_CAPTCHAS: usize = 2;
 pub struct Client {
     http: reqwest::Client,
     api: Arc<str>,
+    gateway: Arc<str>,
     media: Media,
 }
 
@@ -104,6 +105,7 @@ impl Client {
         Ok(Self {
             http,
             api: api.into(),
+            gateway: well_known.endpoints.gateway.trim_end_matches('/').into(),
             media: Media::new(&well_known.endpoints.media),
         })
     }
@@ -176,6 +178,15 @@ impl TotpChallenge {
 impl Session {
     pub fn media(&self) -> &Media {
         &self.client.media
+    }
+
+    pub(super) fn gateway_url(&self) -> &str {
+        &self.client.gateway
+    }
+
+    pub(super) fn token(&self) -> &str {
+        // Built from a `String`, so it is valid UTF-8.
+        self.token.to_str().unwrap_or_default()
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {

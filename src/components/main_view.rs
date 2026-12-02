@@ -1,7 +1,8 @@
+use futures::StreamExt as _;
 use gpui_kit::base::h_flex;
 use gpui_kit::*;
 
-use crate::api::{Authenticated, Session};
+use crate::api::{Authenticated, Gateway, GatewayEvent, Session};
 use crate::components::channel_list::{ChannelList, ChannelSelected};
 use crate::components::chat::{Author, ChannelView};
 use crate::components::sidebar::{GuildSelected, ServerSidebar};
@@ -9,9 +10,11 @@ use crate::components::sidebar::{GuildSelected, ServerSidebar};
 pub struct MainView {
     session: Session,
     me: Author,
+    gateway: Gateway,
     servers: Entity<ServerSidebar>,
     channels: Entity<ChannelList>,
     chat: Option<Entity<ChannelView>>,
+    _live: Task<()>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -24,6 +27,7 @@ impl MainView {
                 &servers,
                 window,
                 |this, _, guild: &GuildSelected, window, cx| {
+                    this.gateway.focus_guild(guild.id.clone());
                     this.chat = None;
                     this.channels
                         .update(cx, |channels, cx| channels.show_guild(guild, window, cx));
@@ -41,13 +45,34 @@ impl MainView {
                 },
             ),
         ];
+
+        let (gateway, mut events) = Gateway::connect(&auth.session);
+        let live = cx.spawn(async move |this, cx| {
+            while let Some(event) = events.next().await {
+                if this
+                    .update(cx, |this, cx| this.apply_live(event, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
         Self {
             session: auth.session.clone(),
             me: Author::new(&auth.user, auth.session.media()),
+            gateway,
             servers,
             channels,
             chat: None,
+            _live: live,
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
+        if let Some(chat) = &self.chat {
+            chat.update(cx, |chat, cx| chat.apply_live(event, cx));
         }
     }
 }

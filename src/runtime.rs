@@ -7,7 +7,7 @@ use gpui_kit::{Context, Task, Window};
 
 use crate::api;
 
-static RUNTIME: LazyLock<tokio::runtime::Runtime> =
+pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> =
     LazyLock::new(|| tokio::runtime::Runtime::new().expect("failed to start the tokio runtime"));
 
 /// Dropping the returned task drops the result unseen, so a view that keeps

@@ -180,6 +180,7 @@ impl From<u16> for MessageKind {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Message {
     pub id: MessageId,
+    pub channel_id: ChannelId,
     #[serde(rename = "type")]
     pub kind: MessageKind,
     pub author: User,
@@ -187,6 +188,10 @@ pub struct Message {
     pub timestamp: jiff::Timestamp,
     #[serde(default)]
     pub attachments: Vec<serde::de::IgnoredAny>,
+    /// Echoes the nonce this client sent, which ties a live event to a
+    /// pending send.
+    #[serde(default)]
+    pub nonce: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -199,6 +204,7 @@ pub(crate) struct WellKnown {
 pub(crate) struct Endpoints {
     pub api: String,
     pub media: String,
+    pub gateway: String,
 }
 
 #[derive(Debug, Serialize)]

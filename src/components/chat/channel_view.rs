@@ -11,8 +11,8 @@ use gpui_kit::*;
 
 use super::composer::{Composer, Submit};
 use super::message_row::MessageRow;
-use super::timeline::{Author, Delivery, Nonce, Timeline};
-use crate::api::{ChannelId, Session};
+use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
+use crate::api::{ChannelId, GatewayEvent, Session};
 use crate::components::channel_list::ChannelSelected;
 use crate::runtime::spawn_request;
 
@@ -101,8 +101,7 @@ impl ChannelView {
                     Ok(page) => {
                         let complete = page.len() < PAGE_SIZE;
                         let added = this.timeline.prepend(page, this.session.media());
-                        // Rows moved down, so the hovered index is stale.
-                        this.hovered = None;
+                        this.hovered = this.hovered.map(|index| index + added);
                         this.scroller
                             .update(cx, |scroller, cx| scroller.prepend(added, cx));
                         if complete {
@@ -174,6 +173,35 @@ impl ChannelView {
             },
         )
         .detach();
+    }
+
+    /// Applies a realtime event if it belongs to this channel.
+    pub fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
+        if *event.channel_id() != self.channel {
+            return;
+        }
+        let media = self.session.media();
+        let change = match event {
+            GatewayEvent::Created(message) => Some(self.timeline.receive(message, media)),
+            GatewayEvent::Edited(message) => self.timeline.update(message, media),
+            GatewayEvent::Deleted { id, .. } => self.timeline.remove(&id),
+        };
+        let Some(change) = change else { return };
+        // Keep the hovered index on the same message as rows shift.
+        self.hovered = match (change, self.hovered) {
+            (Change::Inserted(at), Some(hovered)) if at <= hovered => Some(hovered + 1),
+            (Change::Removed(at), Some(hovered)) if at == hovered => None,
+            (Change::Removed(at), Some(hovered)) if at < hovered => Some(hovered - 1),
+            (_, hovered) => hovered,
+        };
+        // Splicing remeasures the neighbours, whose grouping may change, and
+        // keeps the list pinned to the bottom when it was there.
+        self.scroller.update(cx, |scroller, cx| match change {
+            Change::Inserted(at) => scroller.splice(at..at, 1, cx),
+            Change::Replaced(at) => scroller.remeasure_items(at..at + 1, cx),
+            Change::Removed(at) => scroller.splice(at..at + 1, 0, cx),
+        });
+        cx.notify();
     }
 
     fn set_hovered(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {

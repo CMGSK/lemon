@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -41,6 +42,14 @@ pub enum Body {
     /// Something lemon describes instead of showing: joins, attachments,
     /// message types it doesn't render yet.
     Notice(SharedString),
+}
+
+/// How a live event moved the rows, so the list can follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Inserted(usize),
+    Replaced(usize),
+    Removed(usize),
 }
 
 pub enum Delivery {
@@ -107,6 +116,13 @@ impl Entry {
         }
     }
 
+    fn id(&self) -> Option<&MessageId> {
+        match &self.delivery {
+            Delivery::Sent(id) => Some(id),
+            _ => None,
+        }
+    }
+
     fn nonce(&self) -> Option<&Nonce> {
         match &self.delivery {
             Delivery::Sent(_) => None,
@@ -126,21 +142,60 @@ impl Timeline {
 
     /// Where the next older page starts.
     pub fn oldest_id(&self) -> Option<&MessageId> {
-        self.entries.iter().find_map(|entry| match &entry.delivery {
-            Delivery::Sent(id) => Some(id),
-            _ => None,
-        })
+        self.entries.iter().find_map(Entry::id)
     }
 
     /// Insert an older page, given oldest first, and return how many rows it
-    /// added.
+    /// added. Messages that already arrived live are skipped.
     pub fn prepend(&mut self, page: Vec<api::Message>, media: &Media) -> usize {
+        let known: HashSet<&MessageId> = self.entries.iter().filter_map(Entry::id).collect();
+        let page: Vec<Entry> = page
+            .into_iter()
+            .filter(|message| !known.contains(&message.id))
+            .map(|message| Entry::new(message, media))
+            .collect();
         let count = page.len();
-        self.entries.splice(
-            0..0,
-            page.into_iter().map(|message| Entry::new(message, media)),
-        );
+        self.entries.splice(0..0, page);
         count
+    }
+
+    /// A message that just arrived live. It settles our own pending send when
+    /// the nonce matches, and otherwise goes after every sent message but
+    /// before the pending ones.
+    pub fn receive(&mut self, message: api::Message, media: &Media) -> Change {
+        let known = message
+            .nonce
+            .as_deref()
+            .and_then(|nonce| {
+                self.entries
+                    .iter()
+                    .rposition(|entry| entry.nonce().is_some_and(|own| own.as_str() == nonce))
+            })
+            .or_else(|| self.find(&message.id));
+        if let Some(index) = known {
+            self.entries[index] = Entry::new(message, media);
+            return Change::Replaced(index);
+        }
+        let index = self
+            .entries
+            .iter()
+            .rposition(|entry| entry.id().is_some())
+            .map_or(0, |last_sent| last_sent + 1);
+        self.entries.insert(index, Entry::new(message, media));
+        Change::Inserted(index)
+    }
+
+    /// An edit. Messages not loaded yet are ignored.
+    pub fn update(&mut self, message: api::Message, media: &Media) -> Option<Change> {
+        let index = self.find(&message.id)?;
+        self.entries[index] = Entry::new(message, media);
+        Some(Change::Replaced(index))
+    }
+
+    pub fn remove(&mut self, id: &MessageId) -> Option<Change> {
+        let index = self.find(id)?;
+        self.entries.remove(index);
+        Some(Change::Removed(index))
     }
 
     pub fn push_pending(&mut self, author: Author, content: SharedString) -> Nonce {
@@ -205,6 +260,14 @@ impl Timeline {
             && entry.sent_at.duration_since(previous.sent_at) < GROUP_WINDOW
     }
 
+    /// Live events are almost always about recent messages, so search from
+    /// the end.
+    fn find(&self, id: &MessageId) -> Option<usize> {
+        self.entries
+            .iter()
+            .rposition(|entry| entry.id() == Some(id))
+    }
+
     fn position(&self, nonce: &Nonce) -> Option<usize> {
         self.entries
             .iter()
@@ -232,7 +295,7 @@ mod tests {
 
     fn message(id: &str, author: &str, at: &str, content: &str) -> api::Message {
         serde_json::from_value(json!({
-            "id": id, "type": 0, "content": content, "timestamp": at,
+            "id": id, "channel_id": "5", "type": 0, "content": content, "timestamp": at,
             "author": {"id": author, "username": format!("user{author}")},
         }))
         .expect("message")
@@ -336,6 +399,80 @@ mod tests {
         timeline.prepend(vec![join], &media());
 
         assert_eq!(texts(&timeline), ["user2 joined."]);
+    }
+
+    #[test]
+    fn live_messages_land_before_pending_sends() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(
+            vec![message("1", "2", "2026-01-01T10:00:00Z", "old")],
+            &media(),
+        );
+        timeline.push_pending(me(), "mine".into());
+
+        let change = timeline.receive(message("2", "2", "2026-01-01T10:01:00Z", "new"), &media());
+
+        assert_eq!(change, Change::Inserted(1));
+        assert_eq!(texts(&timeline), ["old", "new", "mine"]);
+    }
+
+    #[test]
+    fn our_echo_settles_the_pending_send_once() {
+        let mut timeline = Timeline::default();
+        let nonce = timeline.push_pending(me(), "hi".into());
+        let mut echo = message("9", "1", "2026-01-01T10:00:00Z", "hi");
+        echo.nonce = Some(nonce.as_str().to_owned());
+
+        assert_eq!(
+            timeline.receive(echo.clone(), &media()),
+            Change::Replaced(0)
+        );
+        // The send's own response comes back after the echo.
+        assert_eq!(timeline.confirm(&nonce, echo.clone(), &media()), None);
+        assert_eq!(timeline.receive(echo, &media()), Change::Replaced(0));
+        assert_eq!(texts(&timeline), ["hi"]);
+        assert_eq!(timeline.next_to_send(), None);
+    }
+
+    #[test]
+    fn history_skips_messages_that_arrived_live() {
+        let mut timeline = Timeline::default();
+        timeline.receive(message("2", "2", "2026-01-01T10:01:00Z", "b"), &media());
+
+        let added = timeline.prepend(
+            vec![
+                message("1", "2", "2026-01-01T10:00:00Z", "a"),
+                message("2", "2", "2026-01-01T10:01:00Z", "b"),
+            ],
+            &media(),
+        );
+
+        assert_eq!(added, 1);
+        assert_eq!(texts(&timeline), ["a", "b"]);
+    }
+
+    #[test]
+    fn edits_and_deletes_apply_to_loaded_messages_only() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(
+            vec![
+                message("1", "2", "2026-01-01T10:00:00Z", "a"),
+                message("2", "2", "2026-01-01T10:01:00Z", "b"),
+            ],
+            &media(),
+        );
+
+        let edit = message("2", "2", "2026-01-01T10:01:00Z", "b, edited");
+        assert_eq!(timeline.update(edit, &media()), Some(Change::Replaced(1)));
+        let unseen = message("0", "2", "2025-01-01T10:00:00Z", "ancient");
+        assert_eq!(timeline.update(unseen.clone(), &media()), None);
+        assert_eq!(timeline.remove(&unseen.id), None);
+        assert_eq!(
+            timeline.remove(&message("1", "2", "2026-01-01T10:00:00Z", "").id),
+            Some(Change::Removed(0))
+        );
+
+        assert_eq!(texts(&timeline), ["b, edited"]);
     }
 
     #[test]
