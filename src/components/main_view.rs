@@ -43,7 +43,7 @@ impl MainView {
         ];
         Self {
             session: auth.session.clone(),
-            me: Author::from(&auth.user),
+            me: Author::new(&auth.user, auth.session.media()),
             servers,
             channels,
             chat: None,

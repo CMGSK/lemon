@@ -97,7 +97,7 @@ impl ChannelView {
                 this.history = match result {
                     Ok(page) => {
                         let complete = page.len() < PAGE_SIZE;
-                        let added = this.timeline.prepend(page);
+                        let added = this.timeline.prepend(page, this.session.media());
                         this.scroller
                             .update(cx, |scroller, cx| scroller.prepend(added, cx));
                         if complete {
@@ -159,7 +159,7 @@ impl ChannelView {
             move |this, result, window, cx| {
                 this.in_flight = None;
                 let index = match result {
-                    Ok(message) => this.timeline.confirm(&nonce, message),
+                    Ok(message) => this.timeline.confirm(&nonce, message, this.session.media()),
                     Err(error) => this.timeline.fail(&nonce, error.to_string().into()),
                 };
                 if let Some(index) = index {

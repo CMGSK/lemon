@@ -21,6 +21,31 @@ const MAX_CAPTCHAS: usize = 2;
 pub struct Client {
     http: reqwest::Client,
     api: Arc<str>,
+    media: Media,
+}
+
+/// Builds URLs on the instance's media proxy.
+#[derive(Clone)]
+pub struct Media(Arc<str>);
+
+/// Edge in pixels of the avatar image to fetch. Twice the drawn size keeps it
+/// sharp on HiDPI screens.
+const AVATAR_PIXELS: u32 = 80;
+
+impl Media {
+    pub fn new(base: &str) -> Self {
+        Self(base.trim_end_matches('/').into())
+    }
+
+    /// A still image of the user's avatar, or `None` when they never set one.
+    pub fn avatar(&self, user: &User) -> Option<String> {
+        let hash = user.avatar.as_deref()?;
+        Some(format!(
+            "{}/avatars/{}/{hash}.webp?size={AVATAR_PIXELS}&animated=false",
+            self.0,
+            user.id.as_str()
+        ))
+    }
 }
 
 pub enum LoginOutcome {
@@ -71,6 +96,7 @@ impl Client {
         Ok(Self {
             http,
             api: api.into(),
+            media: Media::new(&well_known.endpoints.media),
         })
     }
 
@@ -140,6 +166,10 @@ impl TotpChallenge {
 }
 
 impl Session {
+    pub fn media(&self) -> &Media {
+        &self.client.media
+    }
+
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
         // Session tokens go in raw, with no "Bearer " prefix.
         self.client

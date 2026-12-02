@@ -5,7 +5,7 @@ use gpui_kit::SharedString;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::api::{self, MessageId, MessageKind, User, UserId};
+use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
 
 /// Consecutive messages from one author closer together than this share a
 /// header.
@@ -31,6 +31,7 @@ pub struct Entry {
 pub struct Author {
     pub id: UserId,
     pub name: SharedString,
+    pub avatar: Option<SharedString>,
 }
 
 #[derive(Clone)]
@@ -64,18 +65,19 @@ impl Nonce {
     }
 }
 
-impl From<&User> for Author {
-    fn from(user: &User) -> Self {
+impl Author {
+    pub fn new(user: &User, media: &Media) -> Self {
         Self {
             id: user.id.clone(),
             name: user.display_name().to_owned().into(),
+            avatar: media.avatar(user).map(Into::into),
         }
     }
 }
 
-impl From<api::Message> for Entry {
-    fn from(message: api::Message) -> Self {
-        let author = Author::from(&message.author);
+impl Entry {
+    fn new(message: api::Message, media: &Media) -> Self {
+        let author = Author::new(&message.author, media);
         let body = match (message.kind, message.content.is_empty()) {
             (MessageKind::UserJoin, _) => Body::Notice(format!("{} joined.", author.name).into()),
             (_, false) => Body::Text(message.content.into()),
@@ -92,9 +94,7 @@ impl From<api::Message> for Entry {
             delivery: Delivery::Sent(message.id),
         }
     }
-}
 
-impl Entry {
     fn pending(author: Author, content: SharedString, nonce: Nonce) -> Self {
         let now = Timestamp::now();
         Self {
@@ -133,9 +133,12 @@ impl Timeline {
 
     /// Insert an older page, given oldest first, and return how many rows it
     /// added.
-    pub fn prepend(&mut self, page: Vec<api::Message>) -> usize {
+    pub fn prepend(&mut self, page: Vec<api::Message>, media: &Media) -> usize {
         let count = page.len();
-        self.entries.splice(0..0, page.into_iter().map(Entry::from));
+        self.entries.splice(
+            0..0,
+            page.into_iter().map(|message| Entry::new(message, media)),
+        );
         count
     }
 
@@ -160,9 +163,14 @@ impl Timeline {
     }
 
     /// Replace the pending send with the server's copy and return its row.
-    pub fn confirm(&mut self, nonce: &Nonce, message: api::Message) -> Option<usize> {
+    pub fn confirm(
+        &mut self,
+        nonce: &Nonce,
+        message: api::Message,
+        media: &Media,
+    ) -> Option<usize> {
         let index = self.position(nonce)?;
-        self.entries[index] = Entry::from(message);
+        self.entries[index] = Entry::new(message, media);
         Some(index)
     }
 
@@ -229,10 +237,15 @@ mod tests {
         .expect("message")
     }
 
+    fn media() -> Media {
+        Media::new("https://media.test/")
+    }
+
     fn me() -> Author {
         Author {
             id: serde_json::from_value(json!("1")).expect("user id"),
             name: "me".into(),
+            avatar: None,
         }
     }
 
@@ -247,11 +260,17 @@ mod tests {
     #[test]
     fn older_pages_go_before_newer_ones() {
         let mut timeline = Timeline::default();
-        timeline.prepend(vec![message("3", "1", "2026-01-01T10:02:00Z", "c")]);
-        let added = timeline.prepend(vec![
-            message("1", "1", "2026-01-01T10:00:00Z", "a"),
-            message("2", "1", "2026-01-01T10:01:00Z", "b"),
-        ]);
+        timeline.prepend(
+            vec![message("3", "1", "2026-01-01T10:02:00Z", "c")],
+            &media(),
+        );
+        let added = timeline.prepend(
+            vec![
+                message("1", "1", "2026-01-01T10:00:00Z", "a"),
+                message("2", "1", "2026-01-01T10:01:00Z", "b"),
+            ],
+            &media(),
+        );
 
         assert_eq!(added, 2);
         assert_eq!(texts(&timeline), ["a", "b", "c"]);
@@ -261,12 +280,15 @@ mod tests {
     #[test]
     fn groups_one_authors_messages_within_the_window() {
         let mut timeline = Timeline::default();
-        timeline.prepend(vec![
-            message("1", "1", "2026-01-01T10:00:00Z", "hello"),
-            message("2", "1", "2026-01-01T10:05:00Z", "still me"),
-            message("3", "2", "2026-01-01T10:06:00Z", "someone else"),
-            message("4", "2", "2026-01-01T10:20:00Z", "much later"),
-        ]);
+        timeline.prepend(
+            vec![
+                message("1", "1", "2026-01-01T10:00:00Z", "hello"),
+                message("2", "1", "2026-01-01T10:05:00Z", "still me"),
+                message("3", "2", "2026-01-01T10:06:00Z", "someone else"),
+                message("4", "2", "2026-01-01T10:20:00Z", "much later"),
+            ],
+            &media(),
+        );
 
         let grouped: Vec<bool> = (0..4).map(|i| timeline.continues_group(i)).collect();
         assert_eq!(grouped, [false, true, false, false]);
@@ -279,7 +301,11 @@ mod tests {
         let second = timeline.push_pending(me(), "two".into());
         assert_eq!(timeline.next_to_send(), Some((first.clone(), "one".into())));
 
-        let index = timeline.confirm(&first, message("9", "1", "2026-01-01T10:00:00Z", "one"));
+        let index = timeline.confirm(
+            &first,
+            message("9", "1", "2026-01-01T10:00:00Z", "one"),
+            &media(),
+        );
 
         assert_eq!(index, Some(0));
         assert!(matches!(
@@ -306,8 +332,23 @@ mod tests {
         let mut join = message("1", "2", "2026-01-01T10:00:00Z", "");
         join.kind = MessageKind::UserJoin;
         let mut timeline = Timeline::default();
-        timeline.prepend(vec![join]);
+        timeline.prepend(vec![join], &media());
 
         assert_eq!(texts(&timeline), ["user2 joined."]);
+    }
+
+    #[test]
+    fn authors_carry_a_still_avatar_url_when_they_set_one() {
+        let user = |avatar: Option<&str>| -> User {
+            serde_json::from_value(json!({"id": "7", "username": "kit", "avatar": avatar}))
+                .expect("user")
+        };
+        assert_eq!(
+            Author::new(&user(Some("a_2f1c")), &media())
+                .avatar
+                .as_deref(),
+            Some("https://media.test/avatars/7/a_2f1c.webp?size=80&animated=false"),
+        );
+        assert_eq!(Author::new(&user(None), &media()).avatar, None);
     }
 }

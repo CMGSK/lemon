@@ -3838,7 +3838,9 @@ name = "lemon"
 version = "0.1.0"
 dependencies = [
  "altcha",
+ "anyhow",
  "base64 0.22.1",
+ "futures",
  "gpui-kit",
  "jiff",
  "reqwest",

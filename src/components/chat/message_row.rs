@@ -17,6 +17,7 @@ type RetryHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 pub struct MessageRow {
     id: ElementId,
     author: SharedString,
+    avatar: Option<SharedString>,
     time: SharedString,
     body: Body,
     status: Status,
@@ -40,6 +41,7 @@ impl MessageRow {
         Self {
             id: ElementId::NamedInteger("message".into(), index as u64),
             author: entry.author.name.clone(),
+            avatar: entry.author.avatar.clone(),
             time: entry.time_label.clone(),
             body: entry.body.clone(),
             status,
@@ -66,7 +68,12 @@ impl RenderOnce for MessageRow {
             .w_10()
             .flex_none()
             .when(!self.continues_group, |this| {
-                this.child(Avatar::new().name(self.author.clone()).small())
+                this.child(
+                    Avatar::new()
+                        .name(self.author.clone())
+                        .when_some(self.avatar, |avatar, src| avatar.src(src))
+                        .with_size(px(40.)),
+                )
             });
 
         let header = h_flex()

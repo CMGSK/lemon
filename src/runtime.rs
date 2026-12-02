@@ -1,5 +1,8 @@
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
+use futures::future::BoxFuture;
+use gpui_kit::http_client::http::HeaderValue;
+use gpui_kit::http_client::{AsyncBody, HttpClient, Inner, Request, Response, Url};
 use gpui_kit::{Context, Task, Window};
 
 use crate::api;
@@ -25,4 +28,55 @@ where
         view.update_in(cx, |view, window, cx| apply(view, result, window, cx))
             .ok();
     })
+}
+
+/// Lets GPUI's `img` load `https://` sources, such as avatars, through
+/// reqwest on the same runtime as the API.
+pub struct ImageClient(reqwest::Client);
+
+impl ImageClient {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self(reqwest::Client::new()))
+    }
+}
+
+impl HttpClient for ImageClient {
+    fn user_agent(&self) -> Option<&HeaderValue> {
+        None
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        None
+    }
+
+    fn send(
+        &self,
+        request: Request<AsyncBody>,
+    ) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
+        let (parts, body) = request.into_parts();
+        let body = match body.0 {
+            Inner::Empty => reqwest::Body::default(),
+            Inner::Bytes(cursor) => cursor.into_inner().into(),
+            Inner::AsyncReader(_) => {
+                return Box::pin(async {
+                    anyhow::bail!("streamed request bodies are unsupported")
+                });
+            }
+        };
+        let request = self
+            .0
+            .request(parts.method, parts.uri.to_string())
+            .headers(parts.headers)
+            .body(body);
+        let response = RUNTIME.spawn(async move {
+            let response = request.send().await?;
+            let mut builder = Response::builder().status(response.status());
+            if let Some(headers) = builder.headers_mut() {
+                *headers = response.headers().clone();
+            }
+            let bytes = response.bytes().await?;
+            anyhow::Ok(builder.body(AsyncBody::from_bytes(bytes))?)
+        });
+        Box::pin(async move { response.await? })
+    }
 }

@@ -26,6 +26,12 @@ impl ChannelId {
 #[serde(transparent)]
 pub struct UserId(String);
 
+impl UserId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(transparent)]
 pub struct MessageId(String);
@@ -41,6 +47,9 @@ pub struct User {
     pub id: UserId,
     pub username: String,
     pub global_name: Option<String>,
+    /// Hash of the uploaded avatar. `None` means the default one.
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 impl User {
@@ -189,6 +198,7 @@ pub(crate) struct WellKnown {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Endpoints {
     pub api: String,
+    pub media: String,
 }
 
 #[derive(Debug, Serialize)]
