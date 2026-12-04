@@ -14,6 +14,7 @@ use super::message_row::MessageRow;
 use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
 use crate::api::{ChannelId, GatewayEvent, Session};
 use crate::components::channel_list::ChannelSelected;
+use crate::image_lru::ImageLru;
 use crate::runtime::spawn_request;
 
 const PAGE_SIZE: usize = 50;
@@ -31,6 +32,7 @@ pub struct ChannelView {
     /// One send at a time keeps messages in the order they were written.
     in_flight: Option<Nonce>,
     hovered: Option<usize>,
+    images: Entity<ImageLru>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -46,6 +48,7 @@ impl ChannelView {
         session: Session,
         me: Author,
         channel: &ChannelSelected,
+        images: Entity<ImageLru>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -76,6 +79,7 @@ impl ChannelView {
             history: History::Idle,
             in_flight: None,
             hovered: None,
+            images,
             _subscriptions: subscriptions,
         };
         this.load_older(window, cx);
@@ -221,6 +225,7 @@ impl ChannelView {
             return self.render_empty(cx);
         }
         let view = cx.entity();
+        let images = self.images.clone();
         MessageScroller::new("messages", self.scroller.clone(), move |index, _, cx| {
             let this = view.read(cx);
             let Some(entry) = this.timeline.get(index) else {
@@ -242,7 +247,12 @@ impl ChannelView {
                     view.update(cx, |this, cx| this.retry_send(&nonce, window, cx));
                 });
             }
-            row.into_any_element()
+            // The list lays rows out in its prepaint, where the outer
+            // `image_cache` isn't active, so each row carries the cache itself.
+            image_cache(images.clone())
+                .w_full()
+                .child(row)
+                .into_any_element()
         })
         .with_row_style(StyleRefinement::default().px_0().pb_0())
         .with_list_style(StyleRefinement::default().pt_0().pb_4())

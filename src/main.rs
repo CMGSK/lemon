@@ -2,6 +2,7 @@ mod api;
 mod app;
 mod auth;
 mod components;
+mod image_lru;
 mod runtime;
 mod store;
 
