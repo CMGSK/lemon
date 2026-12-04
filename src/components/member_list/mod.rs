@@ -97,9 +97,7 @@ impl MemberListView {
         if !update.is_member_list_update(&self.guild, &channel.id) {
             return;
         }
-        channel
-            .list
-            .apply(update, &self.guild, self.session.media());
+        channel.list.apply(update, self.session.media());
         if channel.list.is_complete() {
             channel.sync_timeout = None;
             channel.timed_out = false;

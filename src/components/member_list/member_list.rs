@@ -3,9 +3,7 @@ use std::ops::Range;
 
 use gpui_kit::SharedString;
 
-use crate::api::{
-    GuildId, GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate, MemberRange,
-};
+use crate::api::{GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate, MemberRange};
 use crate::components::user_avatar::AvatarSource;
 
 const PAGE: usize = 100;
@@ -67,7 +65,7 @@ impl MemberList {
     }
 
     /// Take a member list update from Fluxer API and update the client side list
-    pub fn apply(&mut self, update: MemberListUpdate, guild: &GuildId, media: &Media) {
+    pub fn apply(&mut self, update: MemberListUpdate, media: &Media) {
         self.member_count = Some(update.member_count);
         // Fluxer omits large offline groups. Use update.groups instead of member_count.
         self.row_count = update
@@ -106,9 +104,7 @@ impl MemberList {
                         id: group.id,
                         count: group.count,
                     }),
-                    MemberListItem::Member(member) => {
-                        Row::Member(MemberRow::new(member, guild, media))
-                    }
+                    MemberListItem::Member(member) => Row::Member(MemberRow::new(member, media)),
                 };
                 self.rows.insert(index, row);
             }
@@ -122,7 +118,7 @@ impl MemberList {
 }
 
 impl MemberRow {
-    fn new(member: GuildMember, guild: &GuildId, media: &Media) -> Self {
+    fn new(member: GuildMember, media: &Media) -> Self {
         let name = member
             .nick
             .as_deref()
@@ -135,7 +131,7 @@ impl MemberRow {
         Self {
             id: member.user.id.as_str().to_owned().into(),
             name: name.to_owned().into(),
-            avatar: media.member_avatar(guild, &member).map(Into::into),
+            avatar: media.avatar(&member.user).map(Into::into),
             roles: member.roles,
             presence: match status {
                 Some("online") => Presence::Online,
@@ -185,7 +181,6 @@ mod tests {
 
     #[test]
     fn sync_replaces_old_rows_and_uses_groups_for_the_scroll_extent() {
-        let guild = serde_json::from_value(json!("1")).unwrap();
         let media = Media::new("https://media.test");
         let mut list = MemberList::default();
         let member = json!({"member": {
@@ -202,7 +197,7 @@ mod tests {
             }))
             .unwrap()
         };
-        list.apply(sync(vec![group.clone(), member]), &guild, &media);
+        list.apply(sync(vec![group.clone(), member]), &media);
         assert_eq!(list.member_count, Some(2100));
         assert_eq!(list.row_count, 2);
         assert!(list.is_complete());
@@ -215,7 +210,7 @@ mod tests {
             Row::Member(member) if member.name.as_ref() == "Aria L." && matches!(member.presence, Presence::Idle)
         ));
 
-        list.apply(sync(vec![group]), &guild, &media);
+        list.apply(sync(vec![group]), &media);
         assert!(!list.rows.contains_key(&1));
         assert!(!list.is_complete());
     }

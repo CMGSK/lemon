@@ -54,9 +54,6 @@ pub struct MemberGroup {
 pub struct GuildMember {
     pub user: User,
     pub nick: Option<String>,
-    pub avatar: Option<String>,
-    #[serde(default)]
-    pub profile_flags: u32,
     #[serde(default)]
     pub roles: Vec<String>,
     pub presence: Option<MemberPresence>,
