@@ -45,12 +45,18 @@
           pkgs.pkg-config
           # webrtc-sys links a prebuilt libwebrtc that needs clang >= 21.
           pkgs.llvmPackages_21.clang
+          # The ffmpeg CLI generates streams for the VA-API decoder check.
+          pkgs.ffmpeg
         ];
         CC = "clang";
         CXX = "clang++";
         buildInputs = runtimeLibs ++ [
           pkgs.vulkan-headers
           pkgs.glib
+          # Headers for webrtc-sys' VA-API decoder. It dlopens libavcodec and
+          # libavutil at runtime instead of linking them.
+          pkgs.ffmpeg.dev
+          pkgs.libva
         ];
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
       };
