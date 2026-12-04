@@ -312,14 +312,6 @@ impl Render for MemberListView {
                 .into_any_element(),
             _ => div().into_any_element(),
         };
-        let count = self
-            .channel
-            .as_ref()
-            .and_then(|channel| channel.list.member_count);
-        let title = count.map_or_else(
-            || "Members".to_owned(),
-            |count| format!("Members — {count}"),
-        );
         let timed_out = self
             .channel
             .as_ref()
@@ -331,16 +323,6 @@ impl Render for MemberListView {
             .bg(theme.sidebar)
             .border_l_1()
             .border_color(theme.sidebar_border)
-            .child(
-                div()
-                    .flex_none()
-                    .px_3()
-                    .pt_3()
-                    .pb_1()
-                    .text_sm()
-                    .font_semibold()
-                    .child(title),
-            )
             .children(timed_out.then(|| {
                 h_flex()
                     .flex_none()
