@@ -25,6 +25,9 @@ VideoFrameBuffer::VideoFrameBuffer(
     : buffer_(std::move(buffer)) {}
 
 VideoFrameBufferType VideoFrameBuffer::buffer_type() const {
+  // VideoFrameBufferType has no I210 or I410, so kNV12 is not at its index.
+  if (buffer_->type() == webrtc::VideoFrameBuffer::Type::kNV12)
+    return VideoFrameBufferType::NV12;
   return static_cast<VideoFrameBufferType>(buffer_->type());
 }
 
