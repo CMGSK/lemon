@@ -63,6 +63,7 @@ fn main() {
     }
 
     let mut builder = cxx_build::bridges(rust_files);
+    let mut vaapi_ffmpeg: Option<cc::Build> = None;
 
     builder.files(&[
         "src/peer_connection.cpp",
@@ -247,6 +248,16 @@ fn main() {
                 }
             }
 
+            if x86 || arm {
+                vaapi_ffmpeg = vaapi_ffmpeg_build();
+                if vaapi_ffmpeg.is_some() {
+                    builder
+                        .file("src/vaapi/vaapi_video_decoder.cpp")
+                        .file("src/vaapi/vaapi_decoder_factory.cpp")
+                        .define("USE_VAAPI_VIDEO_DECODER", "1");
+                }
+            }
+
             builder
                 .flag("-Wno-changes-meaning")
                 .flag("-Wno-deprecated-declarations")
@@ -323,6 +334,11 @@ fn main() {
     // TODO(theomonnom) Only add this define when building tests
     builder.define("LIVEKIT_TEST", None);
     builder.warnings(false).compile("webrtcsys-cxx");
+
+    // After webrtcsys-cxx, which calls into it.
+    if let Some(vaapi_ffmpeg) = vaapi_ffmpeg {
+        vaapi_ffmpeg.compile("webrtcsys-vaapi-ffmpeg");
+    }
 
     for entry in glob::glob("./src/**/*.cpp").unwrap() {
         println!("cargo:rerun-if-changed={}", entry.unwrap().display());
@@ -454,4 +470,44 @@ fn add_gio_headers(builder: &mut cc::Build) {
     let glib_path_config = glib_path_config.join(arch_specific_path);
     let glib_path_config = glib_path_config.join("glib-2.0/include");
     builder.include(&glib_path_config);
+}
+
+/// The C half of the VA-API video decoder, which talks to the system FFmpeg.
+///
+/// libwebrtc.a bundles and exports Chromium's FFmpeg (without hwaccels), so
+/// the system libavcodec/libavutil are dlopened at runtime rather than linked:
+/// pkg-config is only asked for headers. This file gets its own cc::Build so
+/// the system FFmpeg headers are the only ones on its include path.
+fn vaapi_ffmpeg_build() -> Option<cc::Build> {
+    println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
+    println!("cargo:rerun-if-changed=src/vaapi/ffmpeg_vaapi_decoder.c");
+    for header in ["ffmpeg_vaapi_decoder", "vaapi_video_decoder", "vaapi_decoder_factory"] {
+        println!("cargo:rerun-if-changed=src/vaapi/{header}.h");
+    }
+
+    let mut build = cc::Build::new();
+    let mut libdir = None;
+    for lib_name in ["libavcodec", "libavutil", "libva"] {
+        match pkg_config::Config::new().cargo_metadata(false).probe(lib_name) {
+            Ok(lib) => {
+                build.includes(&lib.include_paths);
+                if lib_name == "libavcodec" {
+                    libdir = lib.link_paths.first().cloned();
+                }
+            }
+            Err(e) => {
+                println!("cargo:warning={lib_name} not found ({e}); building without VA-API video decoding");
+                return None;
+            }
+        }
+    }
+
+    // Lets the decoder find FFmpeg where pkg-config did (e.g. in the Nix
+    // store) when it is not on the default library search path.
+    if let Some(libdir) = libdir {
+        build.define("LK_FFMPEG_LIBDIR", libdir.to_str());
+    }
+    // Optimised even in debug builds: -O0 trips glibc's _FORTIFY_SOURCE warning.
+    build.file("src/vaapi/ffmpeg_vaapi_decoder.c").flag("-std=gnu11").opt_level(2);
+    Some(build)
 }
