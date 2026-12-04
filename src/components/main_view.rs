@@ -6,8 +6,9 @@ use crate::api::{Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Ses
 use crate::components::channel_list::{ChannelList, ChannelSelected};
 use crate::components::chat::{Author, ChannelView};
 use crate::components::guild_rail::{GuildRail, GuildSelected};
-use crate::components::voice_view::{LeftVoice, VoiceView};
+use crate::components::voice_view::VoiceView;
 use crate::image_lru::ImageLru;
+use crate::voice::{CallEvent, VoiceCall};
 
 pub struct MainView {
     session: Session,
@@ -31,8 +32,9 @@ enum Pane {
 }
 
 struct Call {
+    call: Entity<VoiceCall>,
     view: Entity<VoiceView>,
-    _left: Subscription,
+    _events: Subscription,
 }
 
 impl MainView {
@@ -61,10 +63,10 @@ impl MainView {
         ];
 
         let (gateway, mut events) = Gateway::connect(&auth.session);
-        let live = cx.spawn_in(window, async move |this, cx| {
+        let live = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
-                    .update_in(cx, |this, window, cx| this.apply_live(event, window, cx))
+                    .update(cx, |this, cx| this.apply_live(event, cx))
                     .is_err()
                 {
                     break;
@@ -103,17 +105,27 @@ impl MainView {
         let joined = self
             .call
             .as_ref()
-            .is_some_and(|call| call.view.read(cx).channel_id() == &channel.id);
+            .is_some_and(|call| call.call.read(cx).channel_id() == &channel.id);
         if !joined {
             let Some(guild) = self.guild.clone() else {
                 return;
             };
             let gateway = &self.gateway;
-            let view = cx.new(|cx| VoiceView::new(session, gateway, guild, channel, cx));
-            let left = cx.subscribe(&view, |this, _, _: &LeftVoice, cx| this.leave(cx));
+            let (id, name) = (channel.id.clone(), channel.name.clone());
+            let call = cx.new(|_| VoiceCall::new(gateway, guild, id, name));
+            let view = cx.new(|cx| VoiceView::new(session, call.clone(), window, cx));
+            let events = cx.subscribe(&call, |this, _, event: &CallEvent, cx| {
+                if let CallEvent::Left = event {
+                    this.leave(cx);
+                }
+            });
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
-            self.call = Some(Call { view, _left: left });
+            self.call = Some(Call {
+                call,
+                view,
+                _events: events,
+            });
         }
         self.pane = Some(Pane::Voice);
         cx.notify();
@@ -127,7 +139,7 @@ impl MainView {
         cx.notify();
     }
 
-    fn apply_live(&mut self, event: GatewayEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
         match event {
             GatewayEvent::Message(event) => {
                 if let Some(Pane::Chat(chat)) = &self.pane {
@@ -136,14 +148,13 @@ impl MainView {
             }
             GatewayEvent::VoiceServer(server) => {
                 if let Some(call) = &self.call {
-                    call.view
-                        .update(cx, |voice, cx| voice.connect(server, window, cx));
+                    call.call.update(cx, |call, cx| call.connect(server, cx));
                 }
             }
             GatewayEvent::VoiceRefused { code, message } => {
                 if let Some(call) = &self.call {
-                    call.view
-                        .update(cx, |voice, cx| voice.refused(&code, &message, window, cx));
+                    call.call
+                        .update(cx, |call, cx| call.refused(&code, &message, cx));
                 }
             }
         }

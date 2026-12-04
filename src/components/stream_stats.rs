@@ -1,8 +1,6 @@
 //! The decoder badge and the stats for nerds panel drawn over a watched
 //! screen share.
 
-use std::time::Instant;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -10,36 +8,6 @@ use gpui_kit::*;
 use crate::voice::stats::{StreamStats, VideoStats};
 
 const UNKNOWN: &str = "—";
-
-/// Counts the frames the view actually shows, which can be fewer than the
-/// decoder hands over when the UI falls behind.
-#[derive(Default)]
-pub struct ShownRate {
-    frames: u64,
-    mark: Option<(Instant, u64)>,
-    fps: Option<f64>,
-}
-
-impl ShownRate {
-    pub fn count(&mut self) {
-        self.frames += 1;
-    }
-
-    /// Updates the rate from the frames shown since the last sample.
-    pub fn sample(&mut self, now: Instant) {
-        if let Some((at, frames)) = self.mark {
-            let elapsed = now.duration_since(at).as_secs_f64();
-            if elapsed > 0.0 {
-                self.fps = Some((self.frames - frames) as f64 / elapsed);
-            }
-        }
-        self.mark = Some((now, self.frames));
-    }
-
-    pub fn fps(&self) -> Option<f64> {
-        self.fps
-    }
-}
 
 fn decoder_kind(hardware: Option<bool>) -> &'static str {
     match hardware {
@@ -282,11 +250,9 @@ pub fn panel(
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use livekit::prelude::TrackSid;
 
-    use super::{Group, ShownRate, badge_details, decoder_kind, groups};
+    use super::{Group, badge_details, decoder_kind, groups};
     use crate::voice::stats::{AudioStats, StreamStats, VideoStats};
 
     fn video() -> VideoStats {
@@ -364,19 +330,5 @@ mod tests {
         assert!(groups.iter().all(|group| group.title != "Audio"));
         assert_eq!(row(&groups, "Video", "Codec"), "—");
         assert_eq!(row(&groups, "Video", "Frames dropped"), "—");
-    }
-
-    #[test]
-    fn the_shown_rate_counts_frames_between_samples() {
-        let mut rate = ShownRate::default();
-        let start = Instant::now();
-        rate.count();
-        rate.sample(start);
-        assert_eq!(rate.fps(), None);
-        for _ in 0..30 {
-            rate.count();
-        }
-        rate.sample(start + Duration::from_millis(500));
-        assert_eq!(rate.fps(), Some(60.0));
     }
 }

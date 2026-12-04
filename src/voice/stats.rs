@@ -2,7 +2,7 @@
 //! numbers shown in the stats for nerds panel. Rates come from the difference
 //! between two snapshots taken about a second apart.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use livekit::prelude::TrackSid;
 use livekit::webrtc::stats::{self as rtc, IceCandidateType, RtcStats};
@@ -424,6 +424,36 @@ fn derive_audio(
     }
 }
 
+/// Counts the frames that reach the UI, which can be fewer than the decoder
+/// produces when the UI falls behind.
+#[derive(Default)]
+pub struct ShownRate {
+    frames: u64,
+    mark: Option<(Instant, u64)>,
+    fps: Option<f64>,
+}
+
+impl ShownRate {
+    pub fn count(&mut self) {
+        self.frames += 1;
+    }
+
+    /// Updates the rate from the frames shown since the last sample.
+    pub fn sample(&mut self, now: Instant) {
+        if let Some((at, frames)) = self.mark {
+            let elapsed = now.duration_since(at).as_secs_f64();
+            if elapsed > 0.0 {
+                self.fps = Some((self.frames - frames) as f64 / elapsed);
+            }
+        }
+        self.mark = Some((now, self.frames));
+    }
+
+    pub fn fps(&self) -> Option<f64> {
+        self.fps
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +692,19 @@ mod tests {
         assert_eq!(snapshot.video.unwrap().codec.as_deref(), Some("AV1"));
         assert!(snapshot.audio.is_none());
         assert!(snapshot.connection.is_none());
+    }
+
+    #[test]
+    fn the_shown_rate_counts_frames_between_samples() {
+        let mut rate = ShownRate::default();
+        let start = Instant::now();
+        rate.count();
+        rate.sample(start);
+        assert_eq!(rate.fps(), None);
+        for _ in 0..30 {
+            rate.count();
+        }
+        rate.sample(start + Duration::from_millis(500));
+        assert_eq!(rate.fps(), Some(60.0));
     }
 }

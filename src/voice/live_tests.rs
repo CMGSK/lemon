@@ -1,4 +1,4 @@
-//! Runs a `VoiceCall` against a local LiveKit server while a second
+//! Runs a `VoiceConnection` against a local LiveKit server while a second
 //! participant streams a test pattern as a screen share. Needs `livekit-server`
 //! on `PATH` (the dev shell has it):
 //!
@@ -21,7 +21,9 @@ use livekit_api::access_token::{AccessToken, VideoGrants};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use super::{Frame, LiveStream, Microphone, VoiceCall, VoiceEvent};
+use super::connection::{Microphone, VoiceConnection, VoiceEvent};
+use super::forward::Frame;
+use super::screenshare::LiveStream;
 use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
 
@@ -192,14 +194,14 @@ impl Streamer {
 }
 
 struct Viewer {
-    call: VoiceCall,
+    call: VoiceConnection,
     events: UnboundedReceiver<VoiceEvent>,
     frames: watch::Receiver<Option<Frame>>,
 }
 
 impl Viewer {
     fn join(server: &Server) -> Self {
-        let (call, events, frames) = VoiceCall::connect(
+        let (call, events, frames) = VoiceConnection::connect(
             &VoiceServer {
                 token: server.token("user_2_viewer"),
                 endpoint: server.url.clone(),

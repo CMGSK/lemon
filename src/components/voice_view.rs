@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
 
-use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{
@@ -13,192 +11,56 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::*;
-use livekit::prelude::ParticipantIdentity;
 
-use crate::api::{ChannelId, Gateway, GuildId, Session, UserId, VoiceServer, VoiceSession};
-use crate::components::channel_list::ChannelSelected;
-use crate::components::stream_stats::{self, ShownRate};
+use crate::api::{Session, UserId};
+use crate::components::stream_stats;
 use crate::runtime::spawn_request;
-use crate::voice::stats::StreamStats;
-use crate::voice::{Frame, LiveStream, Microphone, VoiceCall, VoiceEvent};
+use crate::voice::{CallEvent, CallState, LiveStream, VoiceCall, Watching};
 
-/// A voice channel joined with the mic, where screen shares can be watched.
-/// Dropping the view leaves the channel.
+/// Shows a voice call: who is sharing their screen, the stream being watched,
+/// and a button to leave.
 pub struct VoiceView {
     session: Session,
-    channel: ChannelSelected,
-    voice: VoiceSession,
-    state: State,
+    call: Entity<VoiceCall>,
     /// `None` while the name is loading or when it failed to load.
     names: HashMap<UserId, Option<SharedString>>,
     /// Kept while switching streams.
     show_stats: bool,
-}
-
-enum State {
-    Joining,
-    Live {
-        call: VoiceCall,
-        streams: Vec<LiveStream>,
-        watching: Option<Watching>,
-        _events: Task<()>,
-        _frames: Task<()>,
-    },
-    Failed(SharedString),
-}
-
-/// The Leave button was pressed.
-pub struct LeftVoice;
-
-impl EventEmitter<LeftVoice> for VoiceView {}
-
-struct Watching {
-    streamer: ParticipantIdentity,
-    frame: Option<Arc<RenderImage>>,
-    stats: Option<Box<StreamStats>>,
-    shown: ShownRate,
-}
-
-impl Watching {
-    fn new(streamer: ParticipantIdentity) -> Self {
-        Self {
-            streamer,
-            frame: None,
-            stats: None,
-            shown: ShownRate::default(),
-        }
-    }
+    /// The frame drawn last, which the window keeps in its sprite atlas until
+    /// it is dropped.
+    drawn: Option<Arc<RenderImage>>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl VoiceView {
     pub fn new(
         session: Session,
-        gateway: &Gateway,
-        guild: GuildId,
-        channel: &ChannelSelected,
+        call: Entity<VoiceCall>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|this, cx| {
-            if let Some(frame) = this.take_frame() {
+            if let Some(frame) = this.drawn.take() {
                 cx.drop_image(frame, None);
             }
         })
         .detach();
+        let subscriptions = [
+            cx.observe(&call, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&call, window, |this, _, event: &CallEvent, window, cx| {
+                if let CallEvent::StreamStarted(user) = event {
+                    this.load_name(user.clone(), window, cx);
+                }
+            }),
+        ];
         Self {
             session,
-            voice: gateway.join_voice(guild, channel.id.clone()),
-            channel: channel.clone(),
-            state: State::Joining,
+            call,
             names: HashMap::new(),
             show_stats: false,
+            drawn: None,
+            _subscriptions: subscriptions,
         }
-    }
-
-    pub fn channel_id(&self) -> &ChannelId {
-        &self.channel.id
-    }
-
-    /// Only a join the server turned down fails the view. A refused update,
-    /// such as watching a stream, leaves the call as it is.
-    pub fn refused(
-        &mut self,
-        code: &str,
-        message: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        eprintln!("voice: refused ({code}): {message}");
-        if matches!(self.state, State::Joining) {
-            self.set_state(State::Failed(message.to_owned().into()), window, cx);
-        }
-    }
-
-    /// Each voice server update means the room moved, so the call starts over.
-    pub fn connect(&mut self, server: VoiceServer, window: &mut Window, cx: &mut Context<Self>) {
-        if server
-            .channel_id
-            .as_ref()
-            .is_some_and(|channel| *channel != self.channel.id)
-        {
-            return;
-        }
-        let (call, mut events, mut frames) = VoiceCall::connect(&server, Microphone::Publish);
-        let events = cx.spawn_in(window, async move |this, cx| {
-            while let Some(event) = events.next().await {
-                if this
-                    .update_in(cx, |this, window, cx| this.apply(event, window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        let frames = cx.spawn_in(window, async move |this, cx| {
-            while frames.changed().await.is_ok() {
-                let frame = frames.borrow_and_update().clone();
-                if this
-                    .update_in(cx, |this, window, cx| this.show(frame, window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        self.set_state(
-            State::Live {
-                call,
-                streams: Vec::new(),
-                watching: None,
-                _events: events,
-                _frames: frames,
-            },
-            window,
-            cx,
-        );
-    }
-
-    fn apply(&mut self, event: VoiceEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let State::Live {
-            streams, watching, ..
-        } = &mut self.state
-        else {
-            return;
-        };
-        match event {
-            VoiceEvent::StreamStarted(stream) => {
-                if streams
-                    .iter()
-                    .any(|known| known.streamer == stream.streamer)
-                {
-                    return;
-                }
-                let user = stream.user_id.clone();
-                streams.push(stream);
-                self.load_name(user, window, cx);
-            }
-            VoiceEvent::StreamEnded(streamer) => {
-                streams.retain(|stream| stream.streamer != streamer);
-                if self.watched() == Some(&streamer) {
-                    self.watch(None, window, cx);
-                }
-            }
-            VoiceEvent::Stats(streamer, stats) => {
-                // Stats of a stream watched before are stale.
-                let Some(watching) = watching.as_mut().filter(|w| w.streamer == streamer) else {
-                    return;
-                };
-                watching.shown.sample(Instant::now());
-                watching.stats = Some(stats);
-            }
-            VoiceEvent::Disconnected(reason) => {
-                self.set_state(
-                    State::Failed(format!("Disconnected: {reason}").into()),
-                    window,
-                    cx,
-                );
-            }
-        }
-        cx.notify();
     }
 
     fn load_name(&mut self, user: UserId, window: &mut Window, cx: &mut Context<Self>) {
@@ -222,90 +84,22 @@ impl VoiceView {
         .detach();
     }
 
-    fn watched(&self) -> Option<&ParticipantIdentity> {
-        match &self.state {
-            State::Live {
-                watching: Some(watching),
-                ..
-            } => Some(&watching.streamer),
+    /// Drops the frame drawn before once the call has a newer one.
+    fn swap_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let frame = match self.call.read(cx).state() {
+            CallState::Live(live) => live.watching().and_then(|w| w.frame.clone()),
             _ => None,
-        }
-    }
-
-    fn watch(
-        &mut self,
-        streamer: Option<ParticipantIdentity>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let State::Live {
-            call,
-            streams,
-            watching,
-            ..
-        } = &mut self.state
-        else {
+        };
+        let same = match (&frame, &self.drawn) {
+            (Some(frame), Some(drawn)) => Arc::ptr_eq(frame, drawn),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
             return;
-        };
-        let connection = streamer.as_ref().and_then(|streamer| {
-            streams
-                .iter()
-                .find(|stream| stream.streamer == *streamer)
-                .map(|stream| stream.connection_id.as_str())
-        });
-        self.voice.watch(connection);
-        call.watch(streamer.clone());
-        let previous = std::mem::replace(watching, streamer.map(Watching::new));
-        if let Some(frame) = previous.and_then(|watching| watching.frame) {
-            cx.drop_image(frame, Some(window));
         }
-        cx.notify();
-    }
-
-    fn show(&mut self, frame: Option<Frame>, window: &mut Window, cx: &mut Context<Self>) {
-        let State::Live {
-            watching: Some(watching),
-            ..
-        } = &mut self.state
-        else {
-            return;
-        };
-        let image = match frame {
-            Some(frame) if frame.streamer == watching.streamer => {
-                watching.shown.count();
-                Some(frame.image)
-            }
-            Some(_) => return,
-            // The stream is gone for now, so its stats are stale.
-            None => {
-                watching.stats = None;
-                None
-            }
-        };
-        if let Some(previous) = std::mem::replace(&mut watching.frame, image) {
+        if let Some(previous) = std::mem::replace(&mut self.drawn, frame) {
             cx.drop_image(previous, Some(window));
-        }
-        cx.notify();
-    }
-
-    fn set_state(&mut self, state: State, window: &mut Window, cx: &mut Context<Self>) {
-        if self.watched().is_some() {
-            self.voice.watch(None);
-        }
-        if let Some(frame) = self.take_frame() {
-            cx.drop_image(frame, Some(window));
-        }
-        self.state = state;
-        cx.notify();
-    }
-
-    fn take_frame(&mut self) -> Option<Arc<RenderImage>> {
-        match &mut self.state {
-            State::Live {
-                watching: Some(watching),
-                ..
-            } => watching.frame.take(),
-            _ => None,
         }
     }
 
@@ -320,7 +114,7 @@ impl VoiceView {
         &self,
         streams: &[LiveStream],
         watching: Option<&Watching>,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let streamers = if streams.is_empty() {
@@ -342,8 +136,9 @@ impl VoiceView {
                         .icon(IconName::ScreenShare)
                         .label(self.streamer_name(&stream.user_id))
                         .selected(selected)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.watch(streamer.clone(), window, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let streamer = streamer.clone();
+                            this.call.update(cx, |call, cx| call.watch(streamer, cx));
                         }))
                 }))
                 .into_any_element()
@@ -385,7 +180,7 @@ impl VoiceView {
         &self,
         streams: &[LiveStream],
         watching: &Watching,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let content = match &watching.frame {
             Some(frame) => img(ImageSource::Render(frame.clone()))
@@ -449,7 +244,9 @@ impl VoiceView {
 }
 
 impl Render for VoiceView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.swap_drawn(window, cx);
+        let call = self.call.read(cx);
         let muted = cx.theme().muted_foreground;
         let header = h_flex()
             .h_12()
@@ -459,7 +256,7 @@ impl Render for VoiceView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(Icon::new(IconName::Volume2).text_color(muted))
-            .child(div().font_semibold().child(self.channel.name.clone()))
+            .child(div().font_semibold().child(call.name().clone()))
             .child(div().flex_1())
             .child(
                 Button::new("leave-voice")
@@ -467,7 +264,9 @@ impl Render for VoiceView {
                     .small()
                     .icon(IconName::PhoneOff)
                     .label("Leave")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(LeftVoice))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.call.update(cx, |call, cx| call.leave(cx));
+                    })),
             );
 
         let centered = |content: AnyElement| {
@@ -479,8 +278,8 @@ impl Render for VoiceView {
                 .child(content)
                 .into_any_element()
         };
-        let body = match &self.state {
-            State::Joining => centered(
+        let body = match call.state() {
+            CallState::Joining => centered(
                 h_flex()
                     .gap_2()
                     .text_color(muted)
@@ -488,16 +287,14 @@ impl Render for VoiceView {
                     .child("Joining…")
                     .into_any_element(),
             ),
-            State::Failed(error) => centered(
+            CallState::Failed(error) => centered(
                 div()
                     .text_sm()
                     .text_color(cx.theme().danger)
                     .child(error.clone())
                     .into_any_element(),
             ),
-            State::Live {
-                streams, watching, ..
-            } => self.render_live(streams, watching.as_ref(), cx),
+            CallState::Live(live) => self.render_live(live.streams(), live.watching(), cx),
         };
 
         v_flex()
