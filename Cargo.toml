@@ -11,7 +11,7 @@ serde_json = "1"
 thiserror = "2"
 altcha = "1.1"
 base64 = "0.22"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 anyhow = "1"
 futures = "0.3"
 jiff = { version = "1", features = ["serde"] }
@@ -20,6 +20,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 dirs = "7.0.0"
 sha2 = "0.10"
 livekit = { version = "=0.7.43", features = ["rustls-tls-native-roots"] }
+image = { version = "0.25", default-features = false }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

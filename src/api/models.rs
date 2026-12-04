@@ -27,6 +27,10 @@ impl ChannelId {
 pub struct UserId(String);
 
 impl UserId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
