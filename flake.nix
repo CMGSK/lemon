@@ -40,8 +40,15 @@
         nativeBuildInputs = [
           rust
           pkgs.pkg-config
+          # webrtc-sys links a prebuilt libwebrtc that needs clang >= 21.
+          pkgs.llvmPackages_21.clang
         ];
-        buildInputs = runtimeLibs ++ [ pkgs.vulkan-headers ];
+        CC = "clang";
+        CXX = "clang++";
+        buildInputs = runtimeLibs ++ [
+          pkgs.vulkan-headers
+          pkgs.glib
+        ];
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
       };
     };
