@@ -35,6 +35,7 @@ struct GuildView {
 #[derive(Clone)]
 pub struct ChannelSelected {
     pub id: ChannelId,
+    pub kind: ChannelKind,
     pub name: SharedString,
 }
 
@@ -151,12 +152,16 @@ impl ChannelList {
             name.clone(),
         )
         .selected(is_selected);
-        let opens = matches!(channel.kind, ChannelKind::Text | ChannelKind::Announcement);
+        let opens = matches!(
+            channel.kind,
+            ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Voice
+        );
         if !opens || is_selected {
             return row.into_any_element();
         }
         let selection = ChannelSelected {
             id: channel.id.clone(),
+            kind: channel.kind,
             name,
         };
         row.on_click(cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)))

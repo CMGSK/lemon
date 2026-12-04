@@ -210,7 +210,9 @@ impl Call {
             self.watched = None;
             self.stop_forwarding();
         }
-        self.events.unbounded_send(VoiceEvent::StreamEnded(track)).ok();
+        self.events
+            .unbounded_send(VoiceEvent::StreamEnded(track))
+            .ok();
     }
 
     fn watch(&mut self, track: Option<TrackSid>) {
@@ -269,8 +271,7 @@ impl Call {
 /// LiveKit identities look like `user_{user id}_{connection id}`.
 fn parse_identity(identity: &str) -> Option<(UserId, String)> {
     let (user, connection) = identity.strip_prefix("user_")?.split_once('_')?;
-    if user.is_empty() || !user.bytes().all(|byte| byte.is_ascii_digit()) || connection.is_empty()
-    {
+    if user.is_empty() || !user.bytes().all(|byte| byte.is_ascii_digit()) || connection.is_empty() {
         return None;
     }
     Some((UserId::new(user), connection.to_owned()))
@@ -355,8 +356,10 @@ mod tests {
         v.fill(240);
         let bgra = i420_to_bgra(&buffer);
         assert_eq!(bgra.len(), 4 * 2 * 4);
-        for pixel in bgra.chunks_exact(4) {
-            assert_eq!(pixel, [0, 0, 254, 255]);
+        let (pixels, rest) = bgra.as_chunks::<4>();
+        assert!(rest.is_empty());
+        for pixel in pixels {
+            assert_eq!(*pixel, [0, 0, 254, 255]);
         }
     }
 }

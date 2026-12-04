@@ -7,6 +7,7 @@ pub mod main_view;
 pub mod theme_toggle;
 pub mod user_avatar;
 mod user_panel;
+pub mod voice_view;
 
 use gpui_kit::{App, ClickEvent, Window};
 

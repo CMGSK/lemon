@@ -451,8 +451,7 @@ fn focus(guild: &GuildId) -> Value {
     json!({"op": 14, "d": {"subscriptions": {guild.as_str(): {"active": true}}}})
 }
 
-/// lemon only watches, so it joins muted with no camera or stream. It must
-/// not deafen: the server lets deafened clients subscribe to nothing.
+/// lemon only watches, so it joins muted with no camera or stream.
 fn voice_state(voice: &Voice) -> Value {
     json!({"op": 4, "d": {
         "guild_id": voice.join.guild.as_str(),

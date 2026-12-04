@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use super::captcha;
 use super::models::{
     ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId,
-    SendMessageRequest, TokenResponse, TotpRequest, User, WellKnown,
+    SendMessageRequest, TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
 use super::{ApiError, Error, Result};
 
@@ -240,6 +240,10 @@ impl Session {
             return Err(Error::SessionExpired);
         }
         parse(response).await
+    }
+
+    pub async fn user(&self, id: &UserId) -> Result<User> {
+        self.get(&format!("/users/{}", id.as_str())).await
     }
 
     pub async fn guilds(&self) -> Result<Vec<Guild>> {
