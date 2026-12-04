@@ -24,3 +24,7 @@ image = { version = "0.25", default-features = false }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+
+# webrtc-sys with a VA-API (FFmpeg) video decoder added; see vendor/webrtc-sys.
+[patch.crates-io]
+webrtc-sys = { path = "vendor/webrtc-sys" }
