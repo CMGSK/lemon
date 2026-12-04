@@ -2,11 +2,12 @@ use futures::StreamExt as _;
 use gpui_kit::base::h_flex;
 use gpui_kit::*;
 
-use crate::api::{Authenticated, Gateway, GatewayEvent, Session};
-use crate::components::channel_list::{ChannelList, ChannelSelected};
+use crate::api::{Authenticated, Gateway, GatewayEvent, GuildId, Session};
+use crate::components::channel_list::{ChannelList, ChannelSelected, VoiceChannelClicked};
 use crate::components::chat::{Author, ChannelView};
 use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::image_lru::ImageLru;
+use crate::voice::VoiceCall;
 
 pub struct MainView {
     session: Session,
@@ -16,8 +17,10 @@ pub struct MainView {
     channels: Entity<ChannelList>,
     chat: Option<Entity<ChannelView>>,
     images: Entity<ImageLru>,
+    guild: Option<GuildId>,
+    call: Entity<VoiceCall>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl MainView {
@@ -31,6 +34,7 @@ impl MainView {
                 window,
                 |this, _, guild: &GuildSelected, window, cx| {
                     this.gateway.focus_guild(guild.id.clone());
+                    this.guild = Some(guild.id.clone());
                     this.chat = None;
                     this.channels
                         .update(cx, |channels, cx| channels.show_guild(guild, window, cx));
@@ -49,9 +53,17 @@ impl MainView {
                     cx.notify();
                 },
             ),
+            cx.subscribe(&channels, |this, _, clicked: &VoiceChannelClicked, cx| {
+                let Some(guild) = this.guild.clone() else {
+                    return;
+                };
+                this.call
+                    .update(cx, |call, _| call.toggle(guild, clicked.id.clone()));
+            }),
         ];
 
         let (gateway, mut events) = Gateway::connect(&auth.session);
+        let call = cx.new(|_| VoiceCall::new(gateway.voice_states()));
         let live = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
@@ -71,14 +83,21 @@ impl MainView {
             channels,
             chat: None,
             images: ImageLru::new(cx),
+            guild: None,
+            call,
             _live: live,
             _subscriptions: subscriptions,
         }
     }
 
     fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
-        if let Some(chat) = &self.chat {
-            chat.update(cx, |chat, cx| chat.apply_live(event, cx));
+        match event {
+            GatewayEvent::Message(event) => {
+                if let Some(chat) = &self.chat {
+                    chat.update(cx, |chat, cx| chat.apply_live(event, cx));
+                }
+            }
+            GatewayEvent::Voice(event) => self.call.update(cx, |call, cx| call.apply(event, cx)),
         }
     }
 }

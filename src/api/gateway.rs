@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{SinkExt as _, StreamExt as _};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
@@ -22,6 +22,11 @@ const FATAL_CLOSES: [u16; 4] = [4004, 4010, 4011, 4012];
 const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 
 pub enum GatewayEvent {
+    Message(MessageEvent),
+    Voice(VoiceEvent),
+}
+
+pub enum MessageEvent {
     Created(Message),
     Edited(Message),
     Deleted {
@@ -30,7 +35,7 @@ pub enum GatewayEvent {
     },
 }
 
-impl GatewayEvent {
+impl MessageEvent {
     pub fn channel_id(&self) -> &ChannelId {
         match self {
             Self::Created(message) | Self::Edited(message) => &message.channel_id,
@@ -39,15 +44,67 @@ impl GatewayEvent {
     }
 }
 
+pub enum VoiceEvent {
+    /// Where to connect for a voice channel this session joined.
+    Grant(VoiceGrant),
+    /// The server turned down a join or update.
+    Refused { code: String, message: String },
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VoiceGrant {
+    pub connection_id: String,
+    pub channel_id: ChannelId,
+    /// Absent for a direct message call.
+    pub guild_id: Option<GuildId>,
+    /// LiveKit URL and token, absent on a peer-to-peer grant.
+    pub endpoint: Option<String>,
+    pub token: Option<String>,
+    /// Set when the channel encrypts its media.
+    pub e2ee_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    code: String,
+    message: String,
+}
+
+/// Opcode 4. Flags left out, like `self_mute`, count as false.
+#[derive(Debug, Serialize)]
+pub struct VoiceStateUpdate {
+    pub guild_id: Option<GuildId>,
+    /// `None` leaves.
+    pub channel_id: Option<ChannelId>,
+    /// `None` opens a new connection; set, it updates or leaves that one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
+}
+
+/// Sends voice state updates; a join is answered with a [`VoiceEvent`].
+#[derive(Clone)]
+pub struct VoiceStateSender(UnboundedSender<Command>);
+
+impl VoiceStateSender {
+    pub fn send(&self, update: VoiceStateUpdate) {
+        self.0.unbounded_send(Command::VoiceState(update)).ok();
+    }
+}
+
+enum Command {
+    Focus(GuildId),
+    VoiceState(VoiceStateUpdate),
+}
+
 pub struct Gateway {
-    focus: UnboundedSender<GuildId>,
+    commands: UnboundedSender<Command>,
     task: JoinHandle<()>,
 }
 
 impl Gateway {
     pub fn connect(session: &Session) -> (Self, UnboundedReceiver<GatewayEvent>) {
         let (events, received) = mpsc::unbounded();
-        let (focus, focus_requests) = mpsc::unbounded();
+        let (commands, command_requests) = mpsc::unbounded();
         let connection = Connection {
             url: format!("{}?v=1&encoding=json", session.gateway_url()),
             token: session.token().to_owned(),
@@ -56,14 +113,18 @@ impl Gateway {
             seq: None,
             focused: None,
         };
-        let task = crate::runtime::RUNTIME.spawn(connection.run(focus_requests));
-        (Self { focus, task }, received)
+        let task = crate::runtime::RUNTIME.spawn(connection.run(command_requests));
+        (Self { commands, task }, received)
     }
 
     /// Large guilds only send events to sessions that say they are looking
     /// at them.
     pub fn focus_guild(&self, guild: GuildId) {
-        self.focus.unbounded_send(guild).ok();
+        self.commands.unbounded_send(Command::Focus(guild)).ok();
+    }
+
+    pub fn voice_states(&self) -> VoiceStateSender {
+        VoiceStateSender(self.commands.clone())
     }
 }
 
@@ -117,10 +178,10 @@ struct Deleted {
 }
 
 impl Connection {
-    async fn run(mut self, mut focus_requests: UnboundedReceiver<GuildId>) {
+    async fn run(mut self, mut commands: UnboundedReceiver<Command>) {
         let mut backoff = MIN_BACKOFF;
         loop {
-            match self.connect_once(&mut focus_requests, &mut backoff).await {
+            match self.connect_once(&mut commands, &mut backoff).await {
                 Disconnect::Retry(reason) => eprintln!("gateway: {reason}, reconnecting"),
                 Disconnect::Expired(reason) => {
                     eprintln!("gateway: {reason}, starting a new session");
@@ -139,7 +200,7 @@ impl Connection {
 
     async fn connect_once(
         &mut self,
-        focus_requests: &mut UnboundedReceiver<GuildId>,
+        commands: &mut UnboundedReceiver<Command>,
         backoff: &mut Duration,
     ) -> Disconnect {
         let mut socket = match connect_async(&self.url).await {
@@ -174,10 +235,16 @@ impl Connection {
                         return disconnect;
                     }
                 }
-                guild = focus_requests.next() => {
-                    let Some(guild) = guild else { return Disconnect::Stop };
-                    let request = focus(&guild);
-                    self.focused = Some(guild);
+                command = commands.next() => {
+                    let request = match command {
+                        Some(Command::Focus(guild)) => {
+                            let request = focus(&guild);
+                            self.focused = Some(guild);
+                            request
+                        }
+                        Some(Command::VoiceState(update)) => json!({"op": 4, "d": update}),
+                        None => return Disconnect::Stop,
+                    };
                     if let Err(disconnect) = send(&mut socket, request).await {
                         return disconnect;
                     }
@@ -199,6 +266,7 @@ impl Connection {
                             acked = true;
                             Ok(())
                         }
+                        12 => self.refused(payload.d),
                         _ => Ok(()),
                     };
                     if let Err(disconnect) = result {
@@ -243,10 +311,17 @@ impl Connection {
                 return self.session_started(socket, backoff).await;
             }
             Some("RESUMED") => return self.session_started(socket, backoff).await,
-            Some("MESSAGE_CREATE") => serde_json::from_value(payload.d).map(GatewayEvent::Created),
-            Some("MESSAGE_UPDATE") => serde_json::from_value(payload.d).map(GatewayEvent::Edited),
-            Some("MESSAGE_DELETE") => serde_json::from_value(payload.d)
-                .map(|Deleted { id, channel_id }| GatewayEvent::Deleted { id, channel_id }),
+            Some("MESSAGE_CREATE") => serde_json::from_value(payload.d)
+                .map(|message| GatewayEvent::Message(MessageEvent::Created(message))),
+            Some("MESSAGE_UPDATE") => serde_json::from_value(payload.d)
+                .map(|message| GatewayEvent::Message(MessageEvent::Edited(message))),
+            Some("MESSAGE_DELETE") => {
+                serde_json::from_value(payload.d).map(|Deleted { id, channel_id }| {
+                    GatewayEvent::Message(MessageEvent::Deleted { id, channel_id })
+                })
+            }
+            Some("VOICE_SERVER_UPDATE") => serde_json::from_value(payload.d)
+                .map(|grant| GatewayEvent::Voice(VoiceEvent::Grant(grant))),
             _ => return Ok(()),
         };
         match event {
@@ -259,6 +334,16 @@ impl Connection {
                 Ok(())
             }
         }
+    }
+
+    fn refused(&self, d: Value) -> Result<(), Disconnect> {
+        let Ok(Refusal { code, message }) = serde_json::from_value(d) else {
+            eprintln!("gateway: skipped a malformed gateway error");
+            return Ok(());
+        };
+        self.events
+            .unbounded_send(GatewayEvent::Voice(VoiceEvent::Refused { code, message }))
+            .map_err(|_| Disconnect::Stop)
     }
 
     async fn session_started(
@@ -311,5 +396,38 @@ async fn next_payload(socket: &mut Socket) -> Result<Payload, Disconnect> {
             Frame::Close(None) => return Err(Disconnect::Retry("connection closed".into())),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn id<T: serde::de::DeserializeOwned>(id: &str) -> T {
+        serde_json::from_value(json!(id)).expect("id")
+    }
+
+    #[test]
+    fn a_join_opens_a_connection_and_a_leave_names_it() {
+        let join = VoiceStateUpdate {
+            guild_id: id("1"),
+            channel_id: id("2"),
+            connection_id: None,
+        };
+        let leave = VoiceStateUpdate {
+            guild_id: id("1"),
+            channel_id: None,
+            connection_id: Some("c1".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(join).expect("join"),
+            json!({"guild_id": "1", "channel_id": "2"})
+        );
+        assert_eq!(
+            serde_json::to_value(leave).expect("leave"),
+            json!({"guild_id": "1", "channel_id": null, "connection_id": "c1"})
+        );
     }
 }

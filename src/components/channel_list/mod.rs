@@ -40,6 +40,13 @@ pub struct ChannelSelected {
 
 impl EventEmitter<ChannelSelected> for ChannelList {}
 
+#[derive(Clone)]
+pub struct VoiceChannelClicked {
+    pub id: ChannelId,
+}
+
+impl EventEmitter<VoiceChannelClicked> for ChannelList {}
+
 impl ChannelList {
     pub fn new(session: Session, me: Author) -> Self {
         Self {
@@ -151,6 +158,14 @@ impl ChannelList {
             name.clone(),
         )
         .selected(is_selected);
+        if channel.kind == ChannelKind::Voice {
+            let clicked = VoiceChannelClicked {
+                id: channel.id.clone(),
+            };
+            return row
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(clicked.clone())))
+                .into_any_element();
+        }
         let opens = matches!(channel.kind, ChannelKind::Text | ChannelKind::Announcement);
         if !opens || is_selected {
             return row.into_any_element();

@@ -12,7 +12,7 @@ use gpui_kit::*;
 use super::composer::{Composer, Submit};
 use super::message_row::MessageRow;
 use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
-use crate::api::{ChannelId, GatewayEvent, Session};
+use crate::api::{ChannelId, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
 use crate::image_lru::ImageLru;
 use crate::runtime::spawn_request;
@@ -175,15 +175,15 @@ impl ChannelView {
         .detach();
     }
 
-    pub fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
+    pub fn apply_live(&mut self, event: MessageEvent, cx: &mut Context<Self>) {
         if *event.channel_id() != self.channel {
             return;
         }
         let media = self.session.media();
         let change = match event {
-            GatewayEvent::Created(message) => Some(self.timeline.receive(message, media)),
-            GatewayEvent::Edited(message) => self.timeline.update(message, media),
-            GatewayEvent::Deleted { id, .. } => self.timeline.remove(&id),
+            MessageEvent::Created(message) => Some(self.timeline.receive(message, media)),
+            MessageEvent::Edited(message) => self.timeline.update(message, media),
+            MessageEvent::Deleted { id, .. } => self.timeline.remove(&id),
         };
         let Some(change) = change else { return };
         self.hovered = match (change, self.hovered) {
