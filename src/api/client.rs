@@ -9,7 +9,7 @@ use super::models::{
     ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId,
     SendMessageRequest, TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
-use super::{ApiError, Error, Result};
+use super::{ApiError, Error, GuildMember, GuildRole, Result};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -49,6 +49,28 @@ impl Media {
         Some(AvatarUrls {
             still: format!("{base}.webp?size={AVATAR_PIXELS}&animated=false"),
             // An `a_` hash marks an animated upload.
+            animated: hash
+                .starts_with("a_")
+                .then(|| format!("{base}.gif?size={AVATAR_PIXELS}")),
+        })
+    }
+
+    pub fn member_avatar(&self, guild: &GuildId, member: &GuildMember) -> Option<AvatarUrls> {
+        const AVATAR_UNSET: u32 = 1;
+        if member.profile_flags & AVATAR_UNSET != 0 {
+            return None;
+        }
+        let Some(hash) = &member.avatar else {
+            return self.avatar(&member.user);
+        };
+        let base = format!(
+            "{}/guilds/{}/users/{}/avatars/{hash}",
+            self.0,
+            guild.as_str(),
+            member.user.id.as_str()
+        );
+        Some(AvatarUrls {
+            still: format!("{base}.webp?size={AVATAR_PIXELS}&animated=false"),
             animated: hash
                 .starts_with("a_")
                 .then(|| format!("{base}.gif?size={AVATAR_PIXELS}")),
@@ -255,6 +277,10 @@ impl Session {
             .get(&format!("/guilds/{}/channels", guild.as_str()))
             .await?;
         Ok(ChannelTree::new(channels))
+    }
+
+    pub async fn roles(&self, guild: &GuildId) -> Result<Vec<GuildRole>> {
+        self.get(&format!("/guilds/{}/roles", guild.as_str())).await
     }
 
     /// Up to `limit` messages sent before `before`, or the latest ones,

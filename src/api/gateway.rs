@@ -10,8 +10,8 @@ use tokio::time::{Instant, interval_at};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
-use super::Session;
 use super::models::{ChannelId, GuildId, Message, MessageId};
+use super::{MemberListUpdate, MemberRange, Session};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
@@ -23,6 +23,7 @@ const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 
 pub enum GatewayEvent {
     Message(MessageEvent),
+    MemberList(MemberListUpdate),
     VoiceServer(VoiceServer),
     /// The server turned down a voice join or update (op 12).
     VoiceRefused {
@@ -71,6 +72,7 @@ enum Command {
     Focus(GuildId),
     Join(VoiceJoin),
     Leave(ChannelId),
+    SubscribeMembers(Option<(ChannelId, Vec<MemberRange>)>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -92,6 +94,8 @@ impl Gateway {
             seq: None,
             ready: false,
             focused: None,
+            members: None,
+            sent_members: None,
             voice: None,
         };
         let task = crate::runtime::RUNTIME.spawn(connection.run(command_requests));
@@ -102,6 +106,12 @@ impl Gateway {
     /// at them.
     pub fn focus_guild(&self, guild: GuildId) {
         self.commands.unbounded_send(Command::Focus(guild)).ok();
+    }
+
+    pub fn subscribe_members(&self, members: Option<(ChannelId, Vec<MemberRange>)>) {
+        self.commands
+            .unbounded_send(Command::SubscribeMembers(members))
+            .ok();
     }
 
     /// Joins unmuted with the mic and no camera or stream. The server answers with
@@ -169,6 +179,8 @@ struct Connection {
     /// Commands wait until the server has answered IDENTIFY or RESUME.
     ready: bool,
     focused: Option<GuildId>,
+    members: Option<(ChannelId, Vec<MemberRange>)>,
+    sent_members: Option<(GuildId, ChannelId)>,
     voice: Option<Voice>,
 }
 
@@ -312,9 +324,13 @@ impl Connection {
     async fn apply(&mut self, command: Command, socket: &mut Socket) -> Result<(), Disconnect> {
         match command {
             Command::Focus(guild) => {
-                let request = focus(&guild);
                 self.focused = Some(guild);
-                send(socket, request).await
+                self.members = None;
+                self.send_focus(socket).await
+            }
+            Command::SubscribeMembers(members) => {
+                self.members = members;
+                self.send_focus(socket).await
             }
             Command::Join(join) => {
                 if let Some(voice) = &mut self.voice
@@ -382,6 +398,7 @@ impl Connection {
         }
         let event = match payload.t.as_deref() {
             Some("READY") => {
+                self.sent_members = None;
                 if let Ok(Ready { session_id }) = serde_json::from_value(payload.d) {
                     self.resume = Some(session_id);
                 }
@@ -397,6 +414,9 @@ impl Connection {
                 .map(|message| GatewayEvent::Message(MessageEvent::Created(message))),
             Some("MESSAGE_UPDATE") => serde_json::from_value(payload.d)
                 .map(|message| GatewayEvent::Message(MessageEvent::Edited(message))),
+            Some("GUILD_MEMBER_LIST_UPDATE") => {
+                serde_json::from_value(payload.d).map(GatewayEvent::MemberList)
+            }
             Some("MESSAGE_DELETE") => {
                 serde_json::from_value(payload.d).map(|Deleted { id, channel_id }| {
                     GatewayEvent::Message(MessageEvent::Deleted { id, channel_id })
@@ -462,15 +482,44 @@ impl Connection {
     ) -> Result<(), Disconnect> {
         *backoff = MIN_BACKOFF;
         self.ready = true;
-        match &self.focused {
-            Some(guild) => send(socket, focus(guild)).await,
-            None => Ok(()),
-        }
+        self.send_focus(socket).await
+    }
+
+    async fn send_focus(&mut self, socket: &mut Socket) -> Result<(), Disconnect> {
+        let Some(guild) = &self.focused else {
+            return Ok(());
+        };
+        send(
+            socket,
+            focus(guild, self.members.as_ref(), self.sent_members.as_ref()),
+        )
+        .await?;
+        self.sent_members = self
+            .members
+            .as_ref()
+            .map(|(channel, _)| (guild.clone(), channel.clone()));
+        Ok(())
     }
 }
 
-fn focus(guild: &GuildId) -> Value {
-    json!({"op": 14, "d": {"subscriptions": {guild.as_str(): {"active": true}}}})
+fn focus(
+    guild: &GuildId,
+    members: Option<&(ChannelId, Vec<MemberRange>)>,
+    previous: Option<&(GuildId, ChannelId)>,
+) -> Value {
+    let mut subscriptions = json!({guild.as_str(): {"active": true}});
+    if let Some((channel, ranges)) = members {
+        subscriptions[guild.as_str()]["member_list_channels"][channel.as_str()] = json!(ranges);
+    }
+    // Fluxer merges this map. An empty range explicitly clears the old channel.
+    if let Some((previous_guild, previous_channel)) = previous
+        && (previous_guild != guild
+            || members.is_none_or(|(channel, _)| channel != previous_channel))
+    {
+        subscriptions[previous_guild.as_str()]["member_list_channels"][previous_channel.as_str()] =
+            json!([]);
+    }
+    json!({"op": 14, "d": {"subscriptions": subscriptions}})
 }
 
 /// lemon talks and watches, but publishes no camera or stream.
@@ -544,6 +593,22 @@ async fn next_payload(socket: &mut Socket) -> Result<Payload, Disconnect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_channels_and_hiding_unsubscribe_the_previous_channel() {
+        let guild: GuildId = serde_json::from_value(json!("1")).unwrap();
+        let channel = |id| serde_json::from_value::<ChannelId>(json!(id)).unwrap();
+        let second = (channel("3"), vec![[0, 99]]);
+        assert_eq!(
+            focus(&guild, Some(&second), Some(&(guild.clone(), channel("2"))))["d"]["subscriptions"]
+                ["1"]["member_list_channels"],
+            json!({"2": [], "3": [[0, 99]]})
+        );
+        assert_eq!(
+            focus(&guild, None, Some(&(guild.clone(), second.0)))["d"]["subscriptions"]["1"]["member_list_channels"],
+            json!({"3": []})
+        );
+    }
 
     fn voice(connection_id: Option<&str>, watching: Option<&str>) -> Voice {
         Voice {
