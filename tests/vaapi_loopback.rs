@@ -16,6 +16,10 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use tokio::sync::oneshot;
 
+#[allow(dead_code)]
+#[path = "../src/voice/stats.rs"]
+mod stats;
+
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const FRAMES: usize = 60;
@@ -146,6 +150,33 @@ async fn loopback(mime_type: &str) {
          power efficient {}, {} frames decoded",
         decoder.decoder_implementation, decoder.power_efficient_decoder, decoder.frames_decoded,
     );
+    let decoder = decoder.clone();
+
+    // Two polls a second apart, as the call task does, with frames drained in
+    // between so the decoder keeps going. The call polls one track, so the
+    // polls read the report filtered to its receiver.
+    let local = |frames| stats::LocalCounters {
+        frames,
+        convert_time: Duration::from_millis(frames),
+    };
+    let mut drained = FRAMES as u64;
+    let track_receiver = receiver.receivers().into_iter().next().unwrap();
+    let before = track_receiver.get_stats().await.unwrap();
+    let before = stats::Snapshot::parse(&before, None, local(drained));
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(1) {
+        tokio::time::timeout(Duration::from_secs(10), stream.next())
+            .await
+            .expect("no decoded frame")
+            .unwrap();
+        drained += 1;
+    }
+    let after = track_receiver.get_stats().await.unwrap();
+    let elapsed = started.elapsed().as_secs_f64();
+    let after = stats::Snapshot::parse(&after, None, local(drained));
+    let sid = livekit::prelude::TrackSid::try_from("TR_loopback".to_owned()).unwrap();
+    let derived = stats::derive(sid, Some(&before), &after, elapsed);
+    eprintln!("{derived:#?}");
 
     drop(stream);
     capturing.store(false, Ordering::Relaxed);
@@ -156,6 +187,30 @@ async fn loopback(mime_type: &str) {
     assert_eq!(decoder.decoder_implementation, "VA-API (FFmpeg)");
     assert!(decoder.power_efficient_decoder);
     assert_eq!(nv12_frames, FRAMES);
+
+    let video = derived.video.expect("no video stats");
+    let codec = video.codec.expect("no codec");
+    let name = mime_type.strip_prefix("video/").unwrap();
+    assert!(codec.starts_with(name), "{codec} is not {name}");
+    assert_eq!(video.decoder.as_deref(), Some("VA-API (FFmpeg)"));
+    assert_eq!(video.hardware, Some(true));
+    let (width, height) = video.resolution.expect("no resolution");
+    assert!(width <= WIDTH && height <= HEIGHT && width > 0 && height > 0);
+    for (name, rate) in [
+        ("decoded fps", video.decoded_fps),
+        ("received fps", video.received_fps),
+        ("output fps", video.output_fps),
+        ("bitrate", video.bitrate),
+        ("decode time", video.decode_ms),
+        ("convert time", video.convert_ms),
+    ] {
+        assert!(rate.is_some_and(|rate| rate > 0.0), "{name} is {rate:?}");
+    }
+    assert!(video.key_frames > 0);
+    let connection = derived.connection.expect("no connection stats");
+    assert!(connection.local_candidate.is_some());
+    assert!(connection.remote_candidate.is_some());
+    assert!(!connection.relayed);
 }
 
 /// Sets `description` as `pc`'s local description and returns it with all of

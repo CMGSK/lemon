@@ -140,6 +140,7 @@ impl VoiceView {
                     self.watch(None, window, cx);
                 }
             }
+            VoiceEvent::Stats(_) => {}
             VoiceEvent::Disconnected(reason) => {
                 self.set_state(
                     State::Failed(format!("Disconnected: {reason}").into()),

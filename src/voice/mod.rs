@@ -2,7 +2,11 @@
 //! is screen sharing, decodes the one stream being watched, and plays that
 //! stream's audio.
 
+pub mod stats;
+
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -20,6 +24,7 @@ use tokio::task::JoinHandle;
 
 use crate::api::{UserId, VoiceServer};
 use crate::runtime::RUNTIME;
+use stats::{LocalCounters, Snapshot, StreamStats};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveStream {
@@ -33,6 +38,8 @@ pub struct LiveStream {
 pub enum VoiceEvent {
     StreamStarted(LiveStream),
     StreamEnded(TrackSid),
+    /// About once a second while a stream is watched.
+    Stats(Box<StreamStats>),
     Disconnected(String),
 }
 
@@ -187,10 +194,10 @@ impl Call {
             RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Video(track),
                 publication,
-                ..
+                participant,
             } => {
                 if self.is_watched(&publication.sid()) {
-                    self.forward(track, publication.sid());
+                    self.forward(track, publication.sid(), participant);
                 }
             }
             RoomEvent::TrackUnsubscribed { publication, .. } => {
@@ -299,7 +306,7 @@ impl Call {
         });
         // Already subscribed, so no TrackSubscribed event will follow.
         if let Some(RemoteTrack::Video(video)) = publication.track() {
-            self.forward(video, publication.sid());
+            self.forward(video, publication.sid(), streamer);
         }
     }
 
@@ -313,21 +320,22 @@ impl Call {
             })
     }
 
-    fn forward(&mut self, track: RemoteVideoTrack, track_sid: TrackSid) {
+    /// Forwards the watched stream's frames and polls its stats.
+    fn forward(
+        &mut self,
+        track: RemoteVideoTrack,
+        track_sid: TrackSid,
+        streamer: RemoteParticipant,
+    ) {
         self.stop_forwarding();
         let frames = self.frames.clone();
+        let events = self.events.clone();
         self.forwarder = Some(RUNTIME.spawn(async move {
-            // Holds one frame and drops older ones when the UI falls behind.
-            let mut stream = NativeVideoStream::new(track.rtc_track());
-            while let Some(frame) = stream.next().await {
-                let Some(image) = render_image(&*frame.buffer) else {
-                    continue;
-                };
-                frames.send_replace(Some(Frame {
-                    track_sid: track_sid.clone(),
-                    image,
-                }));
-            }
+            let counters = Counters::default();
+            tokio::join!(
+                forward_frames(&track, &track_sid, &frames, &counters),
+                poll_stats(&track, &track_sid, &streamer, &counters, &events),
+            );
         }));
     }
 
@@ -336,6 +344,96 @@ impl Call {
             forwarder.abort();
         }
         self.frames.send_replace(None);
+    }
+}
+
+/// Our side of the stats: frames out of the decoder and the time spent
+/// converting them.
+#[derive(Default)]
+struct Counters {
+    frames: AtomicU64,
+    convert_nanos: AtomicU64,
+}
+
+impl Counters {
+    fn load(&self) -> LocalCounters {
+        LocalCounters {
+            frames: self.frames.load(Ordering::Relaxed),
+            convert_time: Duration::from_nanos(self.convert_nanos.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+async fn forward_frames(
+    track: &RemoteVideoTrack,
+    track_sid: &TrackSid,
+    frames: &watch::Sender<Option<Frame>>,
+    counters: &Counters,
+) {
+    // Holds one frame and drops older ones when the UI falls behind.
+    let mut stream = NativeVideoStream::new(track.rtc_track());
+    while let Some(frame) = stream.next().await {
+        let started = Instant::now();
+        let image = render_image(&*frame.buffer);
+        let nanos = started.elapsed().as_nanos().try_into().unwrap_or(u64::MAX);
+        counters.frames.fetch_add(1, Ordering::Relaxed);
+        counters.convert_nanos.fetch_add(nanos, Ordering::Relaxed);
+        let Some(image) = image else {
+            continue;
+        };
+        frames.send_replace(Some(Frame {
+            track_sid: track_sid.clone(),
+            image,
+        }));
+    }
+}
+
+/// Sends the watched stream's stats about once a second until aborted.
+async fn poll_stats(
+    track: &RemoteVideoTrack,
+    track_sid: &TrackSid,
+    streamer: &RemoteParticipant,
+    counters: &Counters,
+    events: &UnboundedSender<VoiceEvent>,
+) {
+    let mut ticks = tokio::time::interval(Duration::from_secs(1));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut previous: Option<(Instant, Snapshot)> = None;
+    loop {
+        ticks.tick().await;
+        let video = match track.get_stats().await {
+            Ok(video) => video,
+            Err(error) => {
+                eprintln!("voice: no stats for {track_sid}: {error}");
+                continue;
+            }
+        };
+        // Only a subscribed publication has a track.
+        let audio = screenshare_audio(
+            streamer
+                .track_publications()
+                .into_values()
+                .map(|publication| (publication.sid(), publication.source(), publication)),
+        )
+        .and_then(|publication| publication.track());
+        let audio = match audio {
+            Some(RemoteTrack::Audio(audio)) => audio.get_stats().await.ok(),
+            _ => None,
+        };
+        let now = Instant::now();
+        let snapshot = Snapshot::parse(&video, audio.as_deref(), counters.load());
+        let (elapsed, before) = match &previous {
+            Some((at, before)) => ((now - *at).as_secs_f64(), Some(before)),
+            None => (0.0, None),
+        };
+        let stats = stats::derive(track_sid.clone(), before, &snapshot, elapsed);
+        if events
+            .unbounded_send(VoiceEvent::Stats(Box::new(stats)))
+            .is_err()
+        {
+            return;
+        }
+        previous = Some((now, snapshot));
     }
 }
 
