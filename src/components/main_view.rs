@@ -6,6 +6,7 @@ use crate::api::{Authenticated, Gateway, GatewayEvent, Session};
 use crate::components::channel_list::{ChannelList, ChannelSelected};
 use crate::components::chat::{Author, ChannelView};
 use crate::components::guild_rail::{GuildRail, GuildSelected};
+use crate::image_lru::ImageLru;
 
 pub struct MainView {
     session: Session,
@@ -14,6 +15,7 @@ pub struct MainView {
     servers: Entity<GuildRail>,
     channels: Entity<ChannelList>,
     chat: Option<Entity<ChannelView>>,
+    images: Entity<ImageLru>,
     _live: Task<()>,
     _subscriptions: [Subscription; 2],
 }
@@ -39,9 +41,11 @@ impl MainView {
                 &channels,
                 window,
                 |this, _, channel: &ChannelSelected, window, cx| {
-                    let (session, me) = (this.session.clone(), this.me.clone());
-                    this.chat =
-                        Some(cx.new(|cx| ChannelView::new(session, me, channel, window, cx)));
+                    let (session, me, images) =
+                        (this.session.clone(), this.me.clone(), this.images.clone());
+                    this.chat = Some(
+                        cx.new(|cx| ChannelView::new(session, me, channel, images, window, cx)),
+                    );
                     cx.notify();
                 },
             ),
@@ -66,6 +70,7 @@ impl MainView {
             servers,
             channels,
             chat: None,
+            images: ImageLru::new(cx),
             _live: live,
             _subscriptions: subscriptions,
         }
@@ -80,16 +85,18 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .size_full()
-            .child(self.servers.clone())
-            .child(self.channels.clone())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .children(self.chat.clone()),
-            )
+        image_cache(self.images.clone()).size_full().child(
+            h_flex()
+                .size_full()
+                .child(self.servers.clone())
+                .child(self.channels.clone())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .children(self.chat.clone()),
+                ),
+        )
     }
 }
