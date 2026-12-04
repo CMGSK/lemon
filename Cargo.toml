@@ -24,6 +24,8 @@ image = { version = "0.25", default-features = false }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+# Mints tokens for the local LiveKit server in src/voice/live_tests.rs.
+livekit-api = "=0.5.0"
 
 # webrtc-sys with a VA-API (FFmpeg) video decoder added; see vendor/webrtc-sys.
 [patch.crates-io]

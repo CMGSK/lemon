@@ -2,6 +2,8 @@
 //! is screen sharing, decodes the one stream being watched, and plays that
 //! stream's audio.
 
+#[cfg(test)]
+mod live_tests;
 pub mod stats;
 
 use std::sync::Arc;

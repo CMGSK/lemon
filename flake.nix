@@ -49,6 +49,8 @@
           pkgs.llvmPackages_21.clang
           # The ffmpeg CLI generates streams for the VA-API decoder check.
           pkgs.ffmpeg
+          # A local server for the tests in src/voice/live_tests.rs.
+          pkgs.livekit
         ];
         CC = "clang";
         CXX = "clang++";

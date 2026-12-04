@@ -4458,6 +4458,7 @@ dependencies = [
  "image",
  "jiff",
  "livekit",
+ "livekit-api",
  "reqwest",
  "serde",
  "serde_json",
