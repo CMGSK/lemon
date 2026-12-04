@@ -105,12 +105,7 @@ pub struct Group {
 }
 
 /// The panel's contents, with `—` for anything not known yet.
-fn groups(
-    stats: Option<&StreamStats>,
-    shown_fps: Option<f64>,
-    streamer: &str,
-    track: &str,
-) -> Vec<Group> {
+fn groups(stats: Option<&StreamStats>, shown_fps: Option<f64>, streamer: &str) -> Vec<Group> {
     let video = stats.and_then(|stats| stats.video.as_ref());
     let v = |field: fn(&VideoStats) -> Option<String>| known(video.and_then(field));
     let mut groups = vec![Group {
@@ -207,7 +202,10 @@ fn groups(
         title: "Stream",
         rows: vec![
             ("Streamer", streamer.to_owned()),
-            ("Track", track.to_owned()),
+            (
+                "Track",
+                known(stats.map(|stats| stats.track_sid.to_string())),
+            ),
         ],
     });
     groups
@@ -244,7 +242,6 @@ pub fn panel(
     stats: Option<&StreamStats>,
     shown_fps: Option<f64>,
     streamer: &str,
-    track: &str,
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
@@ -263,28 +260,24 @@ pub fn panel(
         .bg(theme.background.opacity(0.85))
         .text_xs()
         .child(div().text_sm().font_semibold().child("Stats for nerds"))
-        .children(
-            groups(stats, shown_fps, streamer, track)
-                .into_iter()
-                .map(|group| {
-                    v_flex()
-                        .gap_0p5()
-                        .child(div().font_semibold().text_color(muted).child(group.title))
-                        .children(group.rows.into_iter().map(|(label, value)| {
-                            h_flex()
-                                .justify_between()
-                                .gap_4()
-                                .child(div().flex_none().text_color(muted).child(label))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_family(mono.clone())
-                                        .child(value),
-                                )
-                        }))
-                }),
-        )
+        .children(groups(stats, shown_fps, streamer).into_iter().map(|group| {
+            v_flex()
+                .gap_0p5()
+                .child(div().font_semibold().text_color(muted).child(group.title))
+                .children(group.rows.into_iter().map(|(label, value)| {
+                    h_flex()
+                        .justify_between()
+                        .gap_4()
+                        .child(div().flex_none().text_color(muted).child(label))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(mono.clone())
+                                .child(value),
+                        )
+                }))
+        }))
 }
 
 #[cfg(test)]
@@ -350,7 +343,7 @@ mod tests {
             }),
             connection: None,
         };
-        let groups = groups(Some(&stats), Some(58.0), "ame", "TR_video");
+        let groups = groups(Some(&stats), Some(58.0), "ame");
         assert_eq!(row(&groups, "Video", "Bitrate"), "4.25 Mbps");
         assert_eq!(row(&groups, "Video", "Hardware"), "yes");
         assert_eq!(row(&groups, "Video", "Packets lost"), "3 (0.25%)");
@@ -362,11 +355,12 @@ mod tests {
         assert_eq!(row(&groups, "Audio", "Bitrate"), "96 kbps");
         assert_eq!(row(&groups, "Connection", "RTT"), "—");
         assert_eq!(row(&groups, "Stream", "Streamer"), "ame");
+        assert_eq!(row(&groups, "Stream", "Track"), "TR_video");
     }
 
     #[test]
     fn the_panel_has_no_audio_group_without_audio() {
-        let groups = groups(None, None, "ame", "TR_video");
+        let groups = groups(None, None, "ame");
         assert!(groups.iter().all(|group| group.title != "Audio"));
         assert_eq!(row(&groups, "Video", "Codec"), "—");
         assert_eq!(row(&groups, "Video", "Frames dropped"), "—");

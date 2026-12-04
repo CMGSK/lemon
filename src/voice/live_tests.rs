@@ -127,9 +127,10 @@ struct Streamer {
 
 impl Streamer {
     async fn join(server: &Server) -> Self {
-        let (room, _events) = Room::connect(&server.url, &server.token(STREAMER), RoomOptions::default())
-            .await
-            .expect("streamer joins");
+        let (room, _events) =
+            Room::connect(&server.url, &server.token(STREAMER), RoomOptions::default())
+                .await
+                .expect("streamer joins");
         let source = NativeVideoSource::new(
             VideoResolution {
                 width: 320,
@@ -225,7 +226,7 @@ impl Viewer {
         })
         .await
         .expect("the share is listed");
-        self.call.watch(Some(stream.track_sid.clone()));
+        self.call.watch(Some(stream.streamer.clone()));
         self.next_frame().await;
         stream
     }

@@ -13,7 +13,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::*;
-use livekit::prelude::TrackSid;
+use livekit::prelude::ParticipantIdentity;
 
 use crate::api::{ChannelId, Gateway, GuildId, Session, UserId, VoiceServer, VoiceSession};
 use crate::components::channel_list::ChannelSelected;
@@ -48,16 +48,16 @@ enum State {
 }
 
 struct Watching {
-    track: TrackSid,
+    streamer: ParticipantIdentity,
     frame: Option<Arc<RenderImage>>,
     stats: Option<Box<StreamStats>>,
     shown: ShownRate,
 }
 
 impl Watching {
-    fn new(track: TrackSid) -> Self {
+    fn new(streamer: ParticipantIdentity) -> Self {
         Self {
-            track,
+            streamer,
             frame: None,
             stats: None,
             shown: ShownRate::default(),
@@ -148,7 +148,7 @@ impl VoiceView {
             VoiceEvent::StreamStarted(stream) => {
                 if streams
                     .iter()
-                    .any(|known| known.track_sid == stream.track_sid)
+                    .any(|known| known.streamer == stream.streamer)
                 {
                     return;
                 }
@@ -156,16 +156,15 @@ impl VoiceView {
                 streams.push(stream);
                 self.load_name(user, window, cx);
             }
-            VoiceEvent::StreamEnded(track) => {
-                streams.retain(|stream| stream.track_sid != track);
-                if self.watched() == Some(&track) {
+            VoiceEvent::StreamEnded(streamer) => {
+                streams.retain(|stream| stream.streamer != streamer);
+                if self.watched() == Some(&streamer) {
                     self.watch(None, window, cx);
                 }
             }
-            VoiceEvent::Stats(stats) => {
+            VoiceEvent::Stats(streamer, stats) => {
                 // Stats of a stream watched before are stale.
-                let Some(watching) = watching.as_mut().filter(|w| w.track == stats.track_sid)
-                else {
+                let Some(watching) = watching.as_mut().filter(|w| w.streamer == streamer) else {
                     return;
                 };
                 watching.shown.sample(Instant::now());
@@ -203,17 +202,22 @@ impl VoiceView {
         .detach();
     }
 
-    fn watched(&self) -> Option<&TrackSid> {
+    fn watched(&self) -> Option<&ParticipantIdentity> {
         match &self.state {
             State::Live {
                 watching: Some(watching),
                 ..
-            } => Some(&watching.track),
+            } => Some(&watching.streamer),
             _ => None,
         }
     }
 
-    fn watch(&mut self, track: Option<TrackSid>, window: &mut Window, cx: &mut Context<Self>) {
+    fn watch(
+        &mut self,
+        streamer: Option<ParticipantIdentity>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let State::Live {
             call,
             streams,
@@ -223,15 +227,15 @@ impl VoiceView {
         else {
             return;
         };
-        let streamer = track.as_ref().and_then(|track| {
+        let connection = streamer.as_ref().and_then(|streamer| {
             streams
                 .iter()
-                .find(|stream| stream.track_sid == *track)
+                .find(|stream| stream.streamer == *streamer)
                 .map(|stream| stream.connection_id.as_str())
         });
-        self.voice.watch(streamer);
-        call.watch(track.clone());
-        let previous = std::mem::replace(watching, track.map(Watching::new));
+        self.voice.watch(connection);
+        call.watch(streamer.clone());
+        let previous = std::mem::replace(watching, streamer.map(Watching::new));
         if let Some(frame) = previous.and_then(|watching| watching.frame) {
             cx.drop_image(frame, Some(window));
         }
@@ -247,12 +251,16 @@ impl VoiceView {
             return;
         };
         let image = match frame {
-            Some(frame) if frame.track_sid == watching.track => {
+            Some(frame) if frame.streamer == watching.streamer => {
                 watching.shown.count();
                 Some(frame.image)
             }
             Some(_) => return,
-            None => None,
+            // The stream is gone for now, so its stats are stale.
+            None => {
+                watching.stats = None;
+                None
+            }
         };
         if let Some(previous) = std::mem::replace(&mut watching.frame, image) {
             cx.drop_image(previous, Some(window));
@@ -306,8 +314,8 @@ impl VoiceView {
                 .flex_wrap()
                 .gap_2()
                 .children(streams.iter().enumerate().map(|(index, stream)| {
-                    let selected = watching.is_some_and(|w| w.track == stream.track_sid);
-                    let track = (!selected).then(|| stream.track_sid.clone());
+                    let selected = watching.is_some_and(|w| w.streamer == stream.streamer);
+                    let streamer = (!selected).then(|| stream.streamer.clone());
                     Button::new(("stream", index))
                         .ghost()
                         .small()
@@ -315,7 +323,7 @@ impl VoiceView {
                         .label(self.streamer_name(&stream.user_id))
                         .selected(selected)
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.watch(track.clone(), window, cx)
+                            this.watch(streamer.clone(), window, cx)
                         }))
                 }))
                 .into_any_element()
@@ -380,7 +388,7 @@ impl VoiceView {
         let panel = self.show_stats.then(|| {
             let streamer = streams
                 .iter()
-                .find(|stream| stream.track_sid == watching.track)
+                .find(|stream| stream.streamer == watching.streamer)
                 .map(|stream| self.streamer_name(&stream.user_id))
                 .unwrap_or_default();
             div()
@@ -392,7 +400,6 @@ impl VoiceView {
                     stats,
                     watching.shown.fps(),
                     &streamer,
-                    watching.track.as_str(),
                     cx,
                 ))
         });
