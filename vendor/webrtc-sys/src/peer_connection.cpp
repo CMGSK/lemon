@@ -168,9 +168,14 @@ void PeerConnection::add_ice_candidate(
     std::shared_ptr<IceCandidate> candidate,
     rust::Box<PeerContext> ctx,
     rust::Fn<void(rust::Box<PeerContext>, RtcError)> on_complete) const {
+  // libwebrtc may complete this after returning (e.g. before the remote
+  // description is set), so the callback owns what it uses. std::function
+  // must be copyable, which rust::Box is not.
+  auto owned_ctx = std::make_shared<rust::Box<PeerContext>>(std::move(ctx));
   peer_connection_->AddIceCandidate(
-      candidate->release(), [&](const webrtc::RTCError& err) {
-        on_complete(std::move(ctx), to_error(err));
+      candidate->release(),
+      [owned_ctx, on_complete](const webrtc::RTCError& err) {
+        on_complete(std::move(*owned_ctx), to_error(err));
       });
 }
 

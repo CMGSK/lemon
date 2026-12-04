@@ -36,6 +36,8 @@
         # webrtc dlopens these for audio playout.
         libpulseaudio
         alsa-lib
+        # The VA-API decoder dlopens libavcodec and libavutil.
+        ffmpeg
       ];
     in
     {
