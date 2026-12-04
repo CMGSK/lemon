@@ -1,5 +1,6 @@
 //! A receive-only connection to a voice channel's LiveKit room: it lists who
-//! is screen sharing and decodes the one stream being watched.
+//! is screen sharing, decodes the one stream being watched, and plays that
+//! stream's audio.
 
 use std::sync::Arc;
 
@@ -69,6 +70,12 @@ impl VoiceCall {
         });
         let (endpoint, token) = (server.endpoint.clone(), server.token.clone());
         RUNTIME.spawn(async move {
+            // Plays subscribed audio tracks on the default output. Recording
+            // only starts once a local audio track is published, which a call
+            // never does.
+            let speakers = PlatformAudio::new()
+                .inspect_err(|error| eprintln!("voice: no audio output: {error}"))
+                .ok();
             match Room::connect(&endpoint, &token, options).await {
                 Ok((room, room_events)) => {
                     let call = Call {
@@ -77,6 +84,7 @@ impl VoiceCall {
                         frames,
                         watched: None,
                         forwarder: None,
+                        _speakers: speakers,
                     };
                     call.run(room_events, requests).await;
                 }
@@ -90,7 +98,8 @@ impl VoiceCall {
         (Self { watch }, received, latest)
     }
 
-    /// Subscribes to one screen share, dropping the one watched before.
+    /// Subscribes to one screen share and its audio, dropping the one watched
+    /// before.
     pub fn watch(&self, track: Option<TrackSid>) {
         self.watch.unbounded_send(track).ok();
     }
@@ -100,8 +109,16 @@ struct Call {
     room: Room,
     events: UnboundedSender<VoiceEvent>,
     frames: watch::Sender<Option<Frame>>,
-    watched: Option<TrackSid>,
+    watched: Option<Watched>,
     forwarder: Option<JoinHandle<()>>,
+    _speakers: Option<PlatformAudio>,
+}
+
+struct Watched {
+    video: TrackSid,
+    streamer: ParticipantIdentity,
+    /// Subscribed, so it plays until it is unsubscribed or unpublished.
+    audio: Option<RemoteTrackPublication>,
 }
 
 impl Call {
@@ -146,11 +163,20 @@ impl Call {
                 publication,
                 participant,
             } => self.published(&participant, &publication),
-            RoomEvent::TrackUnpublished { publication, .. } => {
-                if publication.source() == TrackSource::Screenshare {
-                    self.ended(publication.sid());
+            RoomEvent::TrackUnpublished { publication, .. } => match publication.source() {
+                TrackSource::Screenshare => self.ended(publication.sid()),
+                TrackSource::ScreenshareAudio => {
+                    if let Some(watched) = &mut self.watched
+                        && watched
+                            .audio
+                            .as_ref()
+                            .is_some_and(|audio| audio.sid() == publication.sid())
+                    {
+                        watched.audio = None;
+                    }
                 }
-            }
+                _ => {}
+            },
             RoomEvent::ParticipantDisconnected(participant) => {
                 for (sid, publication) in participant.track_publications() {
                     if publication.source() == TrackSource::Screenshare {
@@ -163,12 +189,12 @@ impl Call {
                 publication,
                 ..
             } => {
-                if self.watched.as_ref() == Some(&publication.sid()) {
+                if self.is_watched(&publication.sid()) {
                     self.forward(track, publication.sid());
                 }
             }
             RoomEvent::TrackUnsubscribed { publication, .. } => {
-                if self.watched.as_ref() == Some(&publication.sid()) {
+                if self.is_watched(&publication.sid()) {
                     self.stop_forwarding();
                 }
             }
@@ -186,9 +212,21 @@ impl Call {
         true
     }
 
-    fn published(&self, participant: &RemoteParticipant, publication: &RemoteTrackPublication) {
-        if publication.source() != TrackSource::Screenshare {
-            return;
+    fn published(&mut self, participant: &RemoteParticipant, publication: &RemoteTrackPublication) {
+        match publication.source() {
+            TrackSource::Screenshare => {}
+            TrackSource::ScreenshareAudio => {
+                // The audio can be published after its video is watched.
+                if let Some(watched) = &mut self.watched
+                    && watched.audio.is_none()
+                    && watched.streamer == participant.identity()
+                {
+                    publication.set_subscribed(true);
+                    watched.audio = Some(publication.clone());
+                }
+                return;
+            }
+            _ => return,
         }
         let identity = participant.identity();
         let Some((user_id, connection_id)) = parse_identity(identity.as_str()) else {
@@ -206,8 +244,13 @@ impl Call {
     }
 
     fn ended(&mut self, track: TrackSid) {
-        if self.watched.as_ref() == Some(&track) {
-            self.watched = None;
+        if self.is_watched(&track) {
+            // The audio can outlive its video when only the video is stopped.
+            if let Some(audio) = self.watched.take().and_then(|watched| watched.audio)
+                && self.publication(&audio.sid()).is_some()
+            {
+                audio.set_subscribed(false);
+            }
             self.stop_forwarding();
         }
         self.events
@@ -215,31 +258,59 @@ impl Call {
             .ok();
     }
 
+    fn is_watched(&self, track: &TrackSid) -> bool {
+        self.watched
+            .as_ref()
+            .is_some_and(|watched| watched.video == *track)
+    }
+
     fn watch(&mut self, track: Option<TrackSid>) {
-        if self.watched == track {
+        if self.watched.as_ref().map(|watched| &watched.video) == track.as_ref() {
             return;
         }
-        if let Some(previous) = self.watched.take().and_then(|sid| self.publication(&sid)) {
-            previous.set_subscribed(false);
+        if let Some(previous) = self.watched.take() {
+            if let Some((_, video)) = self.publication(&previous.video) {
+                video.set_subscribed(false);
+            }
+            if let Some(audio) = previous.audio {
+                audio.set_subscribed(false);
+            }
         }
         self.stop_forwarding();
-        let Some(publication) = track.as_ref().and_then(|sid| self.publication(sid)) else {
+        let Some((streamer, publication)) = track.as_ref().and_then(|sid| self.publication(sid))
+        else {
             return;
         };
-        self.watched = track;
         publication.set_subscribed(true);
         publication.set_video_quality(VideoQuality::High);
+        let audio = screenshare_audio(
+            streamer
+                .track_publications()
+                .into_values()
+                .map(|publication| (publication.sid(), publication.source(), publication)),
+        );
+        if let Some(audio) = &audio {
+            audio.set_subscribed(true);
+        }
+        self.watched = Some(Watched {
+            video: publication.sid(),
+            streamer: streamer.identity(),
+            audio,
+        });
         // Already subscribed, so no TrackSubscribed event will follow.
         if let Some(RemoteTrack::Video(video)) = publication.track() {
             self.forward(video, publication.sid());
         }
     }
 
-    fn publication(&self, track: &TrackSid) -> Option<RemoteTrackPublication> {
+    fn publication(&self, track: &TrackSid) -> Option<(RemoteParticipant, RemoteTrackPublication)> {
         self.room
             .remote_participants()
-            .values()
-            .find_map(|participant| participant.track_publications().remove(track))
+            .into_values()
+            .find_map(|participant| {
+                let publication = participant.track_publications().remove(track)?;
+                Some((participant, publication))
+            })
     }
 
     fn forward(&mut self, track: RemoteVideoTrack, track_sid: TrackSid) {
@@ -266,6 +337,18 @@ impl Call {
         }
         self.frames.send_replace(None);
     }
+}
+
+/// Picks a streamer's screen share audio among their publications, the lowest
+/// SID if there are several so the choice is stable.
+fn screenshare_audio<T>(
+    publications: impl IntoIterator<Item = (TrackSid, TrackSource, T)>,
+) -> Option<T> {
+    publications
+        .into_iter()
+        .filter(|(_, source, _)| *source == TrackSource::ScreenshareAudio)
+        .min_by(|(a, ..), (b, ..)| a.cmp(b))
+        .map(|(.., publication)| publication)
 }
 
 /// LiveKit identities look like `user_{user id}_{connection id}`.
@@ -345,6 +428,39 @@ mod tests {
         ] {
             assert_eq!(parse_identity(identity), None, "{identity:?}");
         }
+    }
+
+    fn sid(sid: &str) -> TrackSid {
+        TrackSid::try_from(sid.to_owned()).unwrap()
+    }
+
+    #[test]
+    fn screenshare_audio_is_picked_over_other_tracks() {
+        let publications = [
+            (sid("TR_mic"), TrackSource::Microphone, "mic"),
+            (sid("TR_video"), TrackSource::Screenshare, "video"),
+            (sid("TR_audio"), TrackSource::ScreenshareAudio, "audio"),
+            (sid("TR_camera"), TrackSource::Camera, "camera"),
+        ];
+        assert_eq!(screenshare_audio(publications), Some("audio"));
+    }
+
+    #[test]
+    fn microphones_are_never_picked() {
+        let publications = [
+            (sid("TR_mic"), TrackSource::Microphone, "mic"),
+            (sid("TR_video"), TrackSource::Screenshare, "video"),
+        ];
+        assert_eq!(screenshare_audio(publications), None);
+    }
+
+    #[test]
+    fn the_lowest_screenshare_audio_sid_wins() {
+        let publications = [
+            (sid("TR_b"), TrackSource::ScreenshareAudio, "b"),
+            (sid("TR_a"), TrackSource::ScreenshareAudio, "a"),
+        ];
+        assert_eq!(screenshare_audio(publications), Some("a"));
     }
 
     #[test]
