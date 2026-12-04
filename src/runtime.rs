@@ -1,11 +1,12 @@
 use std::sync::{Arc, LazyLock};
 
 use futures::future::BoxFuture;
-use gpui_kit::http_client::http::HeaderValue;
+use gpui_kit::http_client::http::{HeaderValue, Method};
 use gpui_kit::http_client::{AsyncBody, HttpClient, Inner, Request, Response, Url};
 use gpui_kit::{Context, Task, Window};
 
 use crate::api;
+use crate::disk_cache::{self, DiskCache};
 
 pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> =
     LazyLock::new(|| tokio::runtime::Runtime::new().expect("failed to start the tokio runtime"));
@@ -32,11 +33,20 @@ where
 
 /// Lets GPUI's `img` load `https://` sources, such as avatars, through
 /// reqwest on the same runtime as the API.
-pub struct ImageClient(reqwest::Client);
+pub struct ImageClient {
+    http: reqwest::Client,
+    cache: Option<Arc<DiskCache>>,
+}
 
 impl ImageClient {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self(reqwest::Client::new()))
+        let cache = dirs::cache_dir().and_then(|dir| {
+            DiskCache::open(dir.join("lemon").join("media"), disk_cache::BUDGET).ok()
+        });
+        Arc::new(Self {
+            http: reqwest::Client::new(),
+            cache,
+        })
     }
 }
 
@@ -54,6 +64,12 @@ impl HttpClient for ImageClient {
         request: Request<AsyncBody>,
     ) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
         let (parts, body) = request.into_parts();
+        let cache = match (&self.cache, &body.0) {
+            (Some(cache), Inner::Empty) if parts.method == Method::GET => {
+                Some((cache.clone(), disk_cache::cache_key(&parts.uri.to_string())))
+            }
+            _ => None,
+        };
         let body = match body.0 {
             Inner::Empty => reqwest::Body::default(),
             Inner::Bytes(cursor) => cursor.into_inner().into(),
@@ -64,17 +80,33 @@ impl HttpClient for ImageClient {
             }
         };
         let request = self
-            .0
+            .http
             .request(parts.method, parts.uri.to_string())
             .headers(parts.headers)
             .body(body);
         let response = RUNTIME.spawn(async move {
+            if let Some((cache, key)) = &cache {
+                let (cache, key) = (cache.clone(), key.clone());
+                if let Ok(Some(bytes)) = tokio::task::spawn_blocking(move || cache.get(&key)).await
+                {
+                    return anyhow::Ok(
+                        Response::builder().body(AsyncBody::from_bytes(bytes.into()))?,
+                    );
+                }
+            }
             let response = request.send().await?;
-            let mut builder = Response::builder().status(response.status());
+            let status = response.status();
+            let mut builder = Response::builder().status(status);
             if let Some(headers) = builder.headers_mut() {
                 *headers = response.headers().clone();
             }
             let bytes = response.bytes().await?;
+            if let Some((cache, key)) = cache
+                && status.is_success()
+            {
+                let bytes = bytes.clone();
+                tokio::task::spawn_blocking(move || cache.put(&key, &bytes));
+            }
             anyhow::Ok(builder.body(AsyncBody::from_bytes(bytes))?)
         });
         Box::pin(async move { response.await? })
