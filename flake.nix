@@ -33,6 +33,9 @@
         libx11
         fontconfig
         freetype
+        # webrtc dlopens these for audio playout.
+        libpulseaudio
+        alsa-lib
       ];
     in
     {
