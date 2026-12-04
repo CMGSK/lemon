@@ -33,6 +33,11 @@
         libx11
         fontconfig
         freetype
+        # webrtc dlopens these for audio playout.
+        libpulseaudio
+        alsa-lib
+        # The VA-API decoder dlopens libavcodec and libavutil.
+        ffmpeg
       ];
     in
     {
@@ -40,8 +45,23 @@
         nativeBuildInputs = [
           rust
           pkgs.pkg-config
+          # webrtc-sys links a prebuilt libwebrtc that needs clang >= 21.
+          pkgs.llvmPackages_21.clang
+          # The ffmpeg CLI generates streams for the VA-API decoder check.
+          pkgs.ffmpeg
+          # A local server for the tests in src/voice/live_tests.rs.
+          pkgs.livekit
         ];
-        buildInputs = runtimeLibs ++ [ pkgs.vulkan-headers ];
+        CC = "clang";
+        CXX = "clang++";
+        buildInputs = runtimeLibs ++ [
+          pkgs.vulkan-headers
+          pkgs.glib
+          # Headers for webrtc-sys' VA-API decoder. It dlopens libavcodec and
+          # libavutil at runtime instead of linking them.
+          pkgs.ffmpeg.dev
+          pkgs.libva
+        ];
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
       };
     };

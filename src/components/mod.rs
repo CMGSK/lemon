@@ -4,9 +4,11 @@ pub mod guild_rail;
 mod loadable;
 pub mod login;
 pub mod main_view;
+mod stream_stats;
 pub mod theme_toggle;
 pub mod user_avatar;
 mod user_panel;
+pub mod voice_view;
 
 use gpui_kit::{App, ClickEvent, Window};
 
