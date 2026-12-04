@@ -6,6 +6,7 @@ mod disk_cache;
 mod image_lru;
 mod runtime;
 mod store;
+mod voice;
 
 use app::Lemon;
 use gpui_kit::*;
