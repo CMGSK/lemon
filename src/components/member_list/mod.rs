@@ -252,6 +252,9 @@ impl MemberListView {
                 div()
                     .relative()
                     .flex_none()
+                    .text_size(px(12.))
+                    .line_height(px(14.))
+                    .text_center()
                     .child(
                         UserAvatar::new(member.name.clone(), member.avatar.clone()).size(px(28.)),
                     )
