@@ -1,12 +1,13 @@
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::timeline::{Body, Delivery, Entry};
+use super::timeline::{Attachment, Body, Delivery, Entry, Picture};
 use crate::components::ClickHandler;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
 
@@ -18,7 +19,8 @@ pub struct MessageRow {
     author: SharedString,
     avatar: Option<AvatarSource>,
     time: SharedString,
-    body: Body,
+    body: Option<Body>,
+    attachments: Vec<Attachment>,
     status: Status,
     continues_group: bool,
     on_retry: Option<ClickHandler>,
@@ -45,6 +47,7 @@ impl MessageRow {
             avatar: entry.author.avatar.clone(),
             time: entry.time_label.clone(),
             body: entry.body.clone(),
+            attachments: entry.attachments.clone(),
             status,
             continues_group,
             on_retry: None,
@@ -90,7 +93,7 @@ impl RenderOnce for MessageRow {
             .child(div().text_sm().font_semibold().child(self.author))
             .child(div().text_xs().text_color(muted).child(self.time));
 
-        let body = match self.body {
+        let body = self.body.map(|body| match body {
             Body::Text(text) => div()
                 .text_sm()
                 .when(matches!(self.status, Status::Sending), |this| {
@@ -98,7 +101,22 @@ impl RenderOnce for MessageRow {
                 })
                 .child(text),
             Body::Notice(text) => div().text_sm().italic().text_color(muted).child(text),
-        };
+        });
+
+        let attachments = (!self.attachments.is_empty()).then(|| {
+            v_flex().gap_1().py_1().items_start().children(
+                self.attachments.into_iter().enumerate().map(
+                    |(index, attachment)| match attachment {
+                        Attachment::Image(picture) => {
+                            render_picture(index, picture, self.playing, cx)
+                        }
+                        Attachment::File { name, size, url } => {
+                            render_file(index, name, size, url, cx)
+                        }
+                    },
+                ),
+            )
+        });
 
         let failure = match self.status {
             Status::Failed(error) => Some(
@@ -136,8 +154,88 @@ impl RenderOnce for MessageRow {
                     .flex_1()
                     .min_w_0()
                     .when(!self.continues_group, |this| this.child(header))
-                    .child(body)
+                    .children(body)
+                    .children(attachments)
                     .children(failure),
             )
     }
+}
+
+fn render_picture(index: usize, picture: Picture, playing: bool, cx: &App) -> AnyElement {
+    let Picture {
+        name,
+        still,
+        animated,
+        size,
+        full,
+    } = picture;
+    let muted = cx.theme().muted_foreground;
+    let frame = move |url: SharedString| img(url).size_full().object_fit(ObjectFit::Cover);
+    let url = match (playing, animated) {
+        (true, Some(animated)) => animated,
+        _ => still.clone(),
+    };
+    div()
+        .id(("attachment", index))
+        .w(size.width)
+        .h(size.height)
+        .flex_none()
+        .overflow_hidden()
+        .rounded_md()
+        .bg(cx.theme().muted)
+        .when_some(full, |this, full| {
+            this.cursor_pointer()
+                .on_click(move |_, _, cx| cx.open_url(&full))
+        })
+        .child(
+            frame(url)
+                // `img` keeps its current frame in element state, which needs an id.
+                .id("picture")
+                .with_loading(move || frame(still.clone()).into_any_element())
+                .with_fallback(move || {
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_2()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(name.clone())
+                        .into_any_element()
+                }),
+        )
+        .into_any_element()
+}
+
+fn render_file(
+    index: usize,
+    name: SharedString,
+    size: SharedString,
+    url: Option<SharedString>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .id(("attachment", index))
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted.opacity(0.4))
+        .child(Icon::new(IconName::File).text_color(theme.muted_foreground))
+        .child(div().text_sm().child(name))
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(size),
+        )
+        .when_some(url, |this, url| {
+            this.cursor_pointer()
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        })
+        .into_any_element()
 }

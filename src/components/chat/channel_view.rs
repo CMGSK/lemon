@@ -228,12 +228,7 @@ impl ChannelView {
             };
             let continues_group = this.timeline.continues_group(index);
             let mut row = MessageRow::new(index, entry, continues_group);
-            let animated = entry
-                .author
-                .avatar
-                .as_ref()
-                .is_some_and(|avatar| avatar.animated.is_some());
-            if animated && !continues_group {
+            if entry.animates() {
                 let view = view.clone();
                 row = row
                     .playing(this.hovered == Some(index))

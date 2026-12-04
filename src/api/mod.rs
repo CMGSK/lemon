@@ -9,6 +9,6 @@ pub use client::{Authenticated, AvatarUrls, Client, LoginOutcome, Media, Session
 pub use error::{ApiError, Error, Result};
 pub use gateway::{Gateway, GatewayEvent};
 pub use models::{
-    Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId, Message, MessageId, MessageKind,
-    User, UserId,
+    Attachment, Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId, Message, MessageId,
+    MessageKind, User, UserId,
 };
