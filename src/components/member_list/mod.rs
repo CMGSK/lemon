@@ -201,11 +201,11 @@ impl MemberListView {
                     )
                     .into_any_element()
             }
-            Row::Member(member) => self.render_member(row, member, cx),
+            Row::Member(member) => self.render_member(member, cx),
         }
     }
 
-    fn render_member(&self, row: Div, member: &MemberRow, cx: &App) -> AnyElement {
+    fn render_member(&self, member: &MemberRow, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let status_color = match member.presence {
             Presence::Online => theme.success,
@@ -236,38 +236,52 @@ impl MemberListView {
         };
 
         // UniformList lays out rows in prepaint, outside the outer image cache.
-        image_cache(self.images.clone())
-            .w_full()
+        let row = h_flex()
+            .id(member.id.clone())
+            .mx_2()
+            .px_2()
+            .h_8()
+            .gap_1p5()
+            .rounded_md()
+            .text_color(name_color)
+            .hover(|row| {
+                row.bg(theme.sidebar_accent.opacity(0.5))
+                    .text_color(name_color)
+            })
             .child(
-                row.id(member.id.clone())
+                div()
+                    .relative()
+                    .flex_none()
                     .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .child(
-                                UserAvatar::new(member.name.clone(), member.avatar.clone())
-                                    .size(px(28.)),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .bottom_0()
-                                    .right_0()
-                                    .size(px(10.))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(theme.sidebar)
-                                    .bg(status_color),
-                            ),
+                        UserAvatar::new(member.name.clone(), member.avatar.clone()).size(px(28.)),
                     )
                     .child(
                         div()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .text_color(name_color)
-                            .child(member.name.clone()),
+                            .absolute()
+                            .bottom_0()
+                            .right_0()
+                            .size(px(10.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(theme.sidebar)
+                            .bg(status_color),
                     ),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .child(member.name.clone()),
+            );
+        image_cache(self.images.clone())
+            .w_full()
+            .child(
+                v_flex()
+                    .h(px(ROW_HEIGHT))
+                    .w_full()
+                    .justify_center()
+                    .child(row),
             )
             .into_any_element()
     }
