@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use livekit::prelude::TrackSid;
 
-use crate::api::{Gateway, GuildId, Session, UserId, VoiceServer, VoiceSession};
+use crate::api::{ChannelId, Gateway, GuildId, Session, UserId, VoiceServer, VoiceSession};
 use crate::components::channel_list::ChannelSelected;
 use crate::runtime::spawn_request;
 use crate::voice::{Frame, LiveStream, VoiceCall, VoiceEvent};
@@ -68,6 +68,10 @@ impl VoiceView {
             state: State::Joining,
             names: HashMap::new(),
         }
+    }
+
+    pub fn channel_id(&self) -> &ChannelId {
+        &self.channel.id
     }
 
     /// Each voice server update means the room moved, so the call starts over.

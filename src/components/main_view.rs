@@ -79,6 +79,13 @@ impl MainView {
     }
 
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
+        // A second view of the joined channel would rejoin it, and the old
+        // view's leave, sent on release, would then disconnect both.
+        if let Some(Pane::Voice(voice)) = &self.pane
+            && voice.read(cx).channel_id() == &channel.id
+        {
+            return;
+        }
         let session = self.session.clone();
         self.pane = match channel.kind {
             ChannelKind::Voice => {
