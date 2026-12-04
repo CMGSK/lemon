@@ -6,7 +6,7 @@ use crate::api::{Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Ses
 use crate::components::channel_list::{ChannelList, ChannelSelected};
 use crate::components::chat::{Author, ChannelView};
 use crate::components::guild_rail::{GuildRail, GuildSelected};
-use crate::components::voice_view::VoiceView;
+use crate::components::voice_view::{LeftVoice, VoiceView};
 use crate::image_lru::ImageLru;
 
 pub struct MainView {
@@ -17,6 +17,8 @@ pub struct MainView {
     channels: Entity<ChannelList>,
     guild: Option<GuildId>,
     pane: Option<Pane>,
+    /// Outlives switching to a chat or another guild. Dropping it leaves.
+    call: Option<Call>,
     images: Entity<ImageLru>,
     _live: Task<()>,
     _subscriptions: [Subscription; 2],
@@ -24,7 +26,13 @@ pub struct MainView {
 
 enum Pane {
     Chat(Entity<ChannelView>),
-    Voice(Entity<VoiceView>),
+    /// Shows the call.
+    Voice,
+}
+
+struct Call {
+    view: Entity<VoiceView>,
+    _left: Subscription,
 }
 
 impl MainView {
@@ -72,6 +80,7 @@ impl MainView {
             channels,
             guild: None,
             pane: None,
+            call: None,
             images: ImageLru::new(cx),
             _live: live,
             _subscriptions: subscriptions,
@@ -79,52 +88,76 @@ impl MainView {
     }
 
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
-        // A second view of the joined channel would rejoin it, and the old
-        // view's leave, sent on release, would then disconnect both.
-        if let Some(Pane::Voice(voice)) = &self.pane
-            && voice.read(cx).channel_id() == &channel.id
-        {
-            return;
-        }
         let session = self.session.clone();
-        self.pane = match channel.kind {
-            ChannelKind::Voice => {
-                let Some(guild) = self.guild.clone() else {
-                    return;
-                };
-                let gateway = &self.gateway;
-                Some(Pane::Voice(cx.new(|cx| {
-                    VoiceView::new(session, gateway, guild, channel, cx)
-                })))
-            }
-            _ => {
-                let (me, images) = (self.me.clone(), self.images.clone());
+        if channel.kind != ChannelKind::Voice {
+            let (me, images) = (self.me.clone(), self.images.clone());
+            self.pane =
                 Some(Pane::Chat(cx.new(|cx| {
                     ChannelView::new(session, me, channel, images, window, cx)
-                })))
-            }
-        };
+                })));
+            cx.notify();
+            return;
+        }
+        // A second view of the joined channel would rejoin it, and the old
+        // view's leave, sent on release, would then disconnect both.
+        let joined = self
+            .call
+            .as_ref()
+            .is_some_and(|call| call.view.read(cx).channel_id() == &channel.id);
+        if !joined {
+            let Some(guild) = self.guild.clone() else {
+                return;
+            };
+            let gateway = &self.gateway;
+            let view = cx.new(|cx| VoiceView::new(session, gateway, guild, channel, cx));
+            let left = cx.subscribe(&view, |this, _, _: &LeftVoice, cx| this.leave(cx));
+            // Joining moves the gateway's voice state first, so the old
+            // call's leave no longer matches and is ignored.
+            self.call = Some(Call { view, _left: left });
+        }
+        self.pane = Some(Pane::Voice);
+        cx.notify();
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.call = None;
+        if matches!(self.pane, Some(Pane::Voice)) {
+            self.pane = None;
+        }
         cx.notify();
     }
 
     fn apply_live(&mut self, event: GatewayEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match (event, &self.pane) {
-            (GatewayEvent::Message(event), Some(Pane::Chat(chat))) => {
-                chat.update(cx, |chat, cx| chat.apply_live(event, cx));
+        match event {
+            GatewayEvent::Message(event) => {
+                if let Some(Pane::Chat(chat)) = &self.pane {
+                    chat.update(cx, |chat, cx| chat.apply_live(event, cx));
+                }
             }
-            (GatewayEvent::VoiceServer(server), Some(Pane::Voice(voice))) => {
-                voice.update(cx, |voice, cx| voice.connect(server, window, cx));
+            GatewayEvent::VoiceServer(server) => {
+                if let Some(call) = &self.call {
+                    call.view
+                        .update(cx, |voice, cx| voice.connect(server, window, cx));
+                }
             }
-            _ => {}
+            GatewayEvent::VoiceRefused { code, message } => {
+                if let Some(call) = &self.call {
+                    call.view
+                        .update(cx, |voice, cx| voice.refused(&code, &message, window, cx));
+                }
+            }
         }
     }
 }
 
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let pane = self.pane.as_ref().map(|pane| match pane {
-            Pane::Chat(chat) => chat.clone().into_any_element(),
-            Pane::Voice(voice) => voice.clone().into_any_element(),
+        let pane = self.pane.as_ref().and_then(|pane| match pane {
+            Pane::Chat(chat) => Some(chat.clone().into_any_element()),
+            Pane::Voice => self
+                .call
+                .as_ref()
+                .map(|call| call.view.clone().into_any_element()),
         });
         image_cache(self.images.clone()).size_full().child(
             h_flex()

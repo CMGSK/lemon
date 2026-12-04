@@ -20,10 +20,10 @@ use crate::components::channel_list::ChannelSelected;
 use crate::components::stream_stats::{self, ShownRate};
 use crate::runtime::spawn_request;
 use crate::voice::stats::StreamStats;
-use crate::voice::{Frame, LiveStream, VoiceCall, VoiceEvent};
+use crate::voice::{Frame, LiveStream, Microphone, VoiceCall, VoiceEvent};
 
-/// A voice channel joined muted, for watching screen shares. Dropping the
-/// view leaves the channel.
+/// A voice channel joined with the mic, where screen shares can be watched.
+/// Dropping the view leaves the channel.
 pub struct VoiceView {
     session: Session,
     channel: ChannelSelected,
@@ -46,6 +46,11 @@ enum State {
     },
     Failed(SharedString),
 }
+
+/// The Leave button was pressed.
+pub struct LeftVoice;
+
+impl EventEmitter<LeftVoice> for VoiceView {}
 
 struct Watching {
     streamer: ParticipantIdentity,
@@ -93,6 +98,21 @@ impl VoiceView {
         &self.channel.id
     }
 
+    /// Only a join the server turned down fails the view. A refused update,
+    /// such as watching a stream, leaves the call as it is.
+    pub fn refused(
+        &mut self,
+        code: &str,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        eprintln!("voice: refused ({code}): {message}");
+        if matches!(self.state, State::Joining) {
+            self.set_state(State::Failed(message.to_owned().into()), window, cx);
+        }
+    }
+
     /// Each voice server update means the room moved, so the call starts over.
     pub fn connect(&mut self, server: VoiceServer, window: &mut Window, cx: &mut Context<Self>) {
         if server
@@ -102,7 +122,7 @@ impl VoiceView {
         {
             return;
         }
-        let (call, mut events, mut frames) = VoiceCall::connect(&server);
+        let (call, mut events, mut frames) = VoiceCall::connect(&server, Microphone::Publish);
         let events = cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
@@ -439,7 +459,16 @@ impl Render for VoiceView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(Icon::new(IconName::Volume2).text_color(muted))
-            .child(div().font_semibold().child(self.channel.name.clone()));
+            .child(div().font_semibold().child(self.channel.name.clone()))
+            .child(div().flex_1())
+            .child(
+                Button::new("leave-voice")
+                    .danger()
+                    .small()
+                    .icon(IconName::PhoneOff)
+                    .label("Leave")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(LeftVoice))),
+            );
 
         let centered = |content: AnyElement| {
             v_flex()

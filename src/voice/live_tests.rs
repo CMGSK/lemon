@@ -21,7 +21,7 @@ use livekit_api::access_token::{AccessToken, VideoGrants};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use super::{Frame, LiveStream, VoiceCall, VoiceEvent};
+use super::{Frame, LiveStream, Microphone, VoiceCall, VoiceEvent};
 use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
 
@@ -199,13 +199,16 @@ struct Viewer {
 
 impl Viewer {
     fn join(server: &Server) -> Self {
-        let (call, events, frames) = VoiceCall::connect(&VoiceServer {
-            token: server.token("user_2_viewer"),
-            endpoint: server.url.clone(),
-            connection_id: "viewer".to_owned(),
-            channel_id: None,
-            e2ee_key: None,
-        });
+        let (call, events, frames) = VoiceCall::connect(
+            &VoiceServer {
+                token: server.token("user_2_viewer"),
+                endpoint: server.url.clone(),
+                connection_id: "viewer".to_owned(),
+                channel_id: None,
+                e2ee_key: None,
+            },
+            Microphone::Off,
+        );
         Self {
             call,
             events,

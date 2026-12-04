@@ -1,6 +1,6 @@
-//! A receive-only connection to a voice channel's LiveKit room: it lists who
-//! is screen sharing, decodes the one stream being watched, and plays that
-//! stream's audio.
+//! A connection to a voice channel's LiveKit room: it publishes the mic, plays
+//! everyone else's, lists who is screen sharing, decodes the one stream being
+//! watched, and plays that stream's audio.
 
 #[cfg(test)]
 mod live_tests;
@@ -15,6 +15,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gpui_kit::RenderImage;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
+use livekit::options::TrackPublishOptions;
 use livekit::prelude::*;
 use livekit::track::VideoQuality;
 use livekit::webrtc::native::yuv_helper;
@@ -64,6 +65,14 @@ pub struct Frame {
     pub image: Arc<RenderImage>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Microphone {
+    Publish,
+    /// Listen only, so the live tests never record.
+    #[cfg(test)]
+    Off,
+}
+
 /// Dropping the call leaves the room.
 pub struct VoiceCall {
     watch: UnboundedSender<Option<ParticipantIdentity>>,
@@ -72,6 +81,7 @@ pub struct VoiceCall {
 impl VoiceCall {
     pub fn connect(
         server: &VoiceServer,
+        microphone: Microphone,
     ) -> (
         Self,
         UnboundedReceiver<VoiceEvent>,
@@ -91,21 +101,25 @@ impl VoiceCall {
         });
         let (endpoint, token) = (server.endpoint.clone(), server.token.clone());
         RUNTIME.spawn(async move {
-            // Plays subscribed audio tracks on the default output. Recording
-            // only starts once a local audio track is published, which a call
-            // never does.
-            let speakers = PlatformAudio::new()
-                .inspect_err(|error| eprintln!("voice: no audio output: {error}"))
+            // Plays subscribed audio tracks on the default output, and records
+            // the default input once the mic track is published.
+            let audio = PlatformAudio::new()
+                .inspect_err(|error| eprintln!("voice: no audio device: {error}"))
                 .ok();
             match Room::connect(&endpoint, &token, options).await {
                 Ok((room, room_events)) => {
+                    if let Some(audio) =
+                        audio.as_ref().filter(|_| microphone == Microphone::Publish)
+                    {
+                        publish_microphone(&room, audio).await;
+                    }
                     let call = Call {
                         room,
                         events,
                         frames,
                         watched: None,
                         forwarder: None,
-                        _speakers: speakers,
+                        _audio: audio,
                     };
                     call.run(room_events, requests).await;
                 }
@@ -132,7 +146,23 @@ struct Call {
     frames: watch::Sender<Option<Frame>>,
     watched: Option<Watched>,
     forwarder: Option<JoinHandle<()>>,
-    _speakers: Option<PlatformAudio>,
+    _audio: Option<PlatformAudio>,
+}
+
+async fn publish_microphone(room: &Room, audio: &PlatformAudio) {
+    let track = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+    let options = TrackPublishOptions {
+        source: TrackSource::Microphone,
+        ..Default::default()
+    };
+    // Without SPEAK the grant can't publish, and the member still listens.
+    if let Err(error) = room
+        .local_participant()
+        .publish_track(LocalTrack::Audio(track), options)
+        .await
+    {
+        eprintln!("voice: listening only: {error}");
+    }
 }
 
 struct Watched {
@@ -270,6 +300,10 @@ impl Call {
                 }
             }
             TrackSource::ScreenshareAudio => {}
+            TrackSource::Microphone => {
+                publication.set_subscribed(true);
+                return;
+            }
             _ => return,
         }
         self.sync(&participant.identity());

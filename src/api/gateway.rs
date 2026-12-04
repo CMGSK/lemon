@@ -24,6 +24,11 @@ const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 pub enum GatewayEvent {
     Message(MessageEvent),
     VoiceServer(VoiceServer),
+    /// The server turned down a voice join or update (op 12).
+    VoiceRefused {
+        code: String,
+        message: String,
+    },
 }
 
 pub enum MessageEvent {
@@ -99,7 +104,7 @@ impl Gateway {
         self.commands.unbounded_send(Command::Focus(guild)).ok();
     }
 
-    /// Joins muted and publishing nothing. The server answers with
+    /// Joins unmuted with the mic and no camera or stream. The server answers with
     /// [`GatewayEvent::VoiceServer`]; dropping the session leaves.
     pub fn join_voice(&self, guild: GuildId, channel: ChannelId) -> VoiceSession {
         let join = VoiceJoin {
@@ -187,6 +192,12 @@ struct Payload {
     d: Value,
     s: Option<u64>,
     t: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    code: String,
+    message: String,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +298,7 @@ impl Connection {
                             acked = true;
                             Ok(())
                         }
+                        12 => self.refused(payload.d),
                         _ => Ok(()),
                     };
                     if let Err(disconnect) = result {
@@ -410,6 +422,16 @@ impl Connection {
             .map_err(|_| Disconnect::Stop)
     }
 
+    fn refused(&self, d: Value) -> Result<(), Disconnect> {
+        let Ok(Refusal { code, message }) = serde_json::from_value(d) else {
+            eprintln!("gateway: skipped a malformed gateway error");
+            return Ok(());
+        };
+        self.events
+            .unbounded_send(GatewayEvent::VoiceRefused { code, message })
+            .map_err(|_| Disconnect::Stop)
+    }
+
     async fn voice_assigned(
         &mut self,
         server: &VoiceServer,
@@ -451,13 +473,13 @@ fn focus(guild: &GuildId) -> Value {
     json!({"op": 14, "d": {"subscriptions": {guild.as_str(): {"active": true}}}})
 }
 
-/// lemon only watches, so it joins muted with no camera or stream.
+/// lemon talks and watches, but publishes no camera or stream.
 fn voice_state(voice: &Voice) -> Value {
     json!({"op": 4, "d": {
         "guild_id": voice.join.guild.as_str(),
         "channel_id": voice.join.channel.as_str(),
         "connection_id": voice.connection_id,
-        "self_mute": true,
+        "self_mute": false,
         "self_deaf": false,
         "self_video": false,
         "self_stream": false,
@@ -560,13 +582,13 @@ mod tests {
     }
 
     #[test]
-    fn joining_is_muted_and_publishes_nothing() {
+    fn joining_publishes_only_the_mic() {
         let payload = voice_state(&voice(None, None));
         assert_eq!(
             payload,
             json!({"op": 4, "d": {
                 "guild_id": "1", "channel_id": "2", "connection_id": null,
-                "self_mute": true, "self_deaf": false, "self_video": false,
+                "self_mute": false, "self_deaf": false, "self_video": false,
                 "self_stream": false, "viewer_stream_keys": [],
             }})
         );
