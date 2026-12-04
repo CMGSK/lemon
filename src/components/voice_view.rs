@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
@@ -16,7 +17,9 @@ use livekit::prelude::TrackSid;
 
 use crate::api::{ChannelId, Gateway, GuildId, Session, UserId, VoiceServer, VoiceSession};
 use crate::components::channel_list::ChannelSelected;
+use crate::components::stream_stats::{self, ShownRate};
 use crate::runtime::spawn_request;
+use crate::voice::stats::StreamStats;
 use crate::voice::{Frame, LiveStream, VoiceCall, VoiceEvent};
 
 /// A voice channel joined muted, for watching screen shares. Dropping the
@@ -28,6 +31,8 @@ pub struct VoiceView {
     state: State,
     /// `None` while the name is loading or when it failed to load.
     names: HashMap<UserId, Option<SharedString>>,
+    /// Kept while switching streams.
+    show_stats: bool,
 }
 
 enum State {
@@ -45,6 +50,19 @@ enum State {
 struct Watching {
     track: TrackSid,
     frame: Option<Arc<RenderImage>>,
+    stats: Option<Box<StreamStats>>,
+    shown: ShownRate,
+}
+
+impl Watching {
+    fn new(track: TrackSid) -> Self {
+        Self {
+            track,
+            frame: None,
+            stats: None,
+            shown: ShownRate::default(),
+        }
+    }
 }
 
 impl VoiceView {
@@ -67,6 +85,7 @@ impl VoiceView {
             channel: channel.clone(),
             state: State::Joining,
             names: HashMap::new(),
+            show_stats: false,
         }
     }
 
@@ -119,7 +138,10 @@ impl VoiceView {
     }
 
     fn apply(&mut self, event: VoiceEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let State::Live { streams, .. } = &mut self.state else {
+        let State::Live {
+            streams, watching, ..
+        } = &mut self.state
+        else {
             return;
         };
         match event {
@@ -140,7 +162,15 @@ impl VoiceView {
                     self.watch(None, window, cx);
                 }
             }
-            VoiceEvent::Stats(_) => {}
+            VoiceEvent::Stats(stats) => {
+                // Stats of a stream watched before are stale.
+                let Some(watching) = watching.as_mut().filter(|w| w.track == stats.track_sid)
+                else {
+                    return;
+                };
+                watching.shown.sample(Instant::now());
+                watching.stats = Some(stats);
+            }
             VoiceEvent::Disconnected(reason) => {
                 self.set_state(
                     State::Failed(format!("Disconnected: {reason}").into()),
@@ -201,8 +231,7 @@ impl VoiceView {
         });
         self.voice.watch(streamer);
         call.watch(track.clone());
-        let previous =
-            std::mem::replace(watching, track.map(|track| Watching { track, frame: None }));
+        let previous = std::mem::replace(watching, track.map(Watching::new));
         if let Some(frame) = previous.and_then(|watching| watching.frame) {
             cx.drop_image(frame, Some(window));
         }
@@ -218,7 +247,10 @@ impl VoiceView {
             return;
         };
         let image = match frame {
-            Some(frame) if frame.track_sid == watching.track => Some(frame.image),
+            Some(frame) if frame.track_sid == watching.track => {
+                watching.shown.count();
+                Some(frame.image)
+            }
             Some(_) => return,
             None => None,
         };
@@ -289,13 +321,7 @@ impl VoiceView {
                 .into_any_element()
         };
         let screen = match watching {
-            Some(Watching {
-                frame: Some(frame), ..
-            }) => img(ImageSource::Render(frame.clone()))
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            Some(Watching { frame: None, .. }) => Spinner::new().into_any_element(),
+            Some(watching) => self.render_watching(streams, watching, cx),
             None if streams.is_empty() => div().into_any_element(),
             None => div()
                 .text_color(muted)
@@ -322,6 +348,75 @@ impl VoiceView {
                     .justify_center()
                     .child(screen),
             )
+            .into_any_element()
+    }
+
+    /// The watched stream with its decoder badge, and the stats for nerds
+    /// panel when it is toggled on.
+    fn render_watching(
+        &self,
+        streams: &[LiveStream],
+        watching: &Watching,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let content = match &watching.frame {
+            Some(frame) => img(ImageSource::Render(frame.clone()))
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => Spinner::new().into_any_element(),
+        };
+        let stats = watching.stats.as_deref();
+        let toggle = Button::new("stats-for-nerds-toggle")
+            .ghost()
+            .xsmall()
+            .icon(IconName::ChartColumn)
+            .tooltip("Stats for nerds")
+            .selected(self.show_stats)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_stats = !this.show_stats;
+                cx.notify();
+            }));
+        let panel = self.show_stats.then(|| {
+            let streamer = streams
+                .iter()
+                .find(|stream| stream.track_sid == watching.track)
+                .map(|stream| self.streamer_name(&stream.user_id))
+                .unwrap_or_default();
+            div()
+                .absolute()
+                .top_10()
+                .right_2()
+                .bottom_2()
+                .child(stream_stats::panel(
+                    stats,
+                    watching.shown.fps(),
+                    &streamer,
+                    watching.track.as_str(),
+                    cx,
+                ))
+        });
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(content)
+            .child(div().absolute().top_2().left_2().child(stream_stats::badge(
+                stats.and_then(|s| s.video.as_ref()),
+                cx,
+            )))
+            .child(
+                div()
+                    .absolute()
+                    .top_2()
+                    .right_2()
+                    .rounded_md()
+                    .bg(cx.theme().background.opacity(0.8))
+                    .child(toggle),
+            )
+            .children(panel)
             .into_any_element()
     }
 }
