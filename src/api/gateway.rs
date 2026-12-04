@@ -22,6 +22,11 @@ const FATAL_CLOSES: [u16; 4] = [4004, 4010, 4011, 4012];
 const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 
 pub enum GatewayEvent {
+    Message(MessageEvent),
+    VoiceServer(VoiceServer),
+}
+
+pub enum MessageEvent {
     Created(Message),
     Edited(Message),
     Deleted {
@@ -30,7 +35,7 @@ pub enum GatewayEvent {
     },
 }
 
-impl GatewayEvent {
+impl MessageEvent {
     pub fn channel_id(&self) -> &ChannelId {
         match self {
             Self::Created(message) | Self::Edited(message) => &message.channel_id,
@@ -39,37 +44,112 @@ impl GatewayEvent {
     }
 }
 
+/// The LiveKit room to join for the voice channel this session asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct VoiceServer {
+    pub token: String,
+    pub endpoint: String,
+    pub connection_id: String,
+    #[serde(default)]
+    pub channel_id: Option<ChannelId>,
+    /// Present when everyone in the channel can do end-to-end encryption.
+    #[serde(default)]
+    pub e2ee_key: Option<String>,
+}
+
 pub struct Gateway {
-    focus: UnboundedSender<GuildId>,
+    commands: UnboundedSender<Command>,
     task: JoinHandle<()>,
+}
+
+enum Command {
+    Focus(GuildId),
+    Join(VoiceJoin),
+    Leave(ChannelId),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct VoiceJoin {
+    guild: GuildId,
+    channel: ChannelId,
+    watching: Option<String>,
 }
 
 impl Gateway {
     pub fn connect(session: &Session) -> (Self, UnboundedReceiver<GatewayEvent>) {
         let (events, received) = mpsc::unbounded();
-        let (focus, focus_requests) = mpsc::unbounded();
+        let (commands, command_requests) = mpsc::unbounded();
         let connection = Connection {
             url: format!("{}?v=1&encoding=json", session.gateway_url()),
             token: session.token().to_owned(),
             events,
             resume: None,
             seq: None,
+            ready: false,
             focused: None,
+            voice: None,
         };
-        let task = crate::runtime::RUNTIME.spawn(connection.run(focus_requests));
-        (Self { focus, task }, received)
+        let task = crate::runtime::RUNTIME.spawn(connection.run(command_requests));
+        (Self { commands, task }, received)
     }
 
     /// Large guilds only send events to sessions that say they are looking
     /// at them.
     pub fn focus_guild(&self, guild: GuildId) {
-        self.focus.unbounded_send(guild).ok();
+        self.commands.unbounded_send(Command::Focus(guild)).ok();
+    }
+
+    /// Joins muted and publishing nothing. The server answers with
+    /// [`GatewayEvent::VoiceServer`]; dropping the session leaves.
+    pub fn join_voice(&self, guild: GuildId, channel: ChannelId) -> VoiceSession {
+        let join = VoiceJoin {
+            guild,
+            channel,
+            watching: None,
+        };
+        self.commands
+            .unbounded_send(Command::Join(join.clone()))
+            .ok();
+        VoiceSession {
+            commands: self.commands.clone(),
+            join,
+        }
     }
 }
 
 impl Drop for Gateway {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+pub struct VoiceSession {
+    commands: UnboundedSender<Command>,
+    join: VoiceJoin,
+}
+
+impl VoiceSession {
+    /// Tells the server whose stream this client watches, so the streamer
+    /// sees it among the viewers. `connection_id` is the streamer's.
+    pub fn watch(&mut self, connection_id: Option<&str>) {
+        self.join.watching = connection_id.map(|connection_id| {
+            format!(
+                "{}:{}:{connection_id}",
+                self.join.guild.as_str(),
+                self.join.channel.as_str()
+            )
+        });
+        self.commands
+            .unbounded_send(Command::Join(self.join.clone()))
+            .ok();
+    }
+}
+
+impl Drop for VoiceSession {
+    fn drop(&mut self) {
+        self.commands
+            .unbounded_send(Command::Leave(self.join.channel.clone()))
+            .ok();
     }
 }
 
@@ -81,7 +161,16 @@ struct Connection {
     events: UnboundedSender<GatewayEvent>,
     resume: Option<String>,
     seq: Option<u64>,
+    /// Commands wait until the server has answered IDENTIFY or RESUME.
+    ready: bool,
     focused: Option<GuildId>,
+    voice: Option<Voice>,
+}
+
+struct Voice {
+    join: VoiceJoin,
+    /// Known once the server answers the join with a voice server.
+    connection_id: Option<String>,
 }
 
 enum Disconnect {
@@ -117,10 +206,10 @@ struct Deleted {
 }
 
 impl Connection {
-    async fn run(mut self, mut focus_requests: UnboundedReceiver<GuildId>) {
+    async fn run(mut self, mut commands: UnboundedReceiver<Command>) {
         let mut backoff = MIN_BACKOFF;
         loop {
-            match self.connect_once(&mut focus_requests, &mut backoff).await {
+            match self.connect_once(&mut commands, &mut backoff).await {
                 Disconnect::Retry(reason) => eprintln!("gateway: {reason}, reconnecting"),
                 Disconnect::Expired(reason) => {
                     eprintln!("gateway: {reason}, starting a new session");
@@ -139,9 +228,10 @@ impl Connection {
 
     async fn connect_once(
         &mut self,
-        focus_requests: &mut UnboundedReceiver<GuildId>,
+        commands: &mut UnboundedReceiver<Command>,
         backoff: &mut Duration,
     ) -> Disconnect {
+        self.ready = false;
         let mut socket = match connect_async(&self.url).await {
             Ok((socket, _)) => socket,
             Err(error) => return Disconnect::Retry(error.to_string()),
@@ -174,11 +264,9 @@ impl Connection {
                         return disconnect;
                     }
                 }
-                guild = focus_requests.next() => {
-                    let Some(guild) = guild else { return Disconnect::Stop };
-                    let request = focus(&guild);
-                    self.focused = Some(guild);
-                    if let Err(disconnect) = send(&mut socket, request).await {
+                command = commands.next(), if self.ready => {
+                    let Some(command) = command else { return Disconnect::Stop };
+                    if let Err(disconnect) = self.apply(command, &mut socket).await {
                         return disconnect;
                     }
                 }
@@ -209,6 +297,46 @@ impl Connection {
         }
     }
 
+    async fn apply(&mut self, command: Command, socket: &mut Socket) -> Result<(), Disconnect> {
+        match command {
+            Command::Focus(guild) => {
+                let request = focus(&guild);
+                self.focused = Some(guild);
+                send(socket, request).await
+            }
+            Command::Join(join) => {
+                if let Some(voice) = &mut self.voice
+                    && voice.join.channel == join.channel
+                {
+                    voice.join = join;
+                    // A join without a connection id would open a second
+                    // connection. The voice server answer sends this update.
+                    return match &voice.connection_id {
+                        Some(_) => send(socket, voice_state(voice)).await,
+                        None => Ok(()),
+                    };
+                }
+                if let Some(previous) = self.voice.take() {
+                    send(socket, leave(&previous)).await?;
+                }
+                let voice = Voice {
+                    join,
+                    connection_id: None,
+                };
+                let request = voice_state(&voice);
+                self.voice = Some(voice);
+                send(socket, request).await
+            }
+            Command::Leave(channel) => match self.voice.take() {
+                Some(voice) if voice.join.channel == channel => send(socket, leave(&voice)).await,
+                other => {
+                    self.voice = other;
+                    Ok(())
+                }
+            },
+        }
+    }
+
     async fn handshake(&self, socket: &mut Socket) -> Result<(), Disconnect> {
         let payload = match &self.resume {
             Some(session_id) => json!({"op": 6, "d": {
@@ -216,7 +344,12 @@ impl Connection {
             }}),
             None => json!({"op": 2, "d": {
                 "token": self.token,
-                "properties": {"os": std::env::consts::OS, "browser": "lemon", "device": "desktop"},
+                // A voice channel is end-to-end encrypted only while every
+                // client in it says it can be.
+                "properties": {
+                    "os": std::env::consts::OS, "browser": "lemon", "device": "desktop",
+                    "e2ee_capable": true,
+                },
             }}),
         };
         send(socket, payload).await
@@ -240,33 +373,73 @@ impl Connection {
                 if let Ok(Ready { session_id }) = serde_json::from_value(payload.d) {
                     self.resume = Some(session_id);
                 }
+                // The voice connection ended with the previous session.
+                if let Some(voice) = &mut self.voice {
+                    voice.connection_id = None;
+                    send(socket, voice_state(voice)).await?;
+                }
                 return self.session_started(socket, backoff).await;
             }
             Some("RESUMED") => return self.session_started(socket, backoff).await,
-            Some("MESSAGE_CREATE") => serde_json::from_value(payload.d).map(GatewayEvent::Created),
-            Some("MESSAGE_UPDATE") => serde_json::from_value(payload.d).map(GatewayEvent::Edited),
-            Some("MESSAGE_DELETE") => serde_json::from_value(payload.d)
-                .map(|Deleted { id, channel_id }| GatewayEvent::Deleted { id, channel_id }),
+            Some("MESSAGE_CREATE") => serde_json::from_value(payload.d)
+                .map(|message| GatewayEvent::Message(MessageEvent::Created(message))),
+            Some("MESSAGE_UPDATE") => serde_json::from_value(payload.d)
+                .map(|message| GatewayEvent::Message(MessageEvent::Edited(message))),
+            Some("MESSAGE_DELETE") => {
+                serde_json::from_value(payload.d).map(|Deleted { id, channel_id }| {
+                    GatewayEvent::Message(MessageEvent::Deleted { id, channel_id })
+                })
+            }
+            Some("VOICE_SERVER_UPDATE") => {
+                serde_json::from_value(payload.d).map(GatewayEvent::VoiceServer)
+            }
             _ => return Ok(()),
         };
-        match event {
-            Ok(event) => self
-                .events
-                .unbounded_send(event)
-                .map_err(|_| Disconnect::Stop),
+        let event = match event {
+            Ok(event) => event,
             Err(error) => {
                 eprintln!("gateway: skipped a malformed event: {error}");
-                Ok(())
+                return Ok(());
             }
+        };
+        if let GatewayEvent::VoiceServer(server) = &event {
+            self.voice_assigned(server, socket).await?;
         }
+        self.events
+            .unbounded_send(event)
+            .map_err(|_| Disconnect::Stop)
+    }
+
+    async fn voice_assigned(
+        &mut self,
+        server: &VoiceServer,
+        socket: &mut Socket,
+    ) -> Result<(), Disconnect> {
+        let Some(voice) = &mut self.voice else {
+            return Ok(());
+        };
+        if server
+            .channel_id
+            .as_ref()
+            .is_some_and(|channel| *channel != voice.join.channel)
+        {
+            return Ok(());
+        }
+        let first = voice.connection_id.is_none();
+        voice.connection_id = Some(server.connection_id.clone());
+        if first && voice.join.watching.is_some() {
+            send(socket, voice_state(voice)).await?;
+        }
+        Ok(())
     }
 
     async fn session_started(
-        &self,
+        &mut self,
         socket: &mut Socket,
         backoff: &mut Duration,
     ) -> Result<(), Disconnect> {
         *backoff = MIN_BACKOFF;
+        self.ready = true;
         match &self.focused {
             Some(guild) => send(socket, focus(guild)).await,
             None => Ok(()),
@@ -278,6 +451,39 @@ fn focus(guild: &GuildId) -> Value {
     json!({"op": 14, "d": {"subscriptions": {guild.as_str(): {"active": true}}}})
 }
 
+/// lemon only watches, so it joins muted with no camera or stream. It must
+/// not deafen: the server lets deafened clients subscribe to nothing.
+fn voice_state(voice: &Voice) -> Value {
+    json!({"op": 4, "d": {
+        "guild_id": voice.join.guild.as_str(),
+        "channel_id": voice.join.channel.as_str(),
+        "connection_id": voice.connection_id,
+        "self_mute": true,
+        "self_deaf": false,
+        "self_video": false,
+        "self_stream": false,
+        "viewer_stream_keys": voice.join.watching.as_slice(),
+    }})
+}
+
+/// Before the server assigns a connection id, a null guild and channel end
+/// every voice connection of this session, and lemon opens only one.
+fn leave(voice: &Voice) -> Value {
+    let guild = voice
+        .connection_id
+        .as_ref()
+        .map(|_| voice.join.guild.as_str());
+    json!({"op": 4, "d": {
+        "guild_id": guild,
+        "channel_id": null,
+        "connection_id": voice.connection_id,
+        "self_mute": true,
+        "self_deaf": true,
+        "self_video": false,
+        "self_stream": false,
+        "viewer_stream_keys": [],
+    }})
+}
 async fn send(socket: &mut Socket, payload: Value) -> Result<(), Disconnect> {
     socket
         .send(Frame::Text(payload.to_string().into()))
@@ -311,5 +517,79 @@ async fn next_payload(socket: &mut Socket) -> Result<Payload, Disconnect> {
             Frame::Close(None) => return Err(Disconnect::Retry("connection closed".into())),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn voice(connection_id: Option<&str>, watching: Option<&str>) -> Voice {
+        Voice {
+            join: VoiceJoin {
+                guild: serde_json::from_value(json!("1")).unwrap(),
+                channel: serde_json::from_value(json!("2")).unwrap(),
+                watching: watching.map(str::to_owned),
+            },
+            connection_id: connection_id.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn voice_server_without_a_key_is_unencrypted() {
+        let server: VoiceServer = serde_json::from_value(json!({
+            "token": "jwt", "endpoint": "wss://voice.example", "guild_id": "1",
+            "channel_id": "2", "connection_id": "abc",
+        }))
+        .unwrap();
+        assert_eq!(server.token, "jwt");
+        assert_eq!(server.endpoint, "wss://voice.example");
+        assert_eq!(server.connection_id, "abc");
+        assert_eq!(server.channel_id.as_ref().map(ChannelId::as_str), Some("2"));
+        assert_eq!(server.e2ee_key, None);
+    }
+
+    #[test]
+    fn voice_server_carries_the_e2ee_key() {
+        let server: VoiceServer = serde_json::from_value(json!({
+            "token": "jwt", "endpoint": "wss://voice.example",
+            "connection_id": "abc", "e2ee_key": "secret",
+        }))
+        .unwrap();
+        assert_eq!(server.channel_id, None);
+        assert_eq!(server.e2ee_key.as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn joining_is_muted_and_publishes_nothing() {
+        let payload = voice_state(&voice(None, None));
+        assert_eq!(
+            payload,
+            json!({"op": 4, "d": {
+                "guild_id": "1", "channel_id": "2", "connection_id": null,
+                "self_mute": true, "self_deaf": false, "self_video": false,
+                "self_stream": false, "viewer_stream_keys": [],
+            }})
+        );
+    }
+
+    #[test]
+    fn watching_names_the_stream_key() {
+        let payload = voice_state(&voice(Some("me"), Some("1:2:them")));
+        assert_eq!(payload["d"]["connection_id"], "me");
+        assert_eq!(payload["d"]["viewer_stream_keys"], json!(["1:2:them"]));
+    }
+
+    #[test]
+    fn leaving_targets_the_connection_once_known() {
+        let known = leave(&voice(Some("me"), Some("1:2:them")));
+        assert_eq!(known["d"]["guild_id"], "1");
+        assert_eq!(known["d"]["channel_id"], Value::Null);
+        assert_eq!(known["d"]["connection_id"], "me");
+        assert_eq!(known["d"]["viewer_stream_keys"], json!([]));
+
+        let pending = leave(&voice(None, None));
+        assert_eq!(pending["d"]["guild_id"], Value::Null);
+        assert_eq!(pending["d"]["connection_id"], Value::Null);
     }
 }

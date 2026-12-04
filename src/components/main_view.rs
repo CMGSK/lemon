@@ -77,6 +77,9 @@ impl MainView {
     }
 
     fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
+        let GatewayEvent::Message(event) = event else {
+            return;
+        };
         if let Some(chat) = &self.chat {
             chat.update(cx, |chat, cx| chat.apply_live(event, cx));
         }
