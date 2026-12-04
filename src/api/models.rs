@@ -191,11 +191,27 @@ pub struct Message {
     pub content: String,
     pub timestamp: jiff::Timestamp,
     #[serde(default)]
-    pub attachments: Vec<serde::de::IgnoredAny>,
+    pub attachments: Vec<Attachment>,
     /// Echoes the nonce this client sent, which ties a live event to a
     /// pending send.
     #[serde(default)]
     pub nonce: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Attachment {
+    pub filename: String,
+    pub size: u64,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -305,12 +321,33 @@ mod tests {
             "author": {"id": "1", "username": "ame", "global_name": null, "avatar": null},
             "content": "hi", "timestamp": "2026-08-31T09:14:02.000Z",
             "edited_timestamp": null, "pinned": false, "mentions": [], "embeds": [],
-            "attachments": [{"id": "9", "filename": "cat.png"}],
+            "attachments": [{"id": "9", "filename": "notes.txt", "size": 12}],
         }))
         .expect("message");
         assert_eq!(message.kind, MessageKind::Reply);
-        assert_eq!(message.attachments.len(), 1);
+        assert_eq!(message.attachments[0].filename, "notes.txt");
+        assert_eq!(message.attachments[0].content_type, None);
         assert_eq!(message.timestamp.as_second(), 1_788_167_642);
+    }
+
+    #[test]
+    fn parses_a_full_attachment() {
+        let attachment: Attachment = serde_json::from_value(json!({
+            "id": "9", "filename": "cat.png", "size": 48_213,
+            "content_type": "image/png",
+            "url": "https://cdn.test/attachments/5/9/cat.png",
+            "proxy_url": "https://media.test/attachments/5/9/cat.png?sig=x",
+            "width": 1024, "height": null,
+            "placeholder": "abc", "flags": 0, "nsfw": false, "duration": null,
+        }))
+        .expect("attachment");
+        assert_eq!(attachment.size, 48_213);
+        assert_eq!(attachment.content_type.as_deref(), Some("image/png"));
+        assert_eq!(
+            attachment.proxy_url.as_deref(),
+            Some("https://media.test/attachments/5/9/cat.png?sig=x")
+        );
+        assert_eq!((attachment.width, attachment.height), (Some(1024), None));
     }
 
     #[test]

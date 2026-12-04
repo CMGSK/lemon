@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui_kit::SharedString;
+use gpui_kit::{Pixels, SharedString, Size, px, size};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
@@ -10,6 +10,8 @@ use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
 use crate::components::user_avatar::AvatarSource;
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
+const PICTURE_MAX: (u32, u32) = (400, 300);
+const PICTURE_FALLBACK: (u32, u32) = (300, 200);
 
 #[derive(Default)]
 pub struct Timeline {
@@ -18,7 +20,9 @@ pub struct Timeline {
 
 pub struct Entry {
     pub author: Author,
-    pub body: Body,
+    /// `None` only when there are attachments to show instead.
+    pub body: Option<Body>,
+    pub attachments: Vec<Attachment>,
     pub sent_at: Timestamp,
     pub time_label: SharedString,
     pub delivery: Delivery,
@@ -35,6 +39,25 @@ pub struct Author {
 pub enum Body {
     Text(SharedString),
     Notice(SharedString),
+}
+
+#[derive(Clone)]
+pub enum Attachment {
+    Image(Picture),
+    File {
+        name: SharedString,
+        size: SharedString,
+        url: Option<SharedString>,
+    },
+}
+
+#[derive(Clone)]
+pub struct Picture {
+    pub name: SharedString,
+    pub still: SharedString,
+    pub animated: Option<SharedString>,
+    pub size: Size<Pixels>,
+    pub full: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,17 +102,21 @@ impl Author {
 impl Entry {
     fn new(message: api::Message, media: &Media) -> Self {
         let author = Author::new(&message.author, media);
-        let body = match (message.kind, message.content.is_empty()) {
-            (MessageKind::UserJoin, _) => Body::Notice(format!("{} joined.", author.name).into()),
-            (_, false) => Body::Text(message.content.into()),
-            (_, true) if !message.attachments.is_empty() => {
-                Body::Notice("Sent an attachment lemon can't show yet.".into())
-            }
-            (_, true) => Body::Notice("Sent a message lemon can't show yet.".into()),
+        let attachments: Vec<Attachment> = message
+            .attachments
+            .into_iter()
+            .map(Attachment::new)
+            .collect();
+        let body = match message.kind {
+            MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
+            _ if !message.content.is_empty() => Some(Body::Text(message.content.into())),
+            _ if !attachments.is_empty() => None,
+            _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
         };
         Self {
             author,
             body,
+            attachments,
             sent_at: message.timestamp,
             time_label: time_label(message.timestamp),
             delivery: Delivery::Sent(message.id),
@@ -100,11 +127,28 @@ impl Entry {
         let now = Timestamp::now();
         Self {
             author,
-            body: Body::Text(content),
+            body: Some(Body::Text(content)),
+            attachments: Vec::new(),
             sent_at: now,
             time_label: time_label(now),
             delivery: Delivery::Sending(nonce),
         }
+    }
+
+    pub fn animates(&self) -> bool {
+        let avatar = self
+            .author
+            .avatar
+            .as_ref()
+            .is_some_and(|avatar| avatar.animated.is_some());
+        avatar
+            || self.attachments.iter().any(|attachment| {
+                matches!(attachment, Attachment::Image(picture) if picture.animated.is_some())
+            })
+    }
+
+    fn is_notice(&self) -> bool {
+        matches!(self.body, Some(Body::Notice(_)))
     }
 
     fn id(&self) -> Option<&MessageId> {
@@ -193,7 +237,7 @@ impl Timeline {
         self.entries
             .iter()
             .find_map(|entry| match (&entry.delivery, &entry.body) {
-                (Delivery::Sending(nonce), Body::Text(content)) => {
+                (Delivery::Sending(nonce), Some(Body::Text(content))) => {
                     Some((nonce.clone(), content.clone()))
                 }
                 _ => None,
@@ -233,8 +277,8 @@ impl Timeline {
         let Some(entry) = self.entries.get(index) else {
             return false;
         };
-        matches!(previous.body, Body::Text(_))
-            && matches!(entry.body, Body::Text(_))
+        !previous.is_notice()
+            && !entry.is_notice()
             && previous.author.id == entry.author.id
             && entry.sent_at.duration_since(previous.sent_at) < GROUP_WINDOW
     }
@@ -250,6 +294,78 @@ impl Timeline {
             .iter()
             .rposition(|entry| entry.nonce() == Some(nonce))
     }
+}
+
+impl Attachment {
+    fn new(attachment: api::Attachment) -> Self {
+        let is_image = attachment
+            .content_type
+            .as_deref()
+            .is_some_and(|kind| kind.starts_with("image/"));
+        let full = attachment.url.or(attachment.proxy_url.clone());
+        if is_image && let Some(source) = attachment.proxy_url.as_deref().or(full.as_deref()) {
+            let (width, height) = display_size(attachment.width, attachment.height);
+            let scaled = format!("width={}&height={}", width * 2, height * 2);
+            let (still, animated) = match attachment.proxy_url.as_deref() {
+                Some(proxy) => (
+                    with_query(proxy, &format!("format=webp&{scaled}&animated=false")),
+                    (attachment.content_type.as_deref() == Some("image/gif"))
+                        .then(|| with_query(proxy, &format!("{scaled}&animated=true")).into()),
+                ),
+                // The resize params only mean something to the media proxy.
+                None => (source.to_owned(), None),
+            };
+            return Self::Image(Picture {
+                name: attachment.filename.into(),
+                still: still.into(),
+                animated,
+                size: size(px(width as f32), px(height as f32)),
+                full: full.map(Into::into),
+            });
+        }
+        Self::File {
+            name: attachment.filename.into(),
+            size: file_size(attachment.size).into(),
+            url: full.map(Into::into),
+        }
+    }
+}
+
+/// Fits the image in `PICTURE_MAX` without upscaling. Decided before the
+/// image loads so the row's measured height never changes.
+fn display_size(width: Option<u32>, height: Option<u32>) -> (u32, u32) {
+    let (Some(width), Some(height)) = (width, height) else {
+        return PICTURE_FALLBACK;
+    };
+    if width == 0 || height == 0 {
+        return PICTURE_FALLBACK;
+    }
+    let (max_width, max_height) = PICTURE_MAX;
+    let scale = (f64::from(max_width) / f64::from(width))
+        .min(f64::from(max_height) / f64::from(height))
+        .min(1.0);
+    let fit = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+    (fit(width), fit(height))
+}
+
+/// Proxy URLs can be signed, so they may already carry a query.
+fn with_query(url: &str, params: &str) -> String {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}{params}")
+}
+
+fn file_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 fn time_label(timestamp: Timestamp) -> SharedString {
@@ -293,9 +409,101 @@ mod tests {
     fn texts(timeline: &Timeline) -> Vec<String> {
         (0..timeline.entries.len())
             .map(|index| match &timeline.get(index).expect("entry").body {
-                Body::Text(text) | Body::Notice(text) => text.to_string(),
+                Some(Body::Text(text) | Body::Notice(text)) => text.to_string(),
+                None => String::new(),
             })
             .collect()
+    }
+
+    fn with_attachments(content: &str, attachments: serde_json::Value) -> Entry {
+        let mut message = message("1", "2", "2026-01-01T10:00:00Z", content);
+        message.attachments = serde_json::from_value(attachments).expect("attachments");
+        Entry::new(message, &media())
+    }
+
+    fn picture(attachment: &Attachment) -> &Picture {
+        match attachment {
+            Attachment::Image(picture) => picture,
+            Attachment::File { .. } => panic!("expected an image"),
+        }
+    }
+
+    #[test]
+    fn fits_pictures_in_the_box_without_upscaling() {
+        assert_eq!(display_size(Some(1600), Some(900)), (400, 225));
+        assert_eq!(display_size(Some(900), Some(1600)), (169, 300));
+        assert_eq!(display_size(Some(120), Some(80)), (120, 80));
+        assert_eq!(display_size(None, Some(80)), PICTURE_FALLBACK);
+        assert_eq!(display_size(Some(0), Some(0)), PICTURE_FALLBACK);
+    }
+
+    #[test]
+    fn an_attachment_only_message_shows_no_text() {
+        let entry = with_attachments(
+            "",
+            json!([{
+                "id": "9", "filename": "cat.gif", "size": 1, "content_type": "image/gif",
+                "url": "https://cdn.test/cat.gif",
+                "proxy_url": "https://media.test/cat.gif?sig=x",
+                "width": 800, "height": 600,
+            }]),
+        );
+
+        assert!(entry.body.is_none());
+        assert!(entry.animates());
+        let picture = picture(&entry.attachments[0]);
+        assert_eq!(picture.size, size(px(400.), px(300.)));
+        assert_eq!(
+            picture.still,
+            "https://media.test/cat.gif?sig=x&format=webp&width=800&height=600&animated=false"
+        );
+        assert_eq!(
+            picture.animated.as_deref(),
+            Some("https://media.test/cat.gif?sig=x&width=800&height=600&animated=true")
+        );
+        assert_eq!(picture.full.as_deref(), Some("https://cdn.test/cat.gif"));
+    }
+
+    #[test]
+    fn text_comes_with_its_picture() {
+        let entry = with_attachments(
+            "look",
+            json!([{
+                "id": "9", "filename": "cat.png", "size": 1, "content_type": "image/png",
+                "proxy_url": "https://media.test/cat.png",
+            }]),
+        );
+
+        assert!(matches!(&entry.body, Some(Body::Text(text)) if text == "look"));
+        assert!(!entry.animates());
+        let picture = picture(&entry.attachments[0]);
+        assert_eq!(picture.size, size(px(300.), px(200.)));
+        assert_eq!(
+            picture.still,
+            "https://media.test/cat.png?format=webp&width=600&height=400&animated=false"
+        );
+        assert_eq!(picture.animated, None);
+        assert_eq!(picture.full.as_deref(), Some("https://media.test/cat.png"));
+    }
+
+    #[test]
+    fn other_files_show_their_name_and_size() {
+        let entry = with_attachments(
+            "",
+            json!([{
+                "id": "9", "filename": "notes.pdf", "size": 1_258_291,
+                "content_type": "application/pdf", "url": "https://cdn.test/notes.pdf",
+            }]),
+        );
+
+        assert!(entry.body.is_none());
+        let Attachment::File { name, size, url } = &entry.attachments[0] else {
+            panic!("expected a file");
+        };
+        assert_eq!(
+            (name.as_ref(), size.as_ref(), url.as_deref()),
+            ("notes.pdf", "1.2 MB", Some("https://cdn.test/notes.pdf"))
+        );
     }
 
     #[test]
@@ -373,9 +581,13 @@ mod tests {
         let mut join = message("1", "2", "2026-01-01T10:00:00Z", "");
         join.kind = MessageKind::UserJoin;
         let mut timeline = Timeline::default();
-        timeline.prepend(vec![join], &media());
+        let empty = message("2", "2", "2026-01-01T10:01:00Z", "");
+        timeline.prepend(vec![join, empty], &media());
 
-        assert_eq!(texts(&timeline), ["user2 joined."]);
+        assert_eq!(
+            texts(&timeline),
+            ["user2 joined.", "Sent a message lemon can't show yet."]
+        );
     }
 
     #[test]
