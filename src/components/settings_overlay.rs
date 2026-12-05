@@ -1,6 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, ThemeMode,
+    ActiveTheme as _, FocusTrapElement as _, Icon, Sizable as _, StyledExt as _, ThemeMode,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
@@ -213,6 +213,7 @@ impl Render for SettingsOverlay {
             .bg(theme.background)
             .text_color(theme.foreground)
             .occlude()
+            .tab_stop(false)
             .child(
                 h_flex()
                     .h_12()
@@ -229,7 +230,6 @@ impl Render for SettingsOverlay {
                             .icon(IconName::X)
                             .tooltip("Close settings")
                             .accessibility_label("Close settings")
-                            .track_focus(&self.focus)
                             .on_click(modal_overlay::dismiss_listener(cx)),
                     ),
             )
@@ -271,30 +271,9 @@ impl Render for SettingsOverlay {
                             )
                             .child(div().flex_none().border_b_1().border_color(theme.border)),
                     ),
-            );
-        let focus_order = [
-            self.focus.clone(),
-            search.read(cx).focus_handle(cx),
-            self.sign_out.read(cx).focus_handle(cx),
-            light_focus,
-            dark_focus,
-        ];
-        let cycle_focus = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            if event.keystroke.key == "tab" {
-                cx.stop_propagation();
-                let current = focus_order
-                    .iter()
-                    .position(|focus| focus.is_focused(window))
-                    .unwrap_or(0);
-                let step = if event.keystroke.modifiers.shift {
-                    focus_order.len() - 1
-                } else {
-                    1
-                };
-                focus_order[(current + step) % focus_order.len()].focus(window, cx);
-            }
-        };
-        let frame = div().id("settings-overlay").on_key_down(cycle_focus);
+            )
+            .focus_trap("settings-pane", &self.focus);
+        let frame = div().id("settings-overlay");
         modal_overlay::render(frame, backdrop, pane, cx)
     }
 }
