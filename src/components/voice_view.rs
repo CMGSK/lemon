@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
@@ -10,23 +9,42 @@ use gpui_kit::component::{
     spinner::Spinner,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::{Session, UserId};
 use crate::components::call_controls;
 use crate::components::stream_stats;
 use crate::components::stream_volume::StreamVolume;
-use crate::runtime::spawn_request;
-use crate::voice::{CallEvent, CallState, LiveStream, VoiceCall, Watching};
+use crate::components::voice_member_card::{self, VoiceMemberCard};
+use crate::components::voice_members::VoiceMembers;
+use crate::voice::{CallState, LiveStream, VoiceCall, Watching};
 
-/// Shows a voice call: who is sharing their screen, the stream being watched,
-/// and the controls for our mic, sound, share and leaving.
+const TILE_GAP: f32 = 12.;
+
+/// How many columns of tiles, and how wide, fit `count` tiles in `area` at
+/// their largest. Ties go to fewer columns.
+fn tile_layout(count: usize, area: Size<Pixels>) -> (usize, f32) {
+    let (width, height) = (f32::from(area.width), f32::from(area.height));
+    let mut best = (1, 0.);
+    for columns in 1..=count {
+        let rows = count.div_ceil(columns);
+        let by_width = (width - TILE_GAP * (columns - 1) as f32) / columns as f32;
+        let by_height =
+            (height - TILE_GAP * (rows - 1) as f32) / rows as f32 * voice_member_card::ASPECT_RATIO;
+        let tile = by_width.min(by_height).max(0.);
+        if tile > best.1 {
+            best = (columns, tile);
+        }
+    }
+    best
+}
+
+/// Shows a voice call: who is in it, who is sharing their screen, the stream
+/// being watched, and the controls for our mic, sound, share and leaving.
 pub struct VoiceView {
-    session: Session,
     call: Entity<VoiceCall>,
+    voice: Entity<VoiceMembers>,
     stream_volume: Entity<StreamVolume>,
-    /// `None` while the name is loading or when it failed to load.
-    names: HashMap<UserId, Option<SharedString>>,
     /// Kept while switching streams.
     show_stats: bool,
     /// The frame drawn last, which the window keeps in its sprite atlas until
@@ -37,8 +55,8 @@ pub struct VoiceView {
 
 impl VoiceView {
     pub fn new(
-        session: Session,
         call: Entity<VoiceCall>,
+        voice: Entity<VoiceMembers>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -50,42 +68,16 @@ impl VoiceView {
         .detach();
         let subscriptions = [
             cx.observe(&call, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&call, window, |this, _, event: &CallEvent, window, cx| {
-                if let CallEvent::StreamStarted(user) = event {
-                    this.load_name(user.clone(), window, cx);
-                }
-            }),
+            cx.observe(&voice, |_, _, cx| cx.notify()),
         ];
         Self {
-            session,
             stream_volume: cx.new(|cx| StreamVolume::new(call.clone(), window, cx)),
             call,
-            names: HashMap::new(),
+            voice,
             show_stats: false,
             drawn: None,
             _subscriptions: subscriptions,
         }
-    }
-
-    fn load_name(&mut self, user: UserId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.names.contains_key(&user) {
-            return;
-        }
-        self.names.insert(user.clone(), None);
-        let session = self.session.clone();
-        spawn_request(
-            window,
-            cx,
-            async move { session.user(&user).await },
-            |this, result, _, cx| {
-                if let Ok(user) = result {
-                    let name = user.display_name().to_owned().into();
-                    this.names.insert(user.id, Some(name));
-                    cx.notify();
-                }
-            },
-        )
-        .detach();
     }
 
     /// Drops the frame drawn before once the call has a newer one.
@@ -107,75 +99,53 @@ impl VoiceView {
         }
     }
 
-    fn streamer_name(&self, user: &UserId) -> SharedString {
-        match self.names.get(user) {
-            Some(Some(name)) => name.clone(),
-            _ => user.as_str().to_owned().into(),
-        }
+    fn member_name(&self, connection_id: &str, cx: &App) -> Option<SharedString> {
+        let channel = self.call.read(cx).channel_id();
+        let members = self.voice.read(cx).in_channel(channel);
+        members
+            .into_iter()
+            .find(|member| *member.connection_id == *connection_id)
+            .map(|member| member.author.name)
     }
 
-    fn render_live(
-        &self,
-        streams: &[LiveStream],
-        watching: Option<&Watching>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let streamers = if streams.is_empty() {
-            div()
-                .text_sm()
-                .text_color(muted)
-                .child("No one is sharing their screen.")
-                .into_any_element()
-        } else {
-            h_flex()
-                .flex_wrap()
-                .gap_2()
-                .children(streams.iter().enumerate().map(|(index, stream)| {
-                    let selected = watching.is_some_and(|w| w.streamer == stream.streamer);
-                    let streamer = (!selected).then(|| stream.streamer.clone());
-                    Button::new(("stream", index))
-                        .ghost()
-                        .small()
-                        .icon(IconName::ScreenShare)
-                        .label(self.streamer_name(&stream.user_id))
-                        .selected(selected)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let streamer = streamer.clone();
-                            this.call.update(cx, |call, cx| call.watch(streamer, cx));
-                        }))
-                }))
-                .into_any_element()
-        };
-        let screen = match watching {
-            Some(watching) => self.render_watching(streams, watching, cx),
-            None if streams.is_empty() => div().into_any_element(),
-            None => div()
-                .text_color(muted)
-                .child("Pick a stream to watch.")
-                .into_any_element(),
-        };
-        v_flex()
-            .size_full()
-            .child(
-                div()
-                    .flex_none()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(streamers),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .p_4()
-                    .items_center()
-                    .justify_center()
-                    .child(screen),
-            )
-            .into_any_element()
+    /// A card for everyone in the call, as large as the pane allows, with a
+    /// short last row centered.
+    fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
+        let call = self.call.read(cx);
+        let members = self.voice.read(cx).in_channel(call.channel_id());
+        let cards = members
+            .into_iter()
+            .map(|member| {
+                let speaking = call.speaking().contains(member.connection_id.as_ref());
+                let stream = streams
+                    .iter()
+                    .find(|stream| *stream.connection_id == *member.connection_id);
+                VoiceMemberCard::new(member, speaking).when_some(stream, |card, stream| {
+                    let streamer = stream.streamer.clone();
+                    card.on_watch(cx.listener(move |this, _, _, cx| {
+                        let streamer = Some(streamer.clone());
+                        this.call.update(cx, |call, cx| call.watch(streamer, cx));
+                    }))
+                })
+            })
+            .collect::<Vec<_>>();
+        let grid = container_query(move |area, _, _| {
+            let (columns, width) = tile_layout(cards.len(), area);
+            let mut cards = cards
+                .into_iter()
+                .map(|card| div().flex_none().w(px(width)).child(card));
+            let rows = std::iter::from_fn(|| {
+                let row: Vec<_> = cards.by_ref().take(columns).collect();
+                (!row.is_empty()).then(|| h_flex().gap(px(TILE_GAP)).children(row))
+            });
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap(px(TILE_GAP))
+                .children(rows)
+        });
+        div().size_full().p_4().child(grid).into_any_element()
     }
 
     /// The watched stream with its decoder badge, and the stats for nerds
@@ -204,11 +174,19 @@ impl VoiceView {
                 this.show_stats = !this.show_stats;
                 cx.notify();
             }));
+        let stop = Button::new("stop-watching")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .tooltip("Stop watching")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.call.update(cx, |call, cx| call.watch(None, cx));
+            }));
         let panel = self.show_stats.then(|| {
             let streamer = streams
                 .iter()
                 .find(|stream| stream.streamer == watching.streamer)
-                .map(|stream| self.streamer_name(&stream.user_id))
+                .and_then(|stream| self.member_name(&stream.connection_id, cx))
                 .unwrap_or_default();
             div()
                 .absolute()
@@ -222,7 +200,7 @@ impl VoiceView {
                     cx,
                 ))
         });
-        div()
+        let screen = div()
             .relative()
             .size_full()
             .flex()
@@ -234,16 +212,17 @@ impl VoiceView {
                 cx,
             )))
             .child(
-                div()
+                h_flex()
                     .absolute()
                     .top_2()
                     .right_2()
                     .rounded_md()
                     .bg(cx.theme().background.opacity(0.8))
-                    .child(toggle),
+                    .child(toggle)
+                    .child(stop),
             )
-            .children(panel)
-            .into_any_element()
+            .children(panel);
+        div().size_full().p_4().child(screen).into_any_element()
     }
 }
 
@@ -287,7 +266,10 @@ impl Render for VoiceView {
                     .child(error.clone())
                     .into_any_element(),
             ),
-            CallState::Live(live) => self.render_live(live.streams(), live.watching(), cx),
+            CallState::Live(live) => match live.watching() {
+                Some(watching) => self.render_watching(live.streams(), watching, cx),
+                None => self.render_members(live.streams(), cx),
+            },
         };
 
         v_flex()
@@ -296,5 +278,42 @@ impl Render for VoiceView {
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
             .child(call_controls::bar(&self.call, &self.stream_volume, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Size, px};
+
+    use super::{TILE_GAP, tile_layout};
+    use crate::components::voice_member_card::ASPECT_RATIO;
+
+    fn columns(count: usize, width: f32, height: f32) -> usize {
+        tile_layout(count, Size::new(px(width), px(height))).0
+    }
+
+    #[test]
+    fn tall_panes_stack_tiles() {
+        assert_eq!(columns(3, 330., 600.), 1);
+    }
+
+    #[test]
+    fn wide_panes_line_tiles_up() {
+        assert_eq!(columns(3, 1040., 200.), 3);
+    }
+
+    #[test]
+    fn square_panes_wrap_tiles() {
+        assert_eq!(columns(3, 640., 380.), 2);
+        assert_eq!(columns(4, 1000., 600.), 2);
+    }
+
+    #[test]
+    fn tiles_never_overflow() {
+        let (columns, width) = tile_layout(5, Size::new(px(800.), px(300.)));
+        let rows = 5usize.div_ceil(columns) as f32;
+        let columns = columns as f32;
+        assert!(width * columns + TILE_GAP * (columns - 1.) <= 800.);
+        assert!(width / ASPECT_RATIO * rows + TILE_GAP * (rows - 1.) <= 300.);
     }
 }

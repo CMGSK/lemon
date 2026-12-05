@@ -17,6 +17,7 @@ use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::modal_overlay::OverlayCloseRequested;
 use crate::components::settings_overlay::SettingsOverlay;
 use crate::components::sign_out_button::SignOutButton;
+use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_view::VoiceView;
 use crate::emoji;
 use crate::image_lru::ImageLru;
@@ -28,6 +29,7 @@ pub struct MainView {
     gateway: Gateway,
     servers: Entity<GuildRail>,
     channels: Entity<ChannelList>,
+    voice: Entity<VoiceMembers>,
     guild: Option<GuildId>,
     pane: Option<Pane>,
     members: Option<GuildMembers>,
@@ -76,7 +78,9 @@ impl MainView {
         emoji::set_cdn(auth.session.static_cdn(), cx);
         let me = Author::new(&auth.user, auth.session.media());
         let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), window, cx));
-        let channels = cx.new(|_| ChannelList::new(auth.session.clone(), me.clone()));
+        let voice = cx.new(|_| VoiceMembers::default());
+        let channels =
+            cx.new(|cx| ChannelList::new(auth.session.clone(), me.clone(), voice.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(
                 &servers,
@@ -121,6 +125,7 @@ impl MainView {
             gateway,
             servers,
             channels,
+            voice,
             guild: None,
             pane: None,
             members: None,
@@ -135,9 +140,9 @@ impl MainView {
     }
 
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
-        let session = self.session.clone();
         if channel.kind != ChannelKind::Voice {
-            let (me, images) = (self.me.clone(), self.images.clone());
+            let (session, me, images) =
+                (self.session.clone(), self.me.clone(), self.images.clone());
             let view = cx.new(|cx| ChannelView::new(session, me, channel, images, window, cx));
             let image_preview_subscription =
                 cx.subscribe_in(&view, window, Self::open_image_preview);
@@ -164,12 +169,9 @@ impl MainView {
             let gateway = &self.gateway;
             let (id, name) = (channel.id.clone(), channel.name.clone());
             let call = cx.new(|_| VoiceCall::new(gateway, guild, id, name));
-            let view = cx.new(|cx| VoiceView::new(session, call.clone(), window, cx));
-            let events = cx.subscribe(&call, |this, _, event: &CallEvent, cx| {
-                if let CallEvent::Left = event {
-                    this.leave(cx);
-                }
-            });
+            let voice = self.voice.clone();
+            let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
+            let events = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
             let call = Call {
@@ -215,12 +217,12 @@ impl MainView {
                         .update(cx, |members, cx| members.apply_live(update, cx));
                 }
             }
-            GatewayEvent::GuildVoiceStates(guild) => self.channels.update(cx, |channels, cx| {
-                channels.replace_voice_states(&guild.id, guild.voice_states, cx)
+            GatewayEvent::GuildVoiceStates(guild) => self.voice.update(cx, |voice, cx| {
+                voice.replace_guild(&guild.id, guild.voice_states, self.session.media(), cx)
             }),
             GatewayEvent::VoiceState(state) => self
-                .channels
-                .update(cx, |channels, cx| channels.apply_voice_state(state, cx)),
+                .voice
+                .update(cx, |voice, cx| voice.apply(state, self.session.media(), cx)),
             GatewayEvent::VoiceServer(server) => {
                 if let Some(call) = &self.call {
                     call.call.update(cx, |call, cx| call.connect(server, cx));

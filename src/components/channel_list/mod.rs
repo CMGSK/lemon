@@ -3,31 +3,32 @@ mod channel_icon;
 mod channel_row;
 mod guild_header;
 mod voice_member_row;
-mod voice_members;
 
 use std::collections::HashSet;
 
 use gpui_kit::component::{ActiveTheme as _, spinner::Spinner};
 use gpui_kit::*;
 
-use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Session, VoiceState};
+use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, Session};
 use crate::components::chat::Author;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
 use crate::components::user_panel::UserPanel;
+use crate::components::voice_members::VoiceMembers;
 use crate::runtime::spawn_request;
 use crate::voice::VoiceCall;
 use category_header::CategoryHeader;
 use channel_row::ChannelRow;
 use guild_header::GuildHeader;
-use voice_members::VoiceMembers;
+use voice_member_row::VoiceMemberRow;
 
 pub struct ChannelList {
     session: Session,
     me: Author,
     guild: Option<GuildView>,
-    voice: VoiceMembers,
+    voice: Entity<VoiceMembers>,
     call: Option<(Entity<VoiceCall>, Subscription)>,
+    _voice_observed: Subscription,
 }
 
 struct GuildView {
@@ -53,30 +54,20 @@ pub(super) struct SettingsRequested;
 impl EventEmitter<SettingsRequested> for ChannelList {}
 
 impl ChannelList {
-    pub fn new(session: Session, me: Author) -> Self {
+    pub fn new(
+        session: Session,
+        me: Author,
+        voice: Entity<VoiceMembers>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             session,
             me,
             guild: None,
-            voice: VoiceMembers::default(),
+            _voice_observed: cx.observe(&voice, |_, _, cx| cx.notify()),
+            voice,
             call: None,
         }
-    }
-
-    pub fn replace_voice_states(
-        &mut self,
-        guild: &GuildId,
-        states: Vec<VoiceState>,
-        cx: &mut Context<Self>,
-    ) {
-        self.voice
-            .replace_guild(guild, states, self.session.media());
-        cx.notify();
-    }
-
-    pub fn apply_voice_state(&mut self, state: VoiceState, cx: &mut Context<Self>) {
-        self.voice.apply(state, self.session.media());
-        cx.notify();
     }
 
     pub fn set_call(&mut self, call: Option<Entity<VoiceCall>>, cx: &mut Context<Self>) {
@@ -185,10 +176,38 @@ impl ChannelList {
     ) -> Vec<AnyElement> {
         let mut rows = vec![Self::render_row(channel, selected, cx)];
         if channel.kind == ChannelKind::Voice {
-            let call = self.call.as_ref().map(|(call, _)| call.read(cx));
-            rows.extend(self.voice.render(&channel.id, call));
+            rows.extend(self.render_voice_members(&channel.id, cx));
         }
         rows
+    }
+
+    /// Whoever is in the channel, under its row. Who is speaking is only
+    /// known for the call this session is in.
+    fn render_voice_members(&self, channel: &ChannelId, cx: &App) -> Option<AnyElement> {
+        let members = self.voice.read(cx).in_channel(channel);
+        if members.is_empty() {
+            return None;
+        }
+        let call = self.call.as_ref().map(|(call, _)| call.read(cx));
+        let rows = members.into_iter().map(|member| {
+            let id = member.connection_id.as_ref();
+            let speaking = call.is_some_and(|call| call.speaking().contains(id));
+            let current = call.and_then(VoiceCall::connection_id) == Some(id);
+            VoiceMemberRow::new(member.connection_id.clone(), member.author)
+                .muted(member.muted, member.deafened)
+                .speaking(speaking)
+                .current(current)
+        });
+        // Fluxer indents the list 1.5rem, putting avatars 1rem past channel icons.
+        let list = div()
+            .mt_1()
+            .ml_6()
+            .mr_2()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children(rows);
+        Some(list.into_any_element())
     }
 
     fn render_row(

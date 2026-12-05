@@ -18,6 +18,8 @@ mod stream_volume;
 pub mod theme_toggle;
 pub mod user_avatar;
 mod user_panel;
+mod voice_member_card;
+mod voice_members;
 pub mod voice_view;
 
 use gpui_kit::{App, ClickEvent, Window};
