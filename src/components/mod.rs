@@ -1,6 +1,7 @@
 pub mod channel_list;
 pub mod chat;
 pub mod guild_rail;
+mod image_preview_overlay;
 mod loadable;
 pub mod login;
 pub mod main_view;
