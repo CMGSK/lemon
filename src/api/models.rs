@@ -198,10 +198,27 @@ pub struct Message {
     pub timestamp: jiff::Timestamp,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// The users the content's `<@id>` tags notify.
+    #[serde(default)]
+    pub mentions: Vec<User>,
+    #[serde(default)]
+    pub mention_everyone: bool,
+    /// The mentioned channels that `@everyone` can see.
+    #[serde(default)]
+    pub mention_channels: Option<Vec<ChannelMention>>,
+    /// Users the content tags without notifying them.
+    #[serde(default)]
+    pub users: Option<Vec<User>>,
     /// Echoes the nonce this client sent, which ties a live event to a
     /// pending send.
     #[serde(default)]
     pub nonce: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChannelMention {
+    pub id: ChannelId,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
