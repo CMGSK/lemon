@@ -1,7 +1,6 @@
-use gpui_kit::assets::IconName;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     spinner::Spinner,
@@ -44,6 +43,14 @@ enum History {
 }
 
 impl ChannelView {
+    pub fn channel_id(&self) -> &ChannelId {
+        &self.channel
+    }
+
+    pub fn name(&self) -> &SharedString {
+        &self.name
+    }
+
     pub fn new(
         session: Session,
         me: Author,
@@ -332,20 +339,9 @@ impl ChannelView {
 
 impl Render for ChannelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = h_flex()
-            .h_12()
-            .flex_none()
-            .px_4()
-            .gap_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(Icon::new(IconName::Hash).text_color(cx.theme().muted_foreground))
-            .child(div().font_semibold().child(self.name.clone()));
-
         v_flex()
             .size_full()
             .min_w_0()
-            .child(header)
             .child(
                 div()
                     .relative()

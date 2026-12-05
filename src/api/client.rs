@@ -9,7 +9,7 @@ use super::models::{
     ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId,
     SendMessageRequest, TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
-use super::{ApiError, Error, Result};
+use super::{ApiError, Error, GuildRole, Result};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -255,6 +255,10 @@ impl Session {
             .get(&format!("/guilds/{}/channels", guild.as_str()))
             .await?;
         Ok(ChannelTree::new(channels))
+    }
+
+    pub async fn roles(&self, guild: &GuildId) -> Result<Vec<GuildRole>> {
+        self.get(&format!("/guilds/{}/roles", guild.as_str())).await
     }
 
     /// Up to `limit` messages sent before `before`, or the latest ones,
