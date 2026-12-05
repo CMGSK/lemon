@@ -1,5 +1,5 @@
 use crate::api::{self, Authenticated, Client, Session};
-use crate::store::{SavedSession, Store};
+use crate::store::{SavedSession, Store, StoreError};
 
 pub enum Startup {
     SignedIn(Box<Authenticated>),
@@ -38,7 +38,9 @@ impl Sessions {
         match resume(&saved).await {
             Ok(auth) => Startup::SignedIn(Box::new(auth)),
             Err(error @ (api::Error::SessionExpired | api::Error::InvalidToken(_))) => {
-                self.forget().await;
+                if let Err(error) = self.forget().await {
+                    eprintln!("lemon: couldn't forget your session: {error}");
+                }
                 Startup::SignIn {
                     notice: Some(error.to_string()),
                 }
@@ -63,13 +65,11 @@ impl Sessions {
         }
     }
 
-    pub async fn forget(&self) {
-        let Some(store) = &self.store else {
-            return;
-        };
-        if let Err(error) = store.forget_session().await {
-            eprintln!("lemon: couldn't forget your session: {error}");
+    pub async fn forget(&self) -> Result<(), StoreError> {
+        if let Some(store) = &self.store {
+            store.forget_session().await?;
         }
+        Ok(())
     }
 }
 

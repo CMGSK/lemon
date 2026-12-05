@@ -1,7 +1,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
     v_flex,
@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use crate::components::chat::Author;
 use crate::components::modal_overlay::{self, OverlayCloseRequested};
+use crate::components::sign_out_button::SignOutButton;
 use crate::components::user_avatar::UserAvatar;
 
 const SIDEBAR_SECTIONS: &[(&str, &[&str])] = &[
@@ -31,13 +32,18 @@ const SIDEBAR_SECTIONS: &[(&str, &[&str])] = &[
 pub(super) struct SettingsOverlay {
     focus: FocusHandle,
     user: Author,
+    sign_out: Entity<SignOutButton>,
 }
 
 impl EventEmitter<OverlayCloseRequested> for SettingsOverlay {}
 
 impl SettingsOverlay {
-    pub(super) fn new(focus: FocusHandle, user: Author) -> Self {
-        Self { focus, user }
+    pub(super) fn new(focus: FocusHandle, user: Author, sign_out: Entity<SignOutButton>) -> Self {
+        Self {
+            focus,
+            user,
+            sign_out,
+        }
     }
 
     fn sidebar(&self, search: &Entity<InputState>, cx: &App) -> Div {
@@ -122,14 +128,7 @@ impl SettingsOverlay {
                     .border_t_1()
                     .border_color(theme.sidebar_border)
                     .p_3()
-                    .child(
-                        Button::new("settings-sign-out")
-                            .custom(ButtonCustomVariant::new(cx).foreground(theme.danger))
-                            .small()
-                            .icon(IconName::LogOut)
-                            .label("Sign Out")
-                            .tab_stop(false),
-                    ),
+                    .child(self.sign_out.clone()),
             )
     }
 }
@@ -178,16 +177,24 @@ impl Render for SettingsOverlay {
                     ),
             )
             .child(self.sidebar(&search, cx));
-        let search_focus = search.read(cx).focus_handle(cx);
-        let close_focus = self.focus.clone();
+        let focus_order = [
+            self.focus.clone(),
+            search.read(cx).focus_handle(cx),
+            self.sign_out.read(cx).focus_handle(cx),
+        ];
         let cycle_focus = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
             if event.keystroke.key == "tab" {
                 cx.stop_propagation();
-                if search_focus.is_focused(window) {
-                    close_focus.focus(window, cx);
+                let current = focus_order
+                    .iter()
+                    .position(|focus| focus.is_focused(window))
+                    .unwrap_or(0);
+                let step = if event.keystroke.modifiers.shift {
+                    focus_order.len() - 1
                 } else {
-                    search_focus.focus(window, cx);
-                }
+                    1
+                };
+                focus_order[(current + step) % focus_order.len()].focus(window, cx);
             }
         };
         let frame = div().id("settings-overlay").on_key_down(cycle_focus);

@@ -1,16 +1,20 @@
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
+use tokio::task::JoinHandle;
 
-use crate::api::{self, Authenticated};
+use crate::api::{self, Authenticated, Session};
 use crate::auth::{Sessions, Startup};
 use crate::components::login::LoginView;
 use crate::components::main_view::MainView;
+use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
 use crate::components::theme_toggle::ThemeToggle;
 use crate::runtime::{RUNTIME, spawn_request};
 
 pub struct Lemon {
     screen: Screen,
     sessions: Option<Sessions>,
+    remembering: Option<JoinHandle<()>>,
+    signing_out: Option<Task<()>>,
 }
 
 enum Screen {
@@ -21,7 +25,10 @@ enum Screen {
         view: Entity<LoginView>,
         _signed_in: Subscription,
     },
-    Main(Entity<MainView>),
+    Main {
+        view: Entity<MainView>,
+        _sign_out: Subscription,
+    },
 }
 
 impl Lemon {
@@ -53,6 +60,8 @@ impl Lemon {
         Self {
             screen: Screen::Starting { _task: startup },
             sessions: None,
+            remembering: None,
+            signing_out: None,
         }
     }
 
@@ -70,7 +79,19 @@ impl Lemon {
     }
 
     fn show_main(&mut self, auth: &Authenticated, window: &mut Window, cx: &mut Context<Self>) {
-        self.screen = Screen::Main(cx.new(|cx| MainView::new(auth, window, cx)));
+        let button = cx.new(|cx| SignOutButton::new(cx));
+        let session = auth.session.clone();
+        let sign_out = cx.subscribe_in(
+            &button,
+            window,
+            move |this, button, _: &SignOutRequested, window, cx| {
+                this.sign_out(button.clone(), session.clone(), window, cx);
+            },
+        );
+        self.screen = Screen::Main {
+            view: cx.new(|cx| MainView::new(auth, button, window, cx)),
+            _sign_out: sign_out,
+        };
         cx.notify();
     }
 
@@ -81,11 +102,53 @@ impl Lemon {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(sessions) = self.sessions.clone() {
+        self.remembering = self.sessions.clone().map(|sessions| {
             let session = auth.session.clone();
-            RUNTIME.spawn(async move { sessions.remember(&session).await });
-        }
+            RUNTIME.spawn(async move { sessions.remember(&session).await })
+        });
         self.show_main(auth, window, cx);
+    }
+
+    fn sign_out(
+        &mut self,
+        button: Entity<SignOutButton>,
+        session: Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let remembering = self.remembering.take();
+        let sessions = self.sessions.clone();
+        let task = RUNTIME.spawn(async move {
+            // A save started at sign-in must finish before deleting the token.
+            if let Some(remembering) = remembering {
+                let _ = remembering.await;
+            }
+            if let Some(sessions) = sessions {
+                sessions
+                    .forget()
+                    .await
+                    .map_err(|error| format!("Couldn't remove your saved session: {error}"))?;
+            }
+            let notice = session.logout().await.err().map(|error| {
+                format!(
+                    "Signed out on this device, but couldn't revoke the server session: {error}"
+                )
+            });
+            Ok(notice)
+        });
+        self.signing_out = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(format!("Couldn't sign out: {error}")));
+            this.update_in(cx, |this, window, cx| {
+                this.signing_out = None;
+                match result {
+                    Ok(notice) => this.show_login(notice, window, cx),
+                    Err(error) => button.update(cx, |button, cx| button.show_error(error, cx)),
+                }
+            })
+            .ok();
+        }));
     }
 }
 
@@ -105,7 +168,7 @@ impl Render for Lemon {
                 .child(view.clone())
                 .child(div().absolute().top_2().right_2().child(ThemeToggle))
                 .into_any_element(),
-            Screen::Main(view) => view.clone().into_any_element(),
+            Screen::Main { view, .. } => view.clone().into_any_element(),
         };
         div()
             .size_full()

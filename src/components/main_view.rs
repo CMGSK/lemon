@@ -16,6 +16,7 @@ use crate::components::image_preview_overlay::ImagePreviewOverlay;
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::modal_overlay::OverlayCloseRequested;
 use crate::components::settings_overlay::SettingsOverlay;
+use crate::components::sign_out_button::SignOutButton;
 use crate::components::voice_view::VoiceView;
 use crate::emoji;
 use crate::image_lru::ImageLru;
@@ -32,6 +33,7 @@ pub struct MainView {
     members: Option<GuildMembers>,
     members_open: bool,
     overlay: Option<OpenOverlay>,
+    sign_out: Entity<SignOutButton>,
     /// Outlives switching to a chat or another guild. Dropping it leaves.
     call: Option<Call>,
     images: Entity<ImageLru>,
@@ -65,7 +67,12 @@ struct GuildMembers {
 }
 
 impl MainView {
-    pub fn new(auth: &Authenticated, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        auth: &Authenticated,
+        sign_out: Entity<SignOutButton>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         emoji::set_cdn(auth.session.static_cdn(), cx);
         let me = Author::new(&auth.user, auth.session.media());
         let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), window, cx));
@@ -119,6 +126,7 @@ impl MainView {
             members: None,
             members_open: true,
             overlay: None,
+            sign_out,
             call: None,
             images: ImageLru::new(cx),
             _live: live,
@@ -319,7 +327,10 @@ impl MainView {
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let user = self.me.clone();
-        self.show_overlay(window, cx, |focus| SettingsOverlay::new(focus, user));
+        let sign_out = self.sign_out.clone();
+        self.show_overlay(window, cx, |focus| {
+            SettingsOverlay::new(focus, user, sign_out)
+        });
     }
 
     fn show_overlay<T: Render + EventEmitter<OverlayCloseRequested>>(
