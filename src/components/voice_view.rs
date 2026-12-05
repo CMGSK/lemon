@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
+use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
@@ -116,21 +116,6 @@ impl VoiceView {
     fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
         let call = self.call.read(cx);
         let members = self.voice.read(cx).in_channel(call.channel_id());
-        let view = cx.entity().downgrade();
-        let measure = canvas(
-            move |bounds, _, cx| {
-                view.update(cx, |this, cx| {
-                    if this.members_area != Some(bounds.size) {
-                        this.members_area = Some(bounds.size);
-                        cx.notify();
-                    }
-                })
-                .ok();
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
         // The size is only known after the first layout.
         let grid = self.members_area.map(|area| {
             let (columns, width) = tile_layout(members.len(), area);
@@ -160,11 +145,21 @@ impl VoiceView {
                 .gap(px(TILE_GAP))
                 .children(rows)
         });
-        div()
+        let view = cx.entity().downgrade();
+        let area = div()
+            .relative()
             .size_full()
-            .p_4()
-            .child(div().relative().size_full().child(measure).children(grid))
-            .into_any_element()
+            .on_prepaint(move |bounds, _, cx| {
+                view.update(cx, |this, cx| {
+                    if this.members_area != Some(bounds.size) {
+                        this.members_area = Some(bounds.size);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .children(grid);
+        div().size_full().p_4().child(area).into_any_element()
     }
 
     /// The watched stream with its decoder badge, and the stats for nerds
