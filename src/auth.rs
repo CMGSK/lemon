@@ -14,11 +14,7 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    pub async fn open() -> Self {
-        let store = Store::open()
-            .await
-            .inspect_err(|error| eprintln!("lemon: can't keep you signed in: {error}"))
-            .ok();
+    pub fn new(store: Option<Store>) -> Self {
         Self { store }
     }
 

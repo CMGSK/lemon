@@ -4,6 +4,9 @@ use std::path::Path;
 
 use sqlx::FromRow;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::types::Json;
+
+use crate::settings::Settings;
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 
@@ -78,6 +81,24 @@ impl Store {
             .await?;
         Ok(())
     }
+
+    pub async fn settings(&self) -> Result<Settings> {
+        let settings = sqlx::query_scalar("SELECT data FROM settings WHERE id = 1")
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(settings.map(|Json(settings)| settings).unwrap_or_default())
+    }
+
+    pub async fn save_settings(&self, settings: &Settings) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO settings (id, data) VALUES (1, ?)
+             ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+        )
+        .bind(Json(settings))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -91,6 +112,8 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::str::FromStr as _;
+
+    use gpui_kit::component::ThemeMode;
 
     use super::*;
 
@@ -124,6 +147,31 @@ mod tests {
 
             store.forget_session().await.expect("forget");
             assert_eq!(store.session().await.expect("read"), None);
+        });
+    }
+
+    #[test]
+    fn settings_default_and_survive_sign_out() {
+        run(async {
+            let store = store().await;
+            assert_eq!(store.settings().await.expect("read"), Settings::default());
+            sqlx::query("INSERT INTO settings (id, data) VALUES (1, ?)")
+                .bind("{}")
+                .execute(&store.pool)
+                .await
+                .expect("save settings without a theme");
+            assert_eq!(store.settings().await.expect("read"), Settings::default());
+
+            let settings = Settings {
+                theme: ThemeMode::Light,
+            };
+            store.save_settings(&settings).await.expect("save settings");
+            store
+                .save_session(&session("flx_a"))
+                .await
+                .expect("save session");
+            store.forget_session().await.expect("forget session");
+            assert_eq!(store.settings().await.expect("read"), settings);
         });
     }
 }

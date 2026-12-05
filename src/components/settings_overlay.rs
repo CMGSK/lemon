@@ -1,6 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, Theme, ThemeMode,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, ThemeMode,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
@@ -13,6 +13,7 @@ use crate::components::chat::Author;
 use crate::components::modal_overlay::{self, OverlayCloseRequested};
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::user_avatar::UserAvatar;
+use crate::settings::AppSettings;
 
 const SIDEBAR_SECTIONS: &[(&str, &[&str])] = &[
     ("Your Account", &["Account", "Privacy"]),
@@ -142,7 +143,7 @@ impl SettingsOverlay {
             ThemeMode::Dark => ("dark-theme-swatch", "Dark theme", black(), white()),
         };
         let theme = cx.theme();
-        let selected = theme.mode == mode;
+        let selected = AppSettings::theme(cx) == mode;
         let border = if focus.is_focused(window) {
             theme.ring
         } else {
@@ -169,11 +170,7 @@ impl SettingsOverlay {
                         swatch.child(Icon::new(IconName::Check).small().text_color(check_color))
                     }),
             )
-            .on_click(move |_, window, cx| {
-                if cx.theme().mode != mode {
-                    Theme::change(mode, Some(window), cx);
-                }
-            })
+            .on_click(move |_, _, cx| AppSettings::set_theme(mode, cx))
     }
 }
 

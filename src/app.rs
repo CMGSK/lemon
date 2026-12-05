@@ -2,13 +2,15 @@ use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 use tokio::task::JoinHandle;
 
-use crate::api::{self, Authenticated, Session};
+use crate::api::{Authenticated, Session};
 use crate::auth::{Sessions, Startup};
 use crate::components::login::{LoginView, SignedIn};
 use crate::components::main_view::MainView;
 use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
 use crate::components::theme_toggle::ThemeToggle;
 use crate::runtime::{RUNTIME, spawn_request};
+use crate::settings::AppSettings;
+use crate::store::Store;
 
 pub struct Lemon {
     screen: Screen,
@@ -37,24 +39,21 @@ impl Lemon {
             window,
             cx,
             async {
-                let sessions = Sessions::open().await;
-                let startup = sessions.restore().await;
-                Ok::<_, api::Error>((sessions, startup))
+                let store = Store::open()
+                    .await
+                    .inspect_err(|error| {
+                        eprintln!("lemon: can't open preferences database: {error}")
+                    })
+                    .ok();
+                let settings = AppSettings::load(store.clone()).await;
+                Ok((store, settings))
             },
-            |this, result, window, cx| {
-                let startup = match result {
-                    Ok((sessions, startup)) => {
-                        this.sessions = Some(sessions);
-                        startup
-                    }
-                    Err(error) => Startup::SignIn {
-                        notice: Some(error.to_string()),
-                    },
-                };
-                match startup {
-                    Startup::SignedIn(auth) => this.show_main(&auth, window, cx),
-                    Startup::SignIn { notice } => this.show_login(notice, window, cx),
+            |this, result, window, cx| match result {
+                Ok((store, settings)) => {
+                    settings.install(cx);
+                    this.restore_session(Sessions::new(store), window, cx);
                 }
+                Err(error) => this.show_login(Some(error.to_string()), window, cx),
             },
         );
         Self {
@@ -63,6 +62,21 @@ impl Lemon {
             remembering: None,
             signing_out: None,
         }
+    }
+
+    fn restore_session(&mut self, sessions: Sessions, window: &mut Window, cx: &mut Context<Self>) {
+        self.sessions = Some(sessions.clone());
+        let task = spawn_request(
+            window,
+            cx,
+            async move { Ok(sessions.restore().await) },
+            |this, result, window, cx| match result {
+                Ok(Startup::SignedIn(auth)) => this.show_main(&auth, window, cx),
+                Ok(Startup::SignIn { notice }) => this.show_login(notice, window, cx),
+                Err(error) => this.show_login(Some(error.to_string()), window, cx),
+            },
+        );
+        self.screen = Screen::Starting { _task: task };
     }
 
     fn show_login(&mut self, notice: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
