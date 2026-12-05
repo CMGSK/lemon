@@ -318,7 +318,8 @@ impl MainView {
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_overlay(window, cx, SettingsOverlay::new);
+        let user = self.me.clone();
+        self.show_overlay(window, cx, |focus| SettingsOverlay::new(focus, user));
     }
 
     fn show_overlay<T: Render + EventEmitter<OverlayCloseRequested>>(
