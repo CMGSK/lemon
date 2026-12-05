@@ -1,8 +1,9 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _};
 use gpui_kit::*;
 
 use crate::components::ClickHandler;
+use crate::components::emoji_text::EmojiText;
 
 #[derive(IntoElement)]
 pub struct CategoryHeader {
@@ -38,19 +39,22 @@ impl RenderOnce for CategoryHeader {
         };
         div()
             .id(self.id)
-            .mt_4()
-            .mb_1()
-            .px_4()
+            .mt_3()
+            .mx_2()
+            .px_2()
+            .py_1p5()
+            .gap_1()
             .flex()
             .items_center()
             .justify_between()
-            .text_xs()
+            .text_sm()
+            .line_height(px(20.))
             .font_semibold()
             .text_color(theme.muted_foreground)
             .hover(|this| this.text_color(theme.foreground))
             .cursor_pointer()
-            .child(div().truncate().child(self.name))
-            .child(Icon::new(chevron).xsmall())
+            .child(div().truncate().child(EmojiText::new(self.name)))
+            .child(Icon::new(chevron).size_3().flex_none())
             .on_click(self.on_toggle)
     }
 }

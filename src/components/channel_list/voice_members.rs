@@ -1,13 +1,12 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::api::{ChannelId, GuildId, Media, VoiceState};
 use crate::components::chat::Author;
-use crate::components::user_avatar::UserAvatar;
+use crate::voice::VoiceCall;
+
+use super::voice_member_row::VoiceMemberRow;
 
 /// Who is in which voice channel. Keyed by voice connection, since one user
 /// can connect more than once.
@@ -56,54 +55,38 @@ impl VoiceMembers {
         self.connections.insert(connection_id, connected);
     }
 
-    /// Who is speaking is only known for the call this session is in.
-    pub fn render(
-        &self,
-        channel: &ChannelId,
-        speaking: Option<&HashSet<String>>,
-        cx: &App,
-    ) -> Vec<AnyElement> {
+    /// Whoever is in the channel, under its row. Who is speaking is only
+    /// known for the call this session is in.
+    pub fn render(&self, channel: &ChannelId, call: Option<&VoiceCall>) -> Option<AnyElement> {
         let mut members: Vec<_> = self
             .connections
             .iter()
             .filter(|(_, connected)| connected.channel == *channel)
             .collect();
+        if members.is_empty() {
+            return None;
+        }
         members.sort_by(|a, b| (&a.1.author.name, a.0).cmp(&(&b.1.author.name, b.0)));
-        members
-            .into_iter()
-            .map(|(connection_id, connected)| {
-                let author = &connected.author;
-                let ring = match speaking.is_some_and(|speaking| speaking.contains(connection_id)) {
-                    true => cx.theme().success,
-                    false => transparent_black(),
-                };
-                let avatar = UserAvatar::new(author.name.clone(), author.avatar.clone());
-                div()
-                    .id(SharedString::from(connection_id.clone()))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .pl_8()
-                    .pr_2()
-                    .py_0p5()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(
-                        div()
-                            .rounded_full()
-                            .border_2()
-                            .border_color(ring)
-                            .child(avatar.size(px(20.))),
-                    )
-                    .child(div().flex_1().truncate().child(author.name.clone()))
-                    .when(connected.muted, |row| {
-                        row.child(Icon::new(IconName::MicOff).small())
-                    })
-                    .when(connected.deafened, |row| {
-                        row.child(Icon::new(IconName::HeadphoneOff).small())
-                    })
-                    .into_any_element()
-            })
-            .collect()
+        let speaking = |id: &String| call.is_some_and(|call| call.speaking().contains(id));
+        let current = |id: &String| call.and_then(VoiceCall::connection_id) == Some(id.as_str());
+        let rows = members.into_iter().map(|(connection_id, connected)| {
+            VoiceMemberRow::new(
+                SharedString::from(connection_id.clone()),
+                connected.author.clone(),
+            )
+            .muted(connected.muted, connected.deafened)
+            .speaking(speaking(connection_id))
+            .current(current(connection_id))
+        });
+        // Fluxer indents the list 1.5rem, putting avatars 1rem past channel icons.
+        let list = div()
+            .mt_1()
+            .ml_6()
+            .mr_2()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .children(rows);
+        Some(list.into_any_element())
     }
 }

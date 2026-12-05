@@ -1,6 +1,8 @@
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::*;
 
+use crate::components::emoji_text::EmojiText;
+
 #[derive(IntoElement)]
 pub struct GuildHeader {
     name: SharedString,
@@ -22,7 +24,7 @@ impl RenderOnce for GuildHeader {
             .items_center()
             .font_semibold()
             .truncate()
-            .child(self.name);
+            .child(EmojiText::new(self.name));
         let Some(banner) = self.banner else {
             return title
                 .flex_none()

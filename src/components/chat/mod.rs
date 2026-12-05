@@ -1,3 +1,4 @@
+mod author_line;
 mod channel_view;
 mod composer;
 mod message_row;

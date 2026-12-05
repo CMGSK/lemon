@@ -24,6 +24,7 @@ pub struct Client {
     api: Arc<str>,
     gateway: Arc<str>,
     media: Media,
+    static_cdn: Option<Arc<str>>,
 }
 
 #[derive(Clone)]
@@ -127,6 +128,10 @@ impl Client {
             api: api.into(),
             gateway: well_known.endpoints.gateway.trim_end_matches('/').into(),
             media: Media::new(&well_known.endpoints.media),
+            static_cdn: well_known
+                .endpoints
+                .static_cdn
+                .map(|cdn| cdn.trim_end_matches('/').into()),
         })
     }
 
@@ -209,6 +214,10 @@ impl TotpChallenge {
 impl Session {
     pub fn media(&self) -> &Media {
         &self.client.media
+    }
+
+    pub fn static_cdn(&self) -> Option<&str> {
+        self.client.static_cdn.as_deref()
     }
 
     pub(super) fn gateway_url(&self) -> &str {

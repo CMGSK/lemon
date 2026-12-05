@@ -1,16 +1,17 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::channel_icon::channel_icon;
 use crate::api::ChannelKind;
 use crate::components::ClickHandler;
+use crate::components::emoji_text::EmojiText;
 
 #[derive(IntoElement)]
 pub struct ChannelRow {
     id: ElementId,
     kind: ChannelKind,
-    name: SharedString,
+    name: EmojiText,
     selected: bool,
     on_click: Option<ClickHandler>,
 }
@@ -20,7 +21,7 @@ impl ChannelRow {
         Self {
             id: id.into(),
             kind,
-            name,
+            name: EmojiText::new(name),
             selected: false,
             on_click: None,
         }
@@ -40,24 +41,13 @@ impl ChannelRow {
     }
 }
 
-fn channel_icon(kind: ChannelKind) -> IconName {
-    match kind {
-        ChannelKind::Voice => IconName::Volume2,
-        ChannelKind::Announcement => IconName::Megaphone,
-        ChannelKind::Forum => IconName::MessagesSquare,
-        ChannelKind::Media => IconName::Image,
-        ChannelKind::Link => IconName::Link,
-        ChannelKind::Category => IconName::Folder,
-        ChannelKind::Text | ChannelKind::Other(_) => IconName::Hash,
-    }
-}
-
 impl RenderOnce for ChannelRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (accent, foreground) = (theme.sidebar_accent, theme.foreground);
         div()
             .id(self.id)
+            .mt(px(1.))
             .mx_2()
             .px_2()
             .h_8()
@@ -73,8 +63,17 @@ impl RenderOnce for ChannelRow {
                     row.hover(|row| row.bg(accent.opacity(0.5)).text_color(foreground))
                 }
             })
-            .child(Icon::new(channel_icon(self.kind)).small())
-            .child(div().flex_1().min_w_0().truncate().child(self.name))
+            .child(channel_icon(self.kind).size_5().flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_base()
+                    .line_height(px(20.))
+                    .font_medium()
+                    .child(self.name),
+            )
             .when_some(self.on_click, |row, handler| {
                 row.cursor_pointer().on_click(handler)
             })
