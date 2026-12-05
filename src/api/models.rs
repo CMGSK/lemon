@@ -250,6 +250,9 @@ pub(crate) struct Endpoints {
     pub api: String,
     pub media: String,
     pub gateway: String,
+    /// Serves standard emoji images; older instances may not list one.
+    #[serde(default)]
+    pub static_cdn: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

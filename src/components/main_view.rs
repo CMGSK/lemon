@@ -10,10 +10,12 @@ use gpui_kit::*;
 use crate::api::{Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session};
 use crate::components::channel_list::{ChannelList, ChannelSelected};
 use crate::components::chat::{Author, ChannelView, ImagePreview};
+use crate::components::emoji_text::EmojiText;
 use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::components::image_preview_overlay::{ImagePreviewClosed, ImagePreviewOverlay};
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::voice_view::VoiceView;
+use crate::emoji;
 use crate::image_lru::ImageLru;
 use crate::voice::{CallEvent, VoiceCall};
 
@@ -62,6 +64,7 @@ struct GuildMembers {
 
 impl MainView {
     pub fn new(auth: &Authenticated, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        emoji::set_cdn(auth.session.static_cdn(), cx);
         let me = Author::new(&auth.user, auth.session.media());
         let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), window, cx));
         let channels = cx.new(|_| ChannelList::new(auth.session.clone(), me.clone()));
@@ -282,7 +285,7 @@ impl MainView {
                     .min_w_0()
                     .truncate()
                     .font_semibold()
-                    .child(name),
+                    .child(EmojiText::new(name)),
             )
             .child(
                 Button::new("toggle-members")

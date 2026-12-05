@@ -2,7 +2,7 @@ use crate::api::{self, Authenticated, Client, Session};
 use crate::store::{SavedSession, Store};
 
 pub enum Startup {
-    SignedIn(Authenticated),
+    SignedIn(Box<Authenticated>),
     SignIn { notice: Option<String> },
 }
 
@@ -36,7 +36,7 @@ impl Sessions {
             }
         };
         match resume(&saved).await {
-            Ok(auth) => Startup::SignedIn(auth),
+            Ok(auth) => Startup::SignedIn(Box::new(auth)),
             Err(error @ (api::Error::SessionExpired | api::Error::InvalidToken(_))) => {
                 self.forget().await;
                 Startup::SignIn {

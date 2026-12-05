@@ -1,6 +1,7 @@
 mod call_controls;
 pub mod channel_list;
 pub mod chat;
+pub mod emoji_text;
 pub mod guild_rail;
 mod image_preview_overlay;
 mod loadable;

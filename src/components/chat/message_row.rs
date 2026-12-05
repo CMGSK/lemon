@@ -2,15 +2,17 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::author_line::AuthorLine;
 use super::timeline::{Attachment, Body, Delivery, Entry, Picture};
 use crate::components::ClickHandler;
+use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
 
 type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
@@ -98,24 +100,23 @@ impl RenderOnce for MessageRow {
         let gutter = div()
             .w_10()
             .flex_none()
+            // `--message-avatar-align-offset`: centred on the first two lines.
+            .mt(px(2.))
             .when(!self.continues_group, |this| {
                 this.child(UserAvatar::new(self.author.clone(), self.avatar).playing(self.playing))
             });
 
-        let header = h_flex()
-            .gap_2()
-            .items_baseline()
-            .child(div().text_sm().font_semibold().child(self.author))
-            .child(div().text_xs().text_color(muted).child(self.time));
+        let header = AuthorLine::new(self.author, self.time);
 
+        // Fluxer's `.messageText`: 1rem, with `.markup`'s 1.5 line height.
+        let body_text = || div().text_base().line_height(relative(1.5)).pb(px(1.));
         let body = self.body.map(|body| match body {
-            Body::Text(text) => div()
-                .text_sm()
+            Body::Text(text) => body_text()
                 .when(matches!(self.status, Status::Sending), |this| {
                     this.text_color(muted)
                 })
-                .child(text),
-            Body::Notice(text) => div().text_sm().italic().text_color(muted).child(text),
+                .child(EmojiText::message(text)),
+            Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
         });
 
         let attachments = (!self.attachments.is_empty()).then(|| {
@@ -164,7 +165,7 @@ impl RenderOnce for MessageRow {
             .gap_3()
             .px_4()
             .py_0p5()
-            .when(!self.continues_group, |this| this.mt_3())
+            .when(!self.continues_group, |this| this.mt_4())
             .hover(|this| this.bg(theme.muted.opacity(0.4)))
             .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
             .child(gutter)

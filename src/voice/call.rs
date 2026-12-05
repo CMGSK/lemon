@@ -43,6 +43,8 @@ pub enum CallState {
 
 pub struct Live {
     connection: VoiceConnection,
+    /// Ours, among everyone's in the channel.
+    connection_id: String,
     streams: Vec<LiveStream>,
     watching: Option<Watching>,
     sharing: Sharing,
@@ -121,6 +123,13 @@ impl VoiceCall {
         &self.speaking
     }
 
+    pub fn connection_id(&self) -> Option<&str> {
+        match &self.state {
+            CallState::Live(live) => Some(&live.connection_id),
+            CallState::Joining | CallState::Failed(_) => None,
+        }
+    }
+
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         cx.emit(CallEvent::Left);
     }
@@ -184,6 +193,7 @@ impl VoiceCall {
         self.set_state(
             CallState::Live(Live {
                 connection,
+                connection_id: server.connection_id,
                 streams: Vec::new(),
                 watching: None,
                 sharing: Sharing::Off,

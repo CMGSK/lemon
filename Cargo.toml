@@ -24,6 +24,13 @@ livekit = { version = "0.12.2", default-features = false, features = ["tokio", "
 # Sets how loud each received track plays; patched to vendor/webrtc-sys.
 webrtc-sys = "=0.3.55"
 image = { version = "0.25", default-features = false }
+emojis = "0.9.1"
+unicode-segmentation = "1.13.3"
+# Draws emoji from the system color emoji font; the versions cosmic-text already uses.
+swash = "0.2.10"
+fontdb = "0.23"
+# Draws message emoji from the SVGs on Fluxer's CDN; the version GPUI already uses.
+resvg = "0.49.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 pipewire = "0.10"

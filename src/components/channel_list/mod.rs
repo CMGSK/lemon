@@ -1,6 +1,8 @@
 mod category_header;
+mod channel_icon;
 mod channel_row;
 mod guild_header;
+mod voice_member_row;
 mod voice_members;
 
 use std::collections::HashSet;
@@ -179,8 +181,8 @@ impl ChannelList {
     ) -> Vec<AnyElement> {
         let mut rows = vec![Self::render_row(channel, selected, cx)];
         if channel.kind == ChannelKind::Voice {
-            let speaking = self.call.as_ref().map(|(call, _)| call.read(cx).speaking());
-            rows.extend(self.voice.render(&channel.id, speaking, cx));
+            let call = self.call.as_ref().map(|(call, _)| call.read(cx));
+            rows.extend(self.voice.render(&channel.id, call));
         }
         rows
     }

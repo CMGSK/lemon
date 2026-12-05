@@ -16,6 +16,7 @@ use gpui_kit::*;
 
 use self::member_list::{MemberList, MemberRow, Presence, Row, viewport_ranges};
 use crate::api::{ChannelId, GuildId, GuildRole, MemberListUpdate, MemberRange, Session};
+use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::UserAvatar;
 use crate::image_lru::ImageLru;
 use crate::runtime::spawn_request;
@@ -273,7 +274,7 @@ impl MemberListView {
                     .min_w_0()
                     .truncate()
                     .text_sm()
-                    .child(member.name.clone()),
+                    .child(EmojiText::new(member.name.clone())),
             );
         image_cache(self.images.clone())
             .w_full()
