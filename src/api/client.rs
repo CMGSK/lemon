@@ -251,6 +251,18 @@ impl Session {
         parse(response).await
     }
 
+    pub async fn logout(&self) -> Result<()> {
+        let response = self
+            .request(Method::POST, "/auth/logout")
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await?;
+        if response.status().is_success() || response.status() == StatusCode::UNAUTHORIZED {
+            return Ok(());
+        }
+        parse(response).await
+    }
+
     pub async fn user(&self, id: &UserId) -> Result<User> {
         self.get(&format!("/users/{}", id.as_str())).await
     }

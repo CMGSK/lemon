@@ -2,11 +2,10 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
 use crate::components::chat::ImagePreview;
+use crate::components::modal_overlay::{self, OverlayCloseRequested};
 use crate::image_lru::ImageLru;
 
 const IMAGE_DRAG_THRESHOLD: f64 = 4.0;
-
-pub(super) struct ImagePreviewClosed;
 
 pub(super) struct ImagePreviewOverlay {
     image: ImagePreview,
@@ -15,7 +14,6 @@ pub(super) struct ImagePreviewOverlay {
     pan_offset: Point<Pixels>,
     drag: Option<ImageDrag>,
     focus: FocusHandle,
-    previous_focus: Option<FocusHandle>,
 }
 
 struct ImageDrag {
@@ -24,18 +22,10 @@ struct ImageDrag {
     moved: bool,
 }
 
-impl EventEmitter<ImagePreviewClosed> for ImagePreviewOverlay {}
+impl EventEmitter<OverlayCloseRequested> for ImagePreviewOverlay {}
 
 impl ImagePreviewOverlay {
-    pub(super) fn new(
-        image: ImagePreview,
-        images: Entity<ImageLru>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let focus = cx.focus_handle();
-        let previous_focus = window.focused(cx);
-        focus.focus(window, cx);
+    pub(super) fn new(image: ImagePreview, images: Entity<ImageLru>, focus: FocusHandle) -> Self {
         Self {
             image,
             images,
@@ -43,17 +33,7 @@ impl ImagePreviewOverlay {
             pan_offset: Point::default(),
             drag: None,
             focus,
-            previous_focus,
         }
-    }
-
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(previous) = self.previous_focus.take() {
-            previous.focus(window, cx);
-        } else {
-            window.blur(cx);
-        }
-        cx.emit(ImagePreviewClosed);
     }
 
     fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
@@ -100,13 +80,7 @@ impl Render for ImagePreviewOverlay {
         let decoded = self
             .images
             .update(cx, |cache, cx| cache.load(&full_size, window, cx));
-        let mut backdrop = div()
-            .id("image-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x000000cc))
-            .occlude()
-            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
+        let mut backdrop = modal_overlay::backdrop("image-backdrop", cx);
         // avoid triggering backdrop effect when clicking the image
         let content = div().id("image-preview-content").flex_none().occlude();
         let content = match decoded {
@@ -173,25 +147,14 @@ impl Render for ImagePreviewOverlay {
             None => content.child(Spinner::new()),
         };
 
-        deferred(
+        modal_overlay::render(
             div()
                 .id("image-preview")
                 .track_focus(&self.focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.close(window, cx);
-                    }
-                }))
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(white())
-                .child(backdrop)
-                .child(content),
+                .text_color(white()),
+            backdrop,
+            content,
+            cx,
         )
-        .with_priority(1)
     }
 }

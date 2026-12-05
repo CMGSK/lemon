@@ -4,6 +4,9 @@ use std::path::Path;
 
 use sqlx::FromRow;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::types::Json;
+
+use crate::settings::Settings;
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 
@@ -72,10 +75,30 @@ impl Store {
         Ok(())
     }
 
-    pub async fn forget_session(&self) -> Result<()> {
-        sqlx::query("DELETE FROM session")
+    pub async fn forget_session(&self, instance: &str, token: &str) -> Result<()> {
+        sqlx::query("DELETE FROM session WHERE instance = ? AND token = ?")
+            .bind(instance)
+            .bind(token)
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+
+    pub async fn settings(&self) -> Result<Settings> {
+        let settings = sqlx::query_scalar("SELECT data FROM settings WHERE id = 1")
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(settings.map(|Json(settings)| settings).unwrap_or_default())
+    }
+
+    pub async fn save_settings(&self, settings: &Settings) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO settings (id, data) VALUES (1, ?)
+             ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+        )
+        .bind(Json(settings))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 }
@@ -91,6 +114,8 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::str::FromStr as _;
+
+    use gpui_kit::component::ThemeMode;
 
     use super::*;
 
@@ -118,12 +143,53 @@ mod tests {
             let store = store().await;
             assert_eq!(store.session().await.expect("read"), None);
 
-            store.save_session(&session("flx_a")).await.expect("save");
-            store.save_session(&session("flx_b")).await.expect("save");
-            assert_eq!(store.session().await.expect("read"), Some(session("flx_b")));
+            let first = session("flx_a");
+            let latest = session("flx_b");
+            store.save_session(&first).await.expect("save");
+            store.save_session(&latest).await.expect("save");
+            assert_eq!(store.session().await.expect("read"), Some(latest.clone()));
 
-            store.forget_session().await.expect("forget");
+            store
+                .forget_session(&first.instance, &first.token)
+                .await
+                .expect("forget old token");
+            store
+                .forget_session("https://other.example", &latest.token)
+                .await
+                .expect("forget different instance");
+            assert_eq!(store.session().await.expect("read"), Some(latest.clone()));
+
+            store
+                .forget_session(&latest.instance, &latest.token)
+                .await
+                .expect("forget matching session");
             assert_eq!(store.session().await.expect("read"), None);
+        });
+    }
+
+    #[test]
+    fn settings_default_and_survive_sign_out() {
+        run(async {
+            let store = store().await;
+            assert_eq!(store.settings().await.expect("read"), Settings::default());
+            sqlx::query("INSERT INTO settings (id, data) VALUES (1, ?)")
+                .bind("{}")
+                .execute(&store.pool)
+                .await
+                .expect("save settings without a theme");
+            assert_eq!(store.settings().await.expect("read"), Settings::default());
+
+            let settings = Settings {
+                theme: ThemeMode::Light,
+            };
+            store.save_settings(&settings).await.expect("save settings");
+            let saved = session("flx_a");
+            store.save_session(&saved).await.expect("save session");
+            store
+                .forget_session(&saved.instance, &saved.token)
+                .await
+                .expect("forget session");
+            assert_eq!(store.settings().await.expect("read"), settings);
         });
     }
 }

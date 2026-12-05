@@ -48,6 +48,10 @@ pub struct ChannelSelected {
 
 impl EventEmitter<ChannelSelected> for ChannelList {}
 
+pub(super) struct SettingsRequested;
+
+impl EventEmitter<SettingsRequested> for ChannelList {}
+
 impl ChannelList {
     pub fn new(session: Session, me: Author) -> Self {
         Self {
@@ -249,6 +253,7 @@ impl Render for ChannelList {
             .child(UserPanel::new(
                 self.me.clone(),
                 self.call.as_ref().map(|(call, _)| call.clone()),
+                cx.listener(|_, _, _, cx| cx.emit(SettingsRequested)),
             ))
     }
 }

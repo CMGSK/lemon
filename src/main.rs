@@ -7,6 +7,7 @@ mod emoji;
 mod fonts;
 mod image_lru;
 mod runtime;
+mod settings;
 mod store;
 mod voice;
 
@@ -20,7 +21,7 @@ fn main() {
         .run(|cx| {
             init(cx);
             emoji::init(cx);
-            components::theme_toggle::init(cx);
+            settings::AppSettings::init(cx);
             fonts::init(cx);
 
             open_window(WindowOptions::default(), cx, |window, cx| {

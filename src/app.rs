@@ -1,16 +1,22 @@
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
+use tokio::task::JoinHandle;
 
-use crate::api::{self, Authenticated};
+use crate::api::{Authenticated, Session};
 use crate::auth::{Sessions, Startup};
-use crate::components::login::LoginView;
+use crate::components::login::{LoginView, SignedIn};
 use crate::components::main_view::MainView;
+use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
 use crate::components::theme_toggle::ThemeToggle;
 use crate::runtime::{RUNTIME, spawn_request};
+use crate::settings::AppSettings;
+use crate::store::Store;
 
 pub struct Lemon {
     screen: Screen,
     sessions: Option<Sessions>,
+    remembering: Option<JoinHandle<()>>,
+    signing_out: Option<Task<()>>,
 }
 
 enum Screen {
@@ -21,7 +27,10 @@ enum Screen {
         view: Entity<LoginView>,
         _signed_in: Subscription,
     },
-    Main(Entity<MainView>),
+    Main {
+        view: Entity<MainView>,
+        _sign_out: Subscription,
+    },
 }
 
 impl Lemon {
@@ -30,30 +39,44 @@ impl Lemon {
             window,
             cx,
             async {
-                let sessions = Sessions::open().await;
-                let startup = sessions.restore().await;
-                Ok::<_, api::Error>((sessions, startup))
+                let store = Store::open()
+                    .await
+                    .inspect_err(|error| {
+                        eprintln!("lemon: can't open preferences database: {error}")
+                    })
+                    .ok();
+                let settings = AppSettings::load(store.clone()).await;
+                Ok((store, settings))
             },
-            |this, result, window, cx| {
-                let startup = match result {
-                    Ok((sessions, startup)) => {
-                        this.sessions = Some(sessions);
-                        startup
-                    }
-                    Err(error) => Startup::SignIn {
-                        notice: Some(error.to_string()),
-                    },
-                };
-                match startup {
-                    Startup::SignedIn(auth) => this.show_main(&auth, window, cx),
-                    Startup::SignIn { notice } => this.show_login(notice, window, cx),
+            |this, result, window, cx| match result {
+                Ok((store, settings)) => {
+                    settings.install(cx);
+                    this.restore_session(Sessions::new(store), window, cx);
                 }
+                Err(error) => this.show_login(Some(error.to_string()), window, cx),
             },
         );
         Self {
             screen: Screen::Starting { _task: startup },
             sessions: None,
+            remembering: None,
+            signing_out: None,
         }
+    }
+
+    fn restore_session(&mut self, sessions: Sessions, window: &mut Window, cx: &mut Context<Self>) {
+        self.sessions = Some(sessions.clone());
+        let task = spawn_request(
+            window,
+            cx,
+            async move { Ok(sessions.restore().await) },
+            |this, result, window, cx| match result {
+                Ok(Startup::SignedIn(auth)) => this.show_main(&auth, window, cx),
+                Ok(Startup::SignIn { notice }) => this.show_login(notice, window, cx),
+                Err(error) => this.show_login(Some(error.to_string()), window, cx),
+            },
+        );
+        self.screen = Screen::Starting { _task: task };
     }
 
     fn show_login(&mut self, notice: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -70,22 +93,79 @@ impl Lemon {
     }
 
     fn show_main(&mut self, auth: &Authenticated, window: &mut Window, cx: &mut Context<Self>) {
-        self.screen = Screen::Main(cx.new(|cx| MainView::new(auth, window, cx)));
+        let button = cx.new(|cx| SignOutButton::new(cx));
+        let session = auth.session.clone();
+        let sign_out = cx.subscribe_in(
+            &button,
+            window,
+            move |this, button, _: &SignOutRequested, window, cx| {
+                this.sign_out(button.clone(), session.clone(), window, cx);
+            },
+        );
+        self.screen = Screen::Main {
+            view: cx.new(|cx| MainView::new(auth, button, window, cx)),
+            _sign_out: sign_out,
+        };
         cx.notify();
     }
 
     fn signed_in(
         &mut self,
         _: &Entity<LoginView>,
-        auth: &Authenticated,
+        signed_in: &SignedIn,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(sessions) = self.sessions.clone() {
-            let session = auth.session.clone();
-            RUNTIME.spawn(async move { sessions.remember(&session).await });
+        if signed_in.remember_session
+            && let Some(sessions) = self.sessions.clone()
+        {
+            let session = signed_in.auth.session.clone();
+            self.remembering =
+                Some(RUNTIME.spawn(async move { sessions.remember(&session).await }));
         }
-        self.show_main(auth, window, cx);
+        self.show_main(&signed_in.auth, window, cx);
+    }
+
+    fn sign_out(
+        &mut self,
+        button: Entity<SignOutButton>,
+        session: Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let remembering = self.remembering.take();
+        let sessions = self.sessions.clone();
+        let task = RUNTIME.spawn(async move {
+            // A save started at sign-in must finish before deleting the token.
+            if let Some(remembering) = remembering {
+                let _ = remembering.await;
+            }
+            if let Some(sessions) = sessions {
+                sessions
+                    .forget(session.instance(), session.token())
+                    .await
+                    .map_err(|error| format!("Couldn't remove your saved session: {error}"))?;
+            }
+            let notice = session.logout().await.err().map(|error| {
+                format!(
+                    "Signed out on this device, but couldn't revoke the server session: {error}"
+                )
+            });
+            Ok(notice)
+        });
+        self.signing_out = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(format!("Couldn't sign out: {error}")));
+            this.update_in(cx, |this, window, cx| {
+                this.signing_out = None;
+                match result {
+                    Ok(notice) => this.show_login(notice, window, cx),
+                    Err(error) => button.update(cx, |button, cx| button.show_error(error, cx)),
+                }
+            })
+            .ok();
+        }));
     }
 }
 
@@ -105,7 +185,7 @@ impl Render for Lemon {
                 .child(view.clone())
                 .child(div().absolute().top_2().right_2().child(ThemeToggle))
                 .into_any_element(),
-            Screen::Main(view) => view.clone().into_any_element(),
+            Screen::Main { view, .. } => view.clone().into_any_element(),
         };
         div()
             .size_full()

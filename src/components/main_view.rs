@@ -8,12 +8,15 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::api::{Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session};
-use crate::components::channel_list::{ChannelList, ChannelSelected};
+use crate::components::channel_list::{ChannelList, ChannelSelected, SettingsRequested};
 use crate::components::chat::{Author, ChannelView, ImagePreview};
 use crate::components::emoji_text::EmojiText;
 use crate::components::guild_rail::{GuildRail, GuildSelected};
-use crate::components::image_preview_overlay::{ImagePreviewClosed, ImagePreviewOverlay};
+use crate::components::image_preview_overlay::ImagePreviewOverlay;
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
+use crate::components::modal_overlay::OverlayCloseRequested;
+use crate::components::settings_overlay::SettingsOverlay;
+use crate::components::sign_out_button::SignOutButton;
 use crate::components::voice_view::VoiceView;
 use crate::emoji;
 use crate::image_lru::ImageLru;
@@ -29,12 +32,13 @@ pub struct MainView {
     pane: Option<Pane>,
     members: Option<GuildMembers>,
     members_open: bool,
-    image_preview: Option<OpenImagePreview>,
+    overlay: Option<OpenOverlay>,
+    sign_out: Entity<SignOutButton>,
     /// Outlives switching to a chat or another guild. Dropping it leaves.
     call: Option<Call>,
     images: Entity<ImageLru>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 enum Pane {
@@ -46,8 +50,8 @@ enum Pane {
     Voice,
 }
 
-struct OpenImagePreview {
-    view: Entity<ImagePreviewOverlay>,
+struct OpenOverlay {
+    view: AnyView,
     _closed: Subscription,
 }
 
@@ -63,7 +67,12 @@ struct GuildMembers {
 }
 
 impl MainView {
-    pub fn new(auth: &Authenticated, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        auth: &Authenticated,
+        sign_out: Entity<SignOutButton>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         emoji::set_cdn(auth.session.static_cdn(), cx);
         let me = Author::new(&auth.user, auth.session.media());
         let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), window, cx));
@@ -86,6 +95,11 @@ impl MainView {
                 &channels,
                 window,
                 |this, _, channel: &ChannelSelected, window, cx| this.open(channel, window, cx),
+            ),
+            cx.subscribe_in(
+                &channels,
+                window,
+                |this, _, _: &SettingsRequested, window, cx| this.open_settings(window, cx),
             ),
         ];
 
@@ -111,7 +125,8 @@ impl MainView {
             pane: None,
             members: None,
             members_open: true,
-            image_preview: None,
+            overlay: None,
+            sign_out,
             call: None,
             images: ImageLru::new(cx),
             _live: live,
@@ -304,14 +319,48 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view =
-            cx.new(|cx| ImagePreviewOverlay::new(image.clone(), self.images.clone(), window, cx));
-        let closed = cx.subscribe(&view, |this, _, _: &ImagePreviewClosed, cx| {
-            this.image_preview = None;
-            cx.notify();
+        let images = self.images.clone();
+        self.show_overlay(window, cx, |focus| {
+            ImagePreviewOverlay::new(image.clone(), images, focus)
         });
-        self.image_preview = Some(OpenImagePreview {
-            view,
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let user = self.me.clone();
+        let sign_out = self.sign_out.clone();
+        self.show_overlay(window, cx, |focus| {
+            SettingsOverlay::new(focus, user, sign_out)
+        });
+    }
+
+    fn show_overlay<T: Render + EventEmitter<OverlayCloseRequested>>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        build: impl FnOnce(FocusHandle) -> T,
+    ) {
+        if self.overlay.is_some() {
+            return;
+        }
+        let previous_focus = window.focused(cx);
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let view = cx.new(|_| build(focus));
+        let closed = cx.subscribe_in(
+            &view,
+            window,
+            move |this, _, _: &OverlayCloseRequested, window, cx| {
+                if let Some(previous) = &previous_focus {
+                    previous.focus(window, cx);
+                } else {
+                    window.blur(cx);
+                }
+                this.overlay = None;
+                cx.notify();
+            },
+        );
+        self.overlay = Some(OpenOverlay {
+            view: view.into(),
             _closed: closed,
         });
         cx.notify();
@@ -354,10 +403,6 @@ impl Render for MainView {
                     .child(self.channels.clone())
                     .child(div().flex_1().min_w_0().h_full().children(pane)),
             )
-            .children(
-                self.image_preview
-                    .as_ref()
-                    .map(|preview| preview.view.clone()),
-            )
+            .children(self.overlay.as_ref().map(|overlay| overlay.view.clone()))
     }
 }

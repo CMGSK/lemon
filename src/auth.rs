@@ -1,5 +1,5 @@
 use crate::api::{self, Authenticated, Client, Session};
-use crate::store::{SavedSession, Store};
+use crate::store::{SavedSession, Store, StoreError};
 
 pub enum Startup {
     SignedIn(Box<Authenticated>),
@@ -14,11 +14,7 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    pub async fn open() -> Self {
-        let store = Store::open()
-            .await
-            .inspect_err(|error| eprintln!("lemon: can't keep you signed in: {error}"))
-            .ok();
+    pub fn new(store: Option<Store>) -> Self {
         Self { store }
     }
 
@@ -38,7 +34,9 @@ impl Sessions {
         match resume(&saved).await {
             Ok(auth) => Startup::SignedIn(Box::new(auth)),
             Err(error @ (api::Error::SessionExpired | api::Error::InvalidToken(_))) => {
-                self.forget().await;
+                if let Err(error) = self.forget(&saved.instance, &saved.token).await {
+                    eprintln!("lemon: couldn't forget your session: {error}");
+                }
                 Startup::SignIn {
                     notice: Some(error.to_string()),
                 }
@@ -63,13 +61,11 @@ impl Sessions {
         }
     }
 
-    pub async fn forget(&self) {
-        let Some(store) = &self.store else {
-            return;
-        };
-        if let Err(error) = store.forget_session().await {
-            eprintln!("lemon: couldn't forget your session: {error}");
+    pub async fn forget(&self, instance: &str, token: &str) -> Result<(), StoreError> {
+        if let Some(store) = &self.store {
+            store.forget_session(instance, token).await?;
         }
+        Ok(())
     }
 }
 
