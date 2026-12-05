@@ -18,7 +18,7 @@ use super::screenshare::LiveStream;
 use super::share::ShareId;
 use super::share_settings::ShareSettings;
 use super::stats::{ShownRate, StreamStats};
-use crate::api::{ChannelId, Gateway, GuildId, UserId, VoiceServer, VoiceSession};
+use crate::api::{ChannelId, Gateway, GuildId, VoiceServer, VoiceSession};
 
 pub struct VoiceCall {
     channel: ChannelId,
@@ -71,7 +71,6 @@ pub enum Sharing {
 }
 
 pub enum CallEvent {
-    StreamStarted(UserId),
     /// Whoever owns the call should drop it, which leaves the channel.
     Left,
 }
@@ -329,7 +328,6 @@ impl VoiceCall {
                 {
                     return;
                 }
-                cx.emit(CallEvent::StreamStarted(stream.user_id.clone()));
                 live.streams.push(stream);
             }
             VoiceEvent::StreamEnded(streamer) => {
