@@ -2,6 +2,7 @@
 //! the server answers, and left by dropping it. Any component holding the
 //! entity can read who is streaming, watch a stream, or leave.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,6 +21,11 @@ pub struct VoiceCall {
     name: SharedString,
     voice: VoiceSession,
     state: CallState,
+    /// The voice connection ids talking right now. Empty unless live.
+    speaking: HashSet<String>,
+    /// Kept apart from deafened, so undeafening restores it.
+    muted: bool,
+    deafened: bool,
 }
 
 pub enum CallState {
@@ -69,6 +75,9 @@ impl VoiceCall {
             channel,
             name,
             state: CallState::Joining,
+            speaking: HashSet::new(),
+            muted: false,
+            deafened: false,
         }
     }
 
@@ -84,8 +93,41 @@ impl VoiceCall {
         &self.state
     }
 
+    pub fn speaking(&self) -> &HashSet<String> {
+        &self.speaking
+    }
+
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         cx.emit(CallEvent::Left);
+    }
+
+    /// Deafened also mutes.
+    pub fn muted(&self) -> bool {
+        self.muted || self.deafened
+    }
+
+    pub fn deafened(&self) -> bool {
+        self.deafened
+    }
+
+    /// Unmuting also undeafens.
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        self.muted = !self.muted();
+        self.deafened = false;
+        self.update_mute(cx);
+    }
+
+    pub fn toggle_deafen(&mut self, cx: &mut Context<Self>) {
+        self.deafened = !self.deafened;
+        self.update_mute(cx);
+    }
+
+    fn update_mute(&mut self, cx: &mut Context<Self>) {
+        self.voice.mute(self.muted(), self.deafened);
+        if let CallState::Live(live) = &self.state {
+            live.connection.mute(self.muted(), self.deafened);
+        }
+        cx.notify();
     }
 
     /// Each voice server update means the room moved, so the call starts over.
@@ -99,6 +141,7 @@ impl VoiceCall {
         }
         let (connection, mut events, mut frames) =
             VoiceConnection::connect(&server, Microphone::Publish);
+        connection.mute(self.muted(), self.deafened);
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |this, cx| this.apply(event, cx)).is_err() {
@@ -186,6 +229,7 @@ impl VoiceCall {
                 watching.shown.sample(Instant::now());
                 watching.stats = Some(stats);
             }
+            VoiceEvent::Speaking(speaking) => self.speaking = speaking,
             VoiceEvent::Disconnected(reason) => {
                 self.set_state(
                     CallState::Failed(format!("Disconnected: {reason}").into()),
@@ -220,11 +264,11 @@ impl VoiceCall {
     }
 
     fn set_state(&mut self, state: CallState, cx: &mut Context<Self>) {
-        if let CallState::Live(Live {
-            watching: Some(_), ..
-        }) = &self.state
-        {
-            self.voice.watch(None);
+        if let CallState::Live(live) = &self.state {
+            self.speaking.clear();
+            if live.watching.is_some() {
+                self.voice.watch(None);
+            }
         }
         self.state = state;
         cx.notify();

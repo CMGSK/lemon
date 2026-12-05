@@ -13,6 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::api::{Session, UserId};
+use crate::components::mute_buttons::MuteButtons;
 use crate::components::stream_stats;
 use crate::runtime::spawn_request;
 use crate::voice::{CallEvent, CallState, LiveStream, VoiceCall, Watching};
@@ -258,6 +259,7 @@ impl Render for VoiceView {
             .child(Icon::new(IconName::Volume2).text_color(muted))
             .child(div().font_semibold().child(call.name().clone()))
             .child(div().flex_1())
+            .child(MuteButtons::new(self.call.clone()))
             .child(
                 Button::new("leave-voice")
                     .danger()

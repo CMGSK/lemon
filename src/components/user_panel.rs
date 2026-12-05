@@ -2,17 +2,20 @@ use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::*;
 
 use crate::components::chat::Author;
+use crate::components::mute_buttons::MuteButtons;
 use crate::components::theme_toggle::ThemeToggle;
 use crate::components::user_avatar::UserAvatar;
+use crate::voice::VoiceCall;
 
 #[derive(IntoElement)]
 pub struct UserPanel {
     user: Author,
+    call: Option<Entity<VoiceCall>>,
 }
 
 impl UserPanel {
-    pub fn new(user: Author) -> Self {
-        Self { user }
+    pub fn new(user: Author, call: Option<Entity<VoiceCall>>) -> Self {
+        Self { user, call }
     }
 }
 
@@ -37,6 +40,7 @@ impl RenderOnce for UserPanel {
                     .font_semibold()
                     .child(self.user.name),
             )
+            .children(self.call.map(MuteButtons::new))
             .child(ThemeToggle)
     }
 }

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::GuildMember;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(transparent)]
 pub struct GuildId(String);
@@ -218,6 +220,25 @@ pub struct Attachment {
     pub height: Option<u32>,
 }
 
+/// One voice connection. A `None` channel means it left.
+#[derive(Debug, Deserialize)]
+pub struct VoiceState {
+    pub guild_id: Option<GuildId>,
+    pub channel_id: Option<ChannelId>,
+    pub connection_id: Option<String>,
+    pub member: Option<GuildMember>,
+    /// Set by a moderator.
+    #[serde(default, rename = "mute")]
+    pub guild_mute: bool,
+    /// Set by a moderator.
+    #[serde(default, rename = "deaf")]
+    pub guild_deaf: bool,
+    #[serde(default)]
+    pub self_mute: bool,
+    #[serde(default)]
+    pub self_deaf: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct WellKnown {
     pub api_code_version: u32,
@@ -352,6 +373,26 @@ mod tests {
             Some("https://media.test/attachments/5/9/cat.png?sig=x")
         );
         assert_eq!((attachment.width, attachment.height), (Some(1024), None));
+    }
+
+    #[test]
+    fn parses_a_voice_state_and_a_leave() {
+        let joined: VoiceState = serde_json::from_value(json!({
+            "guild_id": "1", "channel_id": "2", "user_id": "3", "connection_id": "c1",
+            "session_id": "s", "mute": false, "self_mute": true, "version": 4,
+            "member": {"user": {"id": "3", "username": "ame"}, "roles": []},
+        }))
+        .expect("voice state");
+        assert_eq!(joined.channel_id.as_ref().map(ChannelId::as_str), Some("2"));
+        assert_eq!(joined.connection_id.as_deref(), Some("c1"));
+        assert!(joined.self_mute && !joined.guild_mute && !joined.self_deaf);
+        assert_eq!(joined.member.expect("member").user.username, "ame");
+
+        let left: VoiceState = serde_json::from_value(json!({
+            "guild_id": "1", "channel_id": null, "connection_id": "c1", "member": null,
+        }))
+        .expect("leave");
+        assert!(left.channel_id.is_none() && left.member.is_none());
     }
 
     #[test]

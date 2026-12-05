@@ -10,7 +10,7 @@ use tokio::time::{Instant, interval_at};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
-use super::models::{ChannelId, GuildId, Message, MessageId};
+use super::models::{ChannelId, GuildId, Message, MessageId, VoiceState};
 use super::{MemberListUpdate, MemberRange, Session};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
@@ -24,6 +24,10 @@ const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 pub enum GatewayEvent {
     Message(MessageEvent),
     MemberList(MemberListUpdate),
+    /// Everyone in a guild's voice channels, replacing what was known.
+    GuildVoiceStates(GuildVoiceStates),
+    /// A voice connection joined, changed, moved or left.
+    VoiceState(VoiceState),
     VoiceServer(VoiceServer),
     /// The server turned down a voice join or update (op 12).
     VoiceRefused {
@@ -80,6 +84,8 @@ struct VoiceJoin {
     guild: GuildId,
     channel: ChannelId,
     watching: Option<String>,
+    self_mute: bool,
+    self_deaf: bool,
 }
 
 impl Gateway {
@@ -121,6 +127,8 @@ impl Gateway {
             guild,
             channel,
             watching: None,
+            self_mute: false,
+            self_deaf: false,
         };
         self.commands
             .unbounded_send(Command::Join(join.clone()))
@@ -154,6 +162,16 @@ impl VoiceSession {
                 self.join.channel.as_str()
             )
         });
+        self.update();
+    }
+
+    /// Shows everyone in the channel that this user muted or deafened itself.
+    pub fn mute(&mut self, muted: bool, deafened: bool) {
+        (self.join.self_mute, self.join.self_deaf) = (muted, deafened);
+        self.update();
+    }
+
+    fn update(&self) {
         self.commands
             .unbounded_send(Command::Join(self.join.clone()))
             .ok();
@@ -220,6 +238,19 @@ struct Hello {
 #[derive(Deserialize)]
 struct Ready {
     session_id: String,
+}
+
+/// A guild in READY or GUILD_CREATE, reduced to its voice states.
+#[derive(Deserialize)]
+pub struct GuildVoiceStates {
+    pub id: GuildId,
+    #[serde(default)]
+    pub voice_states: Vec<VoiceState>,
+}
+
+#[derive(Deserialize)]
+struct ReadyGuilds {
+    guilds: Vec<GuildVoiceStates>,
 }
 
 #[derive(Deserialize)]
@@ -401,8 +432,18 @@ impl Connection {
         let event = match payload.t.as_deref() {
             Some("READY") => {
                 self.sent_members = None;
-                if let Ok(Ready { session_id }) = serde_json::from_value(payload.d) {
+                if let Ok(Ready { session_id }) = Ready::deserialize(&payload.d) {
                     self.resume = Some(session_id);
+                }
+                match ReadyGuilds::deserialize(&payload.d) {
+                    Ok(ready) => {
+                        for guild in ready.guilds {
+                            self.events
+                                .unbounded_send(GatewayEvent::GuildVoiceStates(guild))
+                                .map_err(|_| Disconnect::Stop)?;
+                        }
+                    }
+                    Err(error) => eprintln!("gateway: skipped READY voice states: {error}"),
                 }
                 // The voice connection ended with the previous session.
                 if let Some(voice) = &mut self.voice {
@@ -423,6 +464,12 @@ impl Connection {
                 serde_json::from_value(payload.d).map(|Deleted { id, channel_id }| {
                     GatewayEvent::Message(MessageEvent::Deleted { id, channel_id })
                 })
+            }
+            Some("GUILD_CREATE") => {
+                serde_json::from_value(payload.d).map(GatewayEvent::GuildVoiceStates)
+            }
+            Some("VOICE_STATE_UPDATE") => {
+                serde_json::from_value(payload.d).map(GatewayEvent::VoiceState)
             }
             Some("VOICE_SERVER_UPDATE") => {
                 serde_json::from_value(payload.d).map(GatewayEvent::VoiceServer)
@@ -471,7 +518,8 @@ impl Connection {
         }
         let first = voice.connection_id.is_none();
         voice.connection_id = Some(server.connection_id.clone());
-        if first && voice.join.watching.is_some() {
+        let join = &voice.join;
+        if first && (join.watching.is_some() || join.self_mute || join.self_deaf) {
             send(socket, voice_state(voice)).await?;
         }
         Ok(())
@@ -534,14 +582,14 @@ fn member_list_subscription(
     json!({"op": 14, "d": {"subscriptions": subscriptions}})
 }
 
-/// lemon talks and watches, but publishes no camera or stream.
+/// lemon talks, mutes and watches, but publishes no camera or stream.
 fn voice_state(voice: &Voice) -> Value {
     json!({"op": 4, "d": {
         "guild_id": voice.join.guild.as_str(),
         "channel_id": voice.join.channel.as_str(),
         "connection_id": voice.connection_id,
-        "self_mute": false,
-        "self_deaf": false,
+        "self_mute": voice.join.self_mute,
+        "self_deaf": voice.join.self_deaf,
         "self_video": false,
         "self_stream": false,
         "viewer_stream_keys": voice.join.watching.as_slice(),
@@ -631,6 +679,8 @@ mod tests {
                 guild: serde_json::from_value(json!("1")).unwrap(),
                 channel: serde_json::from_value(json!("2")).unwrap(),
                 watching: watching.map(str::to_owned),
+                self_mute: false,
+                self_deaf: false,
             },
             connection_id: connection_id.map(str::to_owned),
         }

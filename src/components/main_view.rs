@@ -154,11 +154,12 @@ impl MainView {
             });
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
-            self.call = Some(Call {
+            let call = Call {
                 call,
                 view,
                 _events: events,
-            });
+            };
+            self.replace_call(Some(call), cx);
         }
         if self.members_open && matches!(self.pane, Some(Pane::Chat { .. })) {
             self.hide_members(cx);
@@ -168,11 +169,18 @@ impl MainView {
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
-        self.call = None;
+        self.replace_call(None, cx);
         if matches!(self.pane, Some(Pane::Voice)) {
             self.pane = None;
         }
         cx.notify();
+    }
+
+    fn replace_call(&mut self, call: Option<Call>, cx: &mut Context<Self>) {
+        let entity = call.as_ref().map(|call| call.call.clone());
+        self.call = call;
+        self.channels
+            .update(cx, |channels, cx| channels.set_call(entity, cx));
     }
 
     fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
@@ -189,6 +197,12 @@ impl MainView {
                         .update(cx, |members, cx| members.apply_live(update, cx));
                 }
             }
+            GatewayEvent::GuildVoiceStates(guild) => self.channels.update(cx, |channels, cx| {
+                channels.replace_voice_states(&guild.id, guild.voice_states, cx)
+            }),
+            GatewayEvent::VoiceState(state) => self
+                .channels
+                .update(cx, |channels, cx| channels.apply_voice_state(state, cx)),
             GatewayEvent::VoiceServer(server) => {
                 if let Some(call) = &self.call {
                     call.call.update(cx, |call, cx| call.connect(server, cx));

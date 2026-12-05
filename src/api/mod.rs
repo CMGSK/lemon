@@ -14,5 +14,5 @@ pub use members::{
 };
 pub use models::{
     Attachment, Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId, Message, MessageId,
-    MessageKind, User, UserId,
+    MessageKind, User, UserId, VoiceState,
 };
