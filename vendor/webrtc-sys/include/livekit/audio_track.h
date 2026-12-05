@@ -57,6 +57,11 @@ class AudioTrack : public MediaStreamTrack {
   void add_sink(const std::shared_ptr<NativeAudioSink>& sink) const;
   void remove_sink(const std::shared_ptr<NativeAudioSink>& sink) const;
 
+  webrtc::scoped_refptr<webrtc::AudioSourceInterface> source() const {
+    return webrtc::scoped_refptr<webrtc::AudioSourceInterface>(
+        track()->GetSource());
+  }
+
  private:
   webrtc::AudioTrackInterface* track() const {
     return static_cast<webrtc::AudioTrackInterface*>(track_.get());
