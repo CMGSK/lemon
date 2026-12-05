@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
@@ -12,6 +14,12 @@ use crate::components::ClickHandler;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
 
 type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+type ImagePreviewHandler = Rc<dyn Fn(ImagePreview, &mut App)>;
+
+#[derive(Clone)]
+pub struct ImagePreview {
+    pub full_size_url: SharedString,
+}
 
 #[derive(IntoElement)]
 pub struct MessageRow {
@@ -26,6 +34,7 @@ pub struct MessageRow {
     on_retry: Option<ClickHandler>,
     playing: bool,
     on_hover: Option<HoverHandler>,
+    on_image_preview: Option<ImagePreviewHandler>,
 }
 
 enum Status {
@@ -53,6 +62,7 @@ impl MessageRow {
             on_retry: None,
             playing: false,
             on_hover: None,
+            on_image_preview: None,
         }
     }
 
@@ -63,6 +73,11 @@ impl MessageRow {
 
     pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_hover = Some(Box::new(handler));
+        self
+    }
+
+    pub fn on_image_preview(mut self, handler: impl Fn(ImagePreview, &mut App) + 'static) -> Self {
+        self.on_image_preview = Some(Rc::new(handler));
         self
     }
 
@@ -107,9 +122,13 @@ impl RenderOnce for MessageRow {
             v_flex().gap_1().py_1().items_start().children(
                 self.attachments.into_iter().enumerate().map(
                     |(index, attachment)| match attachment {
-                        Attachment::Image(picture) => {
-                            render_picture(index, picture, self.playing, cx)
-                        }
+                        Attachment::Image(picture) => render_picture(
+                            index,
+                            picture,
+                            self.playing,
+                            self.on_image_preview.clone(),
+                            cx,
+                        ),
                         Attachment::File { name, size, url } => {
                             render_file(index, name, size, url, cx)
                         }
@@ -161,7 +180,13 @@ impl RenderOnce for MessageRow {
     }
 }
 
-fn render_picture(index: usize, picture: Picture, playing: bool, cx: &App) -> AnyElement {
+fn render_picture(
+    index: usize,
+    picture: Picture,
+    playing: bool,
+    on_image_preview: Option<ImagePreviewHandler>,
+    cx: &App,
+) -> AnyElement {
     let Picture {
         name,
         still,
@@ -183,10 +208,15 @@ fn render_picture(index: usize, picture: Picture, playing: bool, cx: &App) -> An
         .overflow_hidden()
         .rounded_md()
         .bg(cx.theme().muted)
-        .when_some(full, |this, full| {
-            this.cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(&full))
-        })
+        .when_some(
+            full.zip(on_image_preview),
+            |this, (full_size_url, on_image_preview)| {
+                let preview = ImagePreview { full_size_url };
+                this.cursor_pointer().on_click(move |_, _, cx| {
+                    on_image_preview(preview.clone(), cx);
+                })
+            },
+        )
         .child(
             frame(url)
                 // `img` keeps its current frame in element state, which needs an id.

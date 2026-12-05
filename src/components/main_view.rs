@@ -5,11 +5,12 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
 use crate::api::{Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session};
 use crate::components::channel_list::{ChannelList, ChannelSelected};
-use crate::components::chat::{Author, ChannelView};
+use crate::components::chat::{Author, ChannelView, ImagePreview};
 use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::voice_view::VoiceView;
@@ -26,6 +27,7 @@ pub struct MainView {
     pane: Option<Pane>,
     members: Option<GuildMembers>,
     members_open: bool,
+    image_preview: Option<ImagePreviewOverlay>,
     /// Outlives switching to a chat or another guild. Dropping it leaves.
     call: Option<Call>,
     images: Entity<ImageLru>,
@@ -34,9 +36,18 @@ pub struct MainView {
 }
 
 enum Pane {
-    Chat(Entity<ChannelView>),
+    Chat {
+        view: Entity<ChannelView>,
+        _image_preview_subscription: Subscription,
+    },
     /// Shows the call.
     Voice,
+}
+
+struct ImagePreviewOverlay {
+    image: ImagePreview,
+    focus: FocusHandle,
+    previous_focus: Option<FocusHandle>,
 }
 
 struct Call {
@@ -98,6 +109,7 @@ impl MainView {
             pane: None,
             members: None,
             members_open: true,
+            image_preview: None,
             call: None,
             images: ImageLru::new(cx),
             _live: live,
@@ -109,10 +121,13 @@ impl MainView {
         let session = self.session.clone();
         if channel.kind != ChannelKind::Voice {
             let (me, images) = (self.me.clone(), self.images.clone());
-            self.pane =
-                Some(Pane::Chat(cx.new(|cx| {
-                    ChannelView::new(session, me, channel, images, window, cx)
-                })));
+            let view = cx.new(|cx| ChannelView::new(session, me, channel, images, window, cx));
+            let image_preview_subscription =
+                cx.subscribe_in(&view, window, Self::open_image_preview);
+            self.pane = Some(Pane::Chat {
+                view,
+                _image_preview_subscription: image_preview_subscription,
+            });
             if self.members_open {
                 self.show_members(window, cx);
             }
@@ -146,7 +161,7 @@ impl MainView {
                 _events: events,
             });
         }
-        if self.members_open && matches!(self.pane, Some(Pane::Chat(_))) {
+        if self.members_open && matches!(self.pane, Some(Pane::Chat { .. })) {
             self.hide_members(cx);
         }
         self.pane = Some(Pane::Voice);
@@ -164,7 +179,7 @@ impl MainView {
     fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
         match event {
             GatewayEvent::Message(event) => {
-                if let Some(Pane::Chat(chat)) = &self.pane {
+                if let Some(Pane::Chat { view: chat, .. }) = &self.pane {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
                 }
             }
@@ -194,7 +209,7 @@ impl MainView {
             .new(|_| MemberListView::new(self.session.clone(), guild.clone(), self.images.clone()));
         let ranges = cx.subscribe(&view, |this, _, event: &MemberRangesChanged, cx| {
             if this.members_open
-                && let Some(Pane::Chat(chat)) = &this.pane
+                && let Some(Pane::Chat { view: chat, .. }) = &this.pane
                 && chat.read(cx).channel_id() == &event.0
             {
                 this.gateway
@@ -208,7 +223,7 @@ impl MainView {
     }
 
     fn show_members(&self, window: &Window, cx: &mut Context<Self>) {
-        if let (Some(Pane::Chat(chat)), Some(members)) = (&self.pane, &self.members) {
+        if let (Some(Pane::Chat { view: chat, .. }), Some(members)) = (&self.pane, &self.members) {
             let id = chat.read(cx).channel_id().clone();
             members
                 .view
@@ -229,6 +244,37 @@ impl MainView {
             self.show_members(window, cx);
         } else {
             self.hide_members(cx);
+        }
+        cx.notify();
+    }
+
+    fn open_image_preview(
+        &mut self,
+        _: &Entity<ChannelView>,
+        image: &ImagePreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = cx.focus_handle();
+        let previous_focus = window.focused(cx);
+        focus.focus(window, cx);
+        self.image_preview = Some(ImagePreviewOverlay {
+            image: image.clone(),
+            focus,
+            previous_focus,
+        });
+        cx.notify();
+    }
+
+    fn close_image_preview(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self
+            .image_preview
+            .take()
+            .and_then(|preview| preview.previous_focus)
+        {
+            previous.focus(window, cx);
+        } else {
+            window.blur(cx);
         }
         cx.notify();
     }
@@ -265,12 +311,71 @@ impl MainView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_members(window, cx))),
             )
     }
+
+    fn render_image_preview(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Deferred> {
+        let preview = self.image_preview.as_ref()?;
+        let full_size = Resource::Uri(preview.image.full_size_url.clone().into());
+        let decoded = self
+            .images
+            .update(cx, |cache, cx| cache.load(&full_size, window, cx));
+        let content = match decoded {
+            Some(Ok(decoded)) => {
+                let natural = decoded.size(0).map(|side| px(side.0 as f32));
+                let viewport = window.viewport_size();
+                let scale = (viewport.width * 0.7 / natural.width)
+                    .min(viewport.height * 0.7 / natural.height)
+                    .min(1.0);
+                img(decoded)
+                    .id("preview-image")
+                    .w(natural.width * scale)
+                    .h(natural.height * scale)
+                    .into_any_element()
+            }
+            Some(Err(_)) => div()
+                .rounded_md()
+                .bg(rgb(0x202020))
+                .p_4()
+                .child("Couldn't load this image.")
+                .into_any_element(),
+            None => Spinner::new().into_any_element(),
+        };
+
+        Some(
+            deferred(
+                div()
+                    .id("image-preview")
+                    .track_focus(&preview.focus)
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(white())
+                    .child(
+                        div()
+                            .id("image-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(rgba(0x000000cc))
+                            .occlude()
+                            .on_click(cx.listener(Self::close_image_preview)),
+                    )
+                    // The image blocks the backdrop's hitbox only within its own bounds.
+                    .child(div().occlude().child(content)),
+            )
+            .with_priority(1),
+        )
+    }
 }
 
 impl Render for MainView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.pane.as_ref().and_then(|pane| match pane {
-            Pane::Chat(chat) => {
+            Pane::Chat { view: chat, .. } => {
                 let name = chat.read(cx).name().clone();
                 let members = self.members.as_ref().filter(|_| self.members_open);
                 Some(
@@ -293,12 +398,16 @@ impl Render for MainView {
                 .as_ref()
                 .map(|call| call.view.clone().into_any_element()),
         });
-        image_cache(self.images.clone()).size_full().child(
-            h_flex()
-                .size_full()
-                .child(self.servers.clone())
-                .child(self.channels.clone())
-                .child(div().flex_1().min_w_0().h_full().children(pane)),
-        )
+        image_cache(self.images.clone())
+            .size_full()
+            .relative()
+            .child(
+                h_flex()
+                    .size_full()
+                    .child(self.servers.clone())
+                    .child(self.channels.clone())
+                    .child(div().flex_1().min_w_0().h_full().children(pane)),
+            )
+            .children(self.render_image_preview(window, cx))
     }
 }

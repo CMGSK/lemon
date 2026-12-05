@@ -9,7 +9,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::composer::{Composer, Submit};
-use super::message_row::MessageRow;
+use super::message_row::{ImagePreview, MessageRow};
 use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
 use crate::api::{ChannelId, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
@@ -34,6 +34,8 @@ pub struct ChannelView {
     images: Entity<ImageLru>,
     _subscriptions: [Subscription; 2],
 }
+
+impl EventEmitter<ImagePreview> for ChannelView {}
 
 enum History {
     Idle,
@@ -239,7 +241,13 @@ impl ChannelView {
                 return div().into_any_element();
             };
             let continues_group = this.timeline.continues_group(index);
-            let mut row = MessageRow::new(index, entry, continues_group);
+            // let callback refere to the view without keeping it alive
+            let image_view = view.downgrade();
+            let mut row = MessageRow::new(index, entry, continues_group).on_image_preview(
+                move |preview, cx| {
+                    image_view.update(cx, |_, cx| cx.emit(preview)).ok();
+                },
+            );
             if entry.animates() {
                 let view = view.clone();
                 row = row
