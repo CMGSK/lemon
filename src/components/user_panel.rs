@@ -1,6 +1,11 @@
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, StyledExt as _,
+    button::{Button, ButtonVariants as _},
+};
 use gpui_kit::*;
 
+use crate::components::ClickHandler;
 use crate::components::chat::Author;
 use crate::components::mute_buttons::MuteButtons;
 use crate::components::theme_toggle::ThemeToggle;
@@ -11,11 +16,20 @@ use crate::voice::VoiceCall;
 pub struct UserPanel {
     user: Author,
     call: Option<Entity<VoiceCall>>,
+    on_settings: ClickHandler,
 }
 
 impl UserPanel {
-    pub fn new(user: Author, call: Option<Entity<VoiceCall>>) -> Self {
-        Self { user, call }
+    pub fn new(
+        user: Author,
+        call: Option<Entity<VoiceCall>>,
+        on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            user,
+            call,
+            on_settings: Box::new(on_settings),
+        }
     }
 }
 
@@ -41,6 +55,15 @@ impl RenderOnce for UserPanel {
                     .child(self.user.name),
             )
             .children(self.call.map(MuteButtons::new))
+            .child(
+                Button::new("open-settings")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Settings)
+                    .tooltip("Settings")
+                    .accessibility_label("Settings")
+                    .on_click(self.on_settings),
+            )
             .child(ThemeToggle)
     }
 }
