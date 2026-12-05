@@ -44,9 +44,10 @@ async fn av1_is_decoded_on_the_gpu() {
 
 async fn loopback(mime_type: &str) {
     let factory = PeerConnectionFactory::default();
-    let config = || RtcConfiguration {
-        continual_gathering_policy: ContinualGatheringPolicy::GatherOnce,
-        ..RtcConfiguration::default()
+    let config = || {
+        let mut config = RtcConfiguration::default();
+        config.continual_gathering_policy = ContinualGatheringPolicy::GatherOnce;
+        config
     };
     let sender = factory.create_peer_connection(config()).unwrap();
     let receiver = factory.create_peer_connection(config()).unwrap();

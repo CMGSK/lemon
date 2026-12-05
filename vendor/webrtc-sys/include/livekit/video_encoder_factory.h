@@ -16,16 +16,31 @@
 
 #pragma once
 
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "api/video_codecs/video_encoder.h"
 #include "api/video_codecs/video_encoder_factory.h"
 
 namespace livekit_ffi {
+enum class VideoEncoderBackend : std::int32_t;
+
+struct VideoEncoderBackendFactory {
+  VideoEncoderBackend backend;
+  std::unique_ptr<webrtc::VideoEncoderFactory> factory;
+};
+
 class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
   class InternalFactory : public webrtc::VideoEncoderFactory {
    public:
     InternalFactory();
 
     std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;
+
+    std::vector<webrtc::SdpVideoFormat> GetImplementations() const override;
 
     CodecSupport QueryCodecSupport(
         const webrtc::SdpVideoFormat& format,
@@ -34,8 +49,10 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
     std::unique_ptr<webrtc::VideoEncoder> Create(
         const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) override;
 
+    std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
+
    private:
-    std::vector<std::unique_ptr<webrtc::VideoEncoderFactory>> factories_;
+    std::vector<VideoEncoderBackendFactory> factories_;
   };
 
  public:
@@ -43,12 +60,20 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
 
   std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;
 
+  std::vector<webrtc::SdpVideoFormat> GetImplementations() const override;
+
   CodecSupport QueryCodecSupport(
       const webrtc::SdpVideoFormat& format,
       std::optional<std::string> scalability_mode) const override;
 
   std::unique_ptr<webrtc::VideoEncoder> Create(
       const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) override;
+
+  // SDP codec names (VP8, VP9, AV1, H264, H265) that the given backend can
+  // produce on this host. Auto is the union of every real encoder, which is
+  // also the set Create() falls back to when a requested backend is missing.
+  // PreEncoded lists the codecs the pass-through can forward.
+  std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
 
  private:
   std::unique_ptr<InternalFactory> internal_factory_;
