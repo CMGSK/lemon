@@ -8,7 +8,6 @@ use gpui_kit::*;
 use crate::components::ClickHandler;
 use crate::components::chat::Author;
 use crate::components::mute_buttons::MuteButtons;
-use crate::components::theme_toggle::ThemeToggle;
 use crate::components::user_avatar::UserAvatar;
 use crate::voice::VoiceCall;
 
@@ -64,6 +63,5 @@ impl RenderOnce for UserPanel {
                     .accessibility_label("Settings")
                     .on_click(self.on_settings),
             )
-            .child(ThemeToggle)
     }
 }

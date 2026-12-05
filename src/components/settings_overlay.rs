@@ -1,11 +1,12 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::chat::Author;
@@ -78,8 +79,8 @@ impl SettingsOverlay {
 
         v_flex()
             .w(px(272.))
-            .max_w_full()
-            .flex_1()
+            .max_w(relative(0.55))
+            .flex_none()
             .min_h_0()
             .border_r_1()
             .border_color(theme.sidebar_border)
@@ -114,12 +115,15 @@ impl SettingsOverlay {
                                     .text_color(theme.muted_foreground)
                                     .child(title),
                             )
-                            .children(
-                                items
-                                    .iter()
-                                    .copied()
-                                    .map(|label| div().px_2().py_1().text_sm().child(label)),
-                            )
+                            .children(items.iter().copied().map(|label| {
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .text_sm()
+                                    .rounded_md()
+                                    .when(label == "Appearance", |row| row.bg(theme.sidebar_accent))
+                                    .child(label)
+                            }))
                     })),
             )
             .child(
@@ -131,6 +135,46 @@ impl SettingsOverlay {
                     .child(self.sign_out.clone()),
             )
     }
+
+    fn theme_swatch(mode: ThemeMode, focus: &FocusHandle, window: &Window, cx: &App) -> Button {
+        let (id, label, color, check_color) = match mode {
+            ThemeMode::Light => ("light-theme-swatch", "Light theme", white(), black()),
+            ThemeMode::Dark => ("dark-theme-swatch", "Dark theme", black(), white()),
+        };
+        let theme = cx.theme();
+        let selected = theme.mode == mode;
+        let border = if focus.is_focused(window) {
+            theme.ring
+        } else {
+            theme.muted_foreground
+        };
+
+        Button::new(id)
+            .text()
+            .tooltip(label)
+            .accessibility_label(label)
+            .toggled(selected)
+            .track_focus(focus)
+            .child(
+                div()
+                    .size(px(36.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(border)
+                    .bg(color)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(selected, |swatch| {
+                        swatch.child(Icon::new(IconName::Check).small().text_color(check_color))
+                    }),
+            )
+            .on_click(move |_, window, cx| {
+                if cx.theme().mode != mode {
+                    Theme::change(mode, Some(window), cx);
+                }
+            })
+    }
 }
 
 impl Render for SettingsOverlay {
@@ -138,6 +182,12 @@ impl Render for SettingsOverlay {
         let search = window.use_keyed_state("settings-search", cx, |window, cx| {
             InputState::new(window, cx).placeholder("Search settings")
         });
+        let [light_focus, dark_focus] = window
+            .use_keyed_state("settings-theme-focus", cx, |_, cx| {
+                [cx.focus_handle(), cx.focus_handle()]
+            })
+            .read(cx)
+            .clone();
         let theme = cx.theme();
         let viewport = window.viewport_size();
         let margin = viewport.width.min(viewport.height) * 0.05;
@@ -176,11 +226,51 @@ impl Render for SettingsOverlay {
                             .on_click(modal_overlay::dismiss_listener(cx)),
                     ),
             )
-            .child(self.sidebar(&search, cx));
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(self.sidebar(&search, cx))
+                    .child(
+                        v_flex()
+                            .id("settings-appearance")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .p_6()
+                            .gap_4()
+                            .child(div().text_xl().font_bold().child("Appearance"))
+                            .child(
+                                v_flex()
+                                    .gap_3()
+                                    .child(div().text_sm().font_extrabold().child("Theme"))
+                                    .child(
+                                        h_flex()
+                                            .gap_3()
+                                            .child(Self::theme_swatch(
+                                                ThemeMode::Light,
+                                                &light_focus,
+                                                window,
+                                                cx,
+                                            ))
+                                            .child(Self::theme_swatch(
+                                                ThemeMode::Dark,
+                                                &dark_focus,
+                                                window,
+                                                cx,
+                                            )),
+                                    ),
+                            )
+                            .child(div().flex_none().border_b_1().border_color(theme.border)),
+                    ),
+            );
         let focus_order = [
             self.focus.clone(),
             search.read(cx).focus_handle(cx),
             self.sign_out.read(cx).focus_handle(cx),
+            light_focus,
+            dark_focus,
         ];
         let cycle_focus = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
             if event.keystroke.key == "tab" {
