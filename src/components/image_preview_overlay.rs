@@ -47,7 +47,7 @@ impl ImagePreviewOverlay {
         }
     }
 
-    fn close(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(previous) = self.previous_focus.take() {
             previous.focus(window, cx);
         } else {
@@ -106,8 +106,8 @@ impl Render for ImagePreviewOverlay {
             .inset_0()
             .bg(rgba(0x000000cc))
             .occlude()
-            .on_click(cx.listener(Self::close));
-        // Only the content's own bounds block clicks on the backdrop.
+            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
+        // avoid triggering backdrop effect when clicking the image
         let content = div().id("image-preview-content").flex_none().occlude();
         let content = match decoded {
             Some(Ok(decoded)) => {
@@ -177,6 +177,12 @@ impl Render for ImagePreviewOverlay {
             div()
                 .id("image-preview")
                 .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.close(window, cx);
+                    }
+                }))
                 .absolute()
                 .inset_0()
                 .flex()
