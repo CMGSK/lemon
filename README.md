@@ -1,0 +1,52 @@
+# Lemon
+
+<p align="center">
+<img src="assets/happy_lemon.jpg" alt="Motivational image" width="50">
+</p>
+<p align="center">
+  <img src="assets/readme_motivational.jpg" alt="Motivational image" width="300">
+</p>
+
+## About
+
+Lemon is a Linux desktop client for [Fluxer](https://fluxer.com), built with Rust and GPUI.
+
+We plan to support all commonly used Fluxer features, including screen sharing with desktop audio and hardware acceleration on both NVIDIA and AMD GPUs on Linux.
+
+For now, we’re focused on getting to an MVP. After that, we’ll slow down on new features and spend more time improving the architecture and performance.
+
+## Out of scope
+
+There are certain things we will not do: 
+
+- Implement chat threads
+- Implement rich presence functionality
+- Integrate with third party accounts such as Steam, Twitter, Google...
+- Support for Windows
+- Explain why it is called lemon
+- Fork VSCode
+- Destroy the foundations of my friends' irrational thinking through critical thinking, philosophy and psychoanalysis
+
+## Run from source
+
+Install a recent Rust nightly, Clang and libclang 21 or newer, and `pkg-config`. Use your distribution's development packages for GLib, PipeWire, and FFmpeg, plus the X11/Wayland, Vulkan, fontconfig, FreeType, PulseAudio, ALSA, and libva libraries. Package names vary by distribution.
+
+With `rustup`, run from the repository root:
+
+```sh
+rustup toolchain install nightly
+cargo +nightly run
+```
+
+If your `cargo` already uses nightly, run `cargo run` instead.
+
+Wayland screen sharing uses `xdg-desktop-portal` and the portal backend for your desktop.
+
+In the login window, enter your Fluxer instance URL and sign in.
+
+> However, if you're far too gone to be hit by any natural light source, the Nix development shell 
+> provides Rust and the native dependencies:
+
+```sh
+nix develop
+```
