@@ -118,11 +118,21 @@ impl SettingsOverlay {
                             )
                             .children(items.iter().copied().map(|label| {
                                 div()
+                                    .id(label)
                                     .px_2()
                                     .py_1()
                                     .text_sm()
                                     .rounded_md()
-                                    .when(label == "Appearance", |row| row.bg(theme.sidebar_accent))
+                                    .map(|row| {
+                                        if label == "Appearance" {
+                                            row.bg(theme.sidebar_accent)
+                                        } else {
+                                            row.hover(|row| {
+                                                row.bg(theme.sidebar_accent.opacity(0.5))
+                                                    .text_color(theme.foreground)
+                                            })
+                                        }
+                                    })
                                     .child(label)
                             }))
                     })),
