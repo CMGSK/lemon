@@ -1,5 +1,9 @@
 mod layout;
 mod paint;
+mod pill;
+
+use std::ops::Range;
+use std::sync::Arc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -7,6 +11,7 @@ use gpui_kit::*;
 use crate::emoji::{self, Segment};
 use layout::{EmojiLayout, SPACES, Sizing, TextMetrics, placeholder};
 use paint::{Draw, Placed, paint};
+use pill::PillColors;
 
 /// Text with unicode emoji drawn as Fluxer draws them. Each emoji becomes
 /// fixed-width spaces the text wraps and truncates around, with the emoji
@@ -15,6 +20,7 @@ use paint::{Draw, Placed, paint};
 pub struct EmojiText {
     text: SharedString,
     message: bool,
+    mentions: Arc<[Range<usize>]>,
 }
 
 impl EmojiText {
@@ -24,6 +30,7 @@ impl EmojiText {
         Self {
             text: text.into(),
             message: false,
+            mentions: Arc::default(),
         }
     }
 
@@ -33,7 +40,14 @@ impl EmojiText {
         Self {
             text: text.into(),
             message: true,
+            mentions: Arc::default(),
         }
+    }
+
+    /// Byte ranges of the text to draw as mention pills.
+    pub fn mentions(mut self, mentions: Arc<[Range<usize>]>) -> Self {
+        self.mentions = mentions;
+        self
     }
 }
 
@@ -43,7 +57,8 @@ impl RenderOnce for EmojiText {
             true => emoji::message_segments(&self.text),
             false => emoji::segments(&self.text),
         };
-        if !segments.iter().any(|s| matches!(s, Segment::Emoji(_))) {
+        let has_emoji = segments.iter().any(|s| matches!(s, Segment::Emoji(_)));
+        if !has_emoji && self.mentions.is_empty() {
             return self.text.into_any_element();
         }
         let sizing = match self.message {
@@ -57,7 +72,13 @@ impl RenderOnce for EmojiText {
 
         let mut text = String::with_capacity(self.text.len());
         let mut placed = Vec::new();
+        let mut starts = Vec::with_capacity(segments.len());
+        let mut source = 0;
         for segment in segments {
+            starts.push((source, text.len()));
+            source += match segment {
+                Segment::Text(text) | Segment::Emoji(text) => text.len(),
+            };
             let emoji = match segment {
                 Segment::Text(plain) => {
                     text.push_str(plain);
@@ -93,30 +114,52 @@ impl RenderOnce for EmojiText {
                 last: text.len() - last_space.len_utf8(),
             });
         }
-        if placed.is_empty() {
+        if placed.is_empty() && self.mentions.is_empty() {
             return self.text.into_any_element();
         }
 
-        let text = StyledText::new(text);
+        let moved = |index: usize| {
+            let segment = starts.partition_point(|&(source, _)| source <= index);
+            let (source, start) = starts[segment.saturating_sub(1)];
+            start + (index - source)
+        };
+        let pills: Vec<Range<usize>> = self
+            .mentions
+            .iter()
+            .map(|range| moved(range.start)..moved(range.end))
+            .collect();
+        let colors = PillColors::new(cx);
+        let label = HighlightStyle {
+            color: Some(colors.text),
+            font_weight: Some(FontWeight::MEDIUM),
+            ..Default::default()
+        };
+
+        let content = SharedString::from(text);
+        let text = StyledText::new(content.clone())
+            .with_highlights(pills.iter().map(|pill| (pill.clone(), label)));
         let text_layout = text.layout().clone();
         div()
             .relative()
-            .when(sizing != Sizing::Text, |this| {
+            .when(sizing != Sizing::Text && !placed.is_empty(), |this| {
                 this.line_height(px(layout.line_height))
                     .mt(px(-layout.lift))
                     .mb(px(layout.lift))
             })
-            .child(text)
             .child(
                 canvas(
                     |_, _, _| {},
-                    move |_, (), window, cx| paint(&text_layout, &placed, layout, window, cx),
+                    move |_, (), window, cx| {
+                        pill::paint(&text_layout, &content, &pills, colors, font_size, window);
+                        paint(&text_layout, &placed, layout, window, cx);
+                    },
                 )
                 .absolute()
                 .top_0()
                 .left_0()
                 .size_full(),
             )
+            .child(text)
             .into_any_element()
     }
 }

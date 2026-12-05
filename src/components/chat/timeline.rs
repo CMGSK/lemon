@@ -6,6 +6,7 @@ use gpui_kit::{Pixels, SharedString, Size, px, size};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
+use super::mention::Content;
 use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
 use crate::components::user_avatar::AvatarSource;
 
@@ -23,6 +24,8 @@ pub struct Entry {
     /// `None` only when there are attachments to show instead.
     pub body: Option<Body>,
     pub attachments: Vec<Attachment>,
+    pub mentions: Vec<UserId>,
+    pub mentions_everyone: bool,
     pub sent_at: Timestamp,
     pub time_label: SharedString,
     pub delivery: Delivery,
@@ -37,7 +40,7 @@ pub struct Author {
 
 #[derive(Clone)]
 pub enum Body {
-    Text(SharedString),
+    Text(Content),
     Notice(SharedString),
 }
 
@@ -102,21 +105,28 @@ impl Author {
 impl Entry {
     fn new(message: api::Message, media: &Media) -> Self {
         let author = Author::new(&message.author, media);
-        let attachments: Vec<Attachment> = message
+        let mentions = message
+            .mentions
+            .iter()
+            .map(|user| user.id.clone())
+            .collect();
+        let body = match message.kind {
+            MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
+            _ if !message.content.is_empty() => Some(Body::Text(Content::new(&message))),
+            _ if !message.attachments.is_empty() => None,
+            _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
+        };
+        let attachments = message
             .attachments
             .into_iter()
             .map(Attachment::new)
             .collect();
-        let body = match message.kind {
-            MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
-            _ if !message.content.is_empty() => Some(Body::Text(message.content.into())),
-            _ if !attachments.is_empty() => None,
-            _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
-        };
         Self {
             author,
             body,
             attachments,
+            mentions,
+            mentions_everyone: message.mention_everyone,
             sent_at: message.timestamp,
             time_label: time_label(message.timestamp),
             delivery: Delivery::Sent(message.id),
@@ -127,12 +137,18 @@ impl Entry {
         let now = Timestamp::now();
         Self {
             author,
-            body: Some(Body::Text(content)),
+            body: Some(Body::Text(Content::plain(content))),
             attachments: Vec::new(),
+            mentions: Vec::new(),
+            mentions_everyone: false,
             sent_at: now,
             time_label: time_label(now),
             delivery: Delivery::Sending(nonce),
         }
+    }
+
+    pub fn mentions(&self, user: &UserId) -> bool {
+        self.mentions_everyone || self.mentions.contains(user)
     }
 
     pub fn animates(&self) -> bool {
@@ -238,7 +254,7 @@ impl Timeline {
             .iter()
             .find_map(|entry| match (&entry.delivery, &entry.body) {
                 (Delivery::Sending(nonce), Some(Body::Text(content))) => {
-                    Some((nonce.clone(), content.clone()))
+                    Some((nonce.clone(), content.text.clone()))
                 }
                 _ => None,
             })
@@ -409,7 +425,7 @@ mod tests {
     fn texts(timeline: &Timeline) -> Vec<String> {
         (0..timeline.entries.len())
             .map(|index| match &timeline.get(index).expect("entry").body {
-                Some(Body::Text(text) | Body::Notice(text)) => text.to_string(),
+                Some(Body::Text(Content { text, .. }) | Body::Notice(text)) => text.to_string(),
                 None => String::new(),
             })
             .collect()
@@ -474,7 +490,7 @@ mod tests {
             }]),
         );
 
-        assert!(matches!(&entry.body, Some(Body::Text(text)) if text == "look"));
+        assert!(matches!(&entry.body, Some(Body::Text(content)) if content.text == "look"));
         assert!(!entry.animates());
         let picture = picture(&entry.attachments[0]);
         assert_eq!(picture.size, size(px(300.), px(200.)));
@@ -662,6 +678,24 @@ mod tests {
         );
 
         assert_eq!(texts(&timeline), ["b, edited"]);
+    }
+
+    #[test]
+    fn mentions_reach_the_tagged_users_and_everyone() {
+        let mut tagged = message("1", "2", "2026-01-01T10:00:00Z", "<@1> hi");
+        tagged.mentions =
+            vec![serde_json::from_value(json!({"id": "1", "username": "me"})).unwrap()];
+        let mut everyone = message("2", "2", "2026-01-01T10:01:00Z", "@everyone");
+        everyone.mention_everyone = true;
+        let plain = message("3", "2", "2026-01-01T10:02:00Z", "<@1> hi");
+        let mut timeline = Timeline::default();
+        timeline.prepend(vec![tagged, everyone, plain], &media());
+
+        let mentioned: Vec<bool> = (0..3)
+            .map(|index| timeline.get(index).unwrap().mentions(&me().id))
+            .collect();
+        assert_eq!(mentioned, [true, true, false]);
+        assert_eq!(texts(&timeline)[0], "\u{2005}\u{2060}@me\u{2005} hi");
     }
 
     #[test]
