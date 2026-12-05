@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{ElementExt as _, Selectable as _};
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
@@ -47,8 +47,6 @@ pub struct VoiceView {
     stream_volume: Entity<StreamVolume>,
     /// Kept while switching streams.
     show_stats: bool,
-    /// Where the member cards go, as laid out last frame.
-    members_area: Option<Size<Pixels>>,
     /// The frame drawn last, which the window keeps in its sprite atlas until
     /// it is dropped.
     drawn: Option<Arc<RenderImage>>,
@@ -77,7 +75,6 @@ impl VoiceView {
             call,
             voice,
             show_stats: false,
-            members_area: None,
             drawn: None,
             _subscriptions: subscriptions,
         }
@@ -116,24 +113,27 @@ impl VoiceView {
     fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
         let call = self.call.read(cx);
         let members = self.voice.read(cx).in_channel(call.channel_id());
-        // The size is only known after the first layout.
-        let grid = self.members_area.map(|area| {
-            let (columns, width) = tile_layout(members.len(), area);
-            let mut cards = members.into_iter().map(|member| {
+        let cards = members
+            .into_iter()
+            .map(|member| {
                 let speaking = call.speaking().contains(member.connection_id.as_ref());
                 let stream = streams
                     .iter()
                     .find(|stream| *stream.connection_id == *member.connection_id);
-                let card =
-                    VoiceMemberCard::new(member, speaking).when_some(stream, |card, stream| {
-                        let streamer = stream.streamer.clone();
-                        card.on_watch(cx.listener(move |this, _, _, cx| {
-                            let streamer = Some(streamer.clone());
-                            this.call.update(cx, |call, cx| call.watch(streamer, cx));
-                        }))
-                    });
-                div().flex_none().w(px(width)).child(card)
-            });
+                VoiceMemberCard::new(member, speaking).when_some(stream, |card, stream| {
+                    let streamer = stream.streamer.clone();
+                    card.on_watch(cx.listener(move |this, _, _, cx| {
+                        let streamer = Some(streamer.clone());
+                        this.call.update(cx, |call, cx| call.watch(streamer, cx));
+                    }))
+                })
+            })
+            .collect::<Vec<_>>();
+        let grid = container_query(move |area, _, _| {
+            let (columns, width) = tile_layout(cards.len(), area);
+            let mut cards = cards
+                .into_iter()
+                .map(|card| div().flex_none().w(px(width)).child(card));
             let rows = std::iter::from_fn(|| {
                 let row: Vec<_> = cards.by_ref().take(columns).collect();
                 (!row.is_empty()).then(|| h_flex().gap(px(TILE_GAP)).children(row))
@@ -145,21 +145,7 @@ impl VoiceView {
                 .gap(px(TILE_GAP))
                 .children(rows)
         });
-        let view = cx.entity().downgrade();
-        let area = div()
-            .relative()
-            .size_full()
-            .on_prepaint(move |bounds, _, cx| {
-                view.update(cx, |this, cx| {
-                    if this.members_area != Some(bounds.size) {
-                        this.members_area = Some(bounds.size);
-                        cx.notify();
-                    }
-                })
-                .ok();
-            })
-            .children(grid);
-        div().size_full().p_4().child(area).into_any_element()
+        div().size_full().p_4().child(grid).into_any_element()
     }
 
     /// The watched stream with its decoder badge, and the stats for nerds
