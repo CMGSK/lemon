@@ -13,16 +13,18 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::api::{Session, UserId};
-use crate::components::mute_buttons::MuteButtons;
+use crate::components::call_controls;
 use crate::components::stream_stats;
+use crate::components::stream_volume::StreamVolume;
 use crate::runtime::spawn_request;
 use crate::voice::{CallEvent, CallState, LiveStream, VoiceCall, Watching};
 
 /// Shows a voice call: who is sharing their screen, the stream being watched,
-/// and a button to leave.
+/// and the controls for our mic, sound, share and leaving.
 pub struct VoiceView {
     session: Session,
     call: Entity<VoiceCall>,
+    stream_volume: Entity<StreamVolume>,
     /// `None` while the name is loading or when it failed to load.
     names: HashMap<UserId, Option<SharedString>>,
     /// Kept while switching streams.
@@ -56,6 +58,7 @@ impl VoiceView {
         ];
         Self {
             session,
+            stream_volume: cx.new(|cx| StreamVolume::new(call.clone(), window, cx)),
             call,
             names: HashMap::new(),
             show_stats: false,
@@ -257,19 +260,7 @@ impl Render for VoiceView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(Icon::new(IconName::Volume2).text_color(muted))
-            .child(div().font_semibold().child(call.name().clone()))
-            .child(div().flex_1())
-            .child(MuteButtons::new(self.call.clone()))
-            .child(
-                Button::new("leave-voice")
-                    .danger()
-                    .small()
-                    .icon(IconName::PhoneOff)
-                    .label("Leave")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.call.update(cx, |call, cx| call.leave(cx));
-                    })),
-            );
+            .child(div().font_semibold().child(call.name().clone()));
 
         let centered = |content: AnyElement| {
             v_flex()
@@ -304,5 +295,6 @@ impl Render for VoiceView {
             .min_w_0()
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
+            .child(call_controls::bar(&self.call, &self.stream_volume, cx))
     }
 }

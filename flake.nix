@@ -38,6 +38,9 @@
         alsa-lib
         # The VA-API decoder dlopens libavcodec and libavutil.
         ffmpeg
+        # The VA-API encoder dlopens libva directly; without it, screen shares
+        # fall back to the software OpenH264 encoder.
+        libva
       ];
     in
     {
@@ -51,6 +54,8 @@
           pkgs.ffmpeg
           # A local server for the tests in src/voice/live_tests.rs.
           pkgs.livekit
+          # Sets LIBCLANG_PATH for the pipewire crate's bindings.
+          pkgs.rustPlatform.bindgenHook
         ];
         CC = "clang";
         CXX = "clang++";
@@ -60,7 +65,7 @@
           # Headers for webrtc-sys' VA-API decoder. It dlopens libavcodec and
           # libavutil at runtime instead of linking them.
           pkgs.ffmpeg.dev
-          pkgs.libva
+          pkgs.pipewire
         ];
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
       };

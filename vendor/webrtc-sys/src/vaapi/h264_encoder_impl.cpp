@@ -135,11 +135,8 @@ int32_t VAAPIH264EncoderWrapper::InitEncode(
   configuration_.max_bps = codec_.maxBitrate * 1000;
 
   if (!encoder_->IsInitialized()) {
-    // Initialize encoder.
-    int keyFrameInterval = 60;
-    if (codec_.maxFramerate > 0) {
-      keyFrameInterval = codec_.maxFramerate * 5;
-    }
+    // One IDR, then only those webrtc asks for: an unrequested IDR is a huge
+    // frame that webrtc takes for a delta frame and drops frames to pay for.
     auto va_profile = GetVAProfile();
     if (va_profile == VAProfileNone) {
       RTC_LOG(LS_ERROR) << "Unsupported H264 profile: "
@@ -148,9 +145,8 @@ int32_t VAAPIH264EncoderWrapper::InitEncode(
       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
     }
     if (!encoder_->Initialize(codec_.width, codec_.height,
-                              codec_.startBitrate * 1000, keyFrameInterval,
-                              keyFrameInterval, 1, codec_.maxFramerate,
-                              va_profile, VA_RC_CBR)) {
+                              codec_.startBitrate * 1000, 0, 0, 1,
+                              codec_.maxFramerate, va_profile, VA_RC_CBR)) {
       RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI H264 encoder";
       ReportError();
       return WEBRTC_VIDEO_CODEC_ERROR;

@@ -13,7 +13,10 @@ use livekit::prelude::*;
 use tokio::sync::watch;
 
 use super::forward::Frame;
+use super::playback::StreamAudio;
 use super::screenshare::{LiveStream, Screenshare, parse_identity};
+use super::share::{Share, ShareId};
+use super::share_settings::ShareSettings;
 use super::speaking::Speaking;
 use super::stats::StreamStats;
 use crate::api::VoiceServer;
@@ -29,6 +32,11 @@ pub enum VoiceEvent {
     Stats(ParticipantIdentity, Box<StreamStats>),
     /// The voice connection ids talking right now, ours included.
     Speaking(HashSet<String>),
+    /// Our share went live, once the first frame was published.
+    ShareStarted(ShareId),
+    /// Our share ended without being asked to: the picker was cancelled, the
+    /// capture ended, or publishing failed.
+    ShareEnded(ShareId),
     Disconnected(String),
 }
 
@@ -52,6 +60,10 @@ enum Request {
         muted: bool,
         deafened: bool,
     },
+    StartShare(ShareId, ShareSettings),
+    ConfigureShare(ShareSettings),
+    StopSharing,
+    StreamAudio(StreamAudio),
 }
 
 impl VoiceConnection {
@@ -88,6 +100,8 @@ impl VoiceConnection {
                         mic: mic.map(|mic| (mic, me)),
                         speaking: Speaking::default(),
                         deafened: false,
+                        share: None,
+                        stream_audio: StreamAudio::default(),
                         screenshare: Screenshare::new(events.clone(), frames),
                         events,
                         _audio: audio,
@@ -113,6 +127,32 @@ impl VoiceConnection {
     pub fn mute(&self, muted: bool, deafened: bool) {
         let request = Request::Mute { muted, deafened };
         self.requests.unbounded_send(request).ok();
+    }
+
+    /// Asks which screen to share, in place of any running share. Its events
+    /// carry `id`.
+    pub fn share(&self, id: ShareId, settings: ShareSettings) {
+        self.requests
+            .unbounded_send(Request::StartShare(id, settings))
+            .ok();
+    }
+
+    /// Changes the running share, if there is one.
+    pub fn configure_share(&self, settings: ShareSettings) {
+        self.requests
+            .unbounded_send(Request::ConfigureShare(settings))
+            .ok();
+    }
+
+    pub fn stop_sharing(&self) {
+        self.requests.unbounded_send(Request::StopSharing).ok();
+    }
+
+    /// How the watched stream's audio plays.
+    pub(super) fn set_stream_audio(&self, audio: StreamAudio) {
+        self.requests
+            .unbounded_send(Request::StreamAudio(audio))
+            .ok();
     }
 }
 
@@ -166,6 +206,8 @@ struct Live {
     mic: Option<(LocalAudioTrack, String)>,
     speaking: Speaking,
     deafened: bool,
+    share: Option<Share>,
+    stream_audio: StreamAudio,
     _audio: Option<PlatformAudio>,
 }
 
@@ -183,6 +225,14 @@ impl Live {
                 request = requests.next() => match request {
                     Some(Request::Watch(streamer)) => self.screenshare.watch(&self.room, streamer),
                     Some(Request::Mute { muted, deafened }) => self.mute(muted, deafened),
+                    Some(Request::StartShare(id, settings)) => self.share(id, settings),
+                    Some(Request::ConfigureShare(settings)) => {
+                        if let Some(share) = &self.share {
+                            share.configure(settings);
+                        }
+                    }
+                    Some(Request::StopSharing) => self.share = None,
+                    Some(Request::StreamAudio(audio)) => self.set_stream_audio(audio),
                     None => break,
                 },
                 _ = tick.tick() => self.update_speaking().await,
@@ -197,8 +247,24 @@ impl Live {
                 () = sleep_until(self.screenshare.gives_up()) => self.screenshare.give_up(),
             }
         }
+        self.share = None;
         self.screenshare.stop();
         self.room.close().await.ok();
+    }
+
+    /// Replaces any running share, which unpublishes as it stops.
+    fn share(&mut self, id: ShareId, settings: ShareSettings) {
+        let local = self.room.local_participant();
+        self.share = Some(Share::start(id, settings, local, self.events.clone()));
+    }
+
+    fn set_stream_audio(&mut self, audio: StreamAudio) {
+        self.stream_audio = audio;
+        for participant in self.room.remote_participants().into_values() {
+            for publication in participant.track_publications().into_values() {
+                audio.apply(&publication);
+            }
+        }
     }
 
     fn mute(&mut self, muted: bool, deafened: bool) {
@@ -237,10 +303,12 @@ impl Live {
     fn handle(&mut self, event: RoomEvent) -> bool {
         if let RoomEvent::TrackSubscribed {
             track: RemoteTrack::Audio(track),
+            publication,
             ..
         } = &event
         {
             play(track, !self.deafened);
+            self.stream_audio.apply(publication);
         }
         match &event {
             RoomEvent::Connected {

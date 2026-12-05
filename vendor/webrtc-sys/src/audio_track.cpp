@@ -19,7 +19,11 @@
 #include <algorithm>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
 #include "api/audio_options.h"
 #include "api/audio/audio_frame.h"
@@ -55,11 +59,36 @@ inline AudioSourceOptions to_rust_audio_options(
   return options;
 }
 
+namespace {
+
+// Every live AudioTrack by its track id, so a received track's volume can be
+// set without a handle to it.
+std::mutex tracks_mutex;
+std::multimap<std::string, const AudioTrack*>& tracks_by_id() {
+  static auto* tracks = new std::multimap<std::string, const AudioTrack*>();
+  return *tracks;
+}
+
+}  // namespace
+
 AudioTrack::AudioTrack(std::shared_ptr<RtcRuntime> rtc_runtime,
                        webrtc::scoped_refptr<webrtc::AudioTrackInterface> track)
-    : MediaStreamTrack(rtc_runtime, std::move(track)) {}
+    : MediaStreamTrack(rtc_runtime, std::move(track)) {
+  std::lock_guard<std::mutex> lock(tracks_mutex);
+  tracks_by_id().emplace(this->track()->id(), this);
+}
 
 AudioTrack::~AudioTrack() {
+  {
+    std::lock_guard<std::mutex> lock(tracks_mutex);
+    auto [first, last] = tracks_by_id().equal_range(track()->id());
+    for (auto it = first; it != last; ++it) {
+      if (it->second == this) {
+        tracks_by_id().erase(it);
+        break;
+      }
+    }
+  }
   webrtc::MutexLock lock(&mutex_);
   for (auto& sink : sinks_) {
     track()->RemoveSink(sink.get());
@@ -317,3 +346,25 @@ webrtc::scoped_refptr<AudioTrackSource::InternalSource> AudioTrackSource::get()
 }
 
 }  // namespace livekit_ffi
+
+// Sets how loud the received audio tracks with this id play, from 0 to 10.
+// The source of a local track ignores it.
+extern "C" void livekit_ffi_set_audio_track_volume(const char* id,
+                                                   size_t id_len,
+                                                   double volume) {
+  std::vector<webrtc::scoped_refptr<webrtc::AudioSourceInterface>> sources;
+  {
+    std::lock_guard<std::mutex> lock(livekit_ffi::tracks_mutex);
+    auto [first, last] =
+        livekit_ffi::tracks_by_id().equal_range(std::string(id, id_len));
+    for (auto it = first; it != last; ++it) {
+      sources.push_back(it->second->source());
+    }
+  }
+  // Outside the lock, as the receiver applies it on the worker thread.
+  for (auto& source : sources) {
+    if (source) {
+      source->SetVolume(volume);
+    }
+  }
+}

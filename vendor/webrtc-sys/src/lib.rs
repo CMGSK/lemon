@@ -59,3 +59,14 @@ macro_rules! impl_thread_safety {
 }
 
 pub(crate) use impl_thread_safety;
+
+unsafe extern "C" {
+    fn livekit_ffi_set_audio_track_volume(id: *const u8, id_len: usize, volume: f64);
+}
+
+/// Sets how loud a received audio track plays, from 0 for silent to 10, by
+/// the id of its `MediaStreamTrack`. A track that is gone is skipped.
+pub fn set_audio_track_volume(id: &str, volume: f64) {
+    // SAFETY: the id is read during the call only.
+    unsafe { livekit_ffi_set_audio_track_volume(id.as_ptr(), id.len(), volume.clamp(0.0, 10.0)) }
+}

@@ -86,6 +86,7 @@ struct VoiceJoin {
     watching: Option<String>,
     self_mute: bool,
     self_deaf: bool,
+    streaming: bool,
 }
 
 impl Gateway {
@@ -129,6 +130,7 @@ impl Gateway {
             watching: None,
             self_mute: false,
             self_deaf: false,
+            streaming: false,
         };
         self.commands
             .unbounded_send(Command::Join(join.clone()))
@@ -168,6 +170,12 @@ impl VoiceSession {
     /// Shows everyone in the channel that this user muted or deafened itself.
     pub fn mute(&mut self, muted: bool, deafened: bool) {
         (self.join.self_mute, self.join.self_deaf) = (muted, deafened);
+        self.update();
+    }
+
+    /// Lists our screen share for everyone in the channel, or stops listing it.
+    pub fn stream(&mut self, streaming: bool) {
+        self.join.streaming = streaming;
         self.update();
     }
 
@@ -519,7 +527,8 @@ impl Connection {
         let first = voice.connection_id.is_none();
         voice.connection_id = Some(server.connection_id.clone());
         let join = &voice.join;
-        if first && (join.watching.is_some() || join.self_mute || join.self_deaf) {
+        if first && (join.watching.is_some() || join.self_mute || join.self_deaf || join.streaming)
+        {
             send(socket, voice_state(voice)).await?;
         }
         Ok(())
@@ -582,7 +591,7 @@ fn member_list_subscription(
     json!({"op": 14, "d": {"subscriptions": subscriptions}})
 }
 
-/// lemon talks, mutes and watches, but publishes no camera or stream.
+/// lemon talks, mutes, watches and streams its screen, but publishes no camera.
 fn voice_state(voice: &Voice) -> Value {
     json!({"op": 4, "d": {
         "guild_id": voice.join.guild.as_str(),
@@ -591,7 +600,7 @@ fn voice_state(voice: &Voice) -> Value {
         "self_mute": voice.join.self_mute,
         "self_deaf": voice.join.self_deaf,
         "self_video": false,
-        "self_stream": false,
+        "self_stream": voice.join.streaming,
         "viewer_stream_keys": voice.join.watching.as_slice(),
     }})
 }
@@ -681,6 +690,7 @@ mod tests {
                 watching: watching.map(str::to_owned),
                 self_mute: false,
                 self_deaf: false,
+                streaming: false,
             },
             connection_id: connection_id.map(str::to_owned),
         }
@@ -729,6 +739,13 @@ mod tests {
         let payload = voice_state(&voice(Some("me"), Some("1:2:them")));
         assert_eq!(payload["d"]["connection_id"], "me");
         assert_eq!(payload["d"]["viewer_stream_keys"], json!(["1:2:them"]));
+    }
+
+    #[test]
+    fn streaming_sets_self_stream() {
+        let mut streaming = voice(Some("me"), None);
+        streaming.join.streaming = true;
+        assert_eq!(voice_state(&streaming)["d"]["self_stream"], true);
     }
 
     #[test]

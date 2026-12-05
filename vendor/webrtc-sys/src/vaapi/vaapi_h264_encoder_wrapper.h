@@ -17,9 +17,7 @@ using VaapiDisplay = livekit_ffi::VaapiDisplayWin32;
 using VaapiDisplay = livekit_ffi::VaapiDisplayDrm ;
 #endif
 #define SURFACE_NUM 16 /* 16 surfaces for reference */
-/* Per-frame parameter buffers: at most 10 on an IDR frame (sequence + rate
- * control, picture, packed sequence/picture/slice headers, slice). Update this
- * bound when adding parameter buffers or multiple slices. */
+// An IDR sends the most: sequence, rates, picture, slice, packed headers.
 #define MAX_FRAME_PARAM_BUFS 16
 
 typedef struct {
@@ -81,7 +79,13 @@ typedef struct {
   uint64_t current_frame_display;
   uint64_t current_idr_display;
 
+  // The last reference picture's POC, which the next picture's counts from.
+  int prev_ref_poc_msb;
+  int prev_ref_poc_lsb;
+
   uint8_t* encoded_buffer;
+  // The bitrate or frame rate changed since the driver last saw them.
+  bool rates_changed;
   VA264Config config;
 } VA264Context;
 
@@ -112,9 +116,14 @@ class VaapiH264EncoderWrapper {
               std::vector<uint8_t>& output);
 
   void UpdateRates(int frame_rate, int bitrate) {
-    if (context_) {
+    if (!context_) {
+      return;
+    }
+    if (context_->config.frame_rate != frame_rate ||
+        context_->config.bitrate != static_cast<uint32_t>(bitrate)) {
       context_->config.frame_rate = frame_rate;
       context_->config.bitrate = bitrate;
+      context_->rates_changed = true;
     }
   }
 

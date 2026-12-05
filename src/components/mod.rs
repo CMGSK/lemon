@@ -1,3 +1,4 @@
+mod call_controls;
 pub mod channel_list;
 pub mod chat;
 pub mod guild_rail;
@@ -7,7 +8,9 @@ pub mod login;
 pub mod main_view;
 mod member_list;
 mod mute_buttons;
+mod share_settings_menu;
 mod stream_stats;
+mod stream_volume;
 pub mod theme_toggle;
 pub mod user_avatar;
 mod user_panel;
