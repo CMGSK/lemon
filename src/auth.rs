@@ -34,7 +34,7 @@ impl Sessions {
         match resume(&saved).await {
             Ok(auth) => Startup::SignedIn(Box::new(auth)),
             Err(error @ (api::Error::SessionExpired | api::Error::InvalidToken(_))) => {
-                if let Err(error) = self.forget().await {
+                if let Err(error) = self.forget(&saved.instance, &saved.token).await {
                     eprintln!("lemon: couldn't forget your session: {error}");
                 }
                 Startup::SignIn {
@@ -61,9 +61,9 @@ impl Sessions {
         }
     }
 
-    pub async fn forget(&self) -> Result<(), StoreError> {
+    pub async fn forget(&self, instance: &str, token: &str) -> Result<(), StoreError> {
         if let Some(store) = &self.store {
-            store.forget_session().await?;
+            store.forget_session(instance, token).await?;
         }
         Ok(())
     }

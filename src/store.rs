@@ -75,8 +75,10 @@ impl Store {
         Ok(())
     }
 
-    pub async fn forget_session(&self) -> Result<()> {
-        sqlx::query("DELETE FROM session")
+    pub async fn forget_session(&self, instance: &str, token: &str) -> Result<()> {
+        sqlx::query("DELETE FROM session WHERE instance = ? AND token = ?")
+            .bind(instance)
+            .bind(token)
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -141,11 +143,26 @@ mod tests {
             let store = store().await;
             assert_eq!(store.session().await.expect("read"), None);
 
-            store.save_session(&session("flx_a")).await.expect("save");
-            store.save_session(&session("flx_b")).await.expect("save");
-            assert_eq!(store.session().await.expect("read"), Some(session("flx_b")));
+            let first = session("flx_a");
+            let latest = session("flx_b");
+            store.save_session(&first).await.expect("save");
+            store.save_session(&latest).await.expect("save");
+            assert_eq!(store.session().await.expect("read"), Some(latest.clone()));
 
-            store.forget_session().await.expect("forget");
+            store
+                .forget_session(&first.instance, &first.token)
+                .await
+                .expect("forget old token");
+            store
+                .forget_session("https://other.example", &latest.token)
+                .await
+                .expect("forget different instance");
+            assert_eq!(store.session().await.expect("read"), Some(latest.clone()));
+
+            store
+                .forget_session(&latest.instance, &latest.token)
+                .await
+                .expect("forget matching session");
             assert_eq!(store.session().await.expect("read"), None);
         });
     }
@@ -166,11 +183,12 @@ mod tests {
                 theme: ThemeMode::Light,
             };
             store.save_settings(&settings).await.expect("save settings");
+            let saved = session("flx_a");
+            store.save_session(&saved).await.expect("save session");
             store
-                .save_session(&session("flx_a"))
+                .forget_session(&saved.instance, &saved.token)
                 .await
-                .expect("save session");
-            store.forget_session().await.expect("forget session");
+                .expect("forget session");
             assert_eq!(store.settings().await.expect("read"), settings);
         });
     }

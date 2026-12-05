@@ -142,7 +142,7 @@ impl Lemon {
             }
             if let Some(sessions) = sessions {
                 sessions
-                    .forget()
+                    .forget(session.instance(), session.token())
                     .await
                     .map_err(|error| format!("Couldn't remove your saved session: {error}"))?;
             }
