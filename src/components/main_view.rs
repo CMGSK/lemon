@@ -46,6 +46,7 @@ enum Pane {
 
 struct ImagePreviewOverlay {
     image: ImagePreview,
+    zoomed: bool,
     focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
 }
@@ -248,37 +249,6 @@ impl MainView {
         cx.notify();
     }
 
-    fn open_image_preview(
-        &mut self,
-        _: &Entity<ChannelView>,
-        image: &ImagePreview,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let focus = cx.focus_handle();
-        let previous_focus = window.focused(cx);
-        focus.focus(window, cx);
-        self.image_preview = Some(ImagePreviewOverlay {
-            image: image.clone(),
-            focus,
-            previous_focus,
-        });
-        cx.notify();
-    }
-
-    fn close_image_preview(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(previous) = self
-            .image_preview
-            .take()
-            .and_then(|preview| preview.previous_focus)
-        {
-            previous.focus(window, cx);
-        } else {
-            window.blur(cx);
-        }
-        cx.notify();
-    }
-
     fn channel_header(&self, name: SharedString, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (icon, tooltip) = if self.members_open {
@@ -312,6 +282,50 @@ impl MainView {
             )
     }
 
+    fn open_image_preview(
+        &mut self,
+        _: &Entity<ChannelView>,
+        image: &ImagePreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = cx.focus_handle();
+        let previous_focus = window.focused(cx);
+        focus.focus(window, cx);
+        self.image_preview = Some(ImagePreviewOverlay {
+            image: image.clone(),
+            zoomed: false,
+            focus,
+            previous_focus,
+        });
+        cx.notify();
+    }
+
+    fn close_image_preview(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self
+            .image_preview
+            .take()
+            .and_then(|preview| preview.previous_focus)
+        {
+            previous.focus(window, cx);
+        } else {
+            window.blur(cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_image_preview_zoom(
+        &mut self,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(preview) = &mut self.image_preview {
+            preview.zoomed = !preview.zoomed;
+            cx.notify();
+        }
+    }
+
     fn render_image_preview(
         &self,
         window: &mut Window,
@@ -322,26 +336,33 @@ impl MainView {
         let decoded = self
             .images
             .update(cx, |cache, cx| cache.load(&full_size, window, cx));
+        // Only the content's own bounds block clicks on the backdrop.
+        let content = div().id("image-preview-content").flex_none().occlude();
         let content = match decoded {
             Some(Ok(decoded)) => {
                 let natural = decoded.size(0).map(|side| px(side.0 as f32));
                 let viewport = window.viewport_size();
-                let scale = (viewport.width * 0.7 / natural.width)
+                let fit_scale = (viewport.width * 0.7 / natural.width)
                     .min(viewport.height * 0.7 / natural.height)
                     .min(1.0);
-                img(decoded)
-                    .id("preview-image")
+                let scale = if preview.zoomed {
+                    fit_scale * 2.5
+                } else {
+                    fit_scale
+                };
+                content
                     .w(natural.width * scale)
                     .h(natural.height * scale)
-                    .into_any_element()
+                    .cursor_pointer()
+                    .on_click(cx.listener(Self::toggle_image_preview_zoom))
+                    .child(img(decoded).id("preview-image").size_full())
             }
-            Some(Err(_)) => div()
+            Some(Err(_)) => content
                 .rounded_md()
                 .bg(rgb(0x202020))
                 .p_4()
-                .child("Couldn't load this image.")
-                .into_any_element(),
-            None => Spinner::new().into_any_element(),
+                .child("Couldn't load this image."),
+            None => content.child(Spinner::new()),
         };
 
         Some(
@@ -364,8 +385,7 @@ impl MainView {
                             .occlude()
                             .on_click(cx.listener(Self::close_image_preview)),
                     )
-                    // The image blocks the backdrop's hitbox only within its own bounds.
-                    .child(div().occlude().child(content)),
+                    .child(content),
             )
             .with_priority(1),
         )
