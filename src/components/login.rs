@@ -2,6 +2,7 @@ use gpui_kit::component::{
     Disableable as _, StyledExt as _,
     alert::Alert,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     form::{Field, Form},
     input::{Input, InputEvent, InputState},
     v_flex,
@@ -19,6 +20,7 @@ pub struct LoginView {
     username: Entity<InputState>,
     password: Entity<InputState>,
     totp_code: Entity<InputState>,
+    remember_session: bool,
     step: Step,
     error: Option<SharedString>,
     request: Option<Task<()>>,
@@ -30,7 +32,12 @@ enum Step {
     Totp(TotpChallenge),
 }
 
-impl EventEmitter<Authenticated> for LoginView {}
+pub struct SignedIn {
+    pub auth: Authenticated,
+    pub remember_session: bool,
+}
+
+impl EventEmitter<SignedIn> for LoginView {}
 
 impl LoginView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -60,6 +67,7 @@ impl LoginView {
             username,
             password,
             totp_code,
+            remember_session: true,
             step: Step::Credentials,
             error: None,
             request: None,
@@ -117,7 +125,10 @@ impl LoginView {
     fn finish(&mut self, result: api::Result<Authenticated>, cx: &mut Context<Self>) {
         self.request = None;
         match result {
-            Ok(authenticated) => cx.emit(authenticated),
+            Ok(auth) => cx.emit(SignedIn {
+                auth,
+                remember_session: self.remember_session,
+            }),
             Err(error) => self.error = Some(error.to_string().into()),
         }
         cx.notify();
@@ -182,6 +193,18 @@ impl Render for LoginView {
                     this.child(Alert::error("login-error", error))
                 })
                 .child(self.form())
+                .when(!two_factor, |this| {
+                    this.child(
+                        Checkbox::new("remember-session")
+                            .label("Keep me signed in")
+                            .checked(self.remember_session)
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, checked, _, cx| {
+                                this.remember_session = *checked;
+                                cx.notify();
+                            })),
+                    )
+                })
                 .child(
                     Button::new("submit")
                         .primary()

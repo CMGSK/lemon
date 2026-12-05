@@ -4,7 +4,7 @@ use tokio::task::JoinHandle;
 
 use crate::api::{self, Authenticated, Session};
 use crate::auth::{Sessions, Startup};
-use crate::components::login::LoginView;
+use crate::components::login::{LoginView, SignedIn};
 use crate::components::main_view::MainView;
 use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
 use crate::components::theme_toggle::ThemeToggle;
@@ -98,15 +98,18 @@ impl Lemon {
     fn signed_in(
         &mut self,
         _: &Entity<LoginView>,
-        auth: &Authenticated,
+        signed_in: &SignedIn,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.remembering = self.sessions.clone().map(|sessions| {
-            let session = auth.session.clone();
-            RUNTIME.spawn(async move { sessions.remember(&session).await })
-        });
-        self.show_main(auth, window, cx);
+        if signed_in.remember_session
+            && let Some(sessions) = self.sessions.clone()
+        {
+            let session = signed_in.auth.session.clone();
+            self.remembering =
+                Some(RUNTIME.spawn(async move { sessions.remember(&session).await }));
+        }
+        self.show_main(&signed_in.auth, window, cx);
     }
 
     fn sign_out(
