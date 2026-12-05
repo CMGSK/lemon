@@ -351,7 +351,7 @@ pub(super) fn screenshare_audio<T>(
 }
 
 /// LiveKit identities look like `user_{user id}_{connection id}`.
-fn parse_identity(identity: &str) -> Option<(UserId, String)> {
+pub(super) fn parse_identity(identity: &str) -> Option<(UserId, String)> {
     let (user, connection) = identity.strip_prefix("user_")?.split_once('_')?;
     if user.is_empty() || !user.bytes().all(|byte| byte.is_ascii_digit()) || connection.is_empty() {
         return None;

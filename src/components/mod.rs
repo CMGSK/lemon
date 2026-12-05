@@ -5,6 +5,7 @@ mod loadable;
 pub mod login;
 pub mod main_view;
 mod member_list;
+mod mute_buttons;
 mod stream_stats;
 pub mod theme_toggle;
 pub mod user_avatar;

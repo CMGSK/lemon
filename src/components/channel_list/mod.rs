@@ -1,26 +1,31 @@
 mod category_header;
 mod channel_row;
 mod guild_header;
+mod voice_members;
 
 use std::collections::HashSet;
 
 use gpui_kit::component::{ActiveTheme as _, spinner::Spinner};
 use gpui_kit::*;
 
-use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, Session};
+use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Session, VoiceState};
 use crate::components::chat::Author;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
 use crate::components::user_panel::UserPanel;
 use crate::runtime::spawn_request;
+use crate::voice::VoiceCall;
 use category_header::CategoryHeader;
 use channel_row::ChannelRow;
 use guild_header::GuildHeader;
+use voice_members::VoiceMembers;
 
 pub struct ChannelList {
     session: Session,
     me: Author,
     guild: Option<GuildView>,
+    voice: VoiceMembers,
+    call: Option<(Entity<VoiceCall>, Subscription)>,
 }
 
 struct GuildView {
@@ -47,7 +52,33 @@ impl ChannelList {
             session,
             me,
             guild: None,
+            voice: VoiceMembers::default(),
+            call: None,
         }
+    }
+
+    pub fn replace_voice_states(
+        &mut self,
+        guild: &GuildId,
+        states: Vec<VoiceState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.voice
+            .replace_guild(guild, states, self.session.media());
+        cx.notify();
+    }
+
+    pub fn apply_voice_state(&mut self, state: VoiceState, cx: &mut Context<Self>) {
+        self.voice.apply(state, self.session.media());
+        cx.notify();
+    }
+
+    pub fn set_call(&mut self, call: Option<Entity<VoiceCall>>, cx: &mut Context<Self>) {
+        self.call = call.map(|call| {
+            let observed = cx.observe(&call, |_, _, cx| cx.notify());
+            (call, observed)
+        });
+        cx.notify();
     }
 
     pub fn show_guild(&mut self, guild: &GuildSelected, window: &Window, cx: &mut Context<Self>) {
@@ -95,7 +126,7 @@ impl ChannelList {
         }
     }
 
-    fn render_rows(guild: &GuildView, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_rows(&self, guild: &GuildView, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let tree = match &guild.channels {
             Loadable::Loading => {
                 let spinner = div().flex().justify_center().py_4().child(Spinner::new());
@@ -115,7 +146,7 @@ impl ChannelList {
         let mut rows: Vec<AnyElement> = tree
             .uncategorized
             .iter()
-            .map(|channel| Self::render_channel(channel, selected, cx))
+            .flat_map(|channel| self.render_channel(channel, selected, cx))
             .collect();
         for (index, category) in tree.categories.iter().enumerate() {
             let collapsed = guild.collapsed.contains(&index);
@@ -133,13 +164,28 @@ impl ChannelList {
                     .channels
                     .iter()
                     .filter(|channel| !collapsed || selected == Some(&channel.id))
-                    .map(|channel| Self::render_channel(channel, selected, cx)),
+                    .flat_map(|channel| self.render_channel(channel, selected, cx)),
             );
         }
         rows
     }
 
+    /// The channel's row, followed by whoever is in it.
     fn render_channel(
+        &self,
+        channel: &Channel,
+        selected: Option<&ChannelId>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = vec![Self::render_row(channel, selected, cx)];
+        if channel.kind == ChannelKind::Voice {
+            let speaking = self.call.as_ref().map(|(call, _)| call.read(cx).speaking());
+            rows.extend(self.voice.render(&channel.id, speaking, cx));
+        }
+        rows
+    }
+
+    fn render_row(
         channel: &Channel,
         selected: Option<&ChannelId>,
         cx: &mut Context<Self>,
@@ -174,7 +220,7 @@ impl Render for ChannelList {
         let (header, rows) = match &self.guild {
             Some(guild) => (
                 Some(GuildHeader::new(guild.name.clone(), guild.banner.clone())),
-                Self::render_rows(guild, cx),
+                self.render_rows(guild, cx),
             ),
             None => (None, Vec::new()),
         };
@@ -198,6 +244,9 @@ impl Render for ChannelList {
                     .overflow_y_scroll()
                     .children(rows),
             )
-            .child(UserPanel::new(self.me.clone()))
+            .child(UserPanel::new(
+                self.me.clone(),
+                self.call.as_ref().map(|(call, _)| call.clone()),
+            ))
     }
 }
