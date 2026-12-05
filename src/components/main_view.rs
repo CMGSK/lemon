@@ -5,13 +5,13 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
 use crate::api::{Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session};
 use crate::components::channel_list::{ChannelList, ChannelSelected};
 use crate::components::chat::{Author, ChannelView, ImagePreview};
 use crate::components::guild_rail::{GuildRail, GuildSelected};
+use crate::components::image_preview_overlay::{ImagePreviewClosed, ImagePreviewOverlay};
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::voice_view::VoiceView;
 use crate::image_lru::ImageLru;
@@ -27,7 +27,7 @@ pub struct MainView {
     pane: Option<Pane>,
     members: Option<GuildMembers>,
     members_open: bool,
-    image_preview: Option<ImagePreviewOverlay>,
+    image_preview: Option<OpenImagePreview>,
     /// Outlives switching to a chat or another guild. Dropping it leaves.
     call: Option<Call>,
     images: Entity<ImageLru>,
@@ -44,11 +44,9 @@ enum Pane {
     Voice,
 }
 
-struct ImagePreviewOverlay {
-    image: ImagePreview,
-    zoomed: bool,
-    focus: FocusHandle,
-    previous_focus: Option<FocusHandle>,
+struct OpenImagePreview {
+    view: Entity<ImagePreviewOverlay>,
+    _closed: Subscription,
 }
 
 struct Call {
@@ -289,111 +287,22 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let focus = cx.focus_handle();
-        let previous_focus = window.focused(cx);
-        focus.focus(window, cx);
-        self.image_preview = Some(ImagePreviewOverlay {
-            image: image.clone(),
-            zoomed: false,
-            focus,
-            previous_focus,
+        let view =
+            cx.new(|cx| ImagePreviewOverlay::new(image.clone(), self.images.clone(), window, cx));
+        let closed = cx.subscribe(&view, |this, _, _: &ImagePreviewClosed, cx| {
+            this.image_preview = None;
+            cx.notify();
+        });
+        self.image_preview = Some(OpenImagePreview {
+            view,
+            _closed: closed,
         });
         cx.notify();
-    }
-
-    fn close_image_preview(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(previous) = self
-            .image_preview
-            .take()
-            .and_then(|preview| preview.previous_focus)
-        {
-            previous.focus(window, cx);
-        } else {
-            window.blur(cx);
-        }
-        cx.notify();
-    }
-
-    fn toggle_image_preview_zoom(
-        &mut self,
-        _: &ClickEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(preview) = &mut self.image_preview {
-            preview.zoomed = !preview.zoomed;
-            cx.notify();
-        }
-    }
-
-    fn render_image_preview(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Deferred> {
-        let preview = self.image_preview.as_ref()?;
-        let full_size = Resource::Uri(preview.image.full_size_url.clone().into());
-        let decoded = self
-            .images
-            .update(cx, |cache, cx| cache.load(&full_size, window, cx));
-        // Only the content's own bounds block clicks on the backdrop.
-        let content = div().id("image-preview-content").flex_none().occlude();
-        let content = match decoded {
-            Some(Ok(decoded)) => {
-                let natural = decoded.size(0).map(|side| px(side.0 as f32));
-                let viewport = window.viewport_size();
-                let fit_scale = (viewport.width * 0.7 / natural.width)
-                    .min(viewport.height * 0.7 / natural.height)
-                    .min(1.0);
-                let scale = if preview.zoomed {
-                    fit_scale * 2.5
-                } else {
-                    fit_scale
-                };
-                content
-                    .w(natural.width * scale)
-                    .h(natural.height * scale)
-                    .cursor_pointer()
-                    .on_click(cx.listener(Self::toggle_image_preview_zoom))
-                    .child(img(decoded).id("preview-image").size_full())
-            }
-            Some(Err(_)) => content
-                .rounded_md()
-                .bg(rgb(0x202020))
-                .p_4()
-                .child("Couldn't load this image."),
-            None => content.child(Spinner::new()),
-        };
-
-        Some(
-            deferred(
-                div()
-                    .id("image-preview")
-                    .track_focus(&preview.focus)
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(white())
-                    .child(
-                        div()
-                            .id("image-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .bg(rgba(0x000000cc))
-                            .occlude()
-                            .on_click(cx.listener(Self::close_image_preview)),
-                    )
-                    .child(content),
-            )
-            .with_priority(1),
-        )
     }
 }
 
 impl Render for MainView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.pane.as_ref().and_then(|pane| match pane {
             Pane::Chat { view: chat, .. } => {
                 let name = chat.read(cx).name().clone();
@@ -428,6 +337,10 @@ impl Render for MainView {
                     .child(self.channels.clone())
                     .child(div().flex_1().min_w_0().h_full().children(pane)),
             )
-            .children(self.render_image_preview(window, cx))
+            .children(
+                self.image_preview
+                    .as_ref()
+                    .map(|preview| preview.view.clone()),
+            )
     }
 }
