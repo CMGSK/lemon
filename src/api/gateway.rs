@@ -324,13 +324,15 @@ impl Connection {
     async fn apply(&mut self, command: Command, socket: &mut Socket) -> Result<(), Disconnect> {
         match command {
             Command::Focus(guild) => {
+                let request = focus(&guild);
                 self.focused = Some(guild);
                 self.members = None;
-                self.send_focus(socket).await
+                send(socket, request).await?;
+                self.send_members(socket).await
             }
             Command::SubscribeMembers(members) => {
                 self.members = members;
-                self.send_focus(socket).await
+                self.send_members(socket).await
             }
             Command::Join(join) => {
                 if let Some(voice) = &mut self.voice
@@ -482,16 +484,22 @@ impl Connection {
     ) -> Result<(), Disconnect> {
         *backoff = MIN_BACKOFF;
         self.ready = true;
-        self.send_focus(socket).await
+        if let Some(guild) = &self.focused {
+            send(socket, focus(guild)).await?;
+        }
+        self.send_members(socket).await
     }
 
-    async fn send_focus(&mut self, socket: &mut Socket) -> Result<(), Disconnect> {
+    async fn send_members(&mut self, socket: &mut Socket) -> Result<(), Disconnect> {
         let Some(guild) = &self.focused else {
             return Ok(());
         };
+        if self.members.is_none() && self.sent_members.is_none() {
+            return Ok(());
+        }
         send(
             socket,
-            focus(guild, self.members.as_ref(), self.sent_members.as_ref()),
+            member_list_subscription(guild, self.members.as_ref(), self.sent_members.as_ref()),
         )
         .await?;
         self.sent_members = self
@@ -502,12 +510,16 @@ impl Connection {
     }
 }
 
-fn focus(
+fn focus(guild: &GuildId) -> Value {
+    json!({"op": 14, "d": {"subscriptions": {guild.as_str(): {"active": true}}}})
+}
+
+fn member_list_subscription(
     guild: &GuildId,
     members: Option<&(ChannelId, Vec<MemberRange>)>,
     previous: Option<&(GuildId, ChannelId)>,
 ) -> Value {
-    let mut subscriptions = json!({guild.as_str(): {"active": true}});
+    let mut subscriptions = json!({});
     if let Some((channel, ranges)) = members {
         subscriptions[guild.as_str()]["member_list_channels"][channel.as_str()] = json!(ranges);
     }
@@ -600,13 +612,16 @@ mod tests {
         let channel = |id| serde_json::from_value::<ChannelId>(json!(id)).unwrap();
         let second = (channel("3"), vec![[0, 99]]);
         assert_eq!(
-            focus(&guild, Some(&second), Some(&(guild.clone(), channel("2"))))["d"]["subscriptions"]
-                ["1"]["member_list_channels"],
-            json!({"2": [], "3": [[0, 99]]})
+            member_list_subscription(&guild, Some(&second), Some(&(guild.clone(), channel("2")))),
+            json!({"op": 14, "d": {"subscriptions": {"1": {
+                "member_list_channels": {"2": [], "3": [[0, 99]]}
+            }}}})
         );
         assert_eq!(
-            focus(&guild, None, Some(&(guild.clone(), second.0)))["d"]["subscriptions"]["1"]["member_list_channels"],
-            json!({"3": []})
+            member_list_subscription(&guild, None, Some(&(guild.clone(), second.0))),
+            json!({"op": 14, "d": {"subscriptions": {"1": {
+                "member_list_channels": {"3": []}
+            }}}})
         );
     }
 
