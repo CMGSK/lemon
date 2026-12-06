@@ -9,6 +9,8 @@ mod image_lru;
 mod runtime;
 mod settings;
 mod store;
+#[cfg(target_os = "linux")]
+mod video_surface;
 mod voice;
 
 use app::Lemon;

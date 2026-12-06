@@ -3,11 +3,13 @@
 #include <cstdio>
 #include <optional>
 
+#include "api/make_ref_counted.h"
 #include "api/video/nv12_buffer.h"
 #include "api/video/video_frame.h"
 #include "libyuv/planar_functions.h"
 #include "modules/video_coding/include/video_error_codes.h"
 #include "rtc_base/logging.h"
+#include "vaapi_surface_buffer.h"
 
 namespace webrtc {
 
@@ -99,21 +101,16 @@ int32_t VaapiVideoDecoder::Decode(const EncodedImage& input_image,
 
   // A spatially scalable (SVC) VP9/AV1 frame can decode to one picture per
   // layer; like libvpx and dav1d, deliver only the last, highest layer.
-  scoped_refptr<NV12Buffer> buffer;
+  scoped_refptr<VideoFrameBuffer> buffer;
   int64_t pts = 0;
   while (status == LK_VAAPI_OK) {
-    lk_vaapi_frame frame;
-    status = lk_vaapi_decoder_receive(decoder_, &frame);
+    lk_vaapi_surface* surface = nullptr;
+    status = lk_vaapi_decoder_receive(decoder_, &surface, &pts);
     if (status != LK_VAAPI_OK)
       break;
-    buffer = buffer_pool_.CreateNV12Buffer(frame.width, frame.height);
+    buffer = Wrap(surface);
     if (!buffer)
       return WEBRTC_VIDEO_CODEC_MEMORY;
-    libyuv::NV12Copy(frame.y, frame.stride_y, frame.uv, frame.stride_uv,
-                     buffer->MutableDataY(), buffer->StrideY(),
-                     buffer->MutableDataUV(), buffer->StrideUV(), frame.width,
-                     frame.height);
-    pts = frame.pts;
   }
 
   if (status == LK_VAAPI_FATAL) {
@@ -148,6 +145,32 @@ int32_t VaapiVideoDecoder::Decode(const EncodedImage& input_image,
                            .build();
   callback_->Decoded(decoded, std::nullopt, std::nullopt);
   return WEBRTC_VIDEO_CODEC_OK;
+}
+
+scoped_refptr<VideoFrameBuffer> VaapiVideoDecoder::Wrap(
+    lk_vaapi_surface* surface) {
+  if (lk_vaapi_surface_dmabuf(surface))
+    return make_ref_counted<VaapiSurfaceBuffer>(surface);
+
+  int width = 0;
+  int height = 0;
+  lk_vaapi_surface_size(surface, &width, &height);
+  scoped_refptr<NV12Buffer> buffer =
+      buffer_pool_.CreateNV12Buffer(width, height);
+  bool read = buffer && lk_vaapi_surface_read(
+                            surface,
+                            [](void* context, const lk_vaapi_frame* frame) {
+                              auto* nv12 = static_cast<NV12Buffer*>(context);
+                              libyuv::NV12Copy(
+                                  frame->y, frame->stride_y, frame->uv,
+                                  frame->stride_uv, nv12->MutableDataY(),
+                                  nv12->StrideY(), nv12->MutableDataUV(),
+                                  nv12->StrideUV(), frame->width,
+                                  frame->height);
+                            },
+                            buffer.get());
+  lk_vaapi_surface_release(surface);
+  return read ? buffer : nullptr;
 }
 
 int32_t VaapiVideoDecoder::RegisterDecodeCompleteCallback(

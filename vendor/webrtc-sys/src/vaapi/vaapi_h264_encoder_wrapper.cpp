@@ -8,6 +8,8 @@
 #include <map>
 #include <vector>
 
+#include "libyuv/convert_from.h"
+#include "libyuv/planar_functions.h"
 #include "rtc_base/logging.h"
 
 #define NAL_REF_IDC_NONE 0
@@ -42,8 +44,10 @@ static const uint32_t Log2MaxFrameNum = 16;
 static const uint32_t Log2MaxPicOrderCntLsb = 8;
 static const uint32_t MaxFrameNum = 1 << Log2MaxFrameNum;
 static const uint32_t MaxPicOrderCntLsb = 1 << Log2MaxPicOrderCntLsb;
-static const uint32_t num_ref_frames = 2;
-static const int srcyuv_fourcc = VA_FOURCC_NV12;
+// One reference: each P frame predicts from the frame before it. With two,
+// AMD's VCN took about 13 ms per 1440p frame instead of under 4 ms and
+// could not keep 60 fps.
+static const uint32_t num_ref_frames = 1;
 static const uint32_t frame_slices = 1;
 
 static const int rc_default_modes[] = {
@@ -57,22 +61,13 @@ VAImageFormat kImageFormatI420 = {
     .bits_per_pixel = 12,
 };
 
-// One chroma plane's samples: where the first one is, the distance between
-// rows, and between samples in a row (2 where U and V interleave).
-struct ChromaPlane {
-  uint8_t* start;
-  int pitch;
-  int step;
-};
-
 static int upload_surface_yuv(VADisplay va_dpy,
                               VASurfaceID surface_id,
-                              int src_fourcc,
-                              int src_width,
-                              int src_height,
-                              uint8_t* src_Y,
-                              uint8_t* src_U,
-                              uint8_t* src_V) {
+                              int width,
+                              int height,
+                              const uint8_t* y, int stride_y,
+                              const uint8_t* u, int stride_u,
+                              const uint8_t* v, int stride_v) {
   VAImage surface_image;
   uint8_t* surface_p = NULL;
   VAStatus va_status;
@@ -82,7 +77,7 @@ static int upload_surface_yuv(VADisplay va_dpy,
   bool derived =
       vaDeriveImage(va_dpy, surface_id, &surface_image) == VA_STATUS_SUCCESS;
   if (!derived) {
-    va_status = vaCreateImage(va_dpy, &kImageFormatI420, src_width, src_height,
+    va_status = vaCreateImage(va_dpy, &kImageFormatI420, width, height,
                               &surface_image);
     if (va_status != VA_STATUS_SUCCESS) {
       RTC_LOG(LS_ERROR) << "vaCreateImage failed with status " << va_status;
@@ -97,66 +92,41 @@ static int upload_surface_yuv(VADisplay va_dpy,
     return -1;
   }
 
-  ChromaPlane dst_u, dst_v;
-  uint8_t* first = surface_p + surface_image.offsets[1];
-  uint8_t* second = surface_p + surface_image.offsets[2];
-  int first_pitch = surface_image.pitches[1];
-  int second_pitch = surface_image.pitches[2];
+  uint8_t* dst_y = surface_p + surface_image.offsets[0];
+  const int pitch_y = surface_image.pitches[0];
+  int result = -1;
   switch (surface_image.format.fourcc) {
     case VA_FOURCC_NV12:
-      dst_u = {first, first_pitch, 2};
-      dst_v = {first + 1, first_pitch, 2};
+      result = libyuv::I420ToNV12(y, stride_y, u, stride_u, v, stride_v,
+                                  dst_y, pitch_y,
+                                  surface_p + surface_image.offsets[1],
+                                  surface_image.pitches[1], width, height);
       break;
     case VA_FOURCC_I420:
-      dst_u = {first, first_pitch, 1};
-      dst_v = {second, second_pitch, 1};
+    case VA_FOURCC_YV12: {
+      const int plane_u = surface_image.format.fourcc == VA_FOURCC_I420 ? 1 : 2;
+      const int plane_v = 3 - plane_u;
+      result = libyuv::I420Copy(y, stride_y, u, stride_u, v, stride_v,
+                                dst_y, pitch_y,
+                                surface_p + surface_image.offsets[plane_u],
+                                surface_image.pitches[plane_u],
+                                surface_p + surface_image.offsets[plane_v],
+                                surface_image.pitches[plane_v], width, height);
       break;
-    case VA_FOURCC_YV12:
-      dst_v = {first, first_pitch, 1};
-      dst_u = {second, second_pitch, 1};
-      break;
-    default:
-      RTC_LOG(LS_ERROR) << "Unsupported surface format "
-                        << surface_image.format.fourcc;
-      vaUnmapBuffer(va_dpy, surface_image.buf);
-      vaDestroyImage(va_dpy, surface_image.image_id);
-      return -1;
-  }
-
-  ChromaPlane src_u, src_v;
-  switch (src_fourcc) {
-    case VA_FOURCC_NV12:
-      src_u = {src_U, src_width, 2};
-      src_v = {src_U + 1, src_width, 2};
-      break;
-    case VA_FOURCC_YV12:
-      src_v = {src_U, src_width / 2, 1};
-      src_u = {src_V, src_width / 2, 1};
-      break;
-    default:
-      src_u = {src_U, src_width / 2, 1};
-      src_v = {src_V, src_width / 2, 1};
-      break;
-  }
-
-  for (int row = 0; row < src_height; row++) {
-    memcpy(
-        surface_p + surface_image.offsets[0] + row * surface_image.pitches[0],
-        src_Y + row * src_width, src_width);
-  }
-  for (int row = 0; row < src_height / 2; row++) {
-    for (int j = 0; j < src_width / 2; j++) {
-      dst_u.start[row * dst_u.pitch + j * dst_u.step] =
-          src_u.start[row * src_u.pitch + j * src_u.step];
-      dst_v.start[row * dst_v.pitch + j * dst_v.step] =
-          src_v.start[row * src_v.pitch + j * src_v.step];
     }
+  }
+  if (result != 0) {
+    RTC_LOG(LS_ERROR) << "Cannot copy I420 to VA surface format "
+                      << surface_image.format.fourcc;
+    vaUnmapBuffer(va_dpy, surface_image.buf);
+    vaDestroyImage(va_dpy, surface_image.image_id);
+    return -1;
   }
   // A derived image's writes may only reach the surface once unmapped.
   va_status = vaUnmapBuffer(va_dpy, surface_image.buf);
   if (va_status == VA_STATUS_SUCCESS && !derived) {
     va_status = vaPutImage(va_dpy, surface_id, surface_image.image_id, 0, 0,
-                           src_width, src_height, 0, 0, src_width, src_height);
+                           width, height, 0, 0, width, height);
   }
   vaDestroyImage(va_dpy, surface_image.image_id);
   if (va_status != VA_STATUS_SUCCESS) {
@@ -1734,11 +1704,6 @@ void VaapiH264EncoderWrapper::Destroy() {
     }
   }
 
-  // Release the host-side encoded frame buffer.
-  if (context_->encoded_buffer) {
-    free(context_->encoded_buffer);
-  }
-
   // Terminate VAAPI and close the underlying display.
   va_display_->Close();
 
@@ -1808,14 +1773,6 @@ bool VaapiH264EncoderWrapper::Initialize(int width,
                      << context_->frame_height_mbaligned << " with crop";
   }
 
-  // the buffer to receive the encoded frames from encodeImage
-  context_->encoded_buffer = (uint8_t*)malloc(
-      context_->frame_width_mbaligned * context_->frame_height_mbaligned * 3);
-  if (!context_->encoded_buffer) {
-    RTC_LOG(LS_ERROR) << "failed to allocate encoded frame buffer";
-    return false;
-  }
-
   if (!va_display_->Open()) {
     Destroy();
     return false;
@@ -1846,28 +1803,31 @@ bool VaapiH264EncoderWrapper::Initialize(int width,
   return true;
 }
 
-bool VaapiH264EncoderWrapper::Encode(int fourcc,
-                                     const uint8_t* y,
-                                     const uint8_t* u,
-                                     const uint8_t* v,
+bool VaapiH264EncoderWrapper::Encode(const uint8_t* y, int stride_y,
+                                     const uint8_t* u, int stride_u,
+                                     const uint8_t* v, int stride_v,
                                      bool forceIDR,
                                      std::vector<uint8_t>& encoded) {
-  if (forceIDR) {
-    // reset the sequence to start with a new IDR regardless of layout
-    context_->current_frame_num = context_->current_frame_display =
-        context_->current_frame_encoding = 0;
-  }
-
-  uint8_t* output = context_->encoded_buffer;
   VASurfaceID surface =
-      context_->src_surface[context_->current_frame_encoding % SURFACE_NUM];
+      context_->src_surface[forceIDR ? 0 : context_->current_frame_encoding % SURFACE_NUM];
   int retv = upload_surface_yuv(
-      context_->va_dpy, surface, fourcc, context_->config.frame_width,
-      context_->config.frame_height, (uint8_t*)y, (uint8_t*)u, (uint8_t*)v);
+      context_->va_dpy, surface, context_->config.frame_width,
+      context_->config.frame_height, y, stride_y, u, stride_u, v, stride_v);
 
   if (retv != 0) {
     RTC_LOG(LS_ERROR) << "Failed to upload surface";
     return false;
+  }
+
+  return EncodeSurface(surface, forceIDR, encoded);
+}
+
+bool VaapiH264EncoderWrapper::EncodeSurface(VASurfaceID surface, bool forceIDR,
+                                             std::vector<uint8_t>& encoded) {
+  if (forceIDR) {
+    // reset the sequence to start with a new IDR regardless of layout
+    context_->current_frame_num = context_->current_frame_display =
+        context_->current_frame_encoding = 0;
   }
 
   encoding2display_order(
@@ -1881,9 +1841,7 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
     context_->current_idr_display = context_->current_frame_display;
   }
 
-  VAStatus va_status = vaBeginPicture(
-      context_->va_dpy, context_->context_id,
-      context_->src_surface[(context_->current_frame_display % SURFACE_NUM)]);
+  VAStatus va_status = vaBeginPicture(context_->va_dpy, context_->context_id, surface);
 
   if (va_status != VA_STATUS_SUCCESS) {
     RTC_LOG(LS_ERROR) << "vaBeginPicture failed va_status = " << va_status;
@@ -1917,16 +1875,13 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
     RTC_LOG(LS_ERROR) << "vaEndPicture failed va_status = " << va_status;
     return false;
   }
-  va_status = vaSyncSurface(
-      context_->va_dpy,
-      context_->src_surface[context_->current_frame_display % SURFACE_NUM]);
+  va_status = vaSyncSurface(context_->va_dpy, surface);
 
   if (va_status != VA_STATUS_SUCCESS) {
     RTC_LOG(LS_ERROR) << "vaSyncSurface failed va_status = " << va_status;
     return false;
   }
   VACodedBufferSegment* buf_list = NULL;
-  uint32_t coded_size = 0;
 
   va_status = vaMapBuffer(
       context_->va_dpy,
@@ -1936,9 +1891,12 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
     RTC_LOG(LS_ERROR) << "vaMapBuffer failed va_status = " << va_status;
     return false;
   }
+  encoded.clear();
   while (buf_list != NULL) {
-    memcpy(&output[coded_size], buf_list->buf, buf_list->size);
-    coded_size += buf_list->size;
+    if (buf_list->size) {
+      const auto* data = static_cast<const uint8_t*>(buf_list->buf);
+      encoded.insert(encoded.end(), data, data + buf_list->size);
+    }
     buf_list = (VACodedBufferSegment*)buf_list->next;
   }
 
@@ -1950,7 +1908,6 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
 
   context_->current_frame_encoding++;
 
-  encoded = std::vector<uint8_t>(output, output + coded_size);
   return true;
 }
 

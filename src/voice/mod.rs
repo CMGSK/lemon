@@ -6,6 +6,9 @@
 //! - `screenshare`: who is sharing, and following the share being watched.
 //! - `speaking`: who is talking, measured on this client.
 //! - `forward`: decoding the watched share into frames and stats.
+//! - `nv12_frame`: a decoded frame, in video memory or copied out of it.
+//! - `viewers`: pausing the watched video while no view shows it.
+//! - `screen_capture`: our own screen, as frames for the share to publish.
 //! - [`stats`]: turning WebRTC stats into the numbers shown for nerds.
 
 mod audio;
@@ -15,14 +18,21 @@ mod desktop_audio;
 mod forward;
 #[cfg(test)]
 mod live_tests;
+mod nv12_frame;
 mod playback;
 mod screen_capture;
 mod screenshare;
 mod share;
 mod share_settings;
+mod share_upload;
 mod speaking;
 pub mod stats;
+mod viewers;
+mod webrtc_pipewire;
 
-pub use call::{CallEvent, CallState, Sharing, VoiceCall, Watching};
+pub use call::{CallEvent, CallState, Sharing, StreamFrameChanged, VoiceCall, Watching};
+pub use forward::Frame;
+pub use nv12_frame::Nv12Frame;
 pub use screenshare::LiveStream;
 pub use share_settings::{Encoder, FrameRate, Resolution, ShareSettings};
+pub use viewers::StreamViewer;

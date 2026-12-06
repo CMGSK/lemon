@@ -37,6 +37,9 @@ pub(super) struct Screenshare {
     frames: watch::Sender<Option<Frame>>,
     watched: Option<Watched>,
     forwarder: Option<JoinHandle<()>>,
+    /// Whether a view shows the watched video. While none does, the server
+    /// stops sending it, so nothing decodes it.
+    shown: bool,
 }
 
 struct Watched {
@@ -65,6 +68,7 @@ impl Screenshare {
             frames,
             watched: None,
             forwarder: None,
+            shown: false,
         }
     }
 
@@ -320,6 +324,9 @@ impl Screenshare {
         streamer: RemoteParticipant,
     ) {
         self.stop();
+        if let Some(publication) = streamer.track_publications().get(&track_sid) {
+            publication.set_enabled(self.shown);
+        }
         self.forwarder = Some(forward::spawn(
             track,
             track_sid,
@@ -327,6 +334,20 @@ impl Screenshare {
             self.frames.clone(),
             self.events.clone(),
         ));
+    }
+
+    pub(super) fn show(&mut self, room: &Room, shown: bool) {
+        self.shown = shown;
+        if let Some(Watched {
+            streamer,
+            video: Video::Live(video),
+            ..
+        }) = &self.watched
+            && let Some(participant) = room.remote_participants().get(streamer)
+            && let Some(publication) = participant.track_publications().get(video)
+        {
+            publication.set_enabled(shown);
+        }
     }
 
     /// Stops forwarding frames, and tells the UI the share is gone for now.

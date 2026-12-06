@@ -1,4 +1,7 @@
 #include "h264_encoder_impl.h"
+#ifdef USE_VAAPI_FFMPEG_ENCODER
+#include "vaapi_surface_buffer.h"
+#endif
 
 #include <algorithm>
 #include <limits>
@@ -189,18 +192,6 @@ int32_t VAAPIH264EncoderWrapper::Encode(
     return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
   }
 
-  webrtc::scoped_refptr<I420BufferInterface> frame_buffer =
-      input_frame.video_frame_buffer()->ToI420();
-  if (!frame_buffer) {
-    RTC_LOG(LS_ERROR) << "Failed to convert "
-                      << VideoFrameBufferTypeToString(
-                             input_frame.video_frame_buffer()->type())
-                      << " image to I420. Can't encode frame.";
-    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
-  }
-  RTC_CHECK(frame_buffer->type() == VideoFrameBuffer::Type::kI420 ||
-            frame_buffer->type() == VideoFrameBuffer::Type::kI420A);
-
   bool is_keyframe_needed = false;
   if (configuration_.key_frame_request && configuration_.sending) {
     is_keyframe_needed = true;
@@ -214,8 +205,9 @@ int32_t VAAPIH264EncoderWrapper::Encode(
     configuration_.key_frame_request = false;
   }
 
-  RTC_DCHECK_EQ(configuration_.width, frame_buffer->width());
-  RTC_DCHECK_EQ(configuration_.height, frame_buffer->height());
+  auto buffer = input_frame.video_frame_buffer();
+  if (buffer->width() != configuration_.width || buffer->height() != configuration_.height)
+    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
 
   if (!configuration_.sending) {
     return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
@@ -229,8 +221,22 @@ int32_t VAAPIH264EncoderWrapper::Encode(
   }
 
   std::vector<uint8_t> output;
-  encoder_->Encode(VA_FOURCC_I420, frame_buffer->DataY(), frame_buffer->DataU(),
-                   frame_buffer->DataV(), send_key_frame, output);
+  VASurfaceID surface = VA_INVALID_SURFACE;
+#ifdef USE_VAAPI_FFMPEG_ENCODER
+  if (auto* capture = VaapiSurfaceBuffer::FromNative(buffer.get()))
+    surface = lk_vaapi_surface_id(capture->surface(), encoder_->display());
+#endif
+  if (surface != VA_INVALID_SURFACE) {
+    if (!encoder_->EncodeSurface(surface, send_key_frame, output))
+      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+  } else {
+    auto planar = buffer->ToI420();
+    if (!planar)
+      return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
+    encoder_->Encode(planar->DataY(), planar->StrideY(), planar->DataU(),
+                     planar->StrideU(), planar->DataV(), planar->StrideV(),
+                     send_key_frame, output);
+  }
 
   if (output.empty()) {
     RTC_LOG(LS_ERROR) << "Failed to encode frame.";
@@ -263,7 +269,9 @@ int32_t VAAPIH264EncoderWrapper::Encode(
 
 VideoEncoder::EncoderInfo VAAPIH264EncoderWrapper::GetEncoderInfo() const {
   EncoderInfo info;
-  info.supports_native_handle = false;
+#ifdef USE_VAAPI_FFMPEG_ENCODER
+  info.supports_native_handle = true;
+#endif
   info.implementation_name = "VAAPI H264 Encoder";
   info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
   info.is_hardware_accelerated = true;

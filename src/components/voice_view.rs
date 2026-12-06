@@ -1,4 +1,8 @@
+use std::rc::Rc;
 use std::sync::Arc;
+
+use livekit::prelude::ParticipantIdentity;
+use tokio::sync::watch;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
@@ -14,10 +18,16 @@ use gpui_kit::*;
 
 use crate::components::call_controls;
 use crate::components::stream_stats;
+#[cfg(target_os = "linux")]
+use crate::components::stream_surface::stream_surface;
 use crate::components::stream_volume::StreamVolume;
 use crate::components::voice_member_card::{self, VoiceMemberCard};
 use crate::components::voice_members::VoiceMembers;
-use crate::voice::{CallState, LiveStream, VoiceCall, Watching};
+#[cfg(target_os = "linux")]
+use crate::video_surface::StreamSurface;
+use crate::voice::{
+    CallState, Frame, LiveStream, Nv12Frame, StreamFrameChanged, StreamViewer, VoiceCall, Watching,
+};
 
 const TILE_GAP: f32 = 12.;
 
@@ -47,9 +57,7 @@ pub struct VoiceView {
     stream_volume: Entity<StreamVolume>,
     /// Kept while switching streams.
     show_stats: bool,
-    /// The frame drawn last, which the window keeps in its sprite atlas until
-    /// it is dropped.
-    drawn: Option<Arc<RenderImage>>,
+    video: Option<Entity<StreamVideo>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -60,12 +68,6 @@ impl VoiceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.on_release(|this, cx| {
-            if let Some(frame) = this.drawn.take() {
-                cx.drop_image(frame, None);
-            }
-        })
-        .detach();
         let subscriptions = [
             cx.observe(&call, |_, _, cx| cx.notify()),
             cx.observe(&voice, |_, _, cx| cx.notify()),
@@ -75,28 +77,15 @@ impl VoiceView {
             call,
             voice,
             show_stats: false,
-            drawn: None,
+            video: None,
             _subscriptions: subscriptions,
         }
     }
 
-    /// Drops the frame drawn before once the call has a newer one.
-    fn swap_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let frame = match self.call.read(cx).state() {
-            CallState::Live(live) => live.watching().and_then(|w| w.frame.clone()),
-            _ => None,
-        };
-        let same = match (&frame, &self.drawn) {
-            (Some(frame), Some(drawn)) => Arc::ptr_eq(frame, drawn),
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
-            return;
-        }
-        if let Some(previous) = std::mem::replace(&mut self.drawn, frame) {
-            cx.drop_image(previous, Some(window));
-        }
+    /// Lets go of the stream while the pane shows something else; it comes
+    /// back on the next render.
+    pub fn hide_stream(&mut self) {
+        self.video = None;
     }
 
     fn member_name(&self, connection_id: &str, cx: &App) -> Option<SharedString> {
@@ -154,15 +143,9 @@ impl VoiceView {
         &self,
         streams: &[LiveStream],
         watching: &Watching,
+        video: &Entity<StreamVideo>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let content = match &watching.frame {
-            Some(frame) => img(ImageSource::Render(frame.clone()))
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => Spinner::new().into_any_element(),
-        };
         let stats = watching.stats.as_deref();
         let toggle = Button::new("stats-for-nerds-toggle")
             .ghost()
@@ -188,17 +171,14 @@ impl VoiceView {
                 .find(|stream| stream.streamer == watching.streamer)
                 .and_then(|stream| self.member_name(&stream.connection_id, cx))
                 .unwrap_or_default();
-            div()
-                .absolute()
-                .top_10()
-                .right_2()
-                .bottom_2()
-                .child(stream_stats::panel(
-                    stats,
-                    watching.shown.fps(),
-                    &streamer,
-                    cx,
-                ))
+            deferred(
+                div()
+                    .absolute()
+                    .top_10()
+                    .right_2()
+                    .bottom_2()
+                    .child(stream_stats::panel(stats, &streamer, cx)),
+            )
         });
         let screen = div()
             .relative()
@@ -206,12 +186,11 @@ impl VoiceView {
             .flex()
             .items_center()
             .justify_center()
-            .child(content)
-            .child(div().absolute().top_2().left_2().child(stream_stats::badge(
-                stats.and_then(|s| s.video.as_ref()),
-                cx,
+            .child(video.clone())
+            .child(deferred(div().absolute().top_2().left_2().child(
+                stream_stats::badge(stats.and_then(|s| s.video.as_ref()), cx),
             )))
-            .child(
+            .child(deferred(
                 h_flex()
                     .absolute()
                     .top_2()
@@ -220,7 +199,7 @@ impl VoiceView {
                     .bg(cx.theme().background.opacity(0.8))
                     .child(toggle)
                     .child(stop),
-            )
+            ))
             .children(panel);
         div().size_full().p_4().child(screen).into_any_element()
     }
@@ -228,7 +207,16 @@ impl VoiceView {
 
 impl Render for VoiceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.swap_drawn(window, cx);
+        let streamer = match self.call.read(cx).state() {
+            CallState::Live(live) => live.watching().map(|watching| watching.streamer.clone()),
+            _ => None,
+        };
+        let current = self.video.as_ref().map(|video| &video.read(cx).streamer);
+        if streamer.as_ref() != current {
+            self.video = streamer.map(|streamer| {
+                cx.new(|cx| StreamVideo::new(self.call.clone(), streamer, window, cx))
+            });
+        }
         let call = self.call.read(cx);
         let muted = cx.theme().muted_foreground;
         let header = h_flex()
@@ -266,9 +254,11 @@ impl Render for VoiceView {
                     .child(error.clone())
                     .into_any_element(),
             ),
-            CallState::Live(live) => match live.watching() {
-                Some(watching) => self.render_watching(live.streams(), watching, cx),
-                None => self.render_members(live.streams(), cx),
+            CallState::Live(live) => match (live.watching(), &self.video) {
+                (Some(watching), Some(video)) => {
+                    self.render_watching(live.streams(), watching, video, cx)
+                }
+                _ => self.render_members(live.streams(), cx),
             },
         };
 
@@ -278,6 +268,188 @@ impl Render for VoiceView {
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
             .child(call_controls::bar(&self.call, &self.stream_volume, cx))
+    }
+}
+
+struct StreamVideo {
+    call: Entity<VoiceCall>,
+    streamer: ParticipantIdentity,
+    /// The latest .filter(|frame| frame.streamer == *streamer);'s size, `None` while the stream loads.
+    frame_size: Option<(u32, u32)>,
+    display: Display,
+    /// Keeps the stream's video coming while this view is open.
+    _viewer: Option<StreamViewer>,
+    _frames: Subscription,
+}
+
+enum Display {
+    /// Frames go straight from the decoder to a surface of their own.
+    #[cfg(target_os = "linux")]
+    Surface(Rc<StreamSurface>),
+    /// Without one, each frame is converted for GPUI's image atlas.
+    Images(Images),
+}
+
+struct Images {
+    frames: watch::Receiver<Option<Frame>>,
+    drawn: Option<(Arc<Nv12Frame>, Arc<RenderImage>)>,
+    _redraw: Task<()>,
+}
+
+impl StreamVideo {
+    fn new(
+        call: Entity<VoiceCall>,
+        streamer: ParticipantIdentity,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (frames, viewer) = match call.read(cx).state() {
+            CallState::Live(live) => (live.frames(), Some(live.view_stream())),
+            _ => (watch::channel(None).1, None),
+        };
+        let display = match Self::surface(frames.clone(), &streamer, window) {
+            Some(surface) => surface,
+            None => Display::Images(Images::new(frames, cx)),
+        };
+        cx.on_release(|this, cx| match &mut this.display {
+            #[cfg(target_os = "linux")]
+            Display::Surface(surface) => surface.close(cx),
+            Display::Images(images) => {
+                if let Some((_, image)) = images.drawn.take() {
+                    cx.drop_image(image, None);
+                }
+            }
+        })
+        .detach();
+        let frames = cx.subscribe(&call, |this, _, _: &StreamFrameChanged, cx| {
+            this.frame_changed(cx)
+        });
+        let mut this = Self {
+            call,
+            streamer,
+            frame_size: None,
+            display,
+            _viewer: viewer,
+            _frames: frames,
+        };
+        this.frame_size = this.current_size(cx);
+        this
+    }
+
+    #[cfg(target_os = "linux")]
+    fn surface(
+        frames: watch::Receiver<Option<Frame>>,
+        streamer: &ParticipantIdentity,
+        window: &mut Window,
+    ) -> Option<Display> {
+        match StreamSurface::new(window, frames, streamer.clone()) {
+            Ok(surface) => Some(Display::Surface(Rc::new(surface))),
+            Err(error) => {
+                eprintln!("stream surface: unavailable, drawing frames as images: {error:#}");
+                None
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn surface(
+        _: watch::Receiver<Option<Frame>>,
+        _: &ParticipantIdentity,
+        _: &mut Window,
+    ) -> Option<Display> {
+        None
+    }
+
+    fn current_size(&self, cx: &App) -> Option<(u32, u32)> {
+        match self.call.read(cx).state() {
+            CallState::Live(live) => live.frame_size(),
+            _ => None,
+        }
+    }
+
+    /// The surface draws frames on its own, so it only needs a new layout
+    /// when the stream appears, goes, or changes size.
+    fn frame_changed(&mut self, cx: &mut Context<Self>) {
+        let size = self.current_size(cx);
+        if size == self.frame_size {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if let (Display::Surface(surface), None) = (&self.display, size) {
+            surface.hide();
+        }
+        self.frame_size = size;
+        cx.notify();
+    }
+}
+
+impl Images {
+    /// Redraws on every frame, as each one becomes an image GPUI paints.
+    fn new(frames: watch::Receiver<Option<Frame>>, cx: &mut Context<StreamVideo>) -> Self {
+        let mut changes = frames.clone();
+        let redraw = cx.spawn(async move |this, cx| {
+            while changes.changed().await.is_ok() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            frames,
+            drawn: None,
+            _redraw: redraw,
+        }
+    }
+
+    /// Converts the newest frame of `streamer` unless it is the one drawn
+    /// already.
+    fn swap_drawn(
+        &mut self,
+        streamer: &ParticipantIdentity,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let frame = self
+            .frames
+            .borrow()
+            .clone()
+            .filter(|frame| frame.streamer == *streamer);
+        let same = match (&frame, &self.drawn) {
+            (Some(frame), Some((planes, _))) => Arc::ptr_eq(&frame.planes, planes),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            let next = frame.map(|frame| {
+                let image = frame.planes.to_render_image();
+                frame.request_next();
+                (frame.planes.clone(), image)
+            });
+            if let Some((_, previous)) = std::mem::replace(&mut self.drawn, next) {
+                cx.drop_image(previous, Some(window));
+            }
+        }
+        self.drawn.as_ref().map(|(_, image)| image.clone())
+    }
+}
+
+impl Render for StreamVideo {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match (&mut self.display, self.frame_size) {
+            #[cfg(target_os = "linux")]
+            (Display::Surface(surface), Some(size)) => {
+                stream_surface(surface.clone(), size).into_any_element()
+            }
+            #[cfg(target_os = "linux")]
+            (Display::Surface(_), None) => Spinner::new().into_any_element(),
+            (Display::Images(images), _) => match images.swap_drawn(&self.streamer, window, cx) {
+                Some(image) => img(ImageSource::Render(image))
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+                None => Spinner::new().into_any_element(),
+            },
+        }
     }
 }
 

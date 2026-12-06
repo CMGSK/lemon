@@ -3,21 +3,21 @@
 //! entity can read who is streaming, watch a stream, or leave.
 
 use std::collections::HashSet;
-use std::sync::Arc;
-use std::time::Instant;
 
 use futures::StreamExt as _;
 use gpui_kit::*;
 use livekit::prelude::ParticipantIdentity;
+use tokio::sync::watch;
 
 use super::audio::StreamVolumes;
 use super::connection::{Microphone, VoiceConnection, VoiceEvent};
-use super::forward::Frame;
+use super::forward::{self, Frame, FrameSize};
 use super::playback::StreamAudio;
 use super::screenshare::LiveStream;
 use super::share::ShareId;
 use super::share_settings::ShareSettings;
-use super::stats::{ShownRate, StreamStats};
+use super::stats::StreamStats;
+use super::viewers::StreamViewer;
 use crate::api::{ChannelId, Gateway, GuildId, VoiceServer, VoiceSession};
 
 pub struct VoiceCall {
@@ -50,16 +50,17 @@ pub struct Live {
     sharing: Sharing,
     /// The latest share asked for, whose events are the only ones that count.
     share_id: ShareId,
+    /// The decoded frames of the watched stream, for a presenter of its own.
+    frames: watch::Receiver<Option<Frame>>,
+    /// Their streamer and size, which the layout follows.
+    sizes: watch::Receiver<FrameSize>,
     _events: Task<()>,
-    _frames: Task<()>,
+    _resized: Task<()>,
 }
 
 pub struct Watching {
     pub streamer: ParticipantIdentity,
-    /// `None` while the stream is loading or gone for now.
-    pub frame: Option<Arc<RenderImage>>,
     pub stats: Option<Box<StreamStats>>,
-    pub shown: ShownRate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +76,10 @@ pub enum CallEvent {
     Left,
 }
 
+pub struct StreamFrameChanged;
+
+impl EventEmitter<StreamFrameChanged> for VoiceCall {}
+
 impl EventEmitter<CallEvent> for VoiceCall {}
 
 impl Live {
@@ -88,6 +93,25 @@ impl Live {
 
     pub fn sharing(&self) -> Sharing {
         self.sharing
+    }
+
+    pub fn frames(&self) -> watch::Receiver<Option<Frame>> {
+        self.frames.clone()
+    }
+
+    /// The watched stream's frame size, `None` while it loads or is gone for
+    /// now.
+    pub fn frame_size(&self) -> Option<(u32, u32)> {
+        let watching = self.watching.as_ref()?;
+        match &*self.sizes.borrow() {
+            Some((streamer, size)) if *streamer == watching.streamer => Some(*size),
+            _ => None,
+        }
+    }
+
+    /// The watched stream's video only comes in while a viewer is open.
+    pub fn view_stream(&self) -> StreamViewer {
+        self.connection.view_stream()
     }
 }
 
@@ -171,7 +195,7 @@ impl VoiceCall {
         {
             return;
         }
-        let (connection, mut events, mut frames) =
+        let (connection, mut events, frames) =
             VoiceConnection::connect(&server, Microphone::Publish);
         connection.mute(self.muted(), self.deafened);
         let events = cx.spawn(async move |this, cx| {
@@ -181,10 +205,11 @@ impl VoiceCall {
                 }
             }
         });
-        let frames = cx.spawn(async move |this, cx| {
-            while frames.changed().await.is_ok() {
-                let frame = frames.borrow_and_update().clone();
-                if this.update(cx, |this, cx| this.show(frame, cx)).is_err() {
+        let sizes = forward::sizes(frames.clone());
+        let mut changes = sizes.clone();
+        let resized = cx.spawn(async move |this, cx| {
+            while changes.changed().await.is_ok() {
+                if this.update(cx, |this, cx| this.frame_resized(cx)).is_err() {
                     break;
                 }
             }
@@ -197,8 +222,10 @@ impl VoiceCall {
                 watching: None,
                 sharing: Sharing::Off,
                 share_id: ShareId::default(),
+                frames,
+                sizes,
                 _events: events,
-                _frames: frames,
+                _resized: resized,
             }),
             cx,
         );
@@ -346,7 +373,6 @@ impl VoiceCall {
                 else {
                     return;
                 };
-                watching.shown.sample(Instant::now());
                 watching.stats = Some(stats);
             }
             VoiceEvent::Speaking(speaking) => self.speaking = speaking,
@@ -360,27 +386,20 @@ impl VoiceCall {
         cx.notify();
     }
 
-    fn show(&mut self, frame: Option<Frame>, cx: &mut Context<Self>) {
-        let CallState::Live(Live {
-            watching: Some(watching),
-            ..
-        }) = &mut self.state
-        else {
+    /// The watched stream came, went, or changed size.
+    fn frame_resized(&mut self, cx: &mut Context<Self>) {
+        let CallState::Live(live) = &mut self.state else {
             return;
         };
-        match frame {
-            Some(frame) if frame.streamer == watching.streamer => {
-                watching.shown.count();
-                watching.frame = Some(frame.image);
-            }
-            Some(_) => return,
-            // The stream is gone for now, so its stats are stale.
-            None => {
-                watching.frame = None;
-                watching.stats = None;
-            }
+        let gone = live.frame_size().is_none();
+        let Some(watching) = &mut live.watching else {
+            return;
+        };
+        // The stream is gone for now, so its stats are stale.
+        if gone && watching.stats.take().is_some() {
+            cx.notify();
         }
-        cx.notify();
+        cx.emit(StreamFrameChanged);
     }
 
     fn set_state(&mut self, state: CallState, cx: &mut Context<Self>) {
@@ -409,9 +428,7 @@ impl Watching {
     fn new(streamer: ParticipantIdentity) -> Self {
         Self {
             streamer,
-            frame: None,
             stats: None,
-            shown: ShownRate::default(),
         }
     }
 }

@@ -98,8 +98,10 @@ fn main() {
         "src/apm.cpp",
         "src/audio_mixer.cpp",
         "src/av1_bitstream.cpp",
+        "src/single_layer_codec_info.cpp",
         "src/packet_trailer.cpp",
         "src/packet_trailer_av1.cpp",
+        "src/screen_share_bitrate.cpp",
     ]);
 
     if is_desktop {
@@ -321,7 +323,11 @@ fn main() {
                     builder
                         .file("src/vaapi/vaapi_video_decoder.cpp")
                         .file("src/vaapi/vaapi_decoder_factory.cpp")
-                        .define("USE_VAAPI_VIDEO_DECODER", "1");
+                        .file("src/vaapi/vaapi_surface_buffer.cpp")
+                        .file("src/vaapi/vaapi_ffmpeg_video_encoder.cpp")
+                        .file("src/vaapi/vaapi_ffmpeg_encoder_factory.cpp")
+                        .define("USE_VAAPI_VIDEO_DECODER", "1")
+                        .define("USE_VAAPI_FFMPEG_ENCODER", "1");
                 }
             }
 
@@ -412,8 +418,10 @@ fn main() {
     builder.warnings(false).compile("webrtcsys-cxx");
 
     // After webrtcsys-cxx, which calls into it.
+    println!("cargo:rustc-check-cfg=cfg(lk_vaapi_decoder)");
     if let Some(vaapi_ffmpeg) = vaapi_ffmpeg {
         vaapi_ffmpeg.compile("webrtcsys-vaapi-ffmpeg");
+        println!("cargo:rustc-cfg=lk_vaapi_decoder");
     }
 
     for entry in glob::glob("./src/**/*.cpp").unwrap() {
@@ -675,16 +683,35 @@ fn add_gio_headers(builder: &mut cc::Build) {
     builder.include(&glib_path_config);
 }
 
-/// The C half of the VA-API video decoder, which talks to the system FFmpeg.
+/// The C half of the VA-API video decoder and encoder, which talk to the
+/// system FFmpeg.
 ///
 /// libwebrtc.a bundles and exports Chromium's FFmpeg (without hwaccels), so
 /// the system libavcodec/libavutil are dlopened at runtime rather than linked:
-/// pkg-config is only asked for headers. This file gets its own cc::Build so
-/// the system FFmpeg headers are the only ones on its include path.
+/// pkg-config is only asked for headers. These files get their own cc::Build
+/// so the system FFmpeg headers are the only ones on their include path.
 fn vaapi_ffmpeg_build() -> Option<cc::Build> {
+    const SOURCES: [&str; 5] = [
+        "ffmpeg_vaapi_runtime",
+        "ffmpeg_vaapi_surface",
+        "ffmpeg_vaapi_decoder",
+        "ffmpeg_vaapi_encoder",
+        "ffmpeg_vaapi_converter",
+    ];
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
-    println!("cargo:rerun-if-changed=src/vaapi/ffmpeg_vaapi_decoder.c");
-    for header in ["ffmpeg_vaapi_decoder", "vaapi_video_decoder", "vaapi_decoder_factory"] {
+    for source in SOURCES {
+        println!("cargo:rerun-if-changed=src/vaapi/{source}.c");
+        println!("cargo:rerun-if-changed=src/vaapi/{source}.h");
+    }
+    for header in [
+        "ffmpeg_vaapi",
+        "vaapi_video_decoder",
+        "vaapi_decoder_factory",
+        "vaapi_surface_buffer",
+        "vaapi_rate_policy",
+        "vaapi_ffmpeg_video_encoder",
+        "vaapi_ffmpeg_encoder_factory",
+    ] {
         println!("cargo:rerun-if-changed=src/vaapi/{header}.h");
     }
 
@@ -699,7 +726,7 @@ fn vaapi_ffmpeg_build() -> Option<cc::Build> {
                 }
             }
             Err(e) => {
-                println!("cargo:warning={lib_name} not found ({e}); building without VA-API video decoding");
+                println!("cargo:warning={lib_name} not found ({e}); building without VA-API video decoding or VP9/AV1 encoding");
                 return None;
             }
         }
@@ -711,6 +738,9 @@ fn vaapi_ffmpeg_build() -> Option<cc::Build> {
         build.define("LK_FFMPEG_LIBDIR", libdir.to_str());
     }
     // Optimised even in debug builds: -O0 trips glibc's _FORTIFY_SOURCE warning.
-    build.file("src/vaapi/ffmpeg_vaapi_decoder.c").flag("-std=gnu11").opt_level(2);
+    for source in SOURCES {
+        build.file(format!("src/vaapi/{source}.c"));
+    }
+    build.flag("-std=gnu11").opt_level(2);
     Some(build)
 }

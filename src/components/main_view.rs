@@ -155,6 +155,10 @@ impl MainView {
                 view,
                 _image_preview_subscription: image_preview_subscription,
             });
+            if let Some(call) = &self.call {
+                // The stream draws above the window, so it cannot stay behind the chat.
+                call.view.update(cx, |view, _| view.hide_stream());
+            }
             if self.members_open {
                 self.show_members(window, cx);
             }
@@ -410,6 +414,11 @@ impl Render for MainView {
                     .child(self.channels.clone())
                     .child(div().flex_1().min_w_0().h_full().children(pane)),
             )
-            .children(self.overlay.as_ref().map(|overlay| overlay.view.clone()))
+            // Deferred to draw above the stream surface.
+            .children(
+                self.overlay
+                    .as_ref()
+                    .map(|overlay| deferred(overlay.view.clone())),
+            )
     }
 }

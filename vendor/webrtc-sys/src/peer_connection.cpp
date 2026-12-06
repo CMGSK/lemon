@@ -28,6 +28,7 @@
 #include "livekit/media_stream.h"
 #include "livekit/rtc_error.h"
 #include "livekit/rtp_transceiver.h"
+#include "livekit/screen_share_bitrate.h"
 #include "rtc_base/logging.h"
 
 namespace livekit_ffi {
@@ -86,6 +87,7 @@ PeerConnection::PeerConnection(
 
 PeerConnection::~PeerConnection() {
   RTC_LOG(LS_VERBOSE) << "PeerConnection::~PeerConnection()";
+  forget_peer_connection(peer_connection_.get());
 }
 
 bool PeerConnection::Initialize(
@@ -100,6 +102,7 @@ bool PeerConnection::Initialize(
     return false;
   }
   peer_connection_ = std::move(result.value());
+  track_peer_connection(peer_connection_.get());
   return true;
 }
 

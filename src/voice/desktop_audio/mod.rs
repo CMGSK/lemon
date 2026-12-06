@@ -3,7 +3,6 @@
 //! the capture instead.
 
 mod routing;
-mod webrtc_pipewire;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -21,6 +20,7 @@ use pw::types::ObjectType;
 use tokio::sync::mpsc;
 
 use self::routing::{Graph, Link, Props};
+use super::webrtc_pipewire;
 use crate::runtime::RUNTIME;
 
 const SAMPLE_RATE: u32 = 48_000;

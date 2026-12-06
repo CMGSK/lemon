@@ -97,7 +97,9 @@ pub enum Encoder {
     /// Falls back to the CPU where the GPU cannot encode H264.
     H264Gpu,
     H264Cpu,
+    /// On the GPU where it encodes VP9 (VA-API on Intel), else libvpx.
     Vp9,
+    /// On the GPU where it encodes AV1 (VA-API, NVENC), else libaom.
     Av1,
 }
 
@@ -114,8 +116,8 @@ impl Encoder {
 
     pub(super) fn backend(self) -> VideoEncoderBackend {
         match self {
-            Self::H264Gpu => VideoEncoderBackend::Hardware,
-            Self::H264Cpu | Self::Vp9 | Self::Av1 => VideoEncoderBackend::Software,
+            Self::H264Gpu | Self::Vp9 | Self::Av1 => VideoEncoderBackend::Hardware,
+            Self::H264Cpu => VideoEncoderBackend::Software,
         }
     }
 }

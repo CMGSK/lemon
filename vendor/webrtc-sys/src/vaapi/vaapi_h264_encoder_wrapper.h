@@ -83,7 +83,6 @@ typedef struct {
   int prev_ref_poc_msb;
   int prev_ref_poc_lsb;
 
-  uint8_t* encoded_buffer;
   // The bitrate or frame rate changed since the driver last saw them.
   bool rates_changed;
   VA264Config config;
@@ -108,12 +107,16 @@ class VaapiH264EncoderWrapper {
                   int rc_mode);
 
   // Encode a frame and return the encoded data.
-  bool Encode(int fourcc,
-              const uint8_t* y,
-              const uint8_t* u,
-              const uint8_t* v,
+  bool Encode(const uint8_t* y, int stride_y,
+              const uint8_t* u, int stride_u,
+              const uint8_t* v, int stride_v,
               bool forceIDR,
               std::vector<uint8_t>& output);
+
+  VADisplay display() const { return context_->va_dpy; }
+
+  bool EncodeSurface(VASurfaceID surface, bool forceIDR,
+                     std::vector<uint8_t>& output);
 
   void UpdateRates(int frame_rate, int bitrate) {
     if (!context_) {
