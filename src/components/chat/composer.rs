@@ -33,7 +33,7 @@ struct DraftAttachment {
 
 #[derive(Clone, Copy)]
 enum AttachmentPicker {
-    Images,
+    Media,
     Files,
 }
 
@@ -135,10 +135,11 @@ impl Composer {
                                 let file = DraftAttachment::load(first_id + index, path)?;
                                 // Picker filters are advisory.
                                 anyhow::ensure!(
-                                    !matches!(picker, AttachmentPicker::Images)
+                                    !matches!(picker, AttachmentPicker::Media)
                                         || file.thumbnail.is_some()
-                                        || file.upload.content_type.starts_with("image/"),
-                                    "{} is not an image",
+                                        || file.upload.content_type.starts_with("image/")
+                                        || file.upload.content_type.starts_with("video/"),
+                                    "{} is not media",
                                     file.upload.filename
                                 );
                                 Ok(file)
@@ -223,12 +224,11 @@ impl Render for Composer {
                 InputGroupAddon::new("composer-actions")
                     .align(InputGroupAddonAlignment::InlineEnd)
                     .children(
-                        [AttachmentPicker::Images, AttachmentPicker::Files].map(|picker| {
+                        [AttachmentPicker::Media, AttachmentPicker::Files].map(|picker| {
                             let (id, icon) = match picker {
-                                AttachmentPicker::Images => (
-                                    "attach-images",
-                                    Icon::new(gpui_kit::assets::IconName::Image),
-                                ),
+                                AttachmentPicker::Media => {
+                                    ("attach-media", Icon::new(gpui_kit::assets::IconName::Image))
+                                }
                                 AttachmentPicker::Files => {
                                     ("attach-files", Icon::new(IconName::File))
                                 }
@@ -262,7 +262,7 @@ impl Render for Composer {
 impl AttachmentPicker {
     fn label(self) -> &'static str {
         match self {
-            Self::Images => "Attach images",
+            Self::Media => "Attach media",
             Self::Files => "Attach files",
         }
     }
@@ -275,8 +275,12 @@ impl AttachmentPicker {
             .accept_label(self.label())
             .modal(true)
             .multiple(true);
-        if matches!(self, Self::Images) {
-            request = request.filter(FileFilter::new("Images").mimetype("image/*"));
+        if matches!(self, Self::Media) {
+            request = request.filter(
+                FileFilter::new("Media")
+                    .mimetype("image/*")
+                    .mimetype("video/*"),
+            );
         }
         let request = request
             .send()
