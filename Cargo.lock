@@ -4401,6 +4401,7 @@ version = "0.1.0"
 dependencies = [
  "altcha",
  "anyhow",
+ "ashpd",
  "base64 0.22.1",
  "bytes",
  "dirs 7.0.0",

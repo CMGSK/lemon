@@ -35,6 +35,8 @@ fontdb = "0.23"
 resvg = "0.49.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Allow to define file picker filters on system windows
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser"] }
 pipewire = "0.10"
 
 [dev-dependencies]

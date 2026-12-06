@@ -1,5 +1,5 @@
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context as _;
@@ -9,7 +9,7 @@ use gpui_kit::component::input::{
     TextareaState,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -29,6 +29,12 @@ struct DraftAttachment {
     id: usize,
     upload: AttachmentUpload,
     thumbnail: Option<Arc<RenderImage>>,
+}
+
+#[derive(Clone, Copy)]
+enum AttachmentPicker {
+    Images,
+    Files,
 }
 
 #[derive(Clone)]
@@ -105,30 +111,38 @@ impl Composer {
         cx.notify();
     }
 
-    fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_files(
+        &mut self,
+        picker: AttachmentPicker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.picker.is_some() {
             return;
         }
-        let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Attach files".into()),
-        });
         let executor = cx.background_executor().clone();
         let first_id = self.next_attachment_id;
         self.attachment_error = None;
         self.picker = Some(cx.spawn_in(window, async move |view, cx| {
             let result = async {
-                let Some(paths) = selection.await?? else {
-                    return Ok(Vec::new());
-                };
+                let paths = picker.select().await?;
                 executor
                     .spawn(async move {
                         paths
                             .iter()
                             .enumerate()
-                            .map(|(index, path)| DraftAttachment::load(first_id + index, path))
+                            .map(|(index, path)| {
+                                let file = DraftAttachment::load(first_id + index, path)?;
+                                // Picker filters are advisory.
+                                anyhow::ensure!(
+                                    !matches!(picker, AttachmentPicker::Images)
+                                        || file.thumbnail.is_some()
+                                        || file.upload.content_type.starts_with("image/"),
+                                    "{} is not an image",
+                                    file.upload.filename
+                                );
+                                Ok(file)
+                            })
                             .collect::<anyhow::Result<Vec<_>>>()
                     })
                     .await
@@ -208,15 +222,26 @@ impl Render for Composer {
             .addon(
                 InputGroupAddon::new("composer-actions")
                     .align(InputGroupAddonAlignment::InlineEnd)
-                    .child(
-                        InputGroupButton::new("attach-files")
-                            .icon(IconName::File)
-                            .accessibility_label("Attach files")
-                            .tooltip("Attach files")
-                            .disabled(self.picker.is_some())
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.pick_files(window, cx)),
-                            ),
+                    .children(
+                        [AttachmentPicker::Images, AttachmentPicker::Files].map(|picker| {
+                            let (id, icon) = match picker {
+                                AttachmentPicker::Images => (
+                                    "attach-images",
+                                    Icon::new(gpui_kit::assets::IconName::Image),
+                                ),
+                                AttachmentPicker::Files => {
+                                    ("attach-files", Icon::new(IconName::File))
+                                }
+                            };
+                            InputGroupButton::new(id)
+                                .icon(icon)
+                                .accessibility_label(picker.label())
+                                .tooltip(picker.label())
+                                .disabled(self.picker.is_some())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.pick_files(picker, window, cx);
+                                }))
+                        }),
                     ),
             )
             .when(!self.attachments.is_empty(), |input| {
@@ -231,6 +256,43 @@ impl Render for Composer {
             .when_some(self.attachment_error.clone(), |this, error| {
                 this.child(div().text_xs().text_color(cx.theme().danger).child(error))
             })
+    }
+}
+
+impl AttachmentPicker {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Images => "Attach images",
+            Self::Files => "Attach files",
+        }
+    }
+
+    async fn select(self) -> anyhow::Result<Vec<PathBuf>> {
+        use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
+
+        let mut request = OpenFileRequest::default()
+            .title("Open File")
+            .accept_label(self.label())
+            .modal(true)
+            .multiple(true);
+        if matches!(self, Self::Images) {
+            request = request.filter(FileFilter::new("Images").mimetype("image/*"));
+        }
+        let request = request
+            .send()
+            .await
+            .context("Couldn't open the file picker")?;
+        let selection = match request.response() {
+            Ok(selection) => selection,
+            // GPUI also treats an unsuccessful portal response as dismissal.
+            Err(ashpd::Error::Response(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(error).context("Couldn't select files"),
+        };
+        Ok(selection
+            .uris()
+            .iter()
+            .filter_map(|uri| reqwest::Url::parse(uri.as_str()).ok()?.to_file_path().ok())
+            .collect())
     }
 }
 
