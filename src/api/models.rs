@@ -291,7 +291,7 @@ pub(crate) struct SendMessageRequest<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ImageUpload {
+pub struct AttachmentUpload {
     pub filename: String,
     pub content_type: &'static str,
     pub bytes: bytes::Bytes,

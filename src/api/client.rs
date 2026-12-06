@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::captcha;
 use super::models::{
-    ChannelId, ChannelTree, Guild, GuildId, ImageUpload, LoginRequest, LoginResponse, Message,
+    AttachmentUpload, ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message,
     MessageId, SendMessageRequest, TokenResponse, TotpRequest, User, WellKnown,
 };
 use super::{ApiError, Error, GuildRole, Result};
@@ -306,29 +306,29 @@ impl Session {
         channel: &ChannelId,
         content: &str,
         nonce: &str,
-        images: &[ImageUpload],
+        uploads: &[AttachmentUpload],
     ) -> Result<Message> {
         let request = self.request(
             Method::POST,
             &format!("/channels/{}/messages", channel.as_str()),
         );
-        let request = if images.is_empty() {
+        let request = if uploads.is_empty() {
             request.json(&SendMessageRequest { content, nonce })
         } else {
-            let attachments: Vec<_> = images
+            let attachments: Vec<_> = uploads
                 .iter()
                 .enumerate()
-                .map(|(index, image)| json!({ "id": index, "filename": image.filename }))
+                .map(|(index, upload)| json!({ "id": index, "filename": upload.filename }))
                 .collect();
             let mut payload = json!({ "nonce": nonce, "attachments": attachments });
             if !content.is_empty() {
                 payload["content"] = json!(content);
             }
             let mut form = Form::new().text("payload_json", payload.to_string());
-            for (index, image) in images.iter().enumerate() {
-                let part = Part::stream(image.bytes.clone())
-                    .file_name(image.filename.clone())
-                    .mime_str(image.content_type)?;
+            for (index, upload) in uploads.iter().enumerate() {
+                let part = Part::stream(upload.bytes.clone())
+                    .file_name(upload.filename.clone())
+                    .mime_str(upload.content_type)?;
                 form = form.part(format!("files[{index}]"), part);
             }
             request.multipart(form)

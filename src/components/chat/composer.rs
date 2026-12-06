@@ -14,25 +14,27 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::ImageUpload;
+use crate::api::AttachmentUpload;
 
 pub struct Composer {
     input: Entity<TextareaState>,
-    images: Vec<DraftImage>,
+    attachments: Vec<DraftAttachment>,
+    next_attachment_id: usize,
     picker: Option<Task<()>>,
-    image_error: Option<SharedString>,
+    attachment_error: Option<SharedString>,
     _enter: Subscription,
 }
 
-struct DraftImage {
-    upload: ImageUpload,
-    thumbnail: Arc<RenderImage>,
+struct DraftAttachment {
+    id: usize,
+    upload: AttachmentUpload,
+    thumbnail: Option<Arc<RenderImage>>,
 }
 
 #[derive(Clone)]
 pub struct Submit {
     pub text: SharedString,
-    pub images: Vec<ImageUpload>,
+    pub uploads: Vec<AttachmentUpload>,
 }
 
 impl EventEmitter<Submit> for Composer {}
@@ -58,16 +60,17 @@ impl Composer {
             }
         });
         cx.on_release(|this, cx| {
-            for image in this.images.drain(..) {
-                cx.drop_image(image.thumbnail, None);
+            for thumbnail in this.attachments.drain(..).filter_map(|file| file.thumbnail) {
+                cx.drop_image(thumbnail, None);
             }
         })
         .detach();
         Self {
             input,
-            images: Vec::new(),
+            attachments: Vec::new(),
+            next_attachment_id: 0,
             picker: None,
-            image_error: None,
+            attachment_error: None,
             _enter: enter,
         }
     }
@@ -79,28 +82,30 @@ impl Composer {
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.input.read(cx).value();
         let text = value.trim();
-        if self.picker.is_some() || (text.is_empty() && self.images.is_empty()) {
+        if self.picker.is_some() || (text.is_empty() && self.attachments.is_empty()) {
             return;
         }
-        let images = self
-            .images
+        let uploads = self
+            .attachments
             .drain(..)
-            .map(|image| {
-                cx.drop_image(image.thumbnail, Some(window));
-                image.upload
+            .map(|file| {
+                if let Some(thumbnail) = file.thumbnail {
+                    cx.drop_image(thumbnail, Some(window));
+                }
+                file.upload
             })
             .collect();
         cx.emit(Submit {
             text: text.to_owned().into(),
-            images,
+            uploads,
         });
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.image_error = None;
+        self.attachment_error = None;
         cx.notify();
     }
 
-    fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.is_some() {
             return;
         }
@@ -108,25 +113,35 @@ impl Composer {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Attach images".into()),
+            prompt: Some("Attach files".into()),
         });
         let executor = cx.background_executor().clone();
-        self.image_error = None;
+        let first_id = self.next_attachment_id;
+        self.attachment_error = None;
         self.picker = Some(cx.spawn_in(window, async move |view, cx| {
             let result = async {
                 let Some(paths) = selection.await?? else {
                     return Ok(Vec::new());
                 };
                 executor
-                    .spawn(async move { paths.iter().map(|path| DraftImage::load(path)).collect() })
+                    .spawn(async move {
+                        paths
+                            .iter()
+                            .enumerate()
+                            .map(|(index, path)| DraftAttachment::load(first_id + index, path))
+                            .collect::<anyhow::Result<Vec<_>>>()
+                    })
                     .await
             }
             .await;
             view.update_in(cx, |this, window, cx| {
                 this.picker = None;
                 match result {
-                    Ok(images) => this.images.extend(images),
-                    Err(error) => this.image_error = Some(format!("{error:#}").into()),
+                    Ok(attachments) => {
+                        this.next_attachment_id += attachments.len();
+                        this.attachments.extend(attachments);
+                    }
+                    Err(error) => this.attachment_error = Some(format!("{error:#}").into()),
                 }
                 this.focus(window, cx);
                 cx.notify();
@@ -136,20 +151,18 @@ impl Composer {
         cx.notify();
     }
 
-    fn remove_image(&mut self, id: ImageId, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self
-            .images
-            .iter()
-            .position(|image| image.thumbnail.id == id)
-        {
-            cx.drop_image(self.images.remove(index).thumbnail, Some(window));
+    fn remove_attachment(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.attachments.iter().position(|file| file.id == id) {
+            if let Some(thumbnail) = self.attachments.remove(index).thumbnail {
+                cx.drop_image(thumbnail, Some(window));
+            }
             self.focus(window, cx);
             cx.notify();
         }
     }
 
-    fn render_images(&self, cx: &mut Context<Self>) -> InputGroupAddon {
-        InputGroupAddon::new("composer-images")
+    fn render_attachments(&self, cx: &mut Context<Self>) -> InputGroupAddon {
+        InputGroupAddon::new("composer-attachments")
             .align(InputGroupAddonAlignment::BlockStart)
             .child(
                 h_flex()
@@ -158,32 +171,28 @@ impl Composer {
                     .min_w_0()
                     .gap_2()
                     .overflow_x_scroll()
-                    .children(self.images.iter().map(|image| {
-                        let id = image.thumbnail.id;
-                        let label = format!("Remove {}", image.upload.filename);
+                    .children(self.attachments.iter().map(|file| {
+                        let id = file.id;
+                        let label = format!("Remove {}", file.upload.filename);
                         div()
-                            .id(("draft-image", id.0))
+                            .id(("draft-attachment", id))
                             .relative()
                             .flex_none()
                             .size(px(72.))
                             .overflow_hidden()
                             .rounded_md()
                             .bg(cx.theme().muted)
-                            .child(
-                                img(image.thumbnail.clone())
-                                    .size_full()
-                                    .object_fit(ObjectFit::Contain),
-                            )
+                            .child(file.preview())
                             .child(
                                 div().absolute().top_1().right_1().child(
-                                    Button::new("remove-image")
+                                    Button::new("remove-attachment")
                                         .secondary()
                                         .xsmall()
                                         .icon(IconName::Close)
                                         .accessibility_label(label.clone())
                                         .tooltip(label)
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.remove_image(id, window, cx);
+                                            this.remove_attachment(id, window, cx);
                                         })),
                                 ),
                             )
@@ -200,18 +209,18 @@ impl Render for Composer {
                 InputGroupAddon::new("composer-actions")
                     .align(InputGroupAddonAlignment::InlineEnd)
                     .child(
-                        InputGroupButton::new("attach-images")
-                            .icon(gpui_kit::assets::IconName::Image)
-                            .accessibility_label("Attach images")
-                            .tooltip("Attach images")
+                        InputGroupButton::new("attach-files")
+                            .icon(IconName::File)
+                            .accessibility_label("Attach files")
+                            .tooltip("Attach files")
                             .disabled(self.picker.is_some())
                             .on_click(
-                                cx.listener(|this, _, window, cx| this.pick_images(window, cx)),
+                                cx.listener(|this, _, window, cx| this.pick_files(window, cx)),
                             ),
                     ),
             )
-            .when(!self.images.is_empty(), |input| {
-                input.addon(self.render_images(cx))
+            .when(!self.attachments.is_empty(), |input| {
+                input.addon(self.render_attachments(cx))
             });
         v_flex()
             .w_full()
@@ -219,40 +228,92 @@ impl Render for Composer {
             .pb_4()
             .gap_1()
             .child(input)
-            .when_some(self.image_error.clone(), |this, error| {
+            .when_some(self.attachment_error.clone(), |this, error| {
                 this.child(div().text_xs().text_color(cx.theme().danger).child(error))
             })
     }
 }
 
-impl DraftImage {
-    fn load(path: &Path) -> anyhow::Result<Self> {
+impl DraftAttachment {
+    fn load(id: usize, path: &Path) -> anyhow::Result<Self> {
         let filename = path
             .file_name()
-            .context("The selected image has no filename")?
+            .context("The selected file has no filename")?
             .to_string_lossy()
             .into_owned();
         let bytes = std::fs::read(path).with_context(|| format!("Couldn't read {filename}"))?;
-        let reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
-        let format = reader
-            .format()
-            .with_context(|| format!("{filename} is not a supported image"))?;
-        let mut pixels = reader
+        let format = image::guess_format(&bytes).ok();
+        let thumbnail = format.and_then(|format| Self::image_thumbnail(&bytes, format));
+        let content_type = format
+            .map(|format| format.to_mime_type())
+            .or_else(|| mime_guess::from_path(path).first_raw())
+            .unwrap_or("application/octet-stream");
+        Ok(Self {
+            id,
+            upload: AttachmentUpload {
+                filename,
+                content_type,
+                bytes: bytes.into(),
+            },
+            thumbnail,
+        })
+    }
+
+    fn image_thumbnail(bytes: &[u8], format: image::ImageFormat) -> Option<Arc<RenderImage>> {
+        let mut pixels = image::ImageReader::with_format(Cursor::new(bytes), format)
             .decode()
-            .with_context(|| format!("Couldn't open {filename} as an image"))?
+            .ok()?
             .thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE)
             .into_rgba8();
         // GPUI render images use BGRA.
         for pixel in pixels.pixels_mut() {
             pixel.0.swap(0, 2);
         }
-        Ok(Self {
-            upload: ImageUpload {
-                filename,
-                content_type: format.to_mime_type(),
-                bytes: bytes.into(),
-            },
-            thumbnail: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
-        })
+        Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+    }
+
+    fn preview(&self) -> AnyElement {
+        if let Some(thumbnail) = &self.thumbnail {
+            return img(thumbnail.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element();
+        }
+        let extension = Path::new(&self.upload.filename).extension();
+        let label = match extension.filter(|extension| !extension.is_empty()) {
+            Some(extension) => format!(".{}", extension.to_string_lossy()),
+            None => "File".into(),
+        };
+        h_flex()
+            .size_full()
+            .justify_center()
+            .px_2()
+            .child(div().truncate().child(label))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DraftAttachment;
+
+    #[test]
+    fn stages_non_image_files_without_decoding_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let files: [(&str, &[u8], &str); 4] = [
+            ("notes.txt", b"some notes", "text/plain"),
+            ("document.pdf", b"%PDF-1.7", "application/pdf"),
+            ("payload.bin", b"\x00\xff", "application/octet-stream"),
+            ("README", b"no extension", "application/octet-stream"),
+        ];
+        for (id, (name, bytes, content_type)) in files.into_iter().enumerate() {
+            let path = directory.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let attachment = DraftAttachment::load(id, &path).unwrap();
+            assert!(attachment.thumbnail.is_none());
+            assert_eq!(attachment.upload.filename, name);
+            assert_eq!(attachment.upload.content_type, content_type);
+            assert_eq!(attachment.upload.bytes.as_ref(), bytes);
+        }
     }
 }

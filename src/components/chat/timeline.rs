@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use super::mention::Content;
-use crate::api::{self, ImageUpload, Media, MessageId, MessageKind, User, UserId};
+use crate::api::{self, AttachmentUpload, Media, MessageId, MessageKind, User, UserId};
 use crate::components::user_avatar::AvatarSource;
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
@@ -29,7 +29,7 @@ pub struct Entry {
     pub sent_at: Timestamp,
     pub time_label: SharedString,
     pub delivery: Delivery,
-    uploads: Vec<ImageUpload>,
+    uploads: Vec<AttachmentUpload>,
 }
 
 #[derive(Clone)]
@@ -138,7 +138,7 @@ impl Entry {
     fn pending(
         author: Author,
         content: SharedString,
-        uploads: Vec<ImageUpload>,
+        uploads: Vec<AttachmentUpload>,
         nonce: Nonce,
     ) -> Self {
         let now = Timestamp::now();
@@ -262,7 +262,7 @@ impl Timeline {
         &mut self,
         author: Author,
         content: SharedString,
-        uploads: Vec<ImageUpload>,
+        uploads: Vec<AttachmentUpload>,
     ) -> Nonce {
         let nonce = Nonce::generate();
         self.entries
@@ -270,7 +270,7 @@ impl Timeline {
         nonce
     }
 
-    pub fn next_to_send(&self) -> Option<(Nonce, SharedString, Vec<ImageUpload>)> {
+    pub fn next_to_send(&self) -> Option<(Nonce, SharedString, Vec<AttachmentUpload>)> {
         self.entries.iter().find_map(|entry| {
             let Delivery::Sending(nonce) = &entry.delivery else {
                 return None;
@@ -627,7 +627,7 @@ mod tests {
     #[test]
     fn image_only_send_retries_with_the_original_attachment() {
         let mut timeline = Timeline::default();
-        let images = vec![ImageUpload {
+        let images = vec![AttachmentUpload {
             filename: "cat.png".into(),
             content_type: "image/png",
             bytes: bytes::Bytes::from_static(b"image data"),

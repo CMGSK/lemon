@@ -139,7 +139,7 @@ impl ChannelView {
 
     fn send(&mut self, submission: Submit, window: &mut Window, cx: &mut Context<Self>) {
         self.timeline
-            .push_pending(self.me.clone(), submission.text, submission.images);
+            .push_pending(self.me.clone(), submission.text, submission.uploads);
         self.scroller.update(cx, |scroller, cx| {
             scroller.append(1, cx);
             scroller.scroll_to_end(cx);
@@ -158,7 +158,7 @@ impl ChannelView {
         if self.in_flight.is_some() {
             return;
         }
-        let Some((nonce, content, images)) = self.timeline.next_to_send() else {
+        let Some((nonce, content, uploads)) = self.timeline.next_to_send() else {
             return;
         };
         self.in_flight = Some(nonce.clone());
@@ -171,7 +171,7 @@ impl ChannelView {
             cx,
             async move {
                 session
-                    .send_message(&channel, &content, request_nonce.as_str(), &images)
+                    .send_message(&channel, &content, request_nonce.as_str(), &uploads)
                     .await
             },
             move |this, result, window, cx| {
