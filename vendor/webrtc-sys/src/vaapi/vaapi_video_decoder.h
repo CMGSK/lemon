@@ -9,7 +9,8 @@
 namespace webrtc {
 
 // Decodes H264, H265, VP9 or AV1 on the GPU with VA-API through the system
-// FFmpeg (see ffmpeg_vaapi_decoder.h) and outputs NV12 frames.
+// FFmpeg (see ffmpeg_vaapi_decoder.h). Outputs the decoded surfaces as
+// DMA-BUFs (VaapiSurfaceBuffer) when the driver exports them, else NV12 copies.
 class VaapiVideoDecoder : public VideoDecoder {
  public:
   explicit VaapiVideoDecoder(lk_vaapi_codec codec);
@@ -26,6 +27,10 @@ class VaapiVideoDecoder : public VideoDecoder {
   DecoderInfo GetDecoderInfo() const override;
 
  private:
+  // Shares the decoded surface when it is a DMA-BUF, or copies it into a
+  // pooled NV12 buffer. Takes `surface`; returns null if the copy fails.
+  scoped_refptr<VideoFrameBuffer> Wrap(lk_vaapi_surface* surface);
+
   const lk_vaapi_codec codec_;
   lk_vaapi_decoder* decoder_ = nullptr;
   DecodedImageCallback* callback_ = nullptr;

@@ -15,6 +15,7 @@ use super::connection::VoiceEvent;
 use super::desktop_audio::DesktopAudio;
 use super::screen_capture::{CaptureEvent, ScreenCapture};
 use super::share_settings::ShareSettings;
+use super::share_upload::ShareUpload;
 use crate::runtime::RUNTIME;
 
 /// Opus's highest bitrate, since stream audio is often music.
@@ -96,6 +97,7 @@ struct PublishedVideo {
     source: NativeVideoSource,
     track: LocalVideoTrack,
     settings: ShareSettings,
+    _upload: ShareUpload,
 }
 
 impl Publisher {
@@ -160,6 +162,7 @@ impl Publisher {
         let size = source.video_resolution();
         let track =
             LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        let upload = ShareUpload::reserve(settings.bitrate(size.width, size.height));
         self.local
             .publish_track(
                 LocalTrack::Video(track.clone()),
@@ -170,6 +173,7 @@ impl Publisher {
             source,
             track,
             settings,
+            _upload: upload,
         });
         if self.audio.is_none() && !self.stopped() {
             self.publish_audio().await;

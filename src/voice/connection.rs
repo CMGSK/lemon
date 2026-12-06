@@ -2,6 +2,7 @@
 //! everyone else's, and hands screen share events to [`Screenshare`].
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -19,6 +20,7 @@ use super::share::{Share, ShareId};
 use super::share_settings::ShareSettings;
 use super::speaking::Speaking;
 use super::stats::StreamStats;
+use super::viewers::{StreamViewer, Viewers};
 use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
 
@@ -51,10 +53,14 @@ pub enum Microphone {
 /// Dropping the connection leaves the room.
 pub struct VoiceConnection {
     requests: UnboundedSender<Request>,
+    viewers: Arc<Viewers>,
 }
 
 enum Request {
     Watch(Option<ParticipantIdentity>),
+    /// Whether any view shows the watched stream, which pauses its video
+    /// while none does.
+    ShowStream(bool),
     /// Deafened silences everyone else.
     Mute {
         muted: bool,
@@ -115,13 +121,31 @@ impl VoiceConnection {
                 }
             }
         });
-        (Self { requests: sender }, received, latest)
+        let viewers = Viewers::new({
+            let requests = sender.clone();
+            move |shown| {
+                requests.unbounded_send(Request::ShowStream(shown)).ok();
+            }
+        });
+        (
+            Self {
+                requests: sender,
+                viewers,
+            },
+            received,
+            latest,
+        )
     }
 
     /// Subscribes to one streamer's screen share and its audio, dropping the
     /// one watched before.
     pub fn watch(&self, streamer: Option<ParticipantIdentity>) {
         self.requests.unbounded_send(Request::Watch(streamer)).ok();
+    }
+
+    /// The watched stream's video only comes in while a viewer is open.
+    pub fn view_stream(&self) -> StreamViewer {
+        self.viewers.open()
     }
 
     pub fn mute(&self, muted: bool, deafened: bool) {
@@ -224,6 +248,7 @@ impl Live {
                 biased;
                 request = requests.next() => match request {
                     Some(Request::Watch(streamer)) => self.screenshare.watch(&self.room, streamer),
+                    Some(Request::ShowStream(shown)) => self.screenshare.show(&self.room, shown),
                     Some(Request::Mute { muted, deafened }) => self.mute(muted, deafened),
                     Some(Request::StartShare(id, settings)) => self.share(id, settings),
                     Some(Request::ConfigureShare(settings)) => {

@@ -2,7 +2,7 @@
 //! numbers shown in the stats for nerds panel. Rates come from the difference
 //! between two snapshots taken about a second apart.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use livekit::prelude::TrackSid;
 use livekit::webrtc::stats::{self as rtc, IceCandidateType, RtcStats};
@@ -28,8 +28,10 @@ pub struct Inbound {
 pub struct LocalCounters {
     /// Frames that came out of the decoder into our forwarder.
     pub frames: u64,
-    /// Time spent converting those frames to BGRA images.
+    /// Time spent converting those frames to NV12.
     pub convert_time: Duration,
+    /// Frames the view showed.
+    pub shown: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +56,8 @@ pub struct VideoStats {
     pub decoded_fps: Option<f64>,
     /// Frames handed to our forwarder.
     pub output_fps: Option<f64>,
+    /// Frames the view showed.
+    pub shown_fps: Option<f64>,
     pub bitrate: Option<f64>,
     pub frames_dropped: u32,
     pub freezes: u32,
@@ -350,6 +354,10 @@ fn derive_video(
         ),
         decoded_fps: per_second(decoded, elapsed),
         output_fps: per_second(local_frames, elapsed),
+        shown_fps: per_second(
+            delta(previous_local.map(|p| p.shown as f64), local.shown as f64),
+            elapsed,
+        ),
         bitrate: bitrate(previous, rtp, elapsed),
         frames_dropped: inbound.frames_dropped,
         freezes: inbound.freeze_count,
@@ -424,36 +432,6 @@ fn derive_audio(
     }
 }
 
-/// Counts the frames that reach the UI, which can be fewer than the decoder
-/// produces when the UI falls behind.
-#[derive(Default)]
-pub struct ShownRate {
-    frames: u64,
-    mark: Option<(Instant, u64)>,
-    fps: Option<f64>,
-}
-
-impl ShownRate {
-    pub fn count(&mut self) {
-        self.frames += 1;
-    }
-
-    /// Updates the rate from the frames shown since the last sample.
-    pub fn sample(&mut self, now: Instant) {
-        if let Some((at, frames)) = self.mark {
-            let elapsed = now.duration_since(at).as_secs_f64();
-            if elapsed > 0.0 {
-                self.fps = Some((self.frames - frames) as f64 / elapsed);
-            }
-        }
-        self.mark = Some((now, self.frames));
-    }
-
-    pub fn fps(&self) -> Option<f64> {
-        self.fps
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,6 +468,7 @@ mod tests {
             local: LocalCounters {
                 frames: local_frames,
                 convert_time: Duration::from_millis(convert_ms),
+                shown: local_frames,
             },
             ..Snapshot::default()
         }
@@ -498,11 +477,14 @@ mod tests {
     #[test]
     fn rates_come_from_the_difference_between_polls() {
         let before = snapshot(video(100, 1_000_000, 0.5, 2, 1000), 100, 200);
-        let after = snapshot(video(160, 1_250_000, 0.8, 7, 1495), 158, 316);
+        let mut after = snapshot(video(160, 1_250_000, 0.8, 7, 1495), 158, 316);
+        // The view skipped three of the frames it was handed.
+        after.local.shown -= 3;
         let video = derive(sid(), Some(&before), &after, 1.0).video.unwrap();
         assert_eq!(video.decoded_fps, Some(60.0));
         assert_eq!(video.received_fps, Some(60.0));
         assert_eq!(video.output_fps, Some(58.0));
+        assert_eq!(video.shown_fps, Some(55.0));
         assert_eq!(video.bitrate, Some(2_000_000.0));
         assert!((video.decode_ms.unwrap() - 5.0).abs() < 1e-9);
         assert!((video.convert_ms.unwrap() - 2.0).abs() < 1e-9);
@@ -692,19 +674,5 @@ mod tests {
         assert_eq!(snapshot.video.unwrap().codec.as_deref(), Some("AV1"));
         assert!(snapshot.audio.is_none());
         assert!(snapshot.connection.is_none());
-    }
-
-    #[test]
-    fn the_shown_rate_counts_frames_between_samples() {
-        let mut rate = ShownRate::default();
-        let start = Instant::now();
-        rate.count();
-        rate.sample(start);
-        assert_eq!(rate.fps(), None);
-        for _ in 0..30 {
-            rate.count();
-        }
-        rate.sample(start + Duration::from_millis(500));
-        assert_eq!(rate.fps(), Some(60.0));
     }
 }
