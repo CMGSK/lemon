@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Rust checks (Linux x86_64)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+      CARGO_TERM_COLOR: always
+      # Omit debug symbols from dev and test builds to save disk space.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CC: clang-22
+      CXX: clang++-22
+      LIBCLANG_PATH: /usr/lib/llvm-22/lib
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install nightly --profile minimal --component rustfmt,clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-22 libclang-22-dev pkg-config \
+            libglib2.0-dev libpipewire-0.3-dev \
+            libavcodec-dev libavutil-dev libva-dev \
+            libasound2-dev libpulse-dev libfontconfig1-dev libfreetype-dev \
+            libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev fonts-noto-color-emoji
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ubuntu-26.04
+          env-vars: CC CXX LIBCLANG_PATH
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: nextest@0.9.152
+
+      - name: Run tests
+        run: cargo nextest run --locked --all-targets
