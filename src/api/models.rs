@@ -290,6 +290,13 @@ pub(crate) struct SendMessageRequest<'a> {
     pub nonce: &'a str,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageUpload {
+    pub filename: String,
+    pub content_type: &'static str,
+    pub bytes: bytes::Bytes,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum LoginResponse {

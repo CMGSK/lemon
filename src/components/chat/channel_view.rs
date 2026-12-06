@@ -66,9 +66,13 @@ impl ChannelView {
         composer.update(cx, |composer, cx| composer.focus(window, cx));
 
         let subscriptions = [
-            cx.subscribe_in(&composer, window, |this, _, Submit(text), window, cx| {
-                this.send(text.clone(), window, cx)
-            }),
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, submission: &Submit, window, cx| {
+                    this.send(submission.clone(), window, cx)
+                },
+            ),
             // The scroller notifies on every scroll.
             cx.observe_in(&scroller, window, |this, scroller, window, cx| {
                 if scroller.read(cx).logical_scroll_top().item_ix < PREFETCH_ROWS {
@@ -133,8 +137,9 @@ impl ChannelView {
         self.load_older(window, cx);
     }
 
-    fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.timeline.push_pending(self.me.clone(), text);
+    fn send(&mut self, submission: Submit, window: &mut Window, cx: &mut Context<Self>) {
+        self.timeline
+            .push_pending(self.me.clone(), submission.text, submission.images);
         self.scroller.update(cx, |scroller, cx| {
             scroller.append(1, cx);
             scroller.scroll_to_end(cx);
@@ -153,7 +158,7 @@ impl ChannelView {
         if self.in_flight.is_some() {
             return;
         }
-        let Some((nonce, content)) = self.timeline.next_to_send() else {
+        let Some((nonce, content, images)) = self.timeline.next_to_send() else {
             return;
         };
         self.in_flight = Some(nonce.clone());
@@ -166,7 +171,7 @@ impl ChannelView {
             cx,
             async move {
                 session
-                    .send_message(&channel, &content, request_nonce.as_str())
+                    .send_message(&channel, &content, request_nonce.as_str(), &images)
                     .await
             },
             move |this, result, window, cx| {
