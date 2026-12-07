@@ -25,7 +25,7 @@ pub struct Composer {
     picker: Option<Task<()>>,
     checking_attachments: Option<Task<()>>,
     attachment_error: Option<SharedString>,
-    _enter: Subscription,
+    _input_events: Subscription,
 }
 
 struct DraftAttachment {
@@ -67,11 +67,19 @@ impl Composer {
                 .submit_on_enter(true)
                 .placeholder(placeholder)
         });
-        let enter = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                this.submit(window, cx);
-            }
-        });
+        let input_events = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
+                InputEvent::Change => {
+                    if this.attachment_error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            },
+        );
         cx.on_release(|this, cx| {
             for thumbnail in this.attachments.drain(..).filter_map(|file| file.thumbnail) {
                 cx.drop_image(thumbnail, None);
@@ -85,7 +93,7 @@ impl Composer {
             picker: None,
             checking_attachments: None,
             attachment_error: None,
-            _enter: enter,
+            _input_events: input_events,
         }
     }
 
@@ -128,7 +136,9 @@ impl Composer {
                         for (file, error) in this.attachments.iter_mut().zip(errors) {
                             file.error = error.map(|error| error.to_string().into());
                         }
-                        if this.attachments.iter().all(|file| file.error.is_none()) {
+                        this.attachment_error =
+                            this.attachments.iter().find_map(|file| file.error.clone());
+                        if this.attachment_error.is_none() {
                             this.submit_draft(window, cx);
                         }
                     }
@@ -323,14 +333,9 @@ impl Render for Composer {
             .pb_4()
             .gap_1()
             .child(input)
-            .when_some(
-                self.attachment_error
-                    .clone()
-                    .or_else(|| self.attachments.iter().find_map(|file| file.error.clone())),
-                |this, error| {
-                    this.child(div().text_xs().text_color(cx.theme().danger).child(error))
-                },
-            )
+            .when_some(self.attachment_error.clone(), |this, error| {
+                this.child(div().text_xs().text_color(cx.theme().danger).child(error))
+            })
     }
 }
 
