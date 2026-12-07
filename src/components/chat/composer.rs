@@ -15,12 +15,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::AttachmentUpload;
+use crate::api::{AttachmentLimits, AttachmentUpload};
 use crate::runtime::spawn_request;
 
 pub struct Composer {
     input: Entity<TextareaState>,
     attachments: Vec<DraftAttachment>,
+    limits: AttachmentLimits,
     next_attachment_id: usize,
     picker: Option<Task<()>>,
     checking_attachments: Option<Task<()>>,
@@ -50,14 +51,13 @@ pub struct Submit {
 impl EventEmitter<Submit> for Composer {}
 
 const MAX_ROWS: usize = 10;
-const MAX_ATTACHMENTS: usize = 10;
-const MAX_ATTACHMENT_MB: u64 = 25;
-const MAX_ATTACHMENT_BYTES: u64 = MAX_ATTACHMENT_MB * 1024 * 1024;
+const BYTES_PER_MB: u64 = 1024 * 1024;
 const THUMBNAIL_SIZE: u32 = 144;
 
 impl Composer {
     pub fn new(
         placeholder: impl Into<SharedString>,
+        limits: AttachmentLimits,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -89,6 +89,7 @@ impl Composer {
         Self {
             input,
             attachments: Vec::new(),
+            limits,
             next_attachment_id: 0,
             picker: None,
             checking_attachments: None,
@@ -182,19 +183,24 @@ impl Composer {
             return;
         }
         let staged = self.attachments.len();
+        let limits = self.limits;
         let executor = cx.background_executor().clone();
         let first_id = self.next_attachment_id;
         self.attachment_error = None;
         self.picker = Some(cx.spawn_in(window, async move |view, cx| {
             let result = async {
-                let paths = picker.select(staged).await?;
+                let paths = picker.select(staged, limits.max_count).await?;
                 executor
                     .spawn(async move {
                         paths
                             .iter()
                             .enumerate()
                             .map(|(index, path)| {
-                                let file = DraftAttachment::load(first_id + index, path)?;
+                                let file = DraftAttachment::load(
+                                    first_id + index,
+                                    path,
+                                    limits.max_file_size,
+                                )?;
                                 // Picker filters are advisory.
                                 anyhow::ensure!(
                                     !matches!(picker, AttachmentPicker::Media)
@@ -347,11 +353,11 @@ impl AttachmentPicker {
         }
     }
 
-    async fn select(self, staged: usize) -> anyhow::Result<Vec<PathBuf>> {
+    async fn select(self, staged: usize, max_count: usize) -> anyhow::Result<Vec<PathBuf>> {
         use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
 
-        let limit_error = || format!("You can attach up to {MAX_ATTACHMENTS} files per message.");
-        anyhow::ensure!(staged < MAX_ATTACHMENTS, limit_error());
+        let limit_error = || format!("You can attach up to {max_count} files per message.");
+        anyhow::ensure!(staged < max_count, limit_error());
 
         let mut request = OpenFileRequest::default()
             .title("Open File")
@@ -380,13 +386,13 @@ impl AttachmentPicker {
             .iter()
             .filter_map(|uri| reqwest::Url::parse(uri.as_str()).ok()?.to_file_path().ok())
             .collect();
-        anyhow::ensure!(staged + paths.len() <= MAX_ATTACHMENTS, limit_error());
+        anyhow::ensure!(paths.len() <= max_count - staged, limit_error());
         Ok(paths)
     }
 }
 
 impl DraftAttachment {
-    fn load(id: usize, path: &Path) -> anyhow::Result<Self> {
+    fn load(id: usize, path: &Path, max_file_size: u64) -> anyhow::Result<Self> {
         let filename = path
             .file_name()
             .context("The selected file has no filename")?
@@ -397,10 +403,14 @@ impl DraftAttachment {
             .metadata()
             .with_context(|| format!("Couldn't check the size of {filename}"))?;
         anyhow::ensure!(metadata.is_file(), "{filename} is not a regular file");
-        anyhow::ensure!(
-            metadata.len() <= MAX_ATTACHMENT_BYTES,
-            "{filename} exceeds the {MAX_ATTACHMENT_MB} Mb per-file limit."
-        );
+        if metadata.len() > max_file_size {
+            let limit = if max_file_size.is_multiple_of(BYTES_PER_MB) {
+                format!("{} Mb", max_file_size / BYTES_PER_MB)
+            } else {
+                format!("{max_file_size} bytes")
+            };
+            anyhow::bail!("{filename} exceeds the {limit} per-file limit.");
+        }
 
         let reader = image::ImageReader::new(BufReader::new(file))
             .with_guessed_format()
@@ -455,15 +465,15 @@ impl DraftAttachment {
 
 #[cfg(test)]
 mod tests {
-    use super::{AttachmentPicker, DraftAttachment};
+    use super::{AttachmentLimits, AttachmentPicker, DraftAttachment};
 
     #[test]
-    fn both_pickers_reject_an_eleventh_attachment_before_opening() {
+    fn both_pickers_enforce_the_instance_count_limit_before_opening() {
         for picker in [AttachmentPicker::Media, AttachmentPicker::Files] {
-            let error = futures::executor::block_on(picker.select(10)).unwrap_err();
+            let error = futures::executor::block_on(picker.select(3, 3)).unwrap_err();
             assert_eq!(
                 error.to_string(),
-                "You can attach up to 10 files per message."
+                "You can attach up to 3 files per message."
             );
         }
     }
@@ -473,12 +483,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("video.mp4");
         let file = std::fs::File::create(&path).unwrap();
-        file.set_len(25 * 1024 * 1024 + 1).unwrap();
+        let limit = 8 * 1024 * 1024;
+        file.set_len(limit + 1).unwrap();
 
-        let error = DraftAttachment::load(0, &path).err().unwrap();
+        let error = DraftAttachment::load(0, &path, limit).err().unwrap();
         assert_eq!(
             error.to_string(),
-            "video.mp4 exceeds the 25 Mb per-file limit."
+            "video.mp4 exceeds the 8 Mb per-file limit."
         );
     }
 
@@ -494,7 +505,9 @@ mod tests {
         for (id, (name, bytes, content_type)) in files.into_iter().enumerate() {
             let path = directory.path().join(name);
             std::fs::write(&path, bytes).unwrap();
-            let attachment = DraftAttachment::load(id, &path).unwrap();
+            let attachment =
+                DraftAttachment::load(id, &path, AttachmentLimits::default().max_file_size)
+                    .unwrap();
             assert!(attachment.thumbnail.is_none());
             assert_eq!(attachment.upload.filename, name);
             assert_eq!(attachment.upload.content_type, content_type);

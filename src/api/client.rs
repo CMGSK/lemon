@@ -11,8 +11,9 @@ use tokio::io::AsyncReadExt as _;
 
 use super::captcha;
 use super::models::{
-    AttachmentUpload, ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message,
-    MessageId, SendMessageRequest, TokenResponse, TotpRequest, User, WellKnown,
+    AttachmentLimits, AttachmentUpload, ChannelId, ChannelTree, Guild, GuildId, LimitConfig,
+    LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, TokenResponse,
+    TotpRequest, User, WellKnown,
 };
 use super::{ApiError, Error, GuildRole, Result};
 
@@ -31,6 +32,7 @@ pub struct Client {
     gateway: Arc<str>,
     media: Media,
     static_cdn: Option<Arc<str>>,
+    limits: Option<Arc<LimitConfig>>,
 }
 
 #[derive(Clone)]
@@ -102,6 +104,7 @@ pub struct Session {
     client: Client,
     token: Arc<str>,
     authorization: HeaderValue,
+    traits: Arc<[String]>,
 }
 
 impl Client {
@@ -138,6 +141,7 @@ impl Client {
                 .endpoints
                 .static_cdn
                 .map(|cdn| cdn.trim_end_matches('/').into()),
+            limits: well_known.limits.map(Arc::new),
         })
     }
 
@@ -178,25 +182,27 @@ impl Client {
     }
 
     pub async fn resume(&self, token: &str) -> Result<Authenticated> {
-        let session = self.session(token)?;
-        let user = session.get("/users/@me").await?;
+        let mut session = self.session(token, &[])?;
+        let user: User = session.get("/users/@me").await?;
+        session.traits = user.traits.as_slice().into();
         Ok(Authenticated { session, user })
     }
 
     fn authenticate(&self, response: TokenResponse) -> Result<Authenticated> {
         Ok(Authenticated {
-            session: self.session(&response.token)?,
+            session: self.session(&response.token, &response.user.traits)?,
             user: response.user,
         })
     }
 
-    fn session(&self, token: &str) -> Result<Session> {
+    fn session(&self, token: &str, traits: &[String]) -> Result<Session> {
         let mut authorization = HeaderValue::from_str(token)?;
         authorization.set_sensitive(true);
         Ok(Session {
             client: self.clone(),
             token: token.into(),
             authorization,
+            traits: traits.into(),
         })
     }
 }
@@ -218,6 +224,16 @@ impl TotpChallenge {
 }
 
 impl Session {
+    pub fn attachment_limits(&self, guild: Option<&Guild>) -> AttachmentLimits {
+        let guild_features = guild.map_or(&[][..], |guild| guild.features.as_slice());
+        self.client
+            .limits
+            .as_ref()
+            .map_or_else(AttachmentLimits::default, |limits| {
+                limits.attachment_limits(&self.traits, guild_features)
+            })
+    }
+
     pub fn media(&self) -> &Media {
         &self.client.media
     }

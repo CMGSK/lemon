@@ -30,7 +30,7 @@ pub struct MainView {
     servers: Entity<GuildRail>,
     channels: Entity<ChannelList>,
     voice: Entity<VoiceMembers>,
-    guild: Option<GuildId>,
+    guild: Option<GuildSelected>,
     pane: Option<Pane>,
     members: Option<GuildMembers>,
     members_open: bool,
@@ -87,7 +87,7 @@ impl MainView {
                 window,
                 |this, _, guild: &GuildSelected, window, cx| {
                     this.gateway.focus_guild(guild.id.clone());
-                    this.guild = Some(guild.id.clone());
+                    this.guild = Some(guild.clone());
                     this.pane = None;
                     this.members = Some(this.guild_members(&guild.id, cx));
                     this.channels
@@ -143,7 +143,12 @@ impl MainView {
         if channel.kind != ChannelKind::Voice {
             let (session, me, images) =
                 (self.session.clone(), self.me.clone(), self.images.clone());
-            let view = cx.new(|cx| ChannelView::new(session, me, channel, images, window, cx));
+            let limits = self.guild.as_ref().map_or_else(
+                || session.attachment_limits(None),
+                |guild| guild.attachment_limits,
+            );
+            let view =
+                cx.new(|cx| ChannelView::new(session, me, channel, images, limits, window, cx));
             let image_preview_subscription =
                 cx.subscribe_in(&view, window, Self::open_image_preview);
             self.pane = Some(Pane::Chat {
@@ -163,12 +168,12 @@ impl MainView {
             .as_ref()
             .is_some_and(|call| call.call.read(cx).channel_id() == &channel.id);
         if !joined {
-            let Some(guild) = self.guild.clone() else {
+            let Some(guild) = self.guild.as_ref() else {
                 return;
             };
             let gateway = &self.gateway;
             let (id, name) = (channel.id.clone(), channel.name.clone());
-            let call = cx.new(|_| VoiceCall::new(gateway, guild, id, name));
+            let call = cx.new(|_| VoiceCall::new(gateway, guild.id.clone(), id, name));
             let voice = self.voice.clone();
             let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
             let events = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));

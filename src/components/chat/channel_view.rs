@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::composer::{Composer, Submit};
 use super::message_row::{ImagePreview, MessageRow};
 use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
-use crate::api::{ChannelId, MessageEvent, Session};
+use crate::api::{AttachmentLimits, ChannelId, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
 use crate::image_lru::ImageLru;
 use crate::runtime::spawn_request;
@@ -58,11 +58,13 @@ impl ChannelView {
         me: Author,
         channel: &ChannelSelected,
         images: Entity<ImageLru>,
+        limits: AttachmentLimits,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        let composer = cx.new(|cx| Composer::new(format!("Message #{}", channel.name), window, cx));
+        let composer =
+            cx.new(|cx| Composer::new(format!("Message #{}", channel.name), limits, window, cx));
         composer.update(cx, |composer, cx| composer.focus(window, cx));
 
         let subscriptions = [

@@ -3,7 +3,7 @@ mod guild_button;
 use gpui_kit::component::{ActiveTheme as _, spinner::Spinner, tooltip::Tooltip};
 use gpui_kit::*;
 
-use crate::api::{Guild, GuildId, Media, Session};
+use crate::api::{AttachmentLimits, Guild, GuildId, Session};
 use crate::components::loadable::Loadable;
 use crate::runtime::spawn_request;
 use guild_button::GuildButton;
@@ -20,22 +20,23 @@ pub struct GuildSelected {
     pub name: SharedString,
     pub icon: Option<SharedString>,
     pub banner: Option<SharedString>,
+    pub attachment_limits: AttachmentLimits,
 }
 
 impl EventEmitter<GuildSelected> for GuildRail {}
 
 impl GuildRail {
     pub fn new(session: Session, window: &Window, cx: &mut Context<Self>) -> Self {
-        let media = session.media().clone();
+        let request_session = session.clone();
         let load = spawn_request(
             window,
             cx,
-            async move { session.guilds().await },
+            async move { request_session.guilds().await },
             move |this, result, _, cx| {
                 let guilds = result.map(|guilds| {
                     guilds
                         .iter()
-                        .map(|guild| GuildSelected::new(guild, &media))
+                        .map(|guild| GuildSelected::new(guild, &session))
                         .collect::<Vec<_>>()
                 });
                 this.guilds = guilds.into();
@@ -65,12 +66,14 @@ impl GuildRail {
 }
 
 impl GuildSelected {
-    fn new(guild: &Guild, media: &Media) -> Self {
+    fn new(guild: &Guild, session: &Session) -> Self {
+        let media = session.media();
         Self {
             id: guild.id.clone(),
             name: guild.name.clone().into(),
             icon: media.guild_icon(guild).map(Into::into),
             banner: media.guild_banner(guild).map(Into::into),
+            attachment_limits: session.attachment_limits(Some(guild)),
         }
     }
 }
