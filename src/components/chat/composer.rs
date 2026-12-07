@@ -1,4 +1,5 @@
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{Cursor, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -47,6 +48,8 @@ impl EventEmitter<Submit> for Composer {}
 
 const MAX_ROWS: usize = 10;
 const MAX_ATTACHMENTS: usize = 10;
+const MAX_ATTACHMENT_MB: u64 = 25;
+const MAX_ATTACHMENT_BYTES: u64 = MAX_ATTACHMENT_MB * 1024 * 1024;
 const THUMBNAIL_SIZE: u32 = 144;
 
 impl Composer {
@@ -315,7 +318,20 @@ impl DraftAttachment {
             .context("The selected file has no filename")?
             .to_string_lossy()
             .into_owned();
-        let bytes = std::fs::read(path).with_context(|| format!("Couldn't read {filename}"))?;
+        let file = File::open(path).with_context(|| format!("Couldn't open {filename}"))?;
+        let size = file
+            .metadata()
+            .with_context(|| format!("Couldn't check the size of {filename}"))?
+            .len();
+        let too_large = || format!("{filename} exceeds the {MAX_ATTACHMENT_MB} Mb per-file limit.");
+        anyhow::ensure!(size <= MAX_ATTACHMENT_BYTES, too_large());
+
+        // Bound the read in case the file grows after the metadata check.
+        let mut bytes = Vec::with_capacity(size as usize);
+        file.take(MAX_ATTACHMENT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("Couldn't read {filename}"))?;
+        anyhow::ensure!(bytes.len() as u64 <= MAX_ATTACHMENT_BYTES, too_large());
         let format = image::guess_format(&bytes).ok();
         let thumbnail = format.and_then(|format| Self::image_thumbnail(&bytes, format));
         let content_type = format
@@ -380,6 +396,20 @@ mod tests {
                 "You can attach up to 10 files per message."
             );
         }
+    }
+
+    #[test]
+    fn rejects_an_attachment_over_the_per_file_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("video.mp4");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(25 * 1024 * 1024 + 1).unwrap();
+
+        let error = DraftAttachment::load(0, &path).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "video.mp4 exceeds the 25 Mb per-file limit."
+        );
     }
 
     #[test]
