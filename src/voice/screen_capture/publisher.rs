@@ -52,7 +52,9 @@ impl Publisher {
                     height: buffer.as_ref().height(),
                 };
                 let source = NativeVideoSource::new(size, true);
-                self.events.send(CaptureEvent::Started(source.clone())).ok();
+                self.events
+                    .send(CaptureEvent::Started(resolution, source.clone()))
+                    .ok();
                 &self.source.insert((resolution, source)).1
             }
         };

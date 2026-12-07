@@ -264,6 +264,17 @@ impl Streamer {
         .expect("bandwidth estimation ramps up");
     }
 
+    /// Asserts the encoder target stays at or under `cap` for a second while
+    /// frames are encoded.
+    async fn holds_under(&self, cap: f64) {
+        for _ in 0..4 {
+            let stats = self.outbound().await.expect("publishing");
+            assert!(stats.outbound.target_bitrate <= cap, "{:?}", stats.outbound);
+            assert!(stats.outbound.frames_encoded > 0);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
     async fn unpublish(&mut self) {
         let publication = self.publication.take().expect("published");
         self.room
@@ -412,14 +423,14 @@ impl Viewer {
     }
 }
 
-/// Our own share's default settings, 1080p at 60 fps: the GPU encodes it, and
+/// A permitted 1080p share at 60 fps: the GPU encodes it, and
 /// the viewer shows every frame.
 #[test]
 #[ignore = "needs livekit-server and VA-API"]
 fn a_1080p_share_is_encoded_on_the_gpu_at_full_frame_rate() {
     let server = Server::start();
     RUNTIME.block_on(async {
-        let settings = ShareSettings::default();
+        let settings = ShareSettings::for_test_instance();
         let size = VideoResolution {
             width: 1920,
             height: 1080,
@@ -442,6 +453,60 @@ fn a_1080p_share_is_encoded_on_the_gpu_at_full_frame_rate() {
     });
 }
 
+#[test]
+#[ignore = "needs livekit-server"]
+fn instance_video_ceiling_applies_in_place_and_survives_republication() {
+    let server = Server::start();
+    RUNTIME.block_on(async {
+        let limits = |bitrate| crate::api::ShareLimits {
+            bitrate,
+            height: 1080,
+            fps: 60,
+        };
+        let settings = ShareSettings::new(limits(3_000_000));
+        let mut streamer = Streamer::join_with(
+            &server,
+            VideoResolution {
+                width: 1920,
+                height: 1080,
+            },
+            video_options(settings, 1920, 1080),
+        )
+        .await;
+        let mut viewer = Viewer::join(&server);
+        viewer.watch_streamer().await;
+        streamer.ramped_up_to(2_700_000.0).await;
+        streamer.holds_under(3_000_000.0).await;
+
+        // A lower ceiling reaches the running track: same publication, and
+        // the encoder keeps going.
+        let published = streamer.publication.as_ref().expect("published").sid();
+        let track = streamer.publication.as_ref().unwrap().track().unwrap();
+        let encoded = streamer.outbound().await.unwrap().outbound.frames_encoded;
+        assert!(webrtc_sys::set_sender_max_bitrate(
+            &track.rtc_track().id(),
+            Some(1_500_000)
+        ));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while streamer.outbound().await.unwrap().outbound.target_bitrate > 1_500_000.0 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the lower ceiling applies in place");
+        streamer.holds_under(1_500_000.0).await;
+        assert_eq!(streamer.publication.as_ref().unwrap().sid(), published);
+        assert!(streamer.outbound().await.unwrap().outbound.frames_encoded > encoded + 30);
+
+        // Republishing, as a resolution change does, keeps the ceiling.
+        streamer.unpublish().await;
+        streamer.options = video_options(settings.with_limits(limits(1_500_000)), 1920, 1080);
+        streamer.publish().await;
+        streamer.ramped_up_to(1_350_000.0).await;
+        streamer.holds_under(1_500_000.0).await;
+    });
+}
+
 /// A scrolling page encodes small, and the bandwidth estimate only grows with
 /// what is sent, so unless the share's bitrate is reserved it sinks to a few
 /// Mbps and AV1 is stuck there, blurry, even when the screen gets busy.
@@ -452,7 +517,7 @@ fn a_calm_av1_share_keeps_its_full_bitrate_ready() {
     RUNTIME.block_on(async {
         let settings = ShareSettings {
             encoder: Encoder::Av1,
-            ..ShareSettings::default()
+            ..ShareSettings::for_test_instance()
         };
         let size = VideoResolution {
             width: 2560,
@@ -535,7 +600,7 @@ fn every_encoder_sends_a_stream_the_viewer_shows() {
             let server = Server::start();
             let settings = ShareSettings {
                 encoder,
-                ..ShareSettings::default()
+                ..ShareSettings::for_test_instance()
             };
             let size = VideoResolution {
                 width: 1280,

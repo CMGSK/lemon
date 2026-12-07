@@ -10,10 +10,10 @@ use tokio::fs::File;
 use tokio::io::AsyncReadExt as _;
 
 use super::captcha;
+use super::limits::LimitConfig;
 use super::models::{
-    AttachmentLimits, AttachmentUpload, ChannelId, ChannelTree, Guild, GuildId, LimitConfig,
-    LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, TokenResponse,
-    TotpRequest, User, WellKnown,
+    AttachmentUpload, ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message,
+    MessageId, SendMessageRequest, TokenResponse, TotpRequest, User, WellKnown,
 };
 use super::{ApiError, Error, GuildRole, Result};
 
@@ -32,7 +32,8 @@ pub struct Client {
     gateway: Arc<str>,
     media: Media,
     static_cdn: Option<Arc<str>>,
-    limits: Option<Arc<LimitConfig>>,
+    limits: Arc<LimitConfig>,
+    self_hosted: bool,
 }
 
 #[derive(Clone)]
@@ -104,7 +105,22 @@ pub struct Session {
     client: Client,
     token: Arc<str>,
     authorization: HeaderValue,
-    traits: Arc<[String]>,
+}
+
+async fn discover(http: &reqwest::Client, origin: &str) -> Result<WellKnown> {
+    let response = http
+        .get(format!("{origin}/.well-known/fluxer"))
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await?;
+    if let Ok(response) = response.error_for_status()
+        && let Ok(document) = response.json().await
+    {
+        return Ok(document);
+    }
+    Err(Error::NotAnInstance {
+        origin: origin.to_owned(),
+    })
 }
 
 impl Client {
@@ -116,16 +132,7 @@ impl Client {
             format!("https://{instance}")
         };
         let http = reqwest::Client::builder().user_agent(USER_AGENT).build()?;
-        let response = http
-            .get(format!("{origin}/.well-known/fluxer"))
-            .send()
-            .await?;
-        let Some(well_known) = (match response.error_for_status() {
-            Ok(response) => response.json::<WellKnown>().await.ok(),
-            Err(_) => None,
-        }) else {
-            return Err(Error::NotAnInstance { origin });
-        };
+        let well_known = discover(&http, &origin).await?;
         let api = format!(
             "{}/v{}",
             well_known.endpoints.api.trim_end_matches('/'),
@@ -134,6 +141,8 @@ impl Client {
         Ok(Self {
             http,
             instance: origin.into(),
+            limits: Arc::new(well_known.limits.unwrap_or_default()),
+            self_hosted: well_known.features.self_hosted,
             api: api.into(),
             gateway: well_known.endpoints.gateway.trim_end_matches('/').into(),
             media: Media::new(&well_known.endpoints.media),
@@ -141,7 +150,6 @@ impl Client {
                 .endpoints
                 .static_cdn
                 .map(|cdn| cdn.trim_end_matches('/').into()),
-            limits: well_known.limits.map(Arc::new),
         })
     }
 
@@ -182,27 +190,25 @@ impl Client {
     }
 
     pub async fn resume(&self, token: &str) -> Result<Authenticated> {
-        let mut session = self.session(token, &[])?;
-        let user: User = session.get("/users/@me").await?;
-        session.traits = user.traits.as_slice().into();
+        let session = self.session(token)?;
+        let user = session.get("/users/@me").await?;
         Ok(Authenticated { session, user })
     }
 
     fn authenticate(&self, response: TokenResponse) -> Result<Authenticated> {
         Ok(Authenticated {
-            session: self.session(&response.token, &response.user.traits)?,
+            session: self.session(&response.token)?,
             user: response.user,
         })
     }
 
-    fn session(&self, token: &str, traits: &[String]) -> Result<Session> {
+    fn session(&self, token: &str) -> Result<Session> {
         let mut authorization = HeaderValue::from_str(token)?;
         authorization.set_sensitive(true);
         Ok(Session {
             client: self.clone(),
             token: token.into(),
             authorization,
-            traits: traits.into(),
         })
     }
 }
@@ -224,14 +230,19 @@ impl TotpChallenge {
 }
 
 impl Session {
-    pub fn attachment_limits(&self, guild: Option<&Guild>) -> AttachmentLimits {
-        let guild_features = guild.map_or(&[][..], |guild| guild.features.as_slice());
-        self.client
-            .limits
-            .as_ref()
-            .map_or_else(AttachmentLimits::default, |limits| {
-                limits.attachment_limits(&self.traits, guild_features)
-            })
+    pub fn discovered_limits(&self) -> Arc<LimitConfig> {
+        self.client.limits.clone()
+    }
+
+    /// Self-hosted admins can change the rules at any time; Fluxer's own
+    /// instances change them only with a release.
+    pub fn self_hosted(&self) -> bool {
+        self.client.self_hosted
+    }
+
+    pub async fn refresh_limits(&self) -> Result<Arc<LimitConfig>> {
+        let document = discover(&self.client.http, self.instance()).await?;
+        Ok(Arc::new(document.limits.unwrap_or_default()))
     }
 
     pub fn media(&self) -> &Media {
@@ -427,6 +438,9 @@ async fn parse<T: DeserializeOwned>(response: Response) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use futures::TryStreamExt as _;
+    use serde_json::json;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
 
     use super::*;
 
@@ -505,5 +519,60 @@ mod tests {
             error.to_string(),
             "Attachment notes.txt changed since it was selected. Remove and attach it again."
         );
+    }
+
+    #[test]
+    fn resumed_session_uses_its_own_instances_limits_and_can_refresh_them() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let discovery = |cap| {
+            json!({
+                "api_code_version":1,
+                "endpoints":{"api":origin, "media":origin, "gateway":origin},
+                "limits":{"version":2, "rules":[
+                    {"filters":{"traits":["custom"]}, "overrides":{"max_screen_share_bitrate":cap}}
+                ]}
+            })
+        };
+        let responses = [
+            ("/.well-known/fluxer", discovery(22_000_000)),
+            (
+                "/v1/users/@me",
+                json!({"id":"1","username":"fixture","traits":["custom"]}),
+            ),
+            ("/.well-known/fluxer", discovery(12_000_000)),
+        ];
+        let server = std::thread::spawn(move || {
+            for (path, body) in responses {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&socket).lines().map(|line| line.unwrap());
+                assert_eq!(lines.next().unwrap(), format!("GET {path} HTTP/1.1"));
+                let has_token = lines
+                    .take_while(|line| !line.is_empty())
+                    .any(|line| line.eq_ignore_ascii_case("authorization: local-test"));
+                assert_eq!(has_token, path == "/v1/users/@me");
+                let body = body.to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        crate::runtime::RUNTIME.block_on(async {
+            let client = Client::connect(&origin).await.unwrap();
+            let auth = client.resume("local-test").await.unwrap();
+            let resolve = |config: Arc<LimitConfig>| {
+                crate::api::ShareLimits::from_rules(&config.matching(&auth.user.traits, &[]))
+                    .bitrate
+            };
+            assert_eq!(resolve(auth.session.discovered_limits()), 22_000_000);
+            assert_eq!(
+                resolve(auth.session.refresh_limits().await.unwrap()),
+                12_000_000
+            );
+        });
+        server.join().unwrap();
     }
 }

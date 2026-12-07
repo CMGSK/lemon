@@ -52,7 +52,7 @@ fn screen_share_pipeline() {
     };
     let settings = ShareSettings {
         encoder,
-        ..ShareSettings::default()
+        ..ShareSettings::for_test_instance()
     };
     let options = video_options(settings, size.width, size.height);
     let max_bitrate = options.video_encoding.as_ref().expect("set").max_bitrate;

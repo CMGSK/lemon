@@ -130,7 +130,7 @@ fn main() {
                     "threads": thread_usage.busiest(10),
                 });
                 println!("BENCH {report}");
-                let _ = cx.update(|cx| cx.quit());
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });

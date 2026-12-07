@@ -7,19 +7,20 @@ use futures::channel::mpsc::UnboundedSender;
 use livekit::options::{AudioEncoding, TrackPublishOptions, VideoEncoding};
 use livekit::prelude::*;
 use livekit::webrtc::audio_source::RtcAudioSource;
-use livekit::webrtc::video_source::RtcVideoSource;
 use livekit::webrtc::video_source::native::NativeVideoSource;
+use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
 use tokio::sync::{mpsc, watch};
 
 use super::connection::VoiceEvent;
 use super::desktop_audio::DesktopAudio;
 use super::screen_capture::{CaptureEvent, ScreenCapture};
-use super::share_settings::ShareSettings;
+use super::share_settings::{Resolution, ShareSettings};
 use super::share_upload::ShareUpload;
 use crate::runtime::RUNTIME;
 
-/// Opus's highest bitrate, since stream audio is often music.
-const AUDIO_BITRATE: u64 = 510_000;
+/// Fluxer's stream audio bitrate. Stereo music sounds no better above it,
+/// and RED doubles what is sent.
+const AUDIO_BITRATE: u64 = 128_000;
 /// Groups the video and audio so viewers play them in sync.
 const STREAM: &str = "screen_share";
 
@@ -59,6 +60,7 @@ impl Share {
             events,
             settings,
             captured,
+            source: None,
             video: None,
             audio: None,
         };
@@ -86,6 +88,7 @@ struct Publisher {
     /// Closes once the [`Share`] is dropped.
     settings: watch::Receiver<ShareSettings>,
     captured: mpsc::UnboundedReceiver<CaptureEvent>,
+    source: Option<(Resolution, NativeVideoSource)>,
     video: Option<PublishedVideo>,
     /// Published with the first video, and kept as the video republishes.
     audio: Option<(DesktopAudio, LocalAudioTrack)>,
@@ -94,28 +97,58 @@ struct Publisher {
 /// The tracks are kept rather than their ids, which change when the room
 /// reconnects and republishes them.
 struct PublishedVideo {
-    source: NativeVideoSource,
     track: LocalVideoTrack,
+    size: VideoResolution,
     settings: ShareSettings,
     _upload: ShareUpload,
 }
 
+impl PublishedVideo {
+    /// Applies a change that only moves the bitrate ceiling to the running
+    /// track, so viewers see no pause. Anything else needs a republish.
+    fn retune(&mut self, settings: ShareSettings) -> bool {
+        let same_stream = ShareSettings {
+            limits: self.settings.limits,
+            ..settings
+        } == self.settings;
+        let bitrate = settings.bitrate(self.size.width, self.size.height);
+        if !same_stream
+            || !webrtc_sys::set_sender_max_bitrate(&self.track.rtc_track().id(), Some(bitrate))
+        {
+            return false;
+        }
+        self._upload = ShareUpload::reserve(bitrate);
+        self.settings = settings;
+        true
+    }
+}
+
 impl Publisher {
     async fn run(mut self) {
+        let mut announced = false;
         loop {
-            let result = tokio::select! {
+            let source_changed = tokio::select! {
                 event = self.captured.recv() => match event {
-                    Some(CaptureEvent::Started(source)) => self.publish(source).await,
+                    Some(CaptureEvent::Started(resolution, source)) => {
+                        self.source = Some((resolution, source));
+                        true
+                    },
                     Some(CaptureEvent::Ended) | None => break,
                 },
                 changed = self.settings.changed() => match changed {
-                    Ok(()) => self.configure().await,
+                    Ok(()) => false,
                     Err(_) => break,
                 },
             };
-            if let Err(error) = result {
+            if let Err(error) = self.configure(source_changed).await {
                 eprintln!("voice: screen share failed: {error}");
                 break;
+            }
+            if !announced && self.video.is_some() {
+                self.events
+                    .unbounded_send(VoiceEvent::ShareStarted(self.id))
+                    .ok();
+                announced = true;
             }
         }
         self.unpublish().await;
@@ -131,37 +164,33 @@ impl Publisher {
         self.settings.has_changed().is_err()
     }
 
-    async fn publish(&mut self, source: NativeVideoSource) -> RoomResult<()> {
-        let started = self.video.is_none();
+    async fn configure(&mut self, source_changed: bool) -> RoomResult<()> {
+        let settings = *self.settings.borrow_and_update();
+        if !source_changed
+            && let Some(video) = &mut self.video
+            && (video.settings == settings || video.retune(settings))
+        {
+            return Ok(());
+        }
         self.unpublish_video().await?;
-        self.publish_video(source).await?;
-        if started {
-            self.events
-                .unbounded_send(VoiceEvent::ShareStarted(self.id))
-                .ok();
+        // A downgrade can reach the publisher before capture produces its
+        // first smaller frame. Hold publication until the source matches.
+        let Some((resolution, source)) = &self.source else {
+            return Ok(());
+        };
+        if *resolution == settings.resolution {
+            self.publish_video(source.clone(), settings).await?;
         }
         Ok(())
     }
 
-    async fn configure(&mut self) -> RoomResult<()> {
-        let settings = *self.settings.borrow_and_update();
-        let Some(video) = &self.video else {
-            return Ok(());
-        };
-        if video.settings == settings || video.settings.resolution != settings.resolution {
-            return Ok(());
-        }
-        let Some(source) = self.unpublish_video().await? else {
-            return Ok(());
-        };
-        self.publish_video(source).await
-    }
-
-    async fn publish_video(&mut self, source: NativeVideoSource) -> RoomResult<()> {
-        let settings = *self.settings.borrow();
+    async fn publish_video(
+        &mut self,
+        source: NativeVideoSource,
+        settings: ShareSettings,
+    ) -> RoomResult<()> {
         let size = source.video_resolution();
-        let track =
-            LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
+        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source));
         let upload = ShareUpload::reserve(settings.bitrate(size.width, size.height));
         self.local
             .publish_track(
@@ -170,8 +199,8 @@ impl Publisher {
             )
             .await?;
         self.video = Some(PublishedVideo {
-            source,
             track,
+            size,
             settings,
             _upload: upload,
         });
@@ -181,12 +210,12 @@ impl Publisher {
         Ok(())
     }
 
-    async fn unpublish_video(&mut self) -> RoomResult<Option<NativeVideoSource>> {
-        let Some(video) = &self.video else {
-            return Ok(None);
-        };
-        self.local.unpublish_track(&video.track.sid()).await?;
-        Ok(self.video.take().map(|video| video.source))
+    async fn unpublish_video(&mut self) -> RoomResult<()> {
+        if let Some(video) = &self.video {
+            self.local.unpublish_track(&video.track.sid()).await?;
+            self.video = None;
+        }
+        Ok(())
     }
 
     async fn publish_audio(&mut self) {

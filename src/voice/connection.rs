@@ -9,7 +9,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::TrackPublishOptions;
+use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::*;
 use tokio::sync::watch;
 
@@ -44,7 +44,8 @@ pub enum VoiceEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Microphone {
-    Publish,
+    /// At most `bitrate` bits per second, the channel's.
+    Publish { bitrate: u64 },
     /// Listen only, so the live tests never record.
     #[cfg(test)]
     Off,
@@ -70,6 +71,7 @@ enum Request {
     ConfigureShare(ShareSettings),
     StopSharing,
     StreamAudio(StreamAudio),
+    MicBitrate(u64),
 }
 
 impl VoiceConnection {
@@ -95,9 +97,9 @@ impl VoiceConnection {
                 .ok();
             match Room::connect(&endpoint, &token, options).await {
                 Ok((room, room_events)) => {
-                    let mic = match audio.as_ref() {
-                        Some(audio) if microphone == Microphone::Publish => {
-                            publish_microphone(&room, audio).await
+                    let mic = match (audio.as_ref(), microphone) {
+                        (Some(audio), Microphone::Publish { bitrate }) => {
+                            publish_microphone(&room, audio, bitrate).await
                         }
                         _ => None,
                     };
@@ -172,6 +174,13 @@ impl VoiceConnection {
         self.requests.unbounded_send(Request::StopSharing).ok();
     }
 
+    /// Changes the published mic's bitrate in place.
+    pub fn set_mic_bitrate(&self, bitrate: u64) {
+        self.requests
+            .unbounded_send(Request::MicBitrate(bitrate))
+            .ok();
+    }
+
     /// How the watched stream's audio plays.
     pub(super) fn set_stream_audio(&self, audio: StreamAudio) {
         self.requests
@@ -195,10 +204,17 @@ fn room_options(server: &VoiceServer) -> RoomOptions {
     options
 }
 
-async fn publish_microphone(room: &Room, audio: &PlatformAudio) -> Option<LocalAudioTrack> {
+async fn publish_microphone(
+    room: &Room,
+    audio: &PlatformAudio,
+    bitrate: u64,
+) -> Option<LocalAudioTrack> {
     let track = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
     let options = TrackPublishOptions {
         source: TrackSource::Microphone,
+        audio_encoding: Some(AudioEncoding {
+            max_bitrate: bitrate,
+        }),
         ..Default::default()
     };
     // Without SPEAK the grant can't publish, and the member still listens.
@@ -258,6 +274,11 @@ impl Live {
                     }
                     Some(Request::StopSharing) => self.share = None,
                     Some(Request::StreamAudio(audio)) => self.set_stream_audio(audio),
+                    Some(Request::MicBitrate(bitrate)) => {
+                        if let Some((mic, _)) = &self.mic {
+                            webrtc_sys::set_sender_max_bitrate(&mic.rtc_track().id(), Some(bitrate));
+                        }
+                    }
                     None => break,
                 },
                 _ = tick.tick() => self.update_speaking().await,

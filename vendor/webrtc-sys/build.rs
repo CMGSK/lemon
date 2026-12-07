@@ -102,6 +102,7 @@ fn main() {
         "src/packet_trailer.cpp",
         "src/packet_trailer_av1.cpp",
         "src/screen_share_bitrate.cpp",
+        "src/sender_bitrate.cpp",
     ]);
 
     if is_desktop {

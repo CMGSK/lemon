@@ -52,6 +52,12 @@ void forget_peer_connection(webrtc::PeerConnectionInterface* peer_connection) {
   connections().erase(peer_connection);
 }
 
+std::vector<webrtc::scoped_refptr<webrtc::PeerConnectionInterface>>
+live_peer_connections() {
+  std::lock_guard<std::mutex> lock(mutex);
+  return {connections().begin(), connections().end()};
+}
+
 }  // namespace livekit_ffi
 
 extern "C" void livekit_ffi_set_screen_share_bitrate(uint64_t bps) {
@@ -60,9 +66,8 @@ extern "C" void livekit_ffi_set_screen_share_bitrate(uint64_t bps) {
   {
     std::lock_guard<std::mutex> lock(livekit_ffi::mutex);
     livekit_ffi::cap_bps = bps;
-    for (auto* connection : livekit_ffi::connections()) {
-      live.emplace_back(connection);
-    }
+    live.assign(livekit_ffi::connections().begin(),
+                livekit_ffi::connections().end());
   }
   // Outside the lock: each call waits for the connection's signaling thread.
   // The references keep a connection forgotten meanwhile alive until then.

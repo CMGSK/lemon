@@ -110,6 +110,9 @@ int32_t VAAPIH264EncoderWrapper::InitEncode(
   }
 
   codec_ = *inst;
+  if (codec_.maxBitrate > 0) {
+    codec_.startBitrate = std::min(codec_.startBitrate, codec_.maxBitrate);
+  }
 
   // Code expects simulcastStream resolutions to be correct, make sure they are
   // filled even when there are no simulcast layers.
@@ -300,6 +303,10 @@ void VAAPIH264EncoderWrapper::SetRates(
   codec_.maxFramerate = static_cast<uint32_t>(parameters.framerate_fps);
 
   configuration_.target_bps = parameters.bitrate.GetSpatialLayerSum(0);
+  if (configuration_.max_bps > 0) {
+    configuration_.target_bps =
+        std::min(configuration_.target_bps, configuration_.max_bps);
+  }
   configuration_.max_frame_rate = parameters.framerate_fps;
 
   if (configuration_.target_bps) {

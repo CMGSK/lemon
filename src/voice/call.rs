@@ -18,7 +18,7 @@ use super::share::ShareId;
 use super::share_settings::ShareSettings;
 use super::stats::StreamStats;
 use super::viewers::StreamViewer;
-use crate::api::{ChannelId, Gateway, GuildId, VoiceServer, VoiceSession};
+use crate::api::{CallLimits, ChannelId, Gateway, GuildId, VoiceServer, VoiceSession};
 
 pub struct VoiceCall {
     channel: ChannelId,
@@ -32,6 +32,8 @@ pub struct VoiceCall {
     deafened: bool,
     /// Kept for the next share, and across reconnects.
     share_settings: ShareSettings,
+    /// The channel's, kept across reconnects.
+    mic_bitrate: u64,
     stream_volumes: StreamVolumes,
 }
 
@@ -116,7 +118,13 @@ impl Live {
 }
 
 impl VoiceCall {
-    pub fn new(gateway: &Gateway, guild: GuildId, channel: ChannelId, name: SharedString) -> Self {
+    pub fn new(
+        gateway: &Gateway,
+        guild: GuildId,
+        channel: ChannelId,
+        name: SharedString,
+        limits: CallLimits,
+    ) -> Self {
         Self {
             voice: gateway.join_voice(guild, channel.clone()),
             channel,
@@ -125,7 +133,8 @@ impl VoiceCall {
             speaking: HashSet::new(),
             muted: false,
             deafened: false,
-            share_settings: ShareSettings::default(),
+            share_settings: ShareSettings::new(limits.share),
+            mic_bitrate: limits.mic_bitrate,
             stream_volumes: StreamVolumes::default(),
         }
     }
@@ -195,8 +204,12 @@ impl VoiceCall {
         {
             return;
         }
-        let (connection, mut events, frames) =
-            VoiceConnection::connect(&server, Microphone::Publish);
+        let (connection, mut events, frames) = VoiceConnection::connect(
+            &server,
+            Microphone::Publish {
+                bitrate: self.mic_bitrate,
+            },
+        );
         connection.mute(self.muted(), self.deafened);
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
@@ -278,6 +291,24 @@ impl VoiceCall {
     /// Applies to the next share, and to the running one, which viewers see
     /// pause while it republishes.
     pub fn set_share_settings(&mut self, settings: ShareSettings, cx: &mut Context<Self>) {
+        let settings = settings.with_limits(self.share_settings.limits);
+        self.configure_share(settings, cx);
+    }
+
+    pub fn set_limits(&mut self, limits: CallLimits, cx: &mut Context<Self>) {
+        if self.mic_bitrate != limits.mic_bitrate {
+            self.mic_bitrate = limits.mic_bitrate;
+            if let CallState::Live(live) = &self.state {
+                live.connection.set_mic_bitrate(limits.mic_bitrate);
+            }
+        }
+        self.configure_share(self.share_settings.with_limits(limits.share), cx);
+    }
+
+    fn configure_share(&mut self, settings: ShareSettings, cx: &mut Context<Self>) {
+        if self.share_settings == settings {
+            return;
+        }
         self.share_settings = settings;
         if let CallState::Live(live) = &self.state {
             live.connection.configure_share(settings);

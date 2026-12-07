@@ -45,6 +45,7 @@ pub struct ChannelSelected {
     pub id: ChannelId,
     pub kind: ChannelKind,
     pub name: SharedString,
+    pub bitrate: Option<i64>,
 }
 
 impl EventEmitter<ChannelSelected> for ChannelList {}
@@ -234,6 +235,7 @@ impl ChannelList {
             id: channel.id.clone(),
             kind: channel.kind,
             name,
+            bitrate: channel.bitrate,
         };
         row.on_click(cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)))
             .into_any_element()

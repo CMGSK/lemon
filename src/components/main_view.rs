@@ -6,8 +6,11 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::*;
+use std::time::Duration;
 
-use crate::api::{Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session};
+use crate::api::{
+    AccountLimits, Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
+};
 use crate::components::channel_list::{ChannelList, ChannelSelected, SettingsRequested};
 use crate::components::chat::{Author, ChannelView, ImagePreview};
 use crate::components::emoji_text::EmojiText;
@@ -26,6 +29,7 @@ use crate::voice::{CallEvent, VoiceCall};
 pub struct MainView {
     session: Session,
     me: Author,
+    limits: AccountLimits,
     gateway: Gateway,
     servers: Entity<GuildRail>,
     channels: Entity<ChannelList>,
@@ -58,6 +62,9 @@ struct OpenOverlay {
 }
 
 struct Call {
+    _refresh_limits: Option<Task<()>>,
+    guild: GuildId,
+    channel_bitrate: Option<i64>,
     call: Entity<VoiceCall>,
     view: Entity<VoiceView>,
     _events: Subscription,
@@ -88,6 +95,7 @@ impl MainView {
                 |this, _, guild: &GuildSelected, window, cx| {
                     this.gateway.focus_guild(guild.id.clone());
                     this.guild = Some(guild.clone());
+                    this.limits.know_guild_features(&guild.id, &guild.features);
                     this.pane = None;
                     this.members = Some(this.guild_members(&guild.id, cx));
                     this.channels
@@ -121,6 +129,7 @@ impl MainView {
 
         Self {
             session: auth.session.clone(),
+            limits: AccountLimits::new(auth.session.discovered_limits(), auth.user.traits.clone()),
             me,
             gateway,
             servers,
@@ -143,10 +152,9 @@ impl MainView {
         if channel.kind != ChannelKind::Voice {
             let (session, me, images) =
                 (self.session.clone(), self.me.clone(), self.images.clone());
-            let limits = self.guild.as_ref().map_or_else(
-                || session.attachment_limits(None),
-                |guild| guild.attachment_limits,
-            );
+            let limits = self
+                .limits
+                .attachments(self.guild.as_ref().map(|guild| &guild.id));
             let view =
                 cx.new(|cx| ChannelView::new(session, me, channel, images, limits, window, cx));
             let image_preview_subscription =
@@ -172,18 +180,25 @@ impl MainView {
             .as_ref()
             .is_some_and(|call| call.call.read(cx).channel_id() == &channel.id);
         if !joined {
-            let Some(guild) = self.guild.as_ref() else {
+            let Some(guild) = self.guild.as_ref().map(|guild| guild.id.clone()) else {
                 return;
             };
             let gateway = &self.gateway;
             let (id, name) = (channel.id.clone(), channel.name.clone());
-            let call = cx.new(|_| VoiceCall::new(gateway, guild.id.clone(), id, name));
+            let limits = self.limits.for_call(&guild, channel.bitrate);
+            let call = cx.new(|_| VoiceCall::new(gateway, guild.clone(), id, name, limits));
             let voice = self.voice.clone();
             let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
             let events = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
             let call = Call {
+                _refresh_limits: self
+                    .session
+                    .self_hosted()
+                    .then(|| self.watch_instance_limits(cx)),
+                guild,
+                channel_bitrate: channel.bitrate,
                 call,
                 view,
                 _events: events,
@@ -212,8 +227,69 @@ impl MainView {
             .update(cx, |channels, cx| channels.set_call(entity, cx));
     }
 
+    /// Like Fluxer, re-reads a self-hosted instance's rules every five
+    /// minutes, here while in voice, so an admin can change the ceiling
+    /// mid-call. A failed refresh keeps the last successful rules.
+    fn watch_instance_limits(&self, cx: &mut Context<Self>) -> Task<()> {
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let session = session.clone();
+                let result = crate::runtime::RUNTIME
+                    .spawn(async move { session.refresh_limits().await })
+                    .await;
+                if let Ok(Ok(limits)) = result
+                    && this
+                        .update(cx, |this, cx| {
+                            this.limits.set_rules(limits);
+                            this.refresh_call_limits(cx);
+                        })
+                        .is_err()
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_secs(300))
+                    .await;
+            }
+        })
+    }
+
+    fn refresh_call_limits(&self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            let limits = self.limits.for_call(&call.guild, call.channel_bitrate);
+            call.call.update(cx, |call, cx| call.set_limits(limits, cx));
+        }
+    }
+
+    fn guild_features_changed(
+        &mut self,
+        guild: GuildId,
+        features: Option<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(features) = features {
+            let in_call = self.call.as_ref().is_some_and(|call| call.guild == guild);
+            self.limits.set_guild_features(guild, features);
+            if in_call {
+                self.refresh_call_limits(cx);
+            }
+        }
+    }
+
     fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
         match event {
+            GatewayEvent::UserTraits(user) => {
+                if user.id == self.me.id
+                    && let Some(traits) = user.traits
+                {
+                    self.limits.set_traits(traits);
+                    self.refresh_call_limits(cx);
+                }
+            }
+            GatewayEvent::GuildFeatures(guild) => {
+                self.guild_features_changed(guild.id, guild.features, cx)
+            }
             GatewayEvent::Message(event) => {
                 if let Some(Pane::Chat { view: chat, .. }) = &self.pane {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
@@ -226,9 +302,16 @@ impl MainView {
                         .update(cx, |members, cx| members.apply_live(update, cx));
                 }
             }
-            GatewayEvent::GuildVoiceStates(guild) => self.voice.update(cx, |voice, cx| {
-                voice.replace_guild(&guild.id, guild.voice_states, self.session.media(), cx)
-            }),
+            GatewayEvent::GuildVoiceStates(guild) => {
+                self.voice.update(cx, |voice, cx| {
+                    voice.replace_guild(&guild.id, guild.voice_states, self.session.media(), cx)
+                });
+                self.guild_features_changed(
+                    guild.id,
+                    guild.properties.and_then(|p| p.features),
+                    cx,
+                );
+            }
             GatewayEvent::VoiceState(state) => self
                 .voice
                 .update(cx, |voice, cx| voice.apply(state, self.session.media(), cx)),

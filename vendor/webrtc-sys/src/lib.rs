@@ -66,6 +66,7 @@ pub(crate) use impl_thread_safety;
 unsafe extern "C" {
     fn livekit_ffi_set_audio_track_volume(id: *const u8, id_len: usize, volume: f64);
     fn livekit_ffi_set_screen_share_bitrate(bps: u64);
+    fn livekit_ffi_set_sender_max_bitrate(id: *const u8, id_len: usize, bps: u64) -> bool;
 }
 
 /// Sets how loud a received audio track plays, from 0 for silent to 10, by
@@ -84,4 +85,12 @@ pub fn set_audio_track_volume(id: &str, volume: f64) {
 pub fn set_screen_share_bitrate(bps: Option<u64>) {
     // SAFETY: takes a plain number.
     unsafe { livekit_ffi_set_screen_share_bitrate(bps.unwrap_or(0)) }
+}
+
+/// Sets the most the sender of the local track `id` (its `MediaStreamTrack`
+/// id) sends, without republishing, or lifts it with `None`. Returns whether
+/// a published sender took it.
+pub fn set_sender_max_bitrate(id: &str, bps: Option<u64>) -> bool {
+    // SAFETY: the id is read during the call only.
+    unsafe { livekit_ffi_set_sender_max_bitrate(id.as_ptr(), id.len(), bps.unwrap_or(0)) }
 }

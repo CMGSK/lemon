@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "api/peer_connection_interface.h"
 
@@ -11,6 +12,10 @@ namespace livekit_ffi {
 // both and must outlive the call to forget.
 void track_peer_connection(webrtc::PeerConnectionInterface* peer_connection);
 void forget_peer_connection(webrtc::PeerConnectionInterface* peer_connection);
+
+// The tracked connections, each held alive by its reference until dropped.
+std::vector<webrtc::scoped_refptr<webrtc::PeerConnectionInterface>>
+live_peer_connections();
 
 }  // namespace livekit_ffi
 

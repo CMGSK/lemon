@@ -35,6 +35,12 @@ impl Sample {
         }
     }
 
+    /// Used by examples/window_bench, which includes this file.
+    #[allow(dead_code)]
+    pub fn at(&self) -> Instant {
+        self.at
+    }
+
     pub fn usage_since(&self, before: &Self) -> Usage {
         let wall = (self.at - before.at).as_secs_f64();
         let engines = self

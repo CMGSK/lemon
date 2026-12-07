@@ -10,7 +10,7 @@ use tokio::time::{Instant, interval_at};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
-use super::models::{ChannelId, GuildId, Message, MessageId, VoiceState};
+use super::models::{ChannelId, GuildId, Message, MessageId, UserId, VoiceState};
 use super::{MemberListUpdate, MemberRange, Session};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
@@ -22,6 +22,8 @@ const FATAL_CLOSES: [u16; 4] = [4004, 4010, 4011, 4012];
 const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 
 pub enum GatewayEvent {
+    UserTraits(UserTraits),
+    GuildFeatures(GuildFeatures),
     Message(MessageEvent),
     MemberList(MemberListUpdate),
     /// Everyone in a guild's voice channels, replacing what was known.
@@ -248,12 +250,31 @@ struct Ready {
     session_id: String,
 }
 
+#[derive(Deserialize)]
+pub struct UserTraits {
+    pub id: UserId,
+    pub traits: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+pub struct GuildFeatures {
+    pub id: GuildId,
+    pub features: Option<Vec<String>>,
+}
+
 /// A guild in READY or GUILD_CREATE, reduced to its voice states.
 #[derive(Deserialize)]
 pub struct GuildVoiceStates {
     pub id: GuildId,
+    // READY and GUILD_CREATE nest guild fields; GUILD_UPDATE sends them flat.
+    pub properties: Option<GuildProperties>,
     #[serde(default)]
     pub voice_states: Vec<VoiceState>,
+}
+
+#[derive(Deserialize)]
+pub struct GuildProperties {
+    pub features: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -440,6 +461,15 @@ impl Connection {
         let event = match payload.t.as_deref() {
             Some("READY") => {
                 self.sent_members = None;
+                if let Some(user) = payload.d.get("user")
+                    && let Ok(mut user) = UserTraits::deserialize(user)
+                {
+                    // READY is a full account snapshot, USER_UPDATE can be partial.
+                    user.traits.get_or_insert_default();
+                    self.events
+                        .unbounded_send(GatewayEvent::UserTraits(user))
+                        .map_err(|_| Disconnect::Stop)?;
+                }
                 if let Ok(Ready { session_id }) = Ready::deserialize(&payload.d) {
                     self.resume = Some(session_id);
                 }
@@ -461,6 +491,10 @@ impl Connection {
                 return self.session_started(socket, backoff).await;
             }
             Some("RESUMED") => return self.session_started(socket, backoff).await,
+            Some("USER_UPDATE") => serde_json::from_value(payload.d).map(GatewayEvent::UserTraits),
+            Some("GUILD_UPDATE") => {
+                serde_json::from_value(payload.d).map(GatewayEvent::GuildFeatures)
+            }
             Some("MESSAGE_CREATE") => serde_json::from_value(payload.d)
                 .map(|message| GatewayEvent::Message(MessageEvent::Created(message))),
             Some("MESSAGE_UPDATE") => serde_json::from_value(payload.d)

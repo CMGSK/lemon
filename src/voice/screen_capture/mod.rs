@@ -17,12 +17,12 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use tokio::sync::{mpsc, watch};
 
 use crate::runtime::RUNTIME;
-use crate::voice::share_settings::ShareSettings;
+use crate::voice::share_settings::{Resolution, ShareSettings};
 use publisher::Publisher;
 
 #[derive(Debug)]
 pub enum CaptureEvent {
-    Started(NativeVideoSource),
+    Started(Resolution, NativeVideoSource),
     Ended,
 }
 
