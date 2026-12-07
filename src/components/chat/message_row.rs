@@ -33,6 +33,7 @@ pub struct MessageRow {
     attachments: Vec<Attachment>,
     status: Status,
     continues_group: bool,
+    mentioned: bool,
     on_retry: Option<ClickHandler>,
     playing: bool,
     on_hover: Option<HoverHandler>,
@@ -61,11 +62,17 @@ impl MessageRow {
             attachments: entry.attachments.clone(),
             status,
             continues_group,
+            mentioned: false,
             on_retry: None,
             playing: false,
             on_hover: None,
             on_image_preview: None,
         }
+    }
+
+    pub fn mentioned(mut self, mentioned: bool) -> Self {
+        self.mentioned = mentioned;
+        self
     }
 
     pub fn playing(mut self, playing: bool) -> Self {
@@ -111,11 +118,11 @@ impl RenderOnce for MessageRow {
         // Fluxer's `.messageText`: 1rem, with `.markup`'s 1.5 line height.
         let body_text = || div().text_base().line_height(relative(1.5)).pb(px(1.));
         let body = self.body.map(|body| match body {
-            Body::Text(text) => body_text()
+            Body::Text(content) => body_text()
                 .when(matches!(self.status, Status::Sending), |this| {
                     this.text_color(muted)
                 })
-                .child(EmojiText::message(text)),
+                .child(EmojiText::message(content.text).mentions(content.mentions)),
             Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
         });
 
@@ -158,15 +165,33 @@ impl RenderOnce for MessageRow {
             Status::Sent | Status::Sending => None,
         };
 
+        let mention = Hsla::from(rgb(0xeac532));
+        let (background, hovered) = match self.mentioned {
+            true => (mention.opacity(0.1), mention.opacity(0.14)),
+            false => (transparent_black(), theme.muted.opacity(0.4)),
+        };
+        let bar = self.mentioned.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(rems(0.125))
+                .bg(mention)
+        });
+
         h_flex()
             .id(self.id)
+            .relative()
             .w_full()
             .items_start()
             .gap_3()
             .px_4()
             .py_0p5()
             .when(!self.continues_group, |this| this.mt_4())
-            .hover(|this| this.bg(theme.muted.opacity(0.4)))
+            .bg(background)
+            .hover(|this| this.bg(hovered))
+            .children(bar)
             .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
             .child(gutter)
             .child(
