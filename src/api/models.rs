@@ -1,4 +1,7 @@
 use std::collections::HashMap;
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +59,8 @@ pub struct User {
     /// Hash of the uploaded avatar. `None` means the default one.
     #[serde(default)]
     pub avatar: Option<String>,
+    #[serde(default)]
+    pub(super) traits: Vec<String>,
 }
 
 impl User {
@@ -72,6 +77,8 @@ pub struct Guild {
     pub icon: Option<String>,
     #[serde(default)]
     pub banner: Option<String>,
+    #[serde(default)]
+    pub(super) features: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -260,6 +267,105 @@ pub struct VoiceState {
 pub(crate) struct WellKnown {
     pub api_code_version: u32,
     pub endpoints: Endpoints,
+    pub(super) limits: Option<LimitConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct LimitConfig {
+    #[serde(default)]
+    rules: Vec<LimitRule>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LimitRule {
+    filters: Option<LimitFilters>,
+    overrides: AttachmentLimitOverrides,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LimitFilters {
+    #[serde(default)]
+    traits: Vec<String>,
+    #[serde(default)]
+    guild_features: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AttachmentLimitOverrides {
+    max_attachment_file_size: Option<i64>,
+    max_attachments_per_message: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttachmentLimits {
+    pub max_file_size: u64,
+    pub max_count: usize,
+}
+
+impl Default for AttachmentLimits {
+    fn default() -> Self {
+        // Fluxer omits values equal to its release defaults from discovery.
+        Self {
+            max_file_size: 25 * 1024 * 1024,
+            max_count: 10,
+        }
+    }
+}
+
+impl LimitConfig {
+    pub(super) fn attachment_limits(
+        &self,
+        traits: &[String],
+        guild_features: &[String],
+    ) -> AttachmentLimits {
+        let defaults = AttachmentLimits::default();
+        let mut base = defaults;
+        let mut raised = AttachmentLimits {
+            max_file_size: 0,
+            max_count: 0,
+        };
+
+        // Rules with no conditions replace the base limits.
+        // Rules whose account and guild conditions match can only raise limits.
+        for rule in &self.rules {
+            let size = rule
+                .overrides
+                .max_attachment_file_size
+                .map_or(Some(defaults.max_file_size), |size| {
+                    u64::try_from(size).ok()
+                });
+            let count = rule
+                .overrides
+                .max_attachments_per_message
+                .map_or(Some(defaults.max_count), |count| {
+                    usize::try_from(count).ok()
+                });
+            if let Some(filters) = &rule.filters
+                && !(filters.traits.is_empty() && filters.guild_features.is_empty())
+            {
+                if filters
+                    .traits
+                    .iter()
+                    .all(|required| traits.iter().any(|t| t.eq_ignore_ascii_case(required)))
+                    && filters
+                        .guild_features
+                        .iter()
+                        .all(|required| guild_features.contains(required))
+                {
+                    raised.max_file_size = raised.max_file_size.max(size.unwrap_or(0));
+                    raised.max_count = raised.max_count.max(count.unwrap_or(0));
+                }
+            } else {
+                base.max_file_size = size.unwrap_or(base.max_file_size);
+                base.max_count = count.unwrap_or(base.max_count);
+            }
+        }
+        AttachmentLimits {
+            max_file_size: base.max_file_size.max(raised.max_file_size),
+            max_count: base.max_count.max(raised.max_count),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -290,6 +396,59 @@ pub(crate) struct SendMessageRequest<'a> {
     pub nonce: &'a str,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentUpload {
+    pub filename: String,
+    pub content_type: &'static str,
+    pub(super) path: PathBuf,
+    file: AttachmentFileMetadata,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AttachmentFileMetadata {
+    size: u64,
+    device: u64,
+    inode: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl From<&Metadata> for AttachmentFileMetadata {
+    fn from(metadata: &Metadata) -> Self {
+        Self {
+            size: metadata.len(),
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
+impl AttachmentUpload {
+    pub fn new(
+        filename: String,
+        content_type: &'static str,
+        path: PathBuf,
+        metadata: &Metadata,
+    ) -> Self {
+        Self {
+            filename,
+            content_type,
+            path,
+            file: metadata.into(),
+        }
+    }
+
+    pub fn size(&self) -> u64 {
+        self.file.size
+    }
+
+    pub(super) fn matches_file(&self, metadata: &Metadata) -> bool {
+        self.file == AttachmentFileMetadata::from(metadata)
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum LoginResponse {
@@ -314,6 +473,67 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn resolves_attachment_limits_from_matching_discovery_rules() {
+        let discovery: WellKnown = serde_json::from_value(json!({
+            "api_code_version": 1,
+            "endpoints": {
+                "api": "https://example.test/api",
+                "media": "https://example.test/media",
+                "gateway": "wss://example.test/gateway"
+            },
+            "limits": {
+                "version": 2,
+                "rules": [
+                    {
+                        "id": "premium",
+                        "filters": { "traits": ["premium"] },
+                        "overrides": {
+                            "max_attachment_file_size": 524288000,
+                            "max_attachments_per_message": 12
+                        }
+                    },
+                    {
+                        "id": "guild",
+                        "filters": { "traits": ["premium"], "guildFeatures": ["UPLOADS"] },
+                        "overrides": {
+                            "max_attachment_file_size": -1,
+                            "max_attachments_per_message": 15
+                        }
+                    },
+                    {
+                        "id": "default",
+                        "overrides": { "max_attachments_per_message": 4 }
+                    }
+                ]
+            }
+        }))
+        .unwrap();
+        let limits = discovery.limits.unwrap();
+
+        assert_eq!(
+            limits.attachment_limits(&[], &["UPLOADS".into()]),
+            AttachmentLimits {
+                max_file_size: 25 * 1024 * 1024,
+                max_count: 4,
+            }
+        );
+        assert_eq!(
+            limits.attachment_limits(&["premium".into()], &[]),
+            AttachmentLimits {
+                max_file_size: 500 * 1024 * 1024,
+                max_count: 12,
+            }
+        );
+        assert_eq!(
+            limits.attachment_limits(&["premium".into()], &["UPLOADS".into()]),
+            AttachmentLimits {
+                max_file_size: 500 * 1024 * 1024,
+                max_count: 15,
+            }
+        );
+    }
 
     fn tree(channels: serde_json::Value) -> ChannelTree {
         ChannelTree::new(serde_json::from_value(channels).expect("valid channels"))

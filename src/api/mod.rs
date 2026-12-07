@@ -13,6 +13,6 @@ pub use members::{
     GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate, MemberRange,
 };
 pub use models::{
-    Attachment, Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId, Message, MessageId,
-    MessageKind, User, UserId, VoiceState,
+    Attachment, AttachmentLimits, AttachmentUpload, Channel, ChannelId, ChannelKind, ChannelTree,
+    Guild, GuildId, Message, MessageId, MessageKind, User, UserId, VoiceState,
 };

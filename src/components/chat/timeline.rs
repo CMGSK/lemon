@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use super::mention::Content;
-use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
+use crate::api::{self, AttachmentUpload, Media, MessageId, MessageKind, User, UserId};
 use crate::components::user_avatar::AvatarSource;
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
@@ -29,6 +29,7 @@ pub struct Entry {
     pub sent_at: Timestamp,
     pub time_label: SharedString,
     pub delivery: Delivery,
+    uploads: Vec<AttachmentUpload>,
 }
 
 #[derive(Clone)]
@@ -130,20 +131,35 @@ impl Entry {
             sent_at: message.timestamp,
             time_label: time_label(message.timestamp),
             delivery: Delivery::Sent(message.id),
+            uploads: Vec::new(),
         }
     }
 
-    fn pending(author: Author, content: SharedString, nonce: Nonce) -> Self {
+    fn pending(
+        author: Author,
+        content: SharedString,
+        uploads: Vec<AttachmentUpload>,
+        nonce: Nonce,
+    ) -> Self {
         let now = Timestamp::now();
+        let attachments = uploads
+            .iter()
+            .map(|upload| Attachment::File {
+                name: upload.filename.clone().into(),
+                size: file_size(upload.size()).into(),
+                url: None,
+            })
+            .collect();
         Self {
             author,
-            body: Some(Body::Text(Content::plain(content))),
-            attachments: Vec::new(),
+            body: (!content.is_empty()).then(|| Body::Text(Content::plain(content))),
+            attachments,
             mentions: Vec::new(),
             mentions_everyone: false,
             sent_at: now,
             time_label: time_label(now),
             delivery: Delivery::Sending(nonce),
+            uploads,
         }
     }
 
@@ -242,22 +258,29 @@ impl Timeline {
         Some(Change::Removed(index))
     }
 
-    pub fn push_pending(&mut self, author: Author, content: SharedString) -> Nonce {
+    pub fn push_pending(
+        &mut self,
+        author: Author,
+        content: SharedString,
+        uploads: Vec<AttachmentUpload>,
+    ) -> Nonce {
         let nonce = Nonce::generate();
         self.entries
-            .push(Entry::pending(author, content, nonce.clone()));
+            .push(Entry::pending(author, content, uploads, nonce.clone()));
         nonce
     }
 
-    pub fn next_to_send(&self) -> Option<(Nonce, SharedString)> {
-        self.entries
-            .iter()
-            .find_map(|entry| match (&entry.delivery, &entry.body) {
-                (Delivery::Sending(nonce), Some(Body::Text(content))) => {
-                    Some((nonce.clone(), content.text.clone()))
-                }
-                _ => None,
-            })
+    pub fn next_to_send(&self) -> Option<(Nonce, SharedString, Vec<AttachmentUpload>)> {
+        self.entries.iter().find_map(|entry| {
+            let Delivery::Sending(nonce) = &entry.delivery else {
+                return None;
+            };
+            let content = match &entry.body {
+                Some(Body::Text(content)) => content.text.clone(),
+                _ => SharedString::default(),
+            };
+            Some((nonce.clone(), content, entry.uploads.clone()))
+        })
     }
 
     pub fn confirm(
@@ -562,9 +585,12 @@ mod tests {
     #[test]
     fn sends_go_out_in_order_and_confirm_in_place() {
         let mut timeline = Timeline::default();
-        let first = timeline.push_pending(me(), "one".into());
-        let second = timeline.push_pending(me(), "two".into());
-        assert_eq!(timeline.next_to_send(), Some((first.clone(), "one".into())));
+        let first = timeline.push_pending(me(), "one".into(), Vec::new());
+        let second = timeline.push_pending(me(), "two".into(), Vec::new());
+        assert_eq!(
+            timeline.next_to_send(),
+            Some((first.clone(), "one".into(), Vec::new()))
+        );
 
         let index = timeline.confirm(
             &first,
@@ -577,19 +603,50 @@ mod tests {
             timeline.get(0).unwrap().delivery,
             Delivery::Sent(_)
         ));
-        assert_eq!(timeline.next_to_send(), Some((second, "two".into())));
+        assert_eq!(
+            timeline.next_to_send(),
+            Some((second, "two".into(), Vec::new()))
+        );
     }
 
     #[test]
     fn a_failed_send_waits_for_a_retry() {
         let mut timeline = Timeline::default();
-        let nonce = timeline.push_pending(me(), "hi".into());
+        let nonce = timeline.push_pending(me(), "hi".into(), Vec::new());
 
         timeline.fail(&nonce, "offline".into());
         assert_eq!(timeline.next_to_send(), None);
 
         timeline.retry(&nonce);
-        assert_eq!(timeline.next_to_send(), Some((nonce, "hi".into())));
+        assert_eq!(
+            timeline.next_to_send(),
+            Some((nonce, "hi".into(), Vec::new()))
+        );
+    }
+
+    #[test]
+    fn image_only_send_retries_with_the_original_attachment() {
+        let mut timeline = Timeline::default();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cat.png");
+        std::fs::write(&path, b"image data").unwrap();
+        let metadata = path.metadata().unwrap();
+        let images = vec![AttachmentUpload::new(
+            "cat.png".into(),
+            "image/png",
+            path,
+            &metadata,
+        )];
+        let nonce = timeline.push_pending(me(), "".into(), images.clone());
+        assert_eq!(
+            timeline.next_to_send(),
+            Some((nonce.clone(), "".into(), images.clone()))
+        );
+
+        timeline.fail(&nonce, "offline".into());
+        assert_eq!(timeline.next_to_send(), None);
+        timeline.retry(&nonce);
+        assert_eq!(timeline.next_to_send(), Some((nonce, "".into(), images)));
     }
 
     #[test]
@@ -613,7 +670,7 @@ mod tests {
             vec![message("1", "2", "2026-01-01T10:00:00Z", "old")],
             &media(),
         );
-        timeline.push_pending(me(), "mine".into());
+        timeline.push_pending(me(), "mine".into(), Vec::new());
 
         let change = timeline.receive(message("2", "2", "2026-01-01T10:01:00Z", "new"), &media());
 
@@ -624,7 +681,7 @@ mod tests {
     #[test]
     fn our_echo_settles_the_pending_send_once() {
         let mut timeline = Timeline::default();
-        let nonce = timeline.push_pending(me(), "hi".into());
+        let nonce = timeline.push_pending(me(), "hi".into(), Vec::new());
         let mut echo = message("9", "1", "2026-01-01T10:00:00Z", "hi");
         echo.nonce = Some(nonce.as_str().to_owned());
 

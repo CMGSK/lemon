@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::composer::{Composer, Submit};
 use super::message_row::{ImagePreview, MessageRow};
 use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
-use crate::api::{ChannelId, MessageEvent, Session};
+use crate::api::{AttachmentLimits, ChannelId, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
 use crate::image_lru::ImageLru;
 use crate::runtime::spawn_request;
@@ -58,17 +58,23 @@ impl ChannelView {
         me: Author,
         channel: &ChannelSelected,
         images: Entity<ImageLru>,
+        limits: AttachmentLimits,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        let composer = cx.new(|cx| Composer::new(format!("Message #{}", channel.name), window, cx));
+        let composer =
+            cx.new(|cx| Composer::new(format!("Message #{}", channel.name), limits, window, cx));
         composer.update(cx, |composer, cx| composer.focus(window, cx));
 
         let subscriptions = [
-            cx.subscribe_in(&composer, window, |this, _, Submit(text), window, cx| {
-                this.send(text.clone(), window, cx)
-            }),
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, submission: &Submit, window, cx| {
+                    this.send(submission.clone(), window, cx)
+                },
+            ),
             // The scroller notifies on every scroll.
             cx.observe_in(&scroller, window, |this, scroller, window, cx| {
                 if scroller.read(cx).logical_scroll_top().item_ix < PREFETCH_ROWS {
@@ -133,8 +139,9 @@ impl ChannelView {
         self.load_older(window, cx);
     }
 
-    fn send(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.timeline.push_pending(self.me.clone(), text);
+    fn send(&mut self, submission: Submit, window: &mut Window, cx: &mut Context<Self>) {
+        self.timeline
+            .push_pending(self.me.clone(), submission.text, submission.uploads);
         self.scroller.update(cx, |scroller, cx| {
             scroller.append(1, cx);
             scroller.scroll_to_end(cx);
@@ -153,7 +160,7 @@ impl ChannelView {
         if self.in_flight.is_some() {
             return;
         }
-        let Some((nonce, content)) = self.timeline.next_to_send() else {
+        let Some((nonce, content, uploads)) = self.timeline.next_to_send() else {
             return;
         };
         self.in_flight = Some(nonce.clone());
@@ -166,7 +173,7 @@ impl ChannelView {
             cx,
             async move {
                 session
-                    .send_message(&channel, &content, request_nonce.as_str())
+                    .send_message(&channel, &content, request_nonce.as_str(), &uploads)
                     .await
             },
             move |this, result, window, cx| {
