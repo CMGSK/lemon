@@ -36,7 +36,10 @@ impl Pacing {
             .windows(2)
             .map(|pair| (pair[1] - pair[0]).as_secs_f64() * 1000.0)
             .collect();
-        let late = gaps.iter().filter(|&&gap| gap > LATE.as_secs_f64() * 1000.0).count();
+        let late = gaps
+            .iter()
+            .filter(|&&gap| gap > LATE.as_secs_f64() * 1000.0)
+            .count();
         gaps.sort_by(f64::total_cmp);
         let percentile = |p: f64| {
             (!gaps.is_empty()).then(|| gaps[((gaps.len() - 1) as f64 * p).round() as usize])

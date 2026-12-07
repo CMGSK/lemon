@@ -37,11 +37,7 @@ const MEMBERS: [&str; 12] = [
 ];
 
 impl BenchView {
-    pub fn new(
-        options: &Options,
-        pacing: Arc<Pacing>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(options: &Options, pacing: Arc<Pacing>, cx: &mut Context<Self>) -> Self {
         let (frames, fed) = feed::start(&options.size);
         let mut tasks = vec![cx.spawn(async move |this, cx| {
             loop {
@@ -101,7 +97,9 @@ impl BenchView {
                 let Some(frame) = frames.borrow().clone() else {
                     return div().into_any_element();
                 };
-                let new = !drawn.as_ref().is_some_and(|drawn| Arc::ptr_eq(drawn, &frame));
+                let new = !drawn
+                    .as_ref()
+                    .is_some_and(|drawn| Arc::ptr_eq(drawn, &frame));
                 if new {
                     self.pacing.record();
                     if let Some(previous) = drawn.replace(frame.clone()) {
@@ -175,13 +173,12 @@ fn members() -> impl IntoElement {
                         .bg(rgb(0x5865f2 + index as u32 * 0x0a0a00)),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(*name)
-                        .child(div().text_xs().text_color(rgb(0x949ba4)).child(
-                            if index % 3 == 0 { "muted" } else { "in voice" },
-                        )),
+                    div().flex().flex_col().child(*name).child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x949ba4))
+                            .child(if index % 3 == 0 { "muted" } else { "in voice" }),
+                    ),
                 )
         }))
 }

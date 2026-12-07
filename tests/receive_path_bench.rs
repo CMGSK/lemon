@@ -136,7 +136,10 @@ impl Timings {
         let stat = |pick: fn(&Timing) -> Duration| {
             let mut ms: Vec<f64> = self.0.iter().map(|t| pick(t).as_secs_f64() * 1e3).collect();
             ms.sort_by(f64::total_cmp);
-            let at = |q: f64| ms.get(((ms.len() as f64 - 1.0) * q).round() as usize).copied();
+            let at = |q: f64| {
+                ms.get(((ms.len() as f64 - 1.0) * q).round() as usize)
+                    .copied()
+            };
             json!({
                 "mean": ms.iter().sum::<f64>() / ms.len().max(1) as f64,
                 "p50": at(0.5),

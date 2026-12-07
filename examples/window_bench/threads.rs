@@ -20,7 +20,11 @@ pub struct ThreadUsage {
 pub fn sample() -> Threads {
     let mut cpu = BTreeMap::new();
     let at = Instant::now();
-    for task in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
+    for task in std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let Some(tid) = task.file_name().to_str().and_then(|id| id.parse().ok()) else {
             continue;
         };
@@ -61,7 +65,11 @@ impl Threads {
 impl ThreadUsage {
     /// The `count` busiest thread names, busiest first.
     pub fn busiest(&self, count: usize) -> Vec<(String, f64)> {
-        let mut names: Vec<_> = self.by_name.iter().map(|(name, &busy)| (name.clone(), busy)).collect();
+        let mut names: Vec<_> = self
+            .by_name
+            .iter()
+            .map(|(name, &busy)| (name.clone(), busy))
+            .collect();
         names.sort_by(|a, b| b.1.total_cmp(&a.1));
         names.truncate(count);
         names
