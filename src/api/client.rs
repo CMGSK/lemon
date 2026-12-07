@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
+use futures::stream;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::multipart::{Form, Part};
-use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use reqwest::{Body, Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use tokio::fs::File;
+use tokio::io::AsyncReadExt as _;
 
 use super::captcha;
 use super::models::{
@@ -18,6 +21,7 @@ const CAPTCHA_HEADER: &str = "x-captcha-token";
 /// The server sends a new challenge when it rejects a token. Stop after
 /// solving this many.
 const MAX_CAPTCHAS: usize = 2;
+const UPLOAD_CHUNK_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone)]
 pub struct Client {
@@ -312,28 +316,83 @@ impl Session {
             Method::POST,
             &format!("/channels/{}/messages", channel.as_str()),
         );
-        let request = if uploads.is_empty() {
-            request.json(&SendMessageRequest { content, nonce })
-        } else {
-            let attachments: Vec<_> = uploads
-                .iter()
-                .enumerate()
-                .map(|(index, upload)| json!({ "id": index, "filename": upload.filename }))
-                .collect();
-            let mut payload = json!({ "nonce": nonce, "attachments": attachments });
-            if !content.is_empty() {
-                payload["content"] = json!(content);
-            }
-            let mut form = Form::new().text("payload_json", payload.to_string());
-            for (index, upload) in uploads.iter().enumerate() {
-                let part = Part::stream(upload.bytes.clone())
-                    .file_name(upload.filename.clone())
-                    .mime_str(upload.content_type)?;
-                form = form.part(format!("files[{index}]"), part);
-            }
-            request.multipart(form)
-        };
-        self.send(request).await
+        if uploads.is_empty() {
+            return self
+                .send(request.json(&SendMessageRequest { content, nonce }))
+                .await;
+        }
+
+        let attachments: Vec<_> = uploads
+            .iter()
+            .enumerate()
+            .map(|(index, upload)| json!({ "id": index, "filename": upload.filename }))
+            .collect();
+        let mut payload = json!({ "nonce": nonce, "attachments": attachments });
+        if !content.is_empty() {
+            payload["content"] = json!(content);
+        }
+        let mut form = Form::new().text("payload_json", payload.to_string());
+        for (index, upload) in uploads.iter().enumerate() {
+            form = form.part(format!("files[{index}]"), upload.multipart_part().await?);
+        }
+        self.send(request.multipart(form))
+            .await
+            .map_err(Error::from_upload_request)
+    }
+}
+
+impl AttachmentUpload {
+    pub(crate) async fn open_for_upload(&self) -> Result<File> {
+        let file = File::open(&self.path)
+            .await
+            .map_err(|error| self.read_error(error))?;
+        self.verify_file(&file).await?;
+        Ok(file)
+    }
+
+    async fn multipart_part(&self) -> Result<Part> {
+        let file = self.open_for_upload().await?;
+        let chunks = stream::try_unfold(
+            (file, self.clone(), self.size()),
+            |(mut file, upload, remaining)| async move {
+                if remaining == 0 {
+                    // Recheck before reqwest writes the closing multipart boundary.
+                    upload.verify_file(&file).await?;
+                    return Ok::<_, Error>(None);
+                }
+                let chunk_size = remaining.min(UPLOAD_CHUNK_BYTES);
+                let mut chunk = vec![0; chunk_size as usize];
+                file.read_exact(&mut chunk)
+                    .await
+                    .map_err(|error| upload.read_error(error))?;
+                Ok(Some((chunk, (file, upload, remaining - chunk_size))))
+            },
+        );
+        Ok(
+            Part::stream_with_length(Body::wrap_stream(chunks), self.size())
+                .file_name(self.filename.clone())
+                .mime_str(self.content_type)?,
+        )
+    }
+
+    async fn verify_file(&self, file: &File) -> Result<()> {
+        let metadata = file
+            .metadata()
+            .await
+            .map_err(|error| self.read_error(error))?;
+        if !self.matches_file(&metadata) {
+            return Err(Error::AttachmentChanged {
+                filename: self.filename.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    fn read_error(&self, source: std::io::Error) -> Error {
+        Error::AttachmentRead {
+            filename: self.filename.clone(),
+            source: source.into(),
+        }
     }
 }
 
@@ -346,5 +405,89 @@ async fn parse<T: DeserializeOwned>(response: Response) -> Result<T> {
     match serde_json::from_slice::<ApiError>(&body) {
         Ok(error) => Err(error.into()),
         Err(_) => Err(Error::Status(status)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::TryStreamExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn multipart_upload_streams_the_file_from_the_start_on_each_attempt() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("clip.mp4");
+        let data = vec![0xA5; UPLOAD_CHUNK_BYTES as usize + 1];
+        std::fs::write(&path, &data).unwrap();
+        let metadata = path.metadata().unwrap();
+        let upload = AttachmentUpload::new("clip.mp4".into(), "video/mp4", path, &metadata);
+
+        for _ in 0..2 {
+            let part = upload.multipart_part().await.unwrap();
+            let chunks: Vec<_> = Form::new()
+                .part("files[0]", part)
+                .into_stream()
+                .try_collect()
+                .await
+                .unwrap();
+            assert!(
+                chunks
+                    .iter()
+                    .all(|chunk| chunk.len() <= UPLOAD_CHUNK_BYTES as usize)
+            );
+            let body: Vec<_> = chunks.into_iter().flatten().collect();
+            assert!(body.windows(data.len()).any(|window| window == data));
+        }
+    }
+
+    #[tokio::test]
+    async fn multipart_upload_refuses_a_replaced_or_missing_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("notes.txt");
+        std::fs::write(&path, b"old").unwrap();
+        let metadata = path.metadata().unwrap();
+        let upload =
+            AttachmentUpload::new("notes.txt".into(), "text/plain", path.clone(), &metadata);
+
+        let replacement = directory.path().join("replacement.txt");
+        std::fs::write(&replacement, b"new").unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        assert!(matches!(
+            upload.multipart_part().await,
+            Err(Error::AttachmentChanged { .. })
+        ));
+
+        std::fs::remove_file(path).unwrap();
+        assert!(matches!(
+            upload.multipart_part().await,
+            Err(Error::AttachmentRead { source, .. }) if source.kind() == std::io::ErrorKind::NotFound
+        ));
+    }
+
+    #[tokio::test]
+    async fn multipart_upload_reports_changes_after_opening() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("notes.txt");
+        std::fs::write(&path, b"old").unwrap();
+        let metadata = path.metadata().unwrap();
+        let upload =
+            AttachmentUpload::new("notes.txt".into(), "text/plain", path.clone(), &metadata);
+        let part = upload.multipart_part().await.unwrap();
+
+        std::fs::write(path, b"now longer").unwrap();
+        let result = Form::new()
+            .part("files[0]", part)
+            .into_stream()
+            .try_collect::<Vec<_>>()
+            .await;
+        let error = Error::from(result.unwrap_err());
+        assert!(matches!(error, Error::Network(_)));
+        let error = Error::from_upload_request(error);
+        assert!(matches!(error, Error::AttachmentChanged { .. }));
+        assert_eq!(
+            error.to_string(),
+            "Attachment notes.txt changed since it was selected. Remove and attach it again."
+        );
     }
 }

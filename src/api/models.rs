@@ -1,4 +1,7 @@
 use std::collections::HashMap;
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -294,7 +297,53 @@ pub(crate) struct SendMessageRequest<'a> {
 pub struct AttachmentUpload {
     pub filename: String,
     pub content_type: &'static str,
-    pub bytes: bytes::Bytes,
+    pub(super) path: PathBuf,
+    file: AttachmentFileMetadata,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AttachmentFileMetadata {
+    size: u64,
+    device: u64,
+    inode: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl From<&Metadata> for AttachmentFileMetadata {
+    fn from(metadata: &Metadata) -> Self {
+        Self {
+            size: metadata.len(),
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
+impl AttachmentUpload {
+    pub fn new(
+        filename: String,
+        content_type: &'static str,
+        path: PathBuf,
+        metadata: &Metadata,
+    ) -> Self {
+        Self {
+            filename,
+            content_type,
+            path,
+            file: metadata.into(),
+        }
+    }
+
+    pub fn size(&self) -> u64 {
+        self.file.size
+    }
+
+    pub(super) fn matches_file(&self, metadata: &Metadata) -> bool {
+        self.file == AttachmentFileMetadata::from(metadata)
+    }
 }
 
 #[derive(Debug, Deserialize)]

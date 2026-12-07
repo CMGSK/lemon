@@ -146,7 +146,7 @@ impl Entry {
             .iter()
             .map(|upload| Attachment::File {
                 name: upload.filename.clone().into(),
-                size: file_size(upload.bytes.len() as u64).into(),
+                size: file_size(upload.size()).into(),
                 url: None,
             })
             .collect();
@@ -627,11 +627,16 @@ mod tests {
     #[test]
     fn image_only_send_retries_with_the_original_attachment() {
         let mut timeline = Timeline::default();
-        let images = vec![AttachmentUpload {
-            filename: "cat.png".into(),
-            content_type: "image/png",
-            bytes: bytes::Bytes::from_static(b"image data"),
-        }];
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cat.png");
+        std::fs::write(&path, b"image data").unwrap();
+        let metadata = path.metadata().unwrap();
+        let images = vec![AttachmentUpload::new(
+            "cat.png".into(),
+            "image/png",
+            path,
+            &metadata,
+        )];
         let nonce = timeline.push_pending(me(), "".into(), images.clone());
         assert_eq!(
             timeline.next_to_send(),

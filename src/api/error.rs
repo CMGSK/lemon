@@ -1,4 +1,6 @@
+use std::error::Error as _;
 use std::fmt;
+use std::sync::Arc;
 
 use serde::Deserialize;
 
@@ -10,6 +12,13 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("Couldn't reach the server: {0}")]
     Network(#[from] reqwest::Error),
+    #[error("Couldn't read attachment {filename}: {source}")]
+    AttachmentRead {
+        filename: String,
+        source: Arc<std::io::Error>,
+    },
+    #[error("Attachment {filename} changed since it was selected. Remove and attach it again.")]
+    AttachmentChanged { filename: String },
     #[error("{origin} doesn't look like a Fluxer instance")]
     NotAnInstance { origin: String },
     #[error("The server answered {0}")]
@@ -28,6 +37,35 @@ pub enum Error {
     WebAuthnOnly,
     #[error("The request stopped unexpectedly: {0}")]
     Interrupted(#[from] tokio::task::JoinError),
+}
+
+impl Error {
+    /// Recover local attachment errors that reqwest wraps while streaming a
+    /// multipart request, without changing how other requests handle errors.
+    pub(super) fn from_upload_request(error: Self) -> Self {
+        let Self::Network(request) = &error else {
+            return error;
+        };
+        let mut source = request.source();
+        while let Some(cause) = source {
+            match cause.downcast_ref::<Self>() {
+                Some(Self::AttachmentRead { filename, source }) => {
+                    return Self::AttachmentRead {
+                        filename: filename.clone(),
+                        source: source.clone(),
+                    };
+                }
+                Some(Self::AttachmentChanged { filename }) => {
+                    return Self::AttachmentChanged {
+                        filename: filename.clone(),
+                    };
+                }
+                _ => {}
+            }
+            source = cause.source();
+        }
+        error
+    }
 }
 
 #[derive(Debug, Deserialize, thiserror::Error)]

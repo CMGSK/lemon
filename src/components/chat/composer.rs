@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Cursor, Read as _};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,12 +16,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::api::AttachmentUpload;
+use crate::runtime::spawn_request;
 
 pub struct Composer {
     input: Entity<TextareaState>,
     attachments: Vec<DraftAttachment>,
     next_attachment_id: usize,
     picker: Option<Task<()>>,
+    checking_attachments: Option<Task<()>>,
     attachment_error: Option<SharedString>,
     _enter: Subscription,
 }
@@ -30,6 +32,7 @@ struct DraftAttachment {
     id: usize,
     upload: AttachmentUpload,
     thumbnail: Option<Arc<RenderImage>>,
+    error: Option<SharedString>,
 }
 
 #[derive(Clone, Copy)]
@@ -80,6 +83,7 @@ impl Composer {
             attachments: Vec::new(),
             next_attachment_id: 0,
             picker: None,
+            checking_attachments: None,
             attachment_error: None,
             _enter: enter,
         }
@@ -90,11 +94,54 @@ impl Composer {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.input.read(cx).value();
-        let text = value.trim();
-        if self.picker.is_some() || (text.is_empty() && self.attachments.is_empty()) {
+        if self.picker.is_some() || self.checking_attachments.is_some() {
             return;
         }
+        if self.attachments.is_empty() {
+            if !self.input.read(cx).value().trim().is_empty() {
+                self.submit_draft(window, cx);
+            }
+            return;
+        }
+
+        let uploads: Vec<_> = self
+            .attachments
+            .iter()
+            .map(|file| file.upload.clone())
+            .collect();
+        self.attachment_error = None;
+        self.checking_attachments = Some(spawn_request(
+            window,
+            cx,
+            async move {
+                Ok(futures::future::join_all(
+                    uploads
+                        .iter()
+                        .map(|upload| async move { upload.open_for_upload().await.err() }),
+                )
+                .await)
+            },
+            |this, result, window, cx| {
+                this.checking_attachments = None;
+                match result {
+                    Ok(errors) => {
+                        for (file, error) in this.attachments.iter_mut().zip(errors) {
+                            file.error = error.map(|error| error.to_string().into());
+                        }
+                        if this.attachments.iter().all(|file| file.error.is_none()) {
+                            this.submit_draft(window, cx);
+                        }
+                    }
+                    Err(error) => this.attachment_error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            },
+        ));
+        cx.notify();
+    }
+
+    fn submit_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.input.read(cx).value();
         let uploads = self
             .attachments
             .drain(..)
@@ -106,7 +153,7 @@ impl Composer {
             })
             .collect();
         cx.emit(Submit {
-            text: text.to_owned().into(),
+            text: value.trim().to_owned().into(),
             uploads,
         });
         self.input
@@ -121,7 +168,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.picker.is_some() {
+        if self.picker.is_some() || self.checking_attachments.is_some() {
             return;
         }
         let staged = self.attachments.len();
@@ -172,6 +219,9 @@ impl Composer {
     }
 
     fn remove_attachment(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.checking_attachments.is_some() {
+            return;
+        }
         if let Some(index) = self.attachments.iter().position(|file| file.id == id) {
             if let Some(thumbnail) = self.attachments.remove(index).thumbnail {
                 cx.drop_image(thumbnail, Some(window));
@@ -204,6 +254,16 @@ impl Composer {
                             .rounded_md()
                             .bg(cx.theme().muted)
                             .child(file.preview())
+                            .when(file.error.is_some(), |tile| {
+                                tile.child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .rounded_md()
+                                        .border_2()
+                                        .border_color(cx.theme().danger),
+                                )
+                            })
                             .child(
                                 div().absolute().top_1().right_1().child(
                                     Button::new("remove-attachment")
@@ -211,7 +271,8 @@ impl Composer {
                                         .xsmall()
                                         .icon(IconName::Close)
                                         .accessibility_label(label.clone())
-                                        .tooltip(label)
+                                        .tooltip(file.error.clone().unwrap_or_else(|| label.into()))
+                                        .disabled(self.checking_attachments.is_some())
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.remove_attachment(id, window, cx);
                                         })),
@@ -225,6 +286,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = InputGroup::new("composer-input")
+            .readonly(self.checking_attachments.is_some())
             .input(Textarea::new(&self.input).min_h_0())
             .addon(
                 InputGroupAddon::new("composer-actions")
@@ -243,7 +305,9 @@ impl Render for Composer {
                                 .icon(icon)
                                 .accessibility_label(picker.label())
                                 .tooltip(picker.label())
-                                .disabled(self.picker.is_some())
+                                .disabled(
+                                    self.picker.is_some() || self.checking_attachments.is_some(),
+                                )
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.pick_files(picker, window, cx);
                                 }))
@@ -259,9 +323,14 @@ impl Render for Composer {
             .pb_4()
             .gap_1()
             .child(input)
-            .when_some(self.attachment_error.clone(), |this, error| {
-                this.child(div().text_xs().text_color(cx.theme().danger).child(error))
-            })
+            .when_some(
+                self.attachment_error
+                    .clone()
+                    .or_else(|| self.attachments.iter().find_map(|file| file.error.clone())),
+                |this, error| {
+                    this.child(div().text_xs().text_color(cx.theme().danger).child(error))
+                },
+            )
     }
 }
 
@@ -319,38 +388,34 @@ impl DraftAttachment {
             .to_string_lossy()
             .into_owned();
         let file = File::open(path).with_context(|| format!("Couldn't open {filename}"))?;
-        let size = file
+        let metadata = file
             .metadata()
-            .with_context(|| format!("Couldn't check the size of {filename}"))?
-            .len();
-        let too_large = || format!("{filename} exceeds the {MAX_ATTACHMENT_MB} Mb per-file limit.");
-        anyhow::ensure!(size <= MAX_ATTACHMENT_BYTES, too_large());
+            .with_context(|| format!("Couldn't check the size of {filename}"))?;
+        anyhow::ensure!(metadata.is_file(), "{filename} is not a regular file");
+        anyhow::ensure!(
+            metadata.len() <= MAX_ATTACHMENT_BYTES,
+            "{filename} exceeds the {MAX_ATTACHMENT_MB} Mb per-file limit."
+        );
 
-        // Bound the read in case the file grows after the metadata check.
-        let mut bytes = Vec::with_capacity(size as usize);
-        file.take(MAX_ATTACHMENT_BYTES + 1)
-            .read_to_end(&mut bytes)
+        let reader = image::ImageReader::new(BufReader::new(file))
+            .with_guessed_format()
             .with_context(|| format!("Couldn't read {filename}"))?;
-        anyhow::ensure!(bytes.len() as u64 <= MAX_ATTACHMENT_BYTES, too_large());
-        let format = image::guess_format(&bytes).ok();
-        let thumbnail = format.and_then(|format| Self::image_thumbnail(&bytes, format));
+        let format = reader.format();
+        let thumbnail = format.and_then(|_| Self::image_thumbnail(reader));
         let content_type = format
             .map(|format| format.to_mime_type())
             .or_else(|| mime_guess::from_path(path).first_raw())
             .unwrap_or("application/octet-stream");
         Ok(Self {
             id,
-            upload: AttachmentUpload {
-                filename,
-                content_type,
-                bytes: bytes.into(),
-            },
+            upload: AttachmentUpload::new(filename, content_type, path.to_path_buf(), &metadata),
             thumbnail,
+            error: None,
         })
     }
 
-    fn image_thumbnail(bytes: &[u8], format: image::ImageFormat) -> Option<Arc<RenderImage>> {
-        let mut pixels = image::ImageReader::with_format(Cursor::new(bytes), format)
+    fn image_thumbnail(reader: image::ImageReader<BufReader<File>>) -> Option<Arc<RenderImage>> {
+        let mut pixels = reader
             .decode()
             .ok()?
             .thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE)
@@ -428,7 +493,7 @@ mod tests {
             assert!(attachment.thumbnail.is_none());
             assert_eq!(attachment.upload.filename, name);
             assert_eq!(attachment.upload.content_type, content_type);
-            assert_eq!(attachment.upload.bytes.as_ref(), bytes);
+            assert_eq!(attachment.upload.size(), bytes.len() as u64);
         }
     }
 }
