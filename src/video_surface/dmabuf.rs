@@ -1,0 +1,92 @@
+//! Samples a frame where the GPU decoded it, by importing its DMA-BUFs into
+//! the stream surface's Vulkan device.
+
+use std::os::fd::BorrowedFd;
+
+use anyhow::{Context as _, Result, anyhow};
+use webrtc_sys::vaapi_dmabuf::{DmaBufFrame, DmaBufPlane};
+use wgpu::hal::api::Vulkan;
+
+/// The device feature imports need, when the adapter has it.
+pub fn feature(adapter: &wgpu::Adapter) -> wgpu::Features {
+    adapter.features() & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF
+}
+
+pub fn supported(device: &wgpu::Device) -> bool {
+    device
+        .features()
+        .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+}
+
+/// Luma and interleaved chroma textures over the frame's video memory. They
+/// read garbage once the frame is gone, so keep it until the GPU is done.
+pub fn import(device: &wgpu::Device, frame: &DmaBufFrame) -> Result<[wgpu::Texture; 2]> {
+    let (width, height) = (frame.width as u32, frame.height as u32);
+    let [luma, chroma] = &frame.planes;
+    Ok([
+        plane(device, luma, wgpu::TextureFormat::R8Unorm, (width, height))?,
+        plane(
+            device,
+            chroma,
+            wgpu::TextureFormat::Rg8Unorm,
+            (width.div_ceil(2), height.div_ceil(2)),
+        )?,
+    ])
+}
+
+fn plane(
+    device: &wgpu::Device,
+    plane: &DmaBufPlane,
+    format: wgpu::TextureFormat,
+    (width, height): (u32, u32),
+) -> Result<wgpu::Texture> {
+    // SAFETY: the frame owns the fd and outlives this call. Vulkan takes the
+    // duplicate.
+    let fd = unsafe { BorrowedFd::borrow_raw(plane.fd) }.try_clone_to_owned()?;
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let raw = {
+        // SAFETY: the raw device is only used to create the texture below.
+        let hal = unsafe { device.as_hal::<Vulkan>() }.context("not a Vulkan device")?;
+        let desc = wgpu::hal::TextureDescriptor {
+            label: Some("stream plane"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
+            memory_flags: wgpu::hal::MemoryFlags::empty(),
+            view_formats: Vec::new(),
+        };
+        // SAFETY: the fd holds a `width`×`height` plane of `format` at the
+        // given offset and pitch, laid out as `modifier` says.
+        unsafe {
+            hal.texture_from_dmabuf_fd(
+                fd,
+                &desc,
+                plane.modifier,
+                plane.pitch.into(),
+                plane.offset.into(),
+            )
+        }
+        .map_err(|error| anyhow!("{error}"))?
+    };
+    let desc = wgpu::TextureDescriptor {
+        label: Some("stream plane"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    };
+    // SAFETY: `raw` was created on this device from a matching descriptor.
+    Ok(unsafe {
+        device.create_texture_from_hal::<Vulkan>(raw, &desc, wgpu::TextureUses::UNINITIALIZED)
+    })
+}

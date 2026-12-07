@@ -19,6 +19,10 @@
 #include "api/make_ref_counted.h"
 #include "livekit/dmabuf_video_frame_buffer.h"
 
+#if defined(USE_VAAPI_VIDEO_DECODER)
+#include "vaapi/vaapi_surface_buffer.h"
+#endif
+
 namespace livekit_ffi {
 
 VideoFrameBuffer::VideoFrameBuffer(
@@ -367,6 +371,14 @@ std::unique_ptr<VideoFrameBuffer> new_native_buffer_from_dmabuf(
     int width,
     int height,
     int pixel_format) {
+#if defined(USE_VAAPI_VIDEO_DECODER)
+  // A surface the VA-API converter made: wrap the surface itself, so the
+  // VA-API encoder can take it without a copy.
+  if (lk_vaapi_surface* surface = lk_vaapi_surface_find(dmabuf_fd)) {
+    return std::make_unique<VideoFrameBuffer>(
+        webrtc::make_ref_counted<webrtc::VaapiSurfaceBuffer>(surface));
+  }
+#endif
   return std::make_unique<VideoFrameBuffer>(
       webrtc::make_ref_counted<livekit::DmaBufVideoFrameBuffer>(
           dmabuf_fd, width, height,

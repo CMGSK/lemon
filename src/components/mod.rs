@@ -14,6 +14,8 @@ mod settings_overlay;
 mod share_settings_menu;
 pub(crate) mod sign_out_button;
 mod stream_stats;
+#[cfg(target_os = "linux")]
+mod stream_surface;
 mod stream_volume;
 pub mod theme_toggle;
 pub mod user_avatar;

@@ -73,7 +73,7 @@ pub struct Group {
 }
 
 /// The panel's contents, with `—` for anything not known yet.
-fn groups(stats: Option<&StreamStats>, shown_fps: Option<f64>, streamer: &str) -> Vec<Group> {
+fn groups(stats: Option<&StreamStats>, streamer: &str) -> Vec<Group> {
     let video = stats.and_then(|stats| stats.video.as_ref());
     let v = |field: fn(&VideoStats) -> Option<String>| known(video.and_then(field));
     let mut groups = vec![Group {
@@ -90,7 +90,7 @@ fn groups(stats: Option<&StreamStats>, shown_fps: Option<f64>, streamer: &str) -
                     fps(video.and_then(|v| v.received_fps)),
                     fps(video.and_then(|v| v.decoded_fps)),
                     fps(video.and_then(|v| v.output_fps)),
-                    fps(shown_fps),
+                    fps(video.and_then(|v| v.shown_fps)),
                 ),
             ),
             ("Bitrate", v(|v| v.bitrate.map(bitrate))),
@@ -206,12 +206,7 @@ pub fn badge(video: Option<&VideoStats>, cx: &App) -> impl IntoElement {
         .child(div().child(format!("· {}", badge_details(video))))
 }
 
-pub fn panel(
-    stats: Option<&StreamStats>,
-    shown_fps: Option<f64>,
-    streamer: &str,
-    cx: &App,
-) -> impl IntoElement {
+pub fn panel(stats: Option<&StreamStats>, streamer: &str, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let mono = theme.mono_font_family.clone();
@@ -228,7 +223,7 @@ pub fn panel(
         .bg(theme.background.opacity(0.85))
         .text_xs()
         .child(div().text_sm().font_semibold().child("Stats for nerds"))
-        .children(groups(stats, shown_fps, streamer).into_iter().map(|group| {
+        .children(groups(stats, streamer).into_iter().map(|group| {
             v_flex()
                 .gap_0p5()
                 .child(div().font_semibold().text_color(muted).child(group.title))
@@ -262,6 +257,7 @@ mod tests {
             hardware: Some(true),
             resolution: Some((1920, 1080)),
             decoded_fps: Some(59.7),
+            shown_fps: Some(58.0),
             bitrate: Some(4_250_000.0),
             packets_lost: 3,
             loss_percent: Some(0.25),
@@ -309,7 +305,7 @@ mod tests {
             }),
             connection: None,
         };
-        let groups = groups(Some(&stats), Some(58.0), "ame");
+        let groups = groups(Some(&stats), "ame");
         assert_eq!(row(&groups, "Video", "Bitrate"), "4.25 Mbps");
         assert_eq!(row(&groups, "Video", "Hardware"), "yes");
         assert_eq!(row(&groups, "Video", "Packets lost"), "3 (0.25%)");
@@ -326,7 +322,7 @@ mod tests {
 
     #[test]
     fn the_panel_has_no_audio_group_without_audio() {
-        let groups = groups(None, None, "ame");
+        let groups = groups(None, "ame");
         assert!(groups.iter().all(|group| group.title != "Audio"));
         assert_eq!(row(&groups, "Video", "Codec"), "—");
         assert_eq!(row(&groups, "Video", "Frames dropped"), "—");

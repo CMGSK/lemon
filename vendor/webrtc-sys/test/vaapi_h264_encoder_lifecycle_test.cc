@@ -42,7 +42,7 @@
  *       -Wl,--wrap=vaCreateSurfaces,--wrap=vaDestroySurfaces \
  *       -Wl,--wrap=vaCreateImage,--wrap=vaDeriveImage,--wrap=vaDestroyImage \
  *       -Wl,--wrap=vaBeginPicture,--wrap=vaEndPicture,--wrap=vaTerminate \
- *       -lva -lva-drm -o vaapi_h264_encoder_lifecycle_test &&
+ *       -lyuv -lva -lva-drm -o vaapi_h264_encoder_lifecycle_test &&
  *     ./vaapi_h264_encoder_lifecycle_test
  */
 
@@ -497,8 +497,8 @@ bool EncodeFrame(VaapiH264EncoderWrapper& encoder,
   }
   ++frame_index;
   std::vector<uint8_t> output;
-  const bool result = encoder.Encode(VA_FOURCC_I420, y.data(), u.data(),
-                                     v.data(), force_idr, output);
+  const bool result = encoder.Encode(y.data(), kWidth, u.data(), kWidth / 2,
+                                     v.data(), kWidth / 2, force_idr, output);
   if (encode_result) {
     *encode_result = result;
   }

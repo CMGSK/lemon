@@ -15,6 +15,10 @@
 
 #include "rtc_base/logging.h"
 
+#ifdef USE_VAAPI_FFMPEG_ENCODER
+extern "C" VADisplay lk_ffmpeg_display(void);
+#endif
+
 static bool check_h264_encoding_support(VADisplay va_display) {
   VAProfile profile_list[] = {VAProfileH264High, VAProfileH264Main,
                               VAProfileH264ConstrainedBaseline};
@@ -118,6 +122,15 @@ VaapiDisplayDrm::~VaapiDisplayDrm() {
 
 bool VaapiDisplayDrm::Open() {
   Close();
+#ifdef USE_VAAPI_FFMPEG_ENCODER
+  // Capture owns a process-lifetime FFmpeg device. Sharing its display lets
+  // the encoder submit capture surfaces directly; IDs are display-local.
+  VADisplay shared = lk_ffmpeg_display();
+  if (check_h264_encoding_support(shared)) {
+    va_display_ = shared;
+    return true;
+  }
+#endif
   va_display_ = va_open_display_drm(&drm_fd_);
   if (!va_display_) {
     RTC_LOG(LS_ERROR) << "Failed to open VA drm display. Maybe the AMD video "
@@ -133,7 +146,8 @@ bool VaapiDisplayDrm::isOpen() const {
 
 void VaapiDisplayDrm::Close() {
   if (va_display_) {
-    vaTerminate(va_display_);
+    if (drm_fd_ >= 0)
+      vaTerminate(va_display_);
     va_display_ = nullptr;
   }
   if (drm_fd_ >= 0) {

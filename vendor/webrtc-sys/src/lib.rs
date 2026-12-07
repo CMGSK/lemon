@@ -39,6 +39,9 @@ pub mod rtp_sender;
 pub mod rtp_transceiver;
 pub mod video_frame;
 pub mod video_frame_buffer;
+pub mod vaapi_capture;
+pub mod vaapi_dmabuf;
+pub mod vaapi_encoder;
 pub mod video_track;
 pub mod webrtc;
 pub mod yuv_helper;
@@ -62,6 +65,8 @@ pub(crate) use impl_thread_safety;
 
 unsafe extern "C" {
     fn livekit_ffi_set_audio_track_volume(id: *const u8, id_len: usize, volume: f64);
+    fn livekit_ffi_set_screen_share_bitrate(bps: u64);
+    fn livekit_ffi_set_sender_max_bitrate(id: *const u8, id_len: usize, bps: u64) -> bool;
 }
 
 /// Sets how loud a received audio track plays, from 0 for silent to 10, by
@@ -69,4 +74,23 @@ unsafe extern "C" {
 pub fn set_audio_track_volume(id: &str, volume: f64) {
     // SAFETY: the id is read during the call only.
     unsafe { livekit_ffi_set_audio_track_volume(id.as_ptr(), id.len(), volume.clamp(0.0, 10.0)) }
+}
+
+/// Caps the send bandwidth of every peer connection, live and new, while a
+/// screen share is live, or lifts the cap with `None`.
+///
+/// Holds WebRTC's bandwidth estimate at `bps` while the screen is calm, so it
+/// is ready when the screen gets busy. Set it to the share's bitrate plus room
+/// for the audio.
+pub fn set_screen_share_bitrate(bps: Option<u64>) {
+    // SAFETY: takes a plain number.
+    unsafe { livekit_ffi_set_screen_share_bitrate(bps.unwrap_or(0)) }
+}
+
+/// Sets the most the sender of the local track `id` (its `MediaStreamTrack`
+/// id) sends, without republishing, or lifts it with `None`. Returns whether
+/// a published sender took it.
+pub fn set_sender_max_bitrate(id: &str, bps: Option<u64>) -> bool {
+    // SAFETY: the id is read during the call only.
+    unsafe { livekit_ffi_set_sender_max_bitrate(id.as_ptr(), id.len(), bps.unwrap_or(0)) }
 }

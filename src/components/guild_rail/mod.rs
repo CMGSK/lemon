@@ -3,7 +3,7 @@ mod guild_button;
 use gpui_kit::component::{ActiveTheme as _, spinner::Spinner, tooltip::Tooltip};
 use gpui_kit::*;
 
-use crate::api::{AttachmentLimits, Guild, GuildId, Session};
+use crate::api::{Guild, GuildId, Media, Session};
 use crate::components::loadable::Loadable;
 use crate::runtime::spawn_request;
 use guild_button::GuildButton;
@@ -17,26 +17,26 @@ pub struct GuildRail {
 #[derive(Clone)]
 pub struct GuildSelected {
     pub id: GuildId,
+    pub features: Vec<String>,
     pub name: SharedString,
     pub icon: Option<SharedString>,
     pub banner: Option<SharedString>,
-    pub attachment_limits: AttachmentLimits,
 }
 
 impl EventEmitter<GuildSelected> for GuildRail {}
 
 impl GuildRail {
     pub fn new(session: Session, window: &Window, cx: &mut Context<Self>) -> Self {
-        let request_session = session.clone();
+        let media = session.media().clone();
         let load = spawn_request(
             window,
             cx,
-            async move { request_session.guilds().await },
+            async move { session.guilds().await },
             move |this, result, _, cx| {
                 let guilds = result.map(|guilds| {
                     guilds
                         .iter()
-                        .map(|guild| GuildSelected::new(guild, &session))
+                        .map(|guild| GuildSelected::new(guild, &media))
                         .collect::<Vec<_>>()
                 });
                 this.guilds = guilds.into();
@@ -66,14 +66,13 @@ impl GuildRail {
 }
 
 impl GuildSelected {
-    fn new(guild: &Guild, session: &Session) -> Self {
-        let media = session.media();
+    fn new(guild: &Guild, media: &Media) -> Self {
         Self {
             id: guild.id.clone(),
+            features: guild.features.clone(),
             name: guild.name.clone().into(),
             icon: media.guild_icon(guild).map(Into::into),
             banner: media.guild_banner(guild).map(Into::into),
-            attachment_limits: session.attachment_limits(Some(guild)),
         }
     }
 }

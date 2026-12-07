@@ -16,7 +16,12 @@ pub fn button(call: &Entity<VoiceCall>) -> impl IntoElement {
         .icon(IconName::ChevronUp)
         .tooltip("Stream settings")
         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
-            menu.submenu(
+            let ceiling = call.read(cx).share_settings().limits.bitrate;
+            menu.label(format!(
+                "Video limit · {} Mbps",
+                ceiling as f64 / 1_000_000.0
+            ))
+            .submenu(
                 "Resolution",
                 window,
                 cx,
@@ -48,6 +53,11 @@ fn choices<T: Copy + PartialEq + 'static>(
         let mut settings = call.read(cx).share_settings();
         let chosen = *field(&mut settings);
         values.iter().fold(menu, |menu, &value| {
+            let mut candidate = settings;
+            *field(&mut candidate) = value;
+            if !candidate.allowed() {
+                return menu;
+            }
             let call = call.clone();
             menu.item(
                 PopupMenuItem::new(label(value))

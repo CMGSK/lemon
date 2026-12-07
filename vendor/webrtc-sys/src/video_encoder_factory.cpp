@@ -62,6 +62,10 @@
 #include "vaapi/vaapi_encoder_factory.h"
 #endif
 
+#if defined(USE_VAAPI_FFMPEG_ENCODER)
+#include "vaapi/vaapi_ffmpeg_encoder_factory.h"
+#endif
+
 #if defined(USE_JETSON_VIDEO_CODEC)
 #include "jetson/jetson_encoder_factory.h"
 #endif
@@ -266,28 +270,32 @@ void AddNvencFactory(
 void AddVaapiFactory(
     std::vector<VideoEncoderBackendFactory>& factories,
     bool preferred) {
+  bool added = false;
 #if defined(USE_VAAPI_VIDEO_CODEC)
   if (webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
     AddBackendFactory(
         factories,
         VideoEncoderBackend::Vaapi,
         std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
-    return;
-  }
-
-  if (preferred) {
-    RTC_LOG(LS_WARNING)
-        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI "
-           "is unavailable; falling back to other encoders.";
-  }
-#else
-  (void)factories;
-  if (preferred) {
-    RTC_LOG(LS_WARNING)
-        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI support "
-           "is not compiled in; falling back to other encoders.";
+    added = true;
   }
 #endif
+#if defined(USE_VAAPI_FFMPEG_ENCODER)
+  if (webrtc::VaapiFfmpegVideoEncoderFactory::IsSupported()) {
+    AddBackendFactory(
+        factories,
+        VideoEncoderBackend::Vaapi,
+        std::make_unique<webrtc::VaapiFfmpegVideoEncoderFactory>());
+    added = true;
+  }
+#endif
+  (void)factories;
+  if (!added && preferred) {
+    RTC_LOG(LS_WARNING)
+        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI "
+           "is unavailable or not compiled in; falling back to other "
+           "encoders.";
+  }
 }
 
 }  // namespace
@@ -335,12 +343,18 @@ rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
   }
 #endif
 
+  bool has_vaapi = false;
 #if defined(USE_VAAPI_VIDEO_CODEC)
-  if (webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
+  has_vaapi = has_vaapi || webrtc::VAAPIVideoEncoderFactory::IsSupported();
+#endif
+#if defined(USE_VAAPI_FFMPEG_ENCODER)
+  has_vaapi =
+      has_vaapi || webrtc::VaapiFfmpegVideoEncoderFactory::IsSupported();
+#endif
+  if (has_vaapi) {
     backends.push_back(VideoEncoderBackend::Vaapi);
     has_hardware_backend = true;
   }
-#endif
 
   if (has_hardware_backend && !hardware_backend_listed) {
     backends.push_back(VideoEncoderBackend::Hardware);
