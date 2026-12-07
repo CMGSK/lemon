@@ -46,6 +46,7 @@ pub struct Submit {
 impl EventEmitter<Submit> for Composer {}
 
 const MAX_ROWS: usize = 10;
+const MAX_ATTACHMENTS: usize = 10;
 const THUMBNAIL_SIZE: u32 = 144;
 
 impl Composer {
@@ -120,12 +121,13 @@ impl Composer {
         if self.picker.is_some() {
             return;
         }
+        let staged = self.attachments.len();
         let executor = cx.background_executor().clone();
         let first_id = self.next_attachment_id;
         self.attachment_error = None;
         self.picker = Some(cx.spawn_in(window, async move |view, cx| {
             let result = async {
-                let paths = picker.select().await?;
+                let paths = picker.select(staged).await?;
                 executor
                     .spawn(async move {
                         paths
@@ -171,6 +173,7 @@ impl Composer {
             if let Some(thumbnail) = self.attachments.remove(index).thumbnail {
                 cx.drop_image(thumbnail, Some(window));
             }
+            self.attachment_error = None;
             self.focus(window, cx);
             cx.notify();
         }
@@ -267,8 +270,11 @@ impl AttachmentPicker {
         }
     }
 
-    async fn select(self) -> anyhow::Result<Vec<PathBuf>> {
+    async fn select(self, staged: usize) -> anyhow::Result<Vec<PathBuf>> {
         use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
+
+        let limit_error = || format!("You can attach up to {MAX_ATTACHMENTS} files per message.");
+        anyhow::ensure!(staged < MAX_ATTACHMENTS, limit_error());
 
         let mut request = OpenFileRequest::default()
             .title("Open File")
@@ -292,11 +298,13 @@ impl AttachmentPicker {
             Err(ashpd::Error::Response(_)) => return Ok(Vec::new()),
             Err(error) => return Err(error).context("Couldn't select files"),
         };
-        Ok(selection
+        let paths: Vec<_> = selection
             .uris()
             .iter()
             .filter_map(|uri| reqwest::Url::parse(uri.as_str()).ok()?.to_file_path().ok())
-            .collect())
+            .collect();
+        anyhow::ensure!(staged + paths.len() <= MAX_ATTACHMENTS, limit_error());
+        Ok(paths)
     }
 }
 
@@ -361,7 +369,18 @@ impl DraftAttachment {
 
 #[cfg(test)]
 mod tests {
-    use super::DraftAttachment;
+    use super::{AttachmentPicker, DraftAttachment};
+
+    #[test]
+    fn both_pickers_reject_an_eleventh_attachment_before_opening() {
+        for picker in [AttachmentPicker::Media, AttachmentPicker::Files] {
+            let error = futures::executor::block_on(picker.select(10)).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "You can attach up to 10 files per message."
+            );
+        }
+    }
 
     #[test]
     fn stages_non_image_files_without_decoding_them() {
