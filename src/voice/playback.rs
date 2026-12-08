@@ -20,15 +20,26 @@ impl Default for StreamAudio {
 
 /// Plays at the output volume, and a stream at its own on top. Takes effect
 /// once the publication is subscribed, so it is applied again on each
-/// subscription. A muted stream's audio is not sent to us.
-pub(super) fn apply(output_volume: u8, stream: StreamAudio, publication: &RemoteTrackPublication) {
+/// subscription. A silenced stream's audio is not sent to us.
+pub(super) fn apply(
+    publication: &RemoteTrackPublication,
+    deafened: bool,
+    output_volume: u8,
+    stream: StreamAudio,
+) {
     let Some(RemoteTrack::Audio(track)) = publication.track() else {
         return;
     };
     let mut volume = gain(output_volume);
     if publication.source() == TrackSource::ScreenshareAudio {
-        publication.set_enabled(!stream.muted);
+        // It skips the server when the track is already as asked, so nothing
+        // else may turn the track on or off.
+        publication.set_enabled(!deafened && !stream.muted);
         volume *= gain(stream.volume);
+    } else if deafened {
+        track.disable();
+    } else {
+        track.enable();
     }
     webrtc_sys::set_audio_track_volume(&track.rtc_track().id(), volume);
 }

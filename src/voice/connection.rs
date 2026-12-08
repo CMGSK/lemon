@@ -294,7 +294,7 @@ impl Live {
                     Some(Request::StopSharing) => self.share = None,
                     Some(Request::StreamAudio(audio)) => {
                         self.stream_audio = audio;
-                        self.apply_volumes();
+                        self.update_playback();
                     }
                     Some(Request::Audio(settings)) => self.set_audio(settings),
                     Some(Request::MicBitrate(bitrate)) => {
@@ -339,19 +339,20 @@ impl Live {
         }
         self.input_volume.set(settings.input.volume);
         self.settings = settings;
-        self.apply_volumes();
+        self.update_playback();
     }
 
-    fn apply_volumes(&self) {
+    fn update_playback(&self) {
         for participant in self.room.remote_participants().into_values() {
             for publication in participant.track_publications().into_values() {
-                self.apply_volume(&publication);
+                self.play(&publication);
             }
         }
     }
 
-    fn apply_volume(&self, publication: &RemoteTrackPublication) {
-        playback::apply(self.settings.output.volume, self.stream_audio, publication);
+    fn play(&self, publication: &RemoteTrackPublication) {
+        let output_volume = self.settings.output.volume;
+        playback::apply(publication, self.deafened, output_volume, self.stream_audio);
     }
 
     fn mute(&mut self, muted: bool, deafened: bool) {
@@ -362,15 +363,7 @@ impl Live {
             }
         }
         self.deafened = deafened;
-        let participants = self.room.remote_participants();
-        let publications = participants
-            .values()
-            .flat_map(|participant| participant.track_publications().into_values());
-        for publication in publications {
-            if let Some(RemoteTrack::Audio(track)) = publication.track() {
-                play(&track, !deafened);
-            }
-        }
+        self.update_playback();
     }
 
     async fn update_speaking(&mut self) {
@@ -388,14 +381,8 @@ impl Live {
 
     /// Returns false once the room is gone.
     fn handle(&mut self, event: RoomEvent) -> bool {
-        if let RoomEvent::TrackSubscribed {
-            track: RemoteTrack::Audio(track),
-            publication,
-            ..
-        } = &event
-        {
-            play(track, !self.deafened);
-            self.apply_volume(publication);
+        if let RoomEvent::TrackSubscribed { publication, .. } = &event {
+            self.play(publication);
         }
         match &event {
             RoomEvent::Connected {
@@ -436,13 +423,6 @@ impl Live {
         }
         self.screenshare.handle(&self.room, event);
         true
-    }
-}
-
-fn play(track: &RemoteAudioTrack, playing: bool) {
-    match playing {
-        true => track.enable(),
-        false => track.disable(),
     }
 }
 
