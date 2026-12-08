@@ -20,9 +20,10 @@ pub use captcha::CaptchaError;
 pub use client::{Authenticated, AvatarUrls, Client, LoginOutcome, Media, Session, TotpChallenge};
 pub use embed::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
 pub use error::{ApiError, Error, Result};
-pub use gateway::{Gateway, GatewayEvent, MessageEvent, VoiceServer, VoiceSession};
+pub use gateway::{Gateway, GatewayEvent, MemberSearch, MessageEvent, VoiceServer, VoiceSession};
 pub use members::{
     GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate, MemberRange,
+    MembersChunk,
 };
 pub use models::{
     Attachment, AttachmentUpload, Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId,

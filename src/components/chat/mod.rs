@@ -12,6 +12,10 @@ mod external_video;
 #[cfg(test)]
 mod live_tests;
 mod mention;
+mod mention_completion;
+mod mention_picker;
+mod mention_query;
+mod mention_target;
 mod message_row;
 mod picture;
 mod picture_frame;

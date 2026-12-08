@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use jiff::tz::TimeZone;
@@ -11,6 +12,7 @@ use super::picture::{Frame, Picture, Source};
 use super::send_queue::{Nonce, Pending};
 use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
 use crate::components::user_avatar::AvatarSource;
+use crate::guild_roles::Roles;
 use crate::markup::Rich;
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
@@ -19,6 +21,7 @@ const ATTACHMENT: Frame = Frame::Fit(400, 300);
 #[derive(Default)]
 pub struct Timeline {
     entries: Vec<Entry>,
+    roles: Arc<Roles>,
 }
 
 pub struct Entry {
@@ -32,6 +35,8 @@ pub struct Entry {
     pub sent_at: Timestamp,
     pub time_label: SharedString,
     pub delivery: Delivery,
+    /// Kept to relabel role mentions once the roles load.
+    mentions_roles: Option<api::Message>,
 }
 
 #[derive(Clone)]
@@ -82,7 +87,7 @@ impl Author {
 }
 
 impl Entry {
-    fn new(message: api::Message, media: &Media) -> Self {
+    fn new(message: api::Message, media: &Media, roles: &Roles) -> Self {
         let author = Author::new(&message.author, media);
         let mentions = message
             .mentions
@@ -93,10 +98,13 @@ impl Entry {
         let body = match message.kind {
             MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
             _ if embed::replaces_text(&message.content, &message.embeds) => None,
-            _ if !message.content.is_empty() => Some(Body::Text(content(&message))),
+            _ if !message.content.is_empty() => Some(Body::Text(content(&message, roles))),
             _ if !message.attachments.is_empty() || !embeds.is_empty() => None,
             _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
         };
+        let mentions_roles = (matches!(body, Some(Body::Text(_)))
+            && message.content.contains("<@&"))
+        .then(|| message.clone());
         let attachments = message
             .attachments
             .into_iter()
@@ -112,6 +120,7 @@ impl Entry {
             sent_at: message.timestamp,
             time_label: time_label(message.timestamp),
             delivery: Delivery::Sent(message.id),
+            mentions_roles,
         }
     }
 
@@ -144,6 +153,7 @@ impl Entry {
             sent_at: send.submitted_at,
             time_label: time_label(send.submitted_at),
             delivery,
+            mentions_roles: None,
         }
     }
 
@@ -198,12 +208,26 @@ impl Timeline {
         self.entries.iter().find_map(Entry::id)
     }
 
+    /// Relabels role mentions with `roles`, returning the entries it changed.
+    pub fn set_roles(&mut self, roles: Arc<Roles>) -> Vec<usize> {
+        self.roles = roles;
+        let roles = &self.roles;
+        let mut changed = Vec::new();
+        for (index, entry) in self.entries.iter_mut().enumerate() {
+            if let Some(message) = &entry.mentions_roles {
+                entry.body = Some(Body::Text(content(message, roles)));
+                changed.push(index);
+            }
+        }
+        changed
+    }
+
     pub fn prepend(&mut self, page: Vec<api::Message>, media: &Media) -> usize {
         let known: HashSet<&MessageId> = self.entries.iter().filter_map(Entry::id).collect();
         let page: Vec<Entry> = page
             .into_iter()
             .filter(|message| !known.contains(&message.id))
-            .map(|message| Entry::new(message, media))
+            .map(|message| Entry::new(message, media, &self.roles))
             .collect();
         let count = page.len();
         self.entries.splice(0..0, page);
@@ -220,7 +244,7 @@ impl Timeline {
             return self.settle(index, message, media);
         }
         if let Some(index) = self.find(&message.id) {
-            self.entries[index] = Entry::new(message, media);
+            self.entries[index] = Entry::new(message, media, &self.roles);
             return Change::Replaced(index);
         }
         let index = self
@@ -228,13 +252,14 @@ impl Timeline {
             .iter()
             .rposition(|entry| entry.id().is_some())
             .map_or(0, |last_sent| last_sent + 1);
-        self.entries.insert(index, Entry::new(message, media));
+        self.entries
+            .insert(index, Entry::new(message, media, &self.roles));
         Change::Inserted(index)
     }
 
     pub fn update(&mut self, message: api::Message, media: &Media) -> Option<Change> {
         let index = self.find(&message.id)?;
-        self.entries[index] = Entry::new(message, media);
+        self.entries[index] = Entry::new(message, media, &self.roles);
         Some(Change::Replaced(index))
     }
 
@@ -262,7 +287,7 @@ impl Timeline {
             self.entries.remove(index);
             return Change::Removed(index);
         }
-        self.entries[index] = Entry::new(message, media);
+        self.entries[index] = Entry::new(message, media, &self.roles);
         Change::Replaced(index)
     }
 
@@ -430,7 +455,7 @@ mod tests {
     fn with_attachments(content: &str, attachments: serde_json::Value) -> Entry {
         let mut message = message("1", "2", "2026-01-01T10:00:00Z", content);
         message.attachments = serde_json::from_value(attachments).expect("attachments");
-        Entry::new(message, &media())
+        Entry::new(message, &media(), &Roles::default())
     }
 
     fn picture(attachment: &Attachment) -> &Picture {
@@ -492,7 +517,7 @@ mod tests {
     fn with_embeds(content: &str, embeds: serde_json::Value) -> Entry {
         let mut message = message("1", "2", "2026-01-01T10:00:00Z", content);
         message.embeds = serde_json::from_value(embeds).expect("embeds");
-        Entry::new(message, &media())
+        Entry::new(message, &media(), &Roles::default())
     }
 
     #[test]
@@ -811,6 +836,33 @@ mod tests {
             .collect();
         assert_eq!(mentioned, [true, true, false]);
         assert_eq!(texts(&timeline)[0], "\u{2005}\u{2060}@me\u{2005} hi");
+    }
+
+    #[test]
+    fn relabels_role_mentions_when_roles_load() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(
+            vec![
+                message("1", "2", "2026-01-01T10:00:00Z", "plain"),
+                message("2", "2", "2026-01-01T10:01:00Z", "hi <@&9>"),
+            ],
+            &media(),
+        );
+        let role =
+            serde_json::from_value(json!({"id": "9", "name": "mods", "color": 0, "position": 1}))
+                .expect("role");
+
+        assert_eq!(
+            timeline.set_roles(Arc::new(Roles::new(
+                &serde_json::from_value(json!("1")).expect("guild"),
+                vec![role]
+            ))),
+            [1]
+        );
+        let Some(Body::Text(rich)) = &timeline.get(1).expect("entry").body else {
+            panic!("text body");
+        };
+        assert!(rich.text.contains("@mods"));
     }
 
     #[test]

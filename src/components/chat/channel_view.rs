@@ -9,12 +9,14 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::composer::{Composer, Submit};
+use super::mention_completion::MentionCompletion;
 use super::message_row::MessageRow;
 use super::picture_frame::ImagePreview;
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Timeline};
-use crate::api::{AttachmentLimits, ChannelId, MessageEvent, Session};
+use crate::api::{AttachmentLimits, ChannelId, MemberSearch, MembersChunk, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
+use crate::guild_roles::GuildRoles;
 use crate::image_lru::ImageLru;
 use crate::runtime::spawn_request;
 
@@ -34,6 +36,7 @@ pub struct ChannelView {
     hovered: Option<usize>,
     images: Entity<ImageLru>,
     _subscriptions: [Subscription; 3],
+    _roles_loaded: Option<Subscription>,
 }
 
 impl EventEmitter<ImagePreview> for ChannelView {}
@@ -104,9 +107,25 @@ impl ChannelView {
             hovered: None,
             images,
             _subscriptions: subscriptions,
+            _roles_loaded: None,
         };
         this.load_older(window, cx);
         this
+    }
+
+    pub fn in_guild(
+        mut self,
+        roles: Entity<GuildRoles>,
+        search: MemberSearch,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        roles.update(cx, |roles, cx| roles.load(cx));
+        let completion = cx.new(|cx| MentionCompletion::new(search, roles.clone(), cx));
+        self.composer
+            .update(cx, |composer, cx| composer.suggest_mentions(completion, cx));
+        self.relabel(&roles, cx);
+        self._roles_loaded = Some(cx.observe(&roles, |this, roles, cx| this.relabel(&roles, cx)));
+        self
     }
 
     fn load_older(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -225,6 +244,19 @@ impl ChannelView {
             Change::Removed(at) => scroller.splice(at..at + 1, 0, cx),
         });
         cx.notify();
+    }
+
+    fn relabel(&mut self, roles: &Entity<GuildRoles>, cx: &mut Context<Self>) {
+        let roles = roles.read(cx).roles().clone();
+        for index in self.timeline.set_roles(roles) {
+            self.apply_change(Change::Replaced(index), cx);
+        }
+    }
+
+    pub fn members_found(&mut self, chunk: MembersChunk, cx: &mut Context<Self>) {
+        let media = self.session.media();
+        self.composer
+            .update(cx, |composer, cx| composer.members_found(chunk, media, cx));
     }
 
     fn set_hovered(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {

@@ -24,6 +24,7 @@ use crate::components::video_overlay::VideoOverlay;
 use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_view::VoiceView;
 use crate::emoji;
+use crate::guild_roles::GuildRoles;
 use crate::image_lru::ImageLru;
 use crate::voice::{CallEvent, VoiceCall};
 
@@ -37,6 +38,7 @@ pub struct MainView {
     channels: Entity<ChannelList>,
     voice: Entity<VoiceMembers>,
     guild: Option<GuildSelected>,
+    roles: Option<Entity<GuildRoles>>,
     pane: Option<Pane>,
     members: Option<GuildMembers>,
     members_open: bool,
@@ -110,7 +112,9 @@ impl MainView {
                     this.guild = Some(guild.clone());
                     this.limits.know_guild_features(&guild.id, &guild.features);
                     this.pane = None;
-                    this.members = Some(this.guild_members(&guild.id, cx));
+                    let roles = cx.new(|_| GuildRoles::new(this.session.clone(), guild.id.clone()));
+                    this.members = Some(this.guild_members(&guild.id, roles.clone(), cx));
+                    this.roles = Some(roles);
                     this.channels
                         .update(cx, |channels, cx| channels.show_guild(guild, window, cx));
                     cx.notify();
@@ -153,6 +157,7 @@ impl MainView {
             channels,
             voice,
             guild: None,
+            roles: None,
             pane: None,
             members: None,
             members_open: true,
@@ -172,8 +177,18 @@ impl MainView {
             let limits = self
                 .limits
                 .attachments(self.guild.as_ref().map(|guild| &guild.id));
-            let view =
-                cx.new(|cx| ChannelView::new(sends, me, channel, images, limits, window, cx));
+            let guild = self
+                .guild
+                .as_ref()
+                .zip(self.roles.clone())
+                .map(|(guild, roles)| (roles, self.gateway.member_search(guild.id.clone())));
+            let view = cx.new(|cx| {
+                let view = ChannelView::new(sends, me, channel, images, limits, window, cx);
+                match guild {
+                    Some((roles, search)) => view.in_guild(roles, search, cx),
+                    None => view,
+                }
+            });
             let image_preview_subscription =
                 cx.subscribe_in(&view, window, Self::open_image_preview);
             self.pane = Some(Pane::Chat {
@@ -185,7 +200,7 @@ impl MainView {
                 call.view.update(cx, |view, _| view.hide_stream());
             }
             if self.members_open {
-                self.show_members(window, cx);
+                self.show_members(cx);
             }
             cx.notify();
             return;
@@ -347,6 +362,11 @@ impl MainView {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
                 }
             }
+            GatewayEvent::MembersChunk(chunk) => {
+                if let Some(Pane::Chat { view: chat, .. }) = &self.pane {
+                    chat.update(cx, |chat, cx| chat.members_found(chunk, cx));
+                }
+            }
             GatewayEvent::MemberList(update) => {
                 if let Some(members) = &self.members {
                     members
@@ -387,9 +407,14 @@ impl MainView {
         }
     }
 
-    fn guild_members(&self, guild: &GuildId, cx: &mut Context<Self>) -> GuildMembers {
-        let view = cx
-            .new(|_| MemberListView::new(self.session.clone(), guild.clone(), self.images.clone()));
+    fn guild_members(
+        &self,
+        guild: &GuildId,
+        roles: Entity<GuildRoles>,
+        cx: &mut Context<Self>,
+    ) -> GuildMembers {
+        let (session, images) = (self.session.clone(), self.images.clone());
+        let view = cx.new(|cx| MemberListView::new(session, guild.clone(), roles, images, cx));
         let ranges = cx.subscribe(&view, |this, _, event: &MemberRangesChanged, cx| {
             if this.members_open
                 && let Some(Pane::Chat { view: chat, .. }) = &this.pane
@@ -405,12 +430,12 @@ impl MainView {
         }
     }
 
-    fn show_members(&self, window: &Window, cx: &mut Context<Self>) {
+    fn show_members(&self, cx: &mut Context<Self>) {
         if let (Some(Pane::Chat { view: chat, .. }), Some(members)) = (&self.pane, &self.members) {
             let id = chat.read(cx).channel_id().clone();
             members
                 .view
-                .update(cx, |members, cx| members.show_channel(id, window, cx));
+                .update(cx, |members, cx| members.show_channel(id, cx));
         }
     }
 
@@ -421,10 +446,10 @@ impl MainView {
         }
     }
 
-    fn toggle_members(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_members(&mut self, cx: &mut Context<Self>) {
         self.members_open = !self.members_open;
         if self.members_open {
-            self.show_members(window, cx);
+            self.show_members(cx);
         } else {
             self.hide_members(cx);
         }
@@ -460,7 +485,7 @@ impl MainView {
                     .small()
                     .icon(icon)
                     .tooltip(tooltip)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_members(window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_members(cx))),
             )
     }
 
