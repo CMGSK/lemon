@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
-      RUSTUP_TOOLCHAIN: nightly
+      RUSTUP_TOOLCHAIN: '1.100.1'
       CARGO_TERM_COLOR: always
       # Omit debug symbols from dev and test builds to save disk space.
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        run: rustup toolchain install nightly --profile minimal --component rustfmt,clippy
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
 
       - name: Check formatting
         run: cargo fmt --all -- --check
