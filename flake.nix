@@ -41,6 +41,16 @@
         # The VA-API encoder dlopens libva directly; without it, screen shares
         # fall back to the software OpenH264 encoder.
         libva
+      ]
+      ++ gstPackages;
+      # Plays videos and gifv embeds inline: souphttpsrc, isomp4 and pulsesink
+      # are in good, the decoders in libav.
+      gstPackages = with pkgs.gst_all_1; [
+        gstreamer
+        gst-plugins-base
+        gst-plugins-good
+        gst-plugins-bad
+        gst-libav
       ];
     in
     {
@@ -68,6 +78,9 @@
           pkgs.pipewire
         ];
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+        GST_PLUGIN_SYSTEM_PATH_1_0 = pkgs.lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" gstPackages;
+        # souphttpsrc needs GIO's TLS module for https.
+        GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
       };
     };
 }

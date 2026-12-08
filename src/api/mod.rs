@@ -2,6 +2,7 @@ mod account_limits;
 mod attachment_limits;
 mod captcha;
 mod client;
+mod embed;
 mod error;
 mod gateway;
 mod limits;
@@ -17,6 +18,7 @@ pub use attachment_limits::AttachmentLimits;
 
 pub use captcha::CaptchaError;
 pub use client::{Authenticated, AvatarUrls, Client, LoginOutcome, Media, Session, TotpChallenge};
+pub use embed::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
 pub use error::{ApiError, Error, Result};
 pub use gateway::{Gateway, GatewayEvent, MessageEvent, VoiceServer, VoiceSession};
 pub use members::{

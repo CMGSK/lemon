@@ -30,6 +30,9 @@ pub fn codepoints(emoji: &str) -> String {
 }
 
 fn split(text: &str, is_emoji: fn(&str) -> bool) -> Vec<Segment<'_>> {
+    if !text.is_empty() && text.is_ascii() {
+        return vec![Segment::Text(text)];
+    }
     let mut segments = Vec::new();
     let mut text_start = None;
     for (start, grapheme) in text.grapheme_indices(true) {

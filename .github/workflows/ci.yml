@@ -46,7 +46,9 @@ jobs:
             libavcodec-dev libavutil-dev libva-dev \
             libasound2-dev libpulse-dev libfontconfig1-dev libfreetype-dev \
             libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev fonts-noto-color-emoji
+            libxkbcommon-dev libxkbcommon-x11-dev fonts-noto-color-emoji \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav ffmpeg
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

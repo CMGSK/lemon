@@ -1,10 +1,26 @@
 mod author_line;
 mod channel_view;
+mod clip;
+mod clip_controls;
+mod clip_frame;
 mod composer;
+mod content;
+mod embed;
+mod embed_card;
+mod embed_media;
+mod external_video;
 mod mention;
 mod message_row;
+mod picture;
+mod picture_frame;
+mod play_button;
+mod scrub_track;
+mod theater;
 mod timeline;
+mod watched_clip;
 
 pub use channel_view::ChannelView;
-pub use message_row::ImagePreview;
+pub use picture_frame::ImagePreview;
+pub use theater::{Stage, Theater};
 pub use timeline::Author;
+pub use watched_clip::WatchedClip;

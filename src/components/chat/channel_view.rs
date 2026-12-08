@@ -9,7 +9,8 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::composer::{Composer, Submit};
-use super::message_row::{ImagePreview, MessageRow};
+use super::message_row::MessageRow;
+use super::picture_frame::ImagePreview;
 use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
 use crate::api::{AttachmentLimits, ChannelId, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
