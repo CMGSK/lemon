@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use gpui_kit::SharedString;
 
-/// How a clip plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Playback {
     /// Muted and looping, with no controls, like an animated picture.

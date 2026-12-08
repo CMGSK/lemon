@@ -47,7 +47,6 @@ impl RenderOnce for EmbedMedia {
                 ExternalVideo::new("video", still, url).into_any_element()
             }
         };
-        // A picture narrower than the card sits centered on a dim band.
         h_flex()
             .w_full()
             .justify_center()

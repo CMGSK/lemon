@@ -88,7 +88,6 @@ impl RenderOnce for EmojiText {
         };
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
-        // Without emoji the text and its spans stand as they are.
         let (content, placed, layout, spans): (SharedString, _, _, Vec<Span>) = if !has_emoji {
             (source, Vec::new(), None, spans.to_vec())
         } else {

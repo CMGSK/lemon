@@ -104,7 +104,6 @@ impl MediaPlayer {
         self.player.state()
     }
 
-    /// Whether a frame has arrived to show.
     pub fn has_frame(&self) -> bool {
         self.frame.is_some() || !matches!(self.screen, Screen::Blank)
     }

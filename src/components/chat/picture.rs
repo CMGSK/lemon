@@ -45,7 +45,6 @@ impl Picture {
         })
     }
 
-    /// Whether there is a still to draw.
     pub fn has_still(&self) -> bool {
         !self.still.is_empty()
     }
