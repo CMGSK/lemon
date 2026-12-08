@@ -166,6 +166,18 @@ impl VoiceCall {
         cx.emit(CallEvent::Left);
     }
 
+    /// A moderator moved us. Leaves the old room right away, since the server
+    /// does not, and connects once the new channel's voice server answers.
+    pub fn moved(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.channel = channel;
+        self.set_state(CallState::Joining, cx);
+    }
+
+    pub fn rename(&mut self, name: SharedString, cx: &mut Context<Self>) {
+        self.name = name;
+        cx.notify();
+    }
+
     /// Deafened also mutes.
     pub fn muted(&self) -> bool {
         self.muted || self.deafened

@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -30,6 +31,10 @@ pub enum GatewayEvent {
     GuildVoiceStates(GuildVoiceStates),
     /// A voice connection joined, changed, moved or left.
     VoiceState(VoiceState),
+    /// A moderator moved our voice connection to this channel, or
+    /// disconnected it when `None`. The server keeps us in the old room, so
+    /// the call must leave it.
+    VoiceMoved(Option<ChannelId>),
     VoiceServer(VoiceServer),
     /// The server turned down a voice join or update (op 12).
     VoiceRefused {
@@ -71,20 +76,34 @@ pub struct VoiceServer {
 
 pub struct Gateway {
     commands: UnboundedSender<Command>,
+    joins: AtomicU64,
     task: JoinHandle<()>,
 }
 
 enum Command {
     Focus(GuildId),
     Join(VoiceJoin),
-    Leave(ChannelId),
+    /// Applies only while the join it names is the current one.
+    Update(JoinId, VoiceFlags),
+    Leave(JoinId),
     SubscribeMembers(Option<(ChannelId, Vec<MemberRange>)>),
 }
 
-#[derive(Clone, PartialEq, Eq)]
+/// Tells one [`VoiceSession`] apart from the next. A moderator can move a
+/// join to another channel, so the channel cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct JoinId(u64);
+
 struct VoiceJoin {
+    id: JoinId,
     guild: GuildId,
     channel: ChannelId,
+    flags: VoiceFlags,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct VoiceFlags {
+    /// The streamer's connection id.
     watching: Option<String>,
     self_mute: bool,
     self_deaf: bool,
@@ -108,7 +127,15 @@ impl Gateway {
             voice: None,
         };
         let task = crate::runtime::RUNTIME.spawn(connection.run(command_requests));
-        (Self { commands, task }, received)
+        let joins = AtomicU64::new(0);
+        (
+            Self {
+                commands,
+                joins,
+                task,
+            },
+            received,
+        )
     }
 
     /// Large guilds only send events to sessions that say they are looking
@@ -126,20 +153,18 @@ impl Gateway {
     /// Joins unmuted with the mic and no camera or stream. The server answers with
     /// [`GatewayEvent::VoiceServer`]; dropping the session leaves.
     pub fn join_voice(&self, guild: GuildId, channel: ChannelId) -> VoiceSession {
+        let id = JoinId(self.joins.fetch_add(1, Ordering::Relaxed));
         let join = VoiceJoin {
+            id,
             guild,
             channel,
-            watching: None,
-            self_mute: false,
-            self_deaf: false,
-            streaming: false,
+            flags: VoiceFlags::default(),
         };
-        self.commands
-            .unbounded_send(Command::Join(join.clone()))
-            .ok();
+        self.commands.unbounded_send(Command::Join(join)).ok();
         VoiceSession {
             commands: self.commands.clone(),
-            join,
+            id,
+            flags: VoiceFlags::default(),
         }
     }
 }
@@ -152,47 +177,40 @@ impl Drop for Gateway {
 
 pub struct VoiceSession {
     commands: UnboundedSender<Command>,
-    join: VoiceJoin,
+    id: JoinId,
+    flags: VoiceFlags,
 }
 
 impl VoiceSession {
     /// Tells the server whose stream this client watches, so the streamer
     /// sees it among the viewers. `connection_id` is the streamer's.
     pub fn watch(&mut self, connection_id: Option<&str>) {
-        self.join.watching = connection_id.map(|connection_id| {
-            format!(
-                "{}:{}:{connection_id}",
-                self.join.guild.as_str(),
-                self.join.channel.as_str()
-            )
-        });
+        self.flags.watching = connection_id.map(str::to_owned);
         self.update();
     }
 
     /// Shows everyone in the channel that this user muted or deafened itself.
     pub fn mute(&mut self, muted: bool, deafened: bool) {
-        (self.join.self_mute, self.join.self_deaf) = (muted, deafened);
+        (self.flags.self_mute, self.flags.self_deaf) = (muted, deafened);
         self.update();
     }
 
     /// Lists our screen share for everyone in the channel, or stops listing it.
     pub fn stream(&mut self, streaming: bool) {
-        self.join.streaming = streaming;
+        self.flags.streaming = streaming;
         self.update();
     }
 
     fn update(&self) {
         self.commands
-            .unbounded_send(Command::Join(self.join.clone()))
+            .unbounded_send(Command::Update(self.id, self.flags.clone()))
             .ok();
     }
 }
 
 impl Drop for VoiceSession {
     fn drop(&mut self) {
-        self.commands
-            .unbounded_send(Command::Leave(self.join.channel.clone()))
-            .ok();
+        self.commands.unbounded_send(Command::Leave(self.id)).ok();
     }
 }
 
@@ -394,18 +412,19 @@ impl Connection {
                 self.members = members;
                 self.send_members(socket).await
             }
-            Command::Join(join) => {
-                if let Some(voice) = &mut self.voice
-                    && voice.join.channel == join.channel
-                {
-                    voice.join = join;
-                    // A join without a connection id would open a second
-                    // connection. The voice server answer sends this update.
-                    return match &voice.connection_id {
-                        Some(_) => send(socket, voice_state(voice)).await,
-                        None => Ok(()),
-                    };
+            Command::Update(id, flags) => {
+                let Some(voice) = self.voice.as_mut().filter(|voice| voice.join.id == id) else {
+                    return Ok(());
+                };
+                voice.join.flags = flags;
+                // A join without a connection id would open a second
+                // connection. The voice server answer sends this update.
+                match &voice.connection_id {
+                    Some(_) => send(socket, voice_state(voice)).await,
+                    None => Ok(()),
                 }
+            }
+            Command::Join(join) => {
                 if let Some(previous) = self.voice.take() {
                     send(socket, leave(&previous)).await?;
                 }
@@ -417,8 +436,8 @@ impl Connection {
                 self.voice = Some(voice);
                 send(socket, request).await
             }
-            Command::Leave(channel) => match self.voice.take() {
-                Some(voice) if voice.join.channel == channel => send(socket, leave(&voice)).await,
+            Command::Leave(id) => match self.voice.take() {
+                Some(voice) if voice.join.id == id => send(socket, leave(&voice)).await,
                 other => {
                     self.voice = other;
                     Ok(())
@@ -528,9 +547,20 @@ impl Connection {
         if let GatewayEvent::VoiceServer(server) = &event {
             self.voice_assigned(server, socket).await?;
         }
+        let moved = match &event {
+            GatewayEvent::VoiceState(state) => follow_move(&mut self.voice, state),
+            _ => None,
+        };
         self.events
             .unbounded_send(event)
-            .map_err(|_| Disconnect::Stop)
+            .map_err(|_| Disconnect::Stop)?;
+        match moved {
+            Some(channel) => self
+                .events
+                .unbounded_send(GatewayEvent::VoiceMoved(channel))
+                .map_err(|_| Disconnect::Stop),
+            None => Ok(()),
+        }
     }
 
     fn refused(&self, d: Value) -> Result<(), Disconnect> {
@@ -560,9 +590,7 @@ impl Connection {
         }
         let first = voice.connection_id.is_none();
         voice.connection_id = Some(server.connection_id.clone());
-        let join = &voice.join;
-        if first && (join.watching.is_some() || join.self_mute || join.self_deaf || join.streaming)
-        {
+        if first && voice.join.flags != VoiceFlags::default() {
             send(socket, voice_state(voice)).await?;
         }
         Ok(())
@@ -625,17 +653,52 @@ fn member_list_subscription(
     json!({"op": 14, "d": {"subscriptions": subscriptions}})
 }
 
+/// Follows a moderator moving or disconnecting our connection, and returns
+/// where it went. Our own updates come back on the same channel, and a state
+/// before the server assigned our connection id is someone else's.
+fn follow_move(voice: &mut Option<Voice>, state: &VoiceState) -> Option<Option<ChannelId>> {
+    let current = voice.as_mut()?;
+    if current.connection_id.is_none() || state.connection_id != current.connection_id {
+        return None;
+    }
+    match &state.channel_id {
+        None => {
+            *voice = None;
+            Some(None)
+        }
+        Some(channel) if *channel != current.join.channel => {
+            current.join.channel = channel.clone();
+            // Streams of the old channel are gone.
+            current.join.flags.watching = None;
+            // The server answers the move with a new connection.
+            current.connection_id = None;
+            Some(Some(channel.clone()))
+        }
+        Some(_) => None,
+    }
+}
+
 /// lemon talks, mutes, watches and streams its screen, but publishes no camera.
 fn voice_state(voice: &Voice) -> Value {
+    let VoiceJoin {
+        guild,
+        channel,
+        flags,
+        ..
+    } = &voice.join;
+    let watching = flags
+        .watching
+        .as_ref()
+        .map(|connection_id| format!("{}:{}:{connection_id}", guild.as_str(), channel.as_str()));
     json!({"op": 4, "d": {
-        "guild_id": voice.join.guild.as_str(),
-        "channel_id": voice.join.channel.as_str(),
+        "guild_id": guild.as_str(),
+        "channel_id": channel.as_str(),
         "connection_id": voice.connection_id,
-        "self_mute": voice.join.self_mute,
-        "self_deaf": voice.join.self_deaf,
+        "self_mute": flags.self_mute,
+        "self_deaf": flags.self_deaf,
         "self_video": false,
-        "self_stream": voice.join.streaming,
-        "viewer_stream_keys": voice.join.watching.as_slice(),
+        "self_stream": flags.streaming,
+        "viewer_stream_keys": watching.as_slice(),
     }})
 }
 
@@ -719,15 +782,60 @@ mod tests {
     fn voice(connection_id: Option<&str>, watching: Option<&str>) -> Voice {
         Voice {
             join: VoiceJoin {
+                id: JoinId(0),
                 guild: serde_json::from_value(json!("1")).unwrap(),
                 channel: serde_json::from_value(json!("2")).unwrap(),
-                watching: watching.map(str::to_owned),
-                self_mute: false,
-                self_deaf: false,
-                streaming: false,
+                flags: VoiceFlags {
+                    watching: watching.map(str::to_owned),
+                    ..VoiceFlags::default()
+                },
             },
             connection_id: connection_id.map(str::to_owned),
         }
+    }
+
+    fn state(connection_id: &str, channel_id: Option<&str>) -> VoiceState {
+        serde_json::from_value(json!({
+            "guild_id": "1", "channel_id": channel_id, "connection_id": connection_id,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_moderator_move_follows_the_new_channel_and_waits_for_its_server() {
+        let mut current = Some(voice(Some("me"), Some("them")));
+        let moved = follow_move(&mut current, &state("me", Some("3")));
+        assert_eq!(
+            moved,
+            Some(Some(serde_json::from_value(json!("3")).unwrap()))
+        );
+        let current = current.unwrap();
+        assert_eq!(current.join.channel.as_str(), "3");
+        assert_eq!(current.join.flags.watching, None);
+        assert_eq!(current.connection_id, None);
+        // Updates now name the new channel, so they cannot rejoin the old one.
+        assert_eq!(voice_state(&current)["d"]["channel_id"], "3");
+    }
+
+    #[test]
+    fn a_moderator_disconnect_ends_the_voice_state() {
+        let mut current = Some(voice(Some("me"), None));
+        assert_eq!(follow_move(&mut current, &state("me", None)), Some(None));
+        assert!(current.is_none());
+    }
+
+    #[test]
+    fn others_and_our_own_echoes_are_not_moves() {
+        let mut current = Some(voice(Some("me"), None));
+        assert_eq!(follow_move(&mut current, &state("them", Some("3"))), None);
+        assert_eq!(follow_move(&mut current, &state("them", None)), None);
+        assert_eq!(follow_move(&mut current, &state("me", Some("2"))), None);
+        assert_eq!(current.unwrap().join.channel.as_str(), "2");
+
+        // The old connection's leave, echoed after joining elsewhere.
+        let mut joining = Some(voice(None, None));
+        assert_eq!(follow_move(&mut joining, &state("old", None)), None);
+        assert!(joining.is_some());
     }
 
     #[test]
@@ -770,7 +878,7 @@ mod tests {
 
     #[test]
     fn watching_names_the_stream_key() {
-        let payload = voice_state(&voice(Some("me"), Some("1:2:them")));
+        let payload = voice_state(&voice(Some("me"), Some("them")));
         assert_eq!(payload["d"]["connection_id"], "me");
         assert_eq!(payload["d"]["viewer_stream_keys"], json!(["1:2:them"]));
     }
@@ -778,13 +886,13 @@ mod tests {
     #[test]
     fn streaming_sets_self_stream() {
         let mut streaming = voice(Some("me"), None);
-        streaming.join.streaming = true;
+        streaming.join.flags.streaming = true;
         assert_eq!(voice_state(&streaming)["d"]["self_stream"], true);
     }
 
     #[test]
     fn leaving_targets_the_connection_once_known() {
-        let known = leave(&voice(Some("me"), Some("1:2:them")));
+        let known = leave(&voice(Some("me"), Some("them")));
         assert_eq!(known["d"]["guild_id"], "1");
         assert_eq!(known["d"]["channel_id"], Value::Null);
         assert_eq!(known["d"]["connection_id"], "me");

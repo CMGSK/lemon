@@ -9,7 +9,7 @@ use gpui_kit::*;
 use std::time::Duration;
 
 use crate::api::{
-    AccountLimits, Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
+    AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
 };
 use crate::components::channel_list::{ChannelList, ChannelSelected, SettingsRequested};
 use crate::components::chat::{Author, ChannelView, ImagePreview, SendQueue, Stage, Theater};
@@ -78,6 +78,8 @@ struct Call {
     channel_bitrate: Option<i64>,
     call: Entity<VoiceCall>,
     view: Entity<VoiceView>,
+    /// Loads the name and bitrate of the channel a moderator moved us to.
+    _moved: Option<Task<()>>,
     _events: Subscription,
 }
 
@@ -216,6 +218,7 @@ impl MainView {
                 channel_bitrate: channel.bitrate,
                 call,
                 view,
+                _moved: None,
                 _events: events,
             };
             self.replace_call(Some(call), cx);
@@ -233,6 +236,39 @@ impl MainView {
             self.pane = None;
         }
         cx.notify();
+    }
+
+    /// The call reconnects once the new channel's voice server answers, and
+    /// takes its name and bitrate once they load.
+    fn call_moved(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else {
+            return;
+        };
+        call.call
+            .update(cx, |call, cx| call.moved(channel.clone(), cx));
+        let (session, guild) = (self.session.clone(), call.guild.clone());
+        call._moved = Some(cx.spawn(async move |this, cx| {
+            let loaded = crate::runtime::RUNTIME
+                .spawn(async move { session.channels(&guild).await })
+                .await;
+            let Ok(Ok(tree)) = loaded else {
+                return;
+            };
+            let Some(found) = tree.find(&channel) else {
+                return;
+            };
+            let name = SharedString::from(found.name.clone().unwrap_or_default());
+            let bitrate = found.bitrate;
+            this.update(cx, |this, cx| {
+                let Some(call) = &mut this.call else {
+                    return;
+                };
+                call.channel_bitrate = bitrate;
+                call.call.update(cx, |call, cx| call.rename(name, cx));
+                this.refresh_call_limits(cx);
+            })
+            .ok();
+        }));
     }
 
     fn replace_call(&mut self, call: Option<Call>, cx: &mut Context<Self>) {
@@ -331,6 +367,12 @@ impl MainView {
             GatewayEvent::VoiceState(state) => self
                 .voice
                 .update(cx, |voice, cx| voice.apply(state, self.session.media(), cx)),
+            GatewayEvent::VoiceMoved(Some(channel)) => self.call_moved(channel, cx),
+            GatewayEvent::VoiceMoved(None) => {
+                if self.call.is_some() {
+                    self.leave(cx);
+                }
+            }
             GatewayEvent::VoiceServer(server) => {
                 if let Some(call) = &self.call {
                     call.call.update(cx, |call, cx| call.connect(server, cx));

@@ -176,6 +176,17 @@ impl ChannelTree {
             categories,
         }
     }
+
+    pub fn find(&self, id: &ChannelId) -> Option<&Channel> {
+        self.uncategorized
+            .iter()
+            .chain(
+                self.categories
+                    .iter()
+                    .flat_map(|category| &category.channels),
+            )
+            .find(|channel| channel.id == *id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
