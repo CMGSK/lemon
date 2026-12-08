@@ -36,6 +36,7 @@ use super::share_upload::ShareUpload;
 use super::viewers::StreamViewer;
 use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
+use crate::settings::AudioSettings;
 
 const KEY: &str = "devkey";
 const SECRET: &str = "devsecretdevsecretdevsecretdevsecret";
@@ -318,6 +319,7 @@ impl Viewer {
                 e2ee_key: None,
             },
             Microphone::Off,
+            AudioSettings::default(),
         );
         let viewing = Some(call.view_stream());
         Self {

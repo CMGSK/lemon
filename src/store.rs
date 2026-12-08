@@ -118,6 +118,7 @@ mod tests {
     use gpui_kit::component::ThemeMode;
 
     use super::*;
+    use crate::settings::{AudioSettings, DeviceSettings};
 
     fn run<T>(future: impl Future<Output = T>) -> T {
         tokio::runtime::Runtime::new()
@@ -181,6 +182,13 @@ mod tests {
 
             let settings = Settings {
                 theme: ThemeMode::Light,
+                audio: AudioSettings {
+                    input: DeviceSettings {
+                        device: Some("Headset".into()),
+                        volume: 150,
+                    },
+                    output: DeviceSettings::default(),
+                },
             };
             store.save_settings(&settings).await.expect("save settings");
             let saved = session("flx_a");
