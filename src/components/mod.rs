@@ -11,6 +11,7 @@ pub mod main_view;
 mod member_list;
 mod modal_overlay;
 mod mute_buttons;
+mod noise_suppression_button;
 mod presence;
 mod presence_avatar;
 mod settings_overlay;
