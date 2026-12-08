@@ -27,5 +27,5 @@ pub use members::{
 };
 pub use models::{
     Attachment, AttachmentUpload, Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId,
-    Message, MessageId, MessageKind, User, UserId, VoiceState,
+    Message, MessageId, MessageKind, StreamKey, User, UserId, VoiceState,
 };

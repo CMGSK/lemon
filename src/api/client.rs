@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures::stream;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::multipart::{Form, Part};
@@ -14,7 +15,7 @@ use super::captcha;
 use super::limits::LimitConfig;
 use super::models::{
     AttachmentUpload, ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message,
-    MessageId, SendMessageRequest, TokenResponse, TotpRequest, User, WellKnown,
+    MessageId, SendMessageRequest, StreamKey, TokenResponse, TotpRequest, User, WellKnown,
 };
 use super::{ApiError, Error, GuildRole, Result};
 
@@ -285,6 +286,15 @@ impl Session {
         parse(response).await
     }
 
+    async fn send_expecting_nothing(&self, request: RequestBuilder) -> Result<()> {
+        let response = request.send().await?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED => Err(Error::SessionExpired),
+            status if status.is_success() => Ok(()),
+            _ => parse(response).await,
+        }
+    }
+
     pub async fn logout(&self) -> Result<()> {
         let response = self
             .request(Method::POST, "/auth/logout")
@@ -310,6 +320,34 @@ impl Session {
 
     pub async fn roles(&self, guild: &GuildId) -> Result<Vec<GuildRole>> {
         self.get(&format!("/guilds/{}/roles", guild.as_str())).await
+    }
+
+    /// Shows `jpeg` to those in `channel` not watching our share `stream`.
+    pub async fn upload_stream_preview(
+        &self,
+        stream: &StreamKey,
+        channel: &ChannelId,
+        jpeg: &[u8],
+    ) -> Result<()> {
+        let request = self
+            .request(
+                Method::POST,
+                &format!("/streams/{}/preview", stream.as_str()),
+            )
+            .json(&json!({
+                "channel_id": channel.as_str(),
+                "thumbnail": STANDARD.encode(jpeg),
+                "content_type": "image/jpeg",
+            }));
+        self.send_expecting_nothing(request).await
+    }
+
+    pub async fn delete_stream_preview(&self, stream: &StreamKey) -> Result<()> {
+        let request = self.request(
+            Method::DELETE,
+            &format!("/streams/{}/preview", stream.as_str()),
+        );
+        self.send_expecting_nothing(request).await
     }
 
     /// Up to `limit` messages sent before `before`, or the latest ones,

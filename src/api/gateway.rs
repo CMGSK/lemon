@@ -11,7 +11,7 @@ use tokio::time::{Instant, interval_at};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
-use super::models::{ChannelId, GuildId, Message, MessageId, UserId, VoiceState};
+use super::models::{ChannelId, GuildId, Message, MessageId, StreamKey, UserId, VoiceState};
 use super::{MemberListUpdate, MemberRange, MembersChunk, Session};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
@@ -744,7 +744,7 @@ fn voice_state(voice: &Voice) -> Value {
     let watching = flags
         .watching
         .as_ref()
-        .map(|connection_id| format!("{}:{}:{connection_id}", guild.as_str(), channel.as_str()));
+        .map(|connection_id| StreamKey::new(guild, channel, connection_id));
     json!({"op": 4, "d": {
         "guild_id": guild.as_str(),
         "channel_id": channel.as_str(),
@@ -753,7 +753,7 @@ fn voice_state(voice: &Voice) -> Value {
         "self_deaf": flags.self_deaf,
         "self_video": false,
         "self_stream": flags.streaming,
-        "viewer_stream_keys": watching.as_slice(),
+        "viewer_stream_keys": watching.as_ref().map(StreamKey::as_str).as_slice(),
     }})
 }
 
