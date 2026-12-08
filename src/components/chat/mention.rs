@@ -1,4 +1,5 @@
 use crate::api;
+use crate::guild_roles::Roles;
 
 const PADDING: char = '\u{2005}';
 const WORD_JOINER: char = '\u{2060}';
@@ -9,7 +10,7 @@ const UNKNOWN_CHANNEL: &str = "#unknown-channel";
 
 enum Tag<'a> {
     User(&'a str),
-    Role,
+    Role(&'a str),
     Channel(&'a str),
     Everyone,
     Here,
@@ -17,9 +18,9 @@ enum Tag<'a> {
 
 /// The mention `text` starts with: the label to show, padded for its pill,
 /// and how much of `text` it replaces.
-pub fn mention(text: &str, message: &api::Message) -> Option<(String, usize)> {
+pub fn mention(text: &str, message: &api::Message, roles: &Roles) -> Option<(String, usize)> {
     let (tag, len) = parse(text)?;
-    Some((padded(&label(tag, message)), len))
+    Some((padded(&label(tag, message, roles)), len))
 }
 
 fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
@@ -31,7 +32,7 @@ fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
     let inner = text.strip_prefix('<')?;
     let inner = &inner[..inner.find('>')?];
     let (tag, id) = if let Some(id) = inner.strip_prefix("@&") {
-        (Tag::Role, id)
+        (Tag::Role(id), id)
     } else if let Some(id) = inner.strip_prefix("@!").or_else(|| inner.strip_prefix('@')) {
         (Tag::User(id), id)
     } else {
@@ -42,7 +43,7 @@ fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
     snowflake.then_some((tag, inner.len() + 2))
 }
 
-fn label(tag: Tag<'_>, message: &api::Message) -> String {
+fn label(tag: Tag<'_>, message: &api::Message, roles: &Roles) -> String {
     match tag {
         Tag::User(id) => {
             let mut users = message
@@ -54,7 +55,9 @@ fn label(tag: Tag<'_>, message: &api::Message) -> String {
                 None => format!("@{id}"),
             }
         }
-        Tag::Role => UNKNOWN_ROLE.to_owned(),
+        Tag::Role(id) => roles
+            .get(id)
+            .map_or_else(|| UNKNOWN_ROLE.to_owned(), |role| format!("@{}", role.name)),
         Tag::Channel(id) => message
             .mention_channels
             .iter()
@@ -111,13 +114,13 @@ pub(super) mod tests {
     }
 
     fn label_of(text: &str) -> Option<(String, usize)> {
-        mention(text, &message(text)).map(|(label, len)| (unpadded(&label), len))
+        mention(text, &message(text), &Roles::default()).map(|(label, len)| (unpadded(&label), len))
     }
 
     #[test]
     fn labels_never_break_inside() {
         assert_eq!(
-            mention("<@7>!", &message("")),
+            mention("<@7>!", &message(""), &Roles::default()),
             Some(("\u{2005}\u{2060}@Ame\u{a0}Chan\u{2005}".to_owned(), 4))
         );
     }
@@ -148,6 +151,16 @@ pub(super) mod tests {
                 "@here"
             ]
         );
+    }
+
+    #[test]
+    fn labels_roles_by_name() {
+        let roles = Roles::new(vec![
+            serde_json::from_value(json!({"id": "5", "name": "mods", "color": 0, "position": 1}))
+                .expect("role"),
+        ]);
+        let (label, len) = mention("<@&5> hi", &message(""), &roles).expect("mention");
+        assert_eq!((unpadded(&label), len), ("@mods".to_owned(), 5));
     }
 
     #[test]

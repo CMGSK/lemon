@@ -1,9 +1,10 @@
 use super::mention::mention;
 use crate::api;
+use crate::guild_roles::Roles;
 use crate::markup::{Rich, RichBuilder, SpanKind, link};
 
 /// A message's text as it reads: mentions as labels, links clickable.
-pub fn content(message: &api::Message) -> Rich {
+pub fn content(message: &api::Message, roles: &Roles) -> Rich {
     let source = message.content.as_str();
     let mut out = RichBuilder::default();
     let mut index = 0;
@@ -11,7 +12,7 @@ pub fn content(message: &api::Message) -> Rich {
     while let Some(c) = source[index..].chars().next() {
         let rest = &source[index..];
         let consumed = match c {
-            '<' | '@' => mention_at(rest, message, &mut out)
+            '<' | '@' => mention_at(rest, message, roles, &mut out)
                 .or_else(|| (c == '<').then(|| angle_at(rest, &mut out)).flatten()),
             '[' => masked_at(rest, &mut out),
             'h' if !previous.is_some_and(char::is_alphanumeric) => {
@@ -29,8 +30,13 @@ pub fn content(message: &api::Message) -> Rich {
     out.finish()
 }
 
-fn mention_at(rest: &str, message: &api::Message, out: &mut RichBuilder) -> Option<usize> {
-    let (label, len) = mention(rest, message)?;
+fn mention_at(
+    rest: &str,
+    message: &api::Message,
+    roles: &Roles,
+    out: &mut RichBuilder,
+) -> Option<usize> {
+    let (label, len) = mention(rest, message, roles)?;
     let start = out.len();
     out.push_str(&label);
     out.span(start, SpanKind::Mention);
@@ -74,7 +80,10 @@ mod tests {
 
     #[test]
     fn labels_users_by_display_name() {
-        let rich = content(&message("hi <@7> and <@!8>, apruebasela"));
+        let rich = content(
+            &message("hi <@7> and <@!8>, apruebasela"),
+            &Roles::default(),
+        );
 
         assert_eq!(
             spans(&rich),
@@ -90,9 +99,12 @@ mod tests {
 
     #[test]
     fn urls_in_text_become_links() {
-        let rich = content(&message(
-            "<@7> look (https://a.test/x), <https://b.test> and [docs](https://c.test/d)!",
-        ));
+        let rich = content(
+            &message(
+                "<@7> look (https://a.test/x), <https://b.test> and [docs](https://c.test/d)!",
+            ),
+            &Roles::default(),
+        );
 
         assert_eq!(
             unpadded(&rich.text),
@@ -119,7 +131,7 @@ mod tests {
             "**not bold** in messages",
             "nohttps://a.test",
         ] {
-            let rich = content(&message(text));
+            let rich = content(&message(text), &Roles::default());
             assert_eq!(rich.text.as_ref(), text);
             assert!(rich.spans.is_empty(), "{text}");
         }

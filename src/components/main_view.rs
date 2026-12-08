@@ -177,8 +177,14 @@ impl MainView {
             let limits = self
                 .limits
                 .attachments(self.guild.as_ref().map(|guild| &guild.id));
-            let view =
-                cx.new(|cx| ChannelView::new(sends, me, channel, images, limits, window, cx));
+            let roles = self.roles.clone();
+            let view = cx.new(|cx| {
+                let view = ChannelView::new(sends, me, channel, images, limits, window, cx);
+                match roles {
+                    Some(roles) => view.in_guild(roles, cx),
+                    None => view,
+                }
+            });
             let image_preview_subscription =
                 cx.subscribe_in(&view, window, Self::open_image_preview);
             self.pane = Some(Pane::Chat {
