@@ -3,13 +3,14 @@ use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, task::JoinHandle};
 
-use crate::{runtime::RUNTIME, store::Store};
+use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) theme: ThemeMode,
     pub(crate) audio: AudioSettings,
+    pub(crate) links: LinkSettings,
 }
 
 /// What calls record from and play on.
@@ -47,6 +48,7 @@ impl Default for Settings {
         Self {
             theme: ThemeMode::Dark,
             audio: AudioSettings::default(),
+            links: LinkSettings::default(),
         }
     }
 }

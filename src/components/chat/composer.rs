@@ -20,7 +20,9 @@ use super::mention_picker::MentionPicker;
 use super::mention_query::{Query, active_query};
 use super::mention_target::MentionTarget;
 use crate::api::{AttachmentLimits, AttachmentUpload, Media, MembersChunk};
+use crate::link_rewrite::rewrite;
 use crate::runtime::spawn_request;
+use crate::settings::AppSettings;
 
 pub struct Composer {
     input: Entity<TextareaState>,
@@ -268,7 +270,7 @@ impl Composer {
             })
             .collect();
         cx.emit(Submit {
-            text: value.trim().to_owned().into(),
+            text: rewrite(value.trim(), &AppSettings::get(cx).links).into(),
             uploads,
         });
         self.input

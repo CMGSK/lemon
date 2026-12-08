@@ -16,6 +16,8 @@ base64 = "0.22"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 anyhow = "1"
 futures = "0.3"
+# Picks a host for each link when they are sent through a random one.
+fastrand = "2.5"
 jiff = { version = "1", features = ["serde"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "json"] }

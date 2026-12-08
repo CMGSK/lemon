@@ -7,6 +7,7 @@ mod emoji;
 mod fonts;
 mod guild_roles;
 mod image_lru;
+mod link_rewrite;
 mod markup;
 mod media_player;
 mod runtime;
