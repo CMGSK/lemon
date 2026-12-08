@@ -155,10 +155,16 @@ pub(super) mod tests {
 
     #[test]
     fn labels_roles_by_name() {
-        let roles = Roles::new(vec![
-            serde_json::from_value(json!({"id": "5", "name": "mods", "color": 0, "position": 1}))
+        let guild = serde_json::from_value(json!("1")).expect("guild");
+        let roles = Roles::new(
+            &guild,
+            vec![
+                serde_json::from_value(
+                    json!({"id": "5", "name": "mods", "color": 0, "position": 1}),
+                )
                 .expect("role"),
-        ]);
+            ],
+        );
         let (label, len) = mention("<@&5> hi", &message(""), &roles).expect("mention");
         assert_eq!((unpadded(&label), len), ("@mods".to_owned(), 5));
     }

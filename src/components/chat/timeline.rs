@@ -852,7 +852,13 @@ mod tests {
             serde_json::from_value(json!({"id": "9", "name": "mods", "color": 0, "position": 1}))
                 .expect("role");
 
-        assert_eq!(timeline.set_roles(Arc::new(Roles::new(vec![role]))), [1]);
+        assert_eq!(
+            timeline.set_roles(Arc::new(Roles::new(
+                &serde_json::from_value(json!("1")).expect("guild"),
+                vec![role]
+            ))),
+            [1]
+        );
         let Some(Body::Text(rich)) = &timeline.get(1).expect("entry").body else {
             panic!("text body");
         };

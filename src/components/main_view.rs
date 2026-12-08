@@ -177,11 +177,15 @@ impl MainView {
             let limits = self
                 .limits
                 .attachments(self.guild.as_ref().map(|guild| &guild.id));
-            let roles = self.roles.clone();
+            let guild = self
+                .guild
+                .as_ref()
+                .zip(self.roles.clone())
+                .map(|(guild, roles)| (roles, self.gateway.member_search(guild.id.clone())));
             let view = cx.new(|cx| {
                 let view = ChannelView::new(sends, me, channel, images, limits, window, cx);
-                match roles {
-                    Some(roles) => view.in_guild(roles, cx),
+                match guild {
+                    Some((roles, search)) => view.in_guild(roles, search, cx),
                     None => view,
                 }
             });
@@ -356,6 +360,11 @@ impl MainView {
                 self.sends.update(cx, |sends, _| sends.apply_live(&event));
                 if let Some(Pane::Chat { view: chat, .. }) = &self.pane {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
+                }
+            }
+            GatewayEvent::MembersChunk(chunk) => {
+                if let Some(Pane::Chat { view: chat, .. }) = &self.pane {
+                    chat.update(cx, |chat, cx| chat.members_found(chunk, cx));
                 }
             }
             GatewayEvent::MemberList(update) => {

@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use super::models::{ChannelId, GuildId, Message, MessageId, UserId, VoiceState};
-use super::{MemberListUpdate, MemberRange, Session};
+use super::{MemberListUpdate, MemberRange, MembersChunk, Session};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
@@ -21,12 +21,15 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const FATAL_CLOSES: [u16; 4] = [4004, 4010, 4011, 4012];
 /// Close codes that end the session, so the next connection identifies anew.
 const SESSION_CLOSES: [u16; 2] = [4007, 4009];
+const MEMBER_SEARCH_LIMIT: usize = 25;
 
 pub enum GatewayEvent {
     UserTraits(UserTraits),
     GuildFeatures(GuildFeatures),
     Message(MessageEvent),
     MemberList(MemberListUpdate),
+    /// Members found by a [`MemberSearch`].
+    MembersChunk(MembersChunk),
     /// Everyone in a guild's voice channels, replacing what was known.
     GuildVoiceStates(GuildVoiceStates),
     /// A voice connection joined, changed, moved or left.
@@ -87,6 +90,11 @@ enum Command {
     Update(JoinId, VoiceFlags),
     Leave(JoinId),
     SubscribeMembers(Option<(ChannelId, Vec<MemberRange>)>),
+    RequestMembers {
+        guild: GuildId,
+        query: String,
+        nonce: String,
+    },
 }
 
 /// Tells one [`VoiceSession`] apart from the next. A moderator can move a
@@ -150,6 +158,13 @@ impl Gateway {
             .ok();
     }
 
+    pub fn member_search(&self, guild: GuildId) -> MemberSearch {
+        MemberSearch {
+            commands: self.commands.clone(),
+            guild,
+        }
+    }
+
     /// Joins unmuted with the mic and no camera or stream. The server answers with
     /// [`GatewayEvent::VoiceServer`]; dropping the session leaves.
     pub fn join_voice(&self, guild: GuildId, channel: ChannelId) -> VoiceSession {
@@ -172,6 +187,31 @@ impl Gateway {
 impl Drop for Gateway {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+/// Finds a guild's members by name without the moderator rights the REST
+/// member search needs.
+#[derive(Clone)]
+pub struct MemberSearch {
+    commands: UnboundedSender<Command>,
+    guild: GuildId,
+}
+
+impl MemberSearch {
+    /// Members whose nick, username or global name starts with `query`. The
+    /// answer is a [`GatewayEvent::MembersChunk`] carrying the returned nonce.
+    pub fn request(&self, query: &str) -> String {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let nonce = format!("m{}", COUNTER.fetch_add(1, Ordering::Relaxed));
+        self.commands
+            .unbounded_send(Command::RequestMembers {
+                guild: self.guild.clone(),
+                query: query.to_owned(),
+                nonce: nonce.clone(),
+            })
+            .ok();
+        nonce
     }
 }
 
@@ -412,6 +452,11 @@ impl Connection {
                 self.members = members;
                 self.send_members(socket).await
             }
+            Command::RequestMembers {
+                guild,
+                query,
+                nonce,
+            } => send(socket, request_members(&guild, &query, &nonce)).await,
             Command::Update(id, flags) => {
                 let Some(voice) = self.voice.as_mut().filter(|voice| voice.join.id == id) else {
                     return Ok(());
@@ -520,6 +565,9 @@ impl Connection {
                 .map(|message| GatewayEvent::Message(MessageEvent::Edited(message))),
             Some("GUILD_MEMBER_LIST_UPDATE") => {
                 serde_json::from_value(payload.d).map(GatewayEvent::MemberList)
+            }
+            Some("GUILD_MEMBERS_CHUNK") => {
+                serde_json::from_value(payload.d).map(GatewayEvent::MembersChunk)
             }
             Some("MESSAGE_DELETE") => {
                 serde_json::from_value(payload.d).map(|Deleted { id, channel_id }| {
@@ -678,6 +726,13 @@ fn follow_move(voice: &mut Option<Voice>, state: &VoiceState) -> Option<Option<C
     }
 }
 
+fn request_members(guild: &GuildId, query: &str, nonce: &str) -> Value {
+    json!({"op": 8, "d": {
+        "guild_id": guild.as_str(), "query": query, "limit": MEMBER_SEARCH_LIMIT,
+        "presences": true, "nonce": nonce,
+    }})
+}
+
 /// lemon talks, mutes, watches and streams its screen, but publishes no camera.
 fn voice_state(voice: &Voice) -> Value {
     let VoiceJoin {
@@ -776,6 +831,53 @@ mod tests {
             json!({"op": 14, "d": {"subscriptions": {"1": {
                 "member_list_channels": {"3": []}
             }}}})
+        );
+    }
+
+    #[test]
+    fn member_search_asks_by_prefix_for_presences_with_a_nonce() {
+        let guild: GuildId = serde_json::from_value(json!("1")).unwrap();
+        assert_eq!(
+            request_members(&guild, "am", "m3"),
+            json!({"op": 8, "d": {
+                "guild_id": "1", "query": "am", "limit": 25, "presences": true, "nonce": "m3",
+            }})
+        );
+    }
+
+    #[test]
+    fn members_chunk_carries_members_presences_and_nonce() {
+        let chunk: MembersChunk = serde_json::from_value(json!({
+            "guild_id": "1", "chunk_index": 0, "chunk_count": 1, "nonce": "m3",
+            "members": [
+                {"user": {"id": "7", "username": "ame"}, "nick": "Ame", "roles": ["9"]},
+                {"user": {"id": "8", "username": "kit"}},
+            ],
+            "presences": [{
+                "user": {"id": "7"}, "status": "idle", "mobile": false, "afk": false,
+                "custom_status": null,
+            }],
+        }))
+        .unwrap();
+        assert_eq!(chunk.nonce.as_deref(), Some("m3"));
+        let members: Vec<_> = chunk
+            .into_members()
+            .into_iter()
+            .map(|member| {
+                let status = member.presence.and_then(|presence| presence.status);
+                (member.user.id.as_str().to_owned(), member.nick, status)
+            })
+            .collect();
+        assert_eq!(
+            members,
+            [
+                (
+                    "7".to_owned(),
+                    Some("Ame".to_owned()),
+                    Some("idle".to_owned())
+                ),
+                ("8".to_owned(), None, None),
+            ]
         );
     }
 

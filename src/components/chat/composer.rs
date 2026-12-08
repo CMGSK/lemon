@@ -6,8 +6,8 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, Textarea,
-    TextareaState,
+    Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
+    InputGroupButton, MoveDown, MoveUp, Textarea, TextareaState,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
@@ -15,7 +15,11 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::{AttachmentLimits, AttachmentUpload};
+use super::mention_completion::MentionCompletion;
+use super::mention_picker::MentionPicker;
+use super::mention_query::{Query, active_query};
+use super::mention_target::MentionTarget;
+use crate::api::{AttachmentLimits, AttachmentUpload, Media, MembersChunk};
 use crate::runtime::spawn_request;
 
 pub struct Composer {
@@ -26,7 +30,21 @@ pub struct Composer {
     picker: Option<Task<()>>,
     checking_attachments: Option<Task<()>>,
     attachment_error: Option<SharedString>,
+    mentions: Option<Mentions>,
     _input_events: Subscription,
+}
+
+struct Mentions {
+    completion: Entity<MentionCompletion>,
+    scroll: ScrollHandle,
+    _changed: Subscription,
+}
+
+impl Mentions {
+    fn reveal_selected(&self, cx: &App) {
+        self.scroll
+            .scroll_to_item(self.completion.read(cx).selected());
+    }
 }
 
 struct DraftAttachment {
@@ -72,8 +90,11 @@ impl Composer {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
-                InputEvent::Change if this.attachment_error.take().is_some() => {
-                    cx.notify();
+                InputEvent::Change => {
+                    if this.attachment_error.take().is_some() {
+                        cx.notify();
+                    }
+                    this.find_mention_query(cx);
                 }
                 _ => {}
             },
@@ -92,12 +113,97 @@ impl Composer {
             picker: None,
             checking_attachments: None,
             attachment_error: None,
+            mentions: None,
             _input_events: input_events,
         }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// Suggests whom to mention while an `@query` is typed.
+    pub fn suggest_mentions(
+        &mut self,
+        completion: Entity<MentionCompletion>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mentions = Some(Mentions {
+            _changed: cx.observe(&completion, |_, _, cx| cx.notify()),
+            completion,
+            scroll: ScrollHandle::new(),
+        });
+    }
+
+    pub fn members_found(&self, chunk: MembersChunk, media: &Media, cx: &mut Context<Self>) {
+        if let Some(mentions) = &self.mentions {
+            mentions.completion.update(cx, |completion, cx| {
+                completion.members_found(chunk, media, cx)
+            });
+        }
+    }
+
+    fn find_mention_query(&self, cx: &mut Context<Self>) {
+        let Some(mentions) = &self.mentions else {
+            return;
+        };
+        let input = self.input.read(cx);
+        let pills: Vec<_> = input.tokens().iter().map(|pill| pill.range()).collect();
+        let query = active_query(&input.value(), input.cursor(), &pills);
+        mentions
+            .completion
+            .update(cx, |completion, cx| completion.query_changed(query, cx));
+        mentions.reveal_selected(cx);
+    }
+
+    /// The open picker, which takes the keys it handles from the input.
+    fn open_mentions(&self, cx: &App) -> Option<&Mentions> {
+        self.mentions
+            .as_ref()
+            .filter(|mentions| mentions.completion.read(cx).is_open())
+    }
+
+    fn move_mention_selection(&mut self, by: isize, cx: &mut Context<Self>) {
+        if let Some(mentions) = self.open_mentions(cx) {
+            cx.stop_propagation();
+            mentions
+                .completion
+                .update(cx, |completion, cx| completion.move_selection(by, cx));
+            mentions.reveal_selected(cx);
+        }
+    }
+
+    fn accept_selected_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(mentions) = self.open_mentions(cx) {
+            cx.stop_propagation();
+            let selected = mentions.completion.read(cx).selected();
+            self.accept_mention(selected, window, cx);
+        }
+    }
+
+    fn dismiss_mentions(&mut self, cx: &mut Context<Self>) {
+        if let Some(mentions) = self.open_mentions(cx) {
+            cx.stop_propagation();
+            mentions
+                .completion
+                .update(cx, |completion, cx| completion.dismiss(cx));
+        }
+    }
+
+    fn accept_mention(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mentions) = &self.mentions else {
+            return;
+        };
+        let Some((query, target)) = mentions
+            .completion
+            .update(cx, |completion, cx| completion.accept(index, cx))
+        else {
+            return;
+        };
+        self.input.update(cx, |input, cx| {
+            insert_mention(input, query, &target, window, cx)
+        });
+        self.focus(window, cx);
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -331,6 +437,38 @@ impl Render for Composer {
             .when(!self.attachments.is_empty(), |input| {
                 input.addon(self.render_attachments(cx))
             });
+        let picker = self.open_mentions(cx).map(|mentions| {
+            let completion = mentions.completion.read(cx);
+            let view = cx.entity().downgrade();
+            MentionPicker::new(
+                completion.suggestions().to_vec(),
+                completion.selected(),
+                mentions.scroll.clone(),
+                move |index, window, cx| {
+                    view.update(cx, |this, cx| this.accept_mention(index, window, cx))
+                        .ok();
+                },
+            )
+        });
+        let input = div()
+            .relative()
+            .capture_action(
+                cx.listener(|this, _: &MoveUp, _, cx| this.move_mention_selection(-1, cx)),
+            )
+            .capture_action(
+                cx.listener(|this, _: &MoveDown, _, cx| this.move_mention_selection(1, cx)),
+            )
+            .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
+                if !enter.secondary && !enter.shift {
+                    this.accept_selected_mention(window, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                this.accept_selected_mention(window, cx)
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| this.dismiss_mentions(cx)))
+            .child(input)
+            .children(picker);
         v_flex()
             .w_full()
             .px_4()
@@ -341,6 +479,33 @@ impl Render for Composer {
                 this.child(div().text_xs().text_color(cx.theme().danger).child(error))
             })
     }
+}
+
+/// Replaces the `@query` with the mention and a space to type on after.
+fn insert_mention(
+    input: &mut TextareaState,
+    query: Query,
+    target: &MentionTarget,
+    window: &mut Window,
+    cx: &mut Context<TextareaState>,
+) {
+    match target.inline_token() {
+        Some(token) => {
+            let end = query.range.start + token.text().len();
+            if input
+                .replace_range_with_token(query.range, token, window, cx)
+                .is_err()
+            {
+                return;
+            }
+            input.set_selected_range(end..end, cx);
+        }
+        None => {
+            input.set_selected_range(query.range, cx);
+            input.replace(target.wire(), window, cx);
+        }
+    }
+    input.insert(" ", window, cx);
 }
 
 impl AttachmentPicker {
