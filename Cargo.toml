@@ -21,6 +21,9 @@ tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"]
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "json"] }
 dirs = "7.0.0"
 sha2 = "0.10"
+# Suppresses noise on the microphone with DPDFNet; see src/voice/denoise.
+tract-onnx = "0.23.11"
+realfft = "3.5.1"
 # glib-main-loop: screen capture on Wayland goes through the desktop portal.
 livekit = { version = "0.12.2", default-features = false, features = ["tokio", "rustls-tls-webpki-roots", "glib-main-loop"] }
 # Sets how loud each received track plays; patched to vendor/webrtc-sys.

@@ -94,6 +94,7 @@ impl VoiceConnection {
         let options = room_options(server);
         let (endpoint, token) = (server.endpoint.clone(), server.token.clone());
         let me = server.connection_id.clone();
+        super::denoise::enable();
         RUNTIME.spawn(async move {
             // Plays subscribed audio tracks, and records once the mic track is
             // published.

@@ -16,6 +16,7 @@
 mod audio;
 mod call;
 mod connection;
+pub mod denoise;
 mod desktop_audio;
 mod devices;
 mod forward;

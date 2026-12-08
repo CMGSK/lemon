@@ -8,6 +8,7 @@ use gpui_kit::*;
 use crate::components::ClickHandler;
 use crate::components::chat::Author;
 use crate::components::mute_buttons::MuteButtons;
+use crate::components::noise_suppression_button::NoiseSuppressionButton;
 use crate::components::user_avatar::UserAvatar;
 use crate::voice::VoiceCall;
 
@@ -53,6 +54,7 @@ impl RenderOnce for UserPanel {
                     .font_semibold()
                     .child(self.user.name),
             )
+            .children(self.call.is_some().then_some(NoiseSuppressionButton))
             .children(self.call.map(MuteButtons::new))
             .child(
                 Button::new("open-settings")
