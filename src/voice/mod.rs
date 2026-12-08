@@ -11,6 +11,8 @@
 //! - `nv12_frame`: a decoded frame, in video memory or copied out of it.
 //! - `viewers`: pausing the watched video while no view shows it.
 //! - `screen_capture`: our own screen, as frames for the share to publish.
+//! - `preview_image` and `preview_uploader`: a still of our share, kept
+//!   current for those not watching it.
 //! - [`stats`]: turning WebRTC stats into the numbers shown for nerds.
 
 mod audio;
@@ -26,6 +28,7 @@ mod live_tests;
 mod nv12_frame;
 mod playback;
 mod preview_image;
+mod preview_uploader;
 mod screen_capture;
 mod screenshare;
 mod share;

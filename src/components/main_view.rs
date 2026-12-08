@@ -215,10 +215,11 @@ impl MainView {
             let Some(guild) = self.guild.as_ref().map(|guild| guild.id.clone()) else {
                 return;
             };
-            let gateway = &self.gateway;
+            let (gateway, session) = (&self.gateway, self.session.clone());
             let (id, name) = (channel.id.clone(), channel.name.clone());
             let limits = self.limits.for_call(&guild, channel.bitrate);
-            let call = cx.new(|cx| VoiceCall::new(gateway, guild.clone(), id, name, limits, cx));
+            let call =
+                cx.new(|cx| VoiceCall::new(gateway, session, guild.clone(), id, name, limits, cx));
             let voice = self.voice.clone();
             let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
             let events = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
