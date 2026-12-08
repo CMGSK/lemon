@@ -72,10 +72,8 @@ impl Composer {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
-                InputEvent::Change => {
-                    if this.attachment_error.take().is_some() {
-                        cx.notify();
-                    }
+                InputEvent::Change if this.attachment_error.take().is_some() => {
+                    cx.notify();
                 }
                 _ => {}
             },
