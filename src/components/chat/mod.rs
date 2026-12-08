@@ -9,7 +9,7 @@ mod embed;
 mod embed_card;
 mod embed_media;
 mod external_video;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod live_tests;
 mod mention;
 mod message_row;

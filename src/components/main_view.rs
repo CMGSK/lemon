@@ -86,20 +86,6 @@ struct GuildMembers {
     _ranges: Subscription,
 }
 
-#[cfg(all(test, target_os = "linux"))]
-impl MainView {
-    pub(crate) fn select_channel_for_test(&self, channel: ChannelSelected, cx: &mut Context<Self>) {
-        self.channels.update(cx, |_, cx| cx.emit(channel));
-    }
-
-    pub(crate) fn active_chat_for_test(&self) -> Option<&Entity<ChannelView>> {
-        match &self.pane {
-            Some(Pane::Chat { view, .. }) => Some(view),
-            _ => None,
-        }
-    }
-}
-
 impl MainView {
     pub fn new(
         auth: &Authenticated,
@@ -582,5 +568,27 @@ impl Render for MainView {
                     .as_ref()
                     .map(|overlay| deferred(overlay.view.clone())),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChannelSelected, ChannelView, Context, Entity, MainView, Pane};
+
+    impl MainView {
+        pub(in crate::components) fn select_channel_for_test(
+            &self,
+            channel: ChannelSelected,
+            cx: &mut Context<Self>,
+        ) {
+            self.channels.update(cx, |_, cx| cx.emit(channel));
+        }
+
+        pub(in crate::components) fn active_chat_for_test(&self) -> Option<&Entity<ChannelView>> {
+            match &self.pane {
+                Some(Pane::Chat { view, .. }) => Some(view),
+                _ => None,
+            }
+        }
     }
 }

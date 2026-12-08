@@ -100,29 +100,6 @@ impl Composer {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn submit_for_test(
-        &mut self,
-        text: &str,
-        path: Option<&Path>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        if let Some(path) = path {
-            self.attachments.push(DraftAttachment::load(
-                self.next_attachment_id,
-                path,
-                self.limits.max_file_size,
-            )?);
-            self.next_attachment_id += 1;
-        }
-        self.input.update(cx, |input, cx| {
-            input.set_value(text.to_owned(), window, cx);
-        });
-        self.submit(window, cx);
-        Ok(())
-    }
-
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.is_some() || self.checking_attachments.is_some() {
             return;
@@ -486,7 +463,33 @@ impl DraftAttachment {
 
 #[cfg(test)]
 mod tests {
-    use super::{AttachmentLimits, AttachmentPicker, DraftAttachment};
+    use super::{
+        AttachmentLimits, AttachmentPicker, Composer, Context, DraftAttachment, Path, Window,
+    };
+
+    impl Composer {
+        pub(in crate::components::chat) fn submit_for_test(
+            &mut self,
+            text: &str,
+            path: Option<&Path>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> anyhow::Result<()> {
+            if let Some(path) = path {
+                self.attachments.push(DraftAttachment::load(
+                    self.next_attachment_id,
+                    path,
+                    self.limits.max_file_size,
+                )?);
+                self.next_attachment_id += 1;
+            }
+            self.input.update(cx, |input, cx| {
+                input.set_value(text.to_owned(), window, cx);
+            });
+            self.submit(window, cx);
+            Ok(())
+        }
+    }
 
     #[test]
     fn both_pickers_enforce_the_instance_count_limit_before_opening() {

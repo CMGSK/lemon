@@ -54,41 +54,6 @@ impl ChannelView {
         &self.name
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn submit_for_test(
-        &self,
-        text: &str,
-        path: Option<&std::path::Path>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        self.composer.update(cx, |composer, cx| {
-            composer.submit_for_test(text, path, window, cx)
-        })
-    }
-
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn deliveries_for_test(&self) -> Vec<&'static str> {
-        (0..)
-            .map_while(|index| self.timeline.get(index))
-            .map(|entry| match entry.delivery {
-                Delivery::Sent(_) => "sent",
-                Delivery::Sending(_) => "sending",
-                Delivery::Failed { .. } => "failed",
-            })
-            .collect()
-    }
-
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn retry_for_test(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(Delivery::Failed { nonce, .. }) =
-            self.timeline.get(index).map(|row| &row.delivery)
-        else {
-            panic!("expected failed message at row {index}");
-        };
-        self.retry_send(&nonce.clone(), cx);
-    }
-
     pub fn new(
         sends: Entity<SendQueue>,
         me: Author,
@@ -404,5 +369,50 @@ impl Render for ChannelView {
                     .children(self.render_history_banner(cx)),
             )
             .child(self.composer.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{ChannelView, Context, Delivery, Window};
+
+    impl ChannelView {
+        pub(in crate::components::chat) fn submit_for_test(
+            &self,
+            text: &str,
+            path: Option<&Path>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> anyhow::Result<()> {
+            self.composer.update(cx, |composer, cx| {
+                composer.submit_for_test(text, path, window, cx)
+            })
+        }
+
+        pub(in crate::components::chat) fn deliveries_for_test(&self) -> Vec<&'static str> {
+            (0..)
+                .map_while(|index| self.timeline.get(index))
+                .map(|entry| match entry.delivery {
+                    Delivery::Sent(_) => "sent",
+                    Delivery::Sending(_) => "sending",
+                    Delivery::Failed { .. } => "failed",
+                })
+                .collect()
+        }
+
+        pub(in crate::components::chat) fn retry_for_test(
+            &mut self,
+            index: usize,
+            cx: &mut Context<Self>,
+        ) {
+            let Some(Delivery::Failed { nonce, .. }) =
+                self.timeline.get(index).map(|row| &row.delivery)
+            else {
+                panic!("expected failed message at row {index}");
+            };
+            self.retry_send(&nonce.clone(), cx);
+        }
     }
 }
