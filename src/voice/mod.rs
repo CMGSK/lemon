@@ -25,6 +25,7 @@ mod input_volume;
 mod live_tests;
 mod nv12_frame;
 mod playback;
+mod preview_image;
 mod screen_capture;
 mod screenshare;
 mod share;
