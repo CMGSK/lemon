@@ -1,7 +1,6 @@
 #[allow(clippy::module_inception)]
 mod member_list;
 
-use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -15,11 +14,11 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use self::member_list::{MemberList, MemberRow, Presence, Row, viewport_ranges};
-use crate::api::{ChannelId, GuildId, GuildRole, MemberListUpdate, MemberRange, Session};
+use crate::api::{ChannelId, GuildId, MemberListUpdate, MemberRange, Session};
 use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::UserAvatar;
+use crate::guild_roles::GuildRoles;
 use crate::image_lru::ImageLru;
-use crate::runtime::spawn_request;
 
 const ROW_HEIGHT: f32 = 40.;
 
@@ -27,9 +26,9 @@ pub struct MemberListView {
     session: Session,
     guild: GuildId,
     images: Entity<ImageLru>,
-    roles: Option<HashMap<String, GuildRole>>,
-    role_request: Option<Task<()>>,
+    roles: Entity<GuildRoles>,
     channel: Option<ChannelMemberList>,
+    _roles_loaded: Subscription,
 }
 
 struct ChannelMemberList {
@@ -45,18 +44,24 @@ pub struct MemberRangesChanged(pub ChannelId, pub Vec<MemberRange>);
 impl EventEmitter<MemberRangesChanged> for MemberListView {}
 
 impl MemberListView {
-    pub fn new(session: Session, guild: GuildId, images: Entity<ImageLru>) -> Self {
+    pub fn new(
+        session: Session,
+        guild: GuildId,
+        roles: Entity<GuildRoles>,
+        images: Entity<ImageLru>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             session,
             guild,
             images,
-            roles: None,
-            role_request: None,
+            _roles_loaded: cx.observe(&roles, |_, _, cx| cx.notify()),
+            roles,
             channel: None,
         }
     }
 
-    pub fn show_channel(&mut self, id: ChannelId, window: &Window, cx: &mut Context<Self>) {
+    pub fn show_channel(&mut self, id: ChannelId, cx: &mut Context<Self>) {
         self.channel = Some(ChannelMemberList {
             id,
             scroll: UniformListScrollHandle::new(),
@@ -64,26 +69,7 @@ impl MemberListView {
             timed_out: false,
             sync_timeout: None,
         });
-        if self.roles.is_none() && self.role_request.is_none() {
-            let (session, guild) = (self.session.clone(), self.guild.clone());
-            self.role_request = Some(spawn_request(
-                window,
-                cx,
-                async move { session.roles(&guild).await },
-                |this, result, _, cx| {
-                    this.role_request = None;
-                    if let Ok(roles) = result {
-                        this.roles = Some(
-                            roles
-                                .into_iter()
-                                .map(|role| (role.id.clone(), role))
-                                .collect(),
-                        );
-                        cx.notify();
-                    }
-                },
-            ));
-        }
+        self.roles.update(cx, |roles, cx| roles.load(cx));
         self.request_ranges(cx);
     }
 
@@ -185,8 +171,9 @@ impl MemberListView {
                     "offline" => "Offline",
                     id => self
                         .roles
-                        .as_ref()
-                        .and_then(|roles| roles.get(id))
+                        .read(cx)
+                        .roles()
+                        .get(id)
                         .map_or("Role", |role| role.name.as_str()),
                 };
                 row.text_xs()
@@ -214,24 +201,21 @@ impl MemberListView {
         };
         let name_color = match member.presence {
             Presence::Offline => theme.muted_foreground,
-            _ => self
-                .roles
-                .as_ref()
-                .and_then(|roles| {
-                    member
-                        .roles
-                        .iter()
-                        .filter_map(|id| roles.get(id))
-                        .filter(|role| role.color != 0)
-                        .max_by(|a, b| {
-                            a.position
-                                .cmp(&b.position)
-                                .then_with(|| b.id.len().cmp(&a.id.len()))
-                                .then_with(|| b.id.cmp(&a.id))
-                        })
-                        .map(|role| rgb(role.color).into())
-                })
-                .unwrap_or(theme.sidebar_foreground),
+            _ => {
+                let roles = self.roles.read(cx).roles();
+                member
+                    .roles
+                    .iter()
+                    .filter_map(|id| roles.get(id))
+                    .filter(|role| role.color != 0)
+                    .max_by(|a, b| {
+                        a.position
+                            .cmp(&b.position)
+                            .then_with(|| b.id.len().cmp(&a.id.len()))
+                            .then_with(|| b.id.cmp(&a.id))
+                    })
+                    .map_or(theme.sidebar_foreground, |role| rgb(role.color).into())
+            }
         };
 
         // UniformList lays out rows in prepaint, outside the outer image cache.

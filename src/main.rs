@@ -5,6 +5,7 @@ mod components;
 mod disk_cache;
 mod emoji;
 mod fonts;
+mod guild_roles;
 mod image_lru;
 mod markup;
 mod media_player;
