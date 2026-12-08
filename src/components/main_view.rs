@@ -12,7 +12,7 @@ use crate::api::{
     AccountLimits, Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
 };
 use crate::components::channel_list::{ChannelList, ChannelSelected, SettingsRequested};
-use crate::components::chat::{Author, ChannelView, ImagePreview, Stage, Theater};
+use crate::components::chat::{Author, ChannelView, ImagePreview, SendQueue, Stage, Theater};
 use crate::components::emoji_text::EmojiText;
 use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
@@ -29,6 +29,7 @@ use crate::voice::{CallEvent, VoiceCall};
 
 pub struct MainView {
     session: Session,
+    sends: Entity<SendQueue>,
     me: Author,
     limits: AccountLimits,
     gateway: Gateway,
@@ -142,6 +143,7 @@ impl MainView {
 
         Self {
             session: auth.session.clone(),
+            sends: cx.new(|_| SendQueue::new(auth.session.clone(), me.id.clone())),
             limits: AccountLimits::new(auth.session.discovered_limits(), auth.user.traits.clone()),
             me,
             gateway,
@@ -164,13 +166,12 @@ impl MainView {
 
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
         if channel.kind != ChannelKind::Voice {
-            let (session, me, images) =
-                (self.session.clone(), self.me.clone(), self.images.clone());
+            let (sends, me, images) = (self.sends.clone(), self.me.clone(), self.images.clone());
             let limits = self
                 .limits
                 .attachments(self.guild.as_ref().map(|guild| &guild.id));
             let view =
-                cx.new(|cx| ChannelView::new(session, me, channel, images, limits, window, cx));
+                cx.new(|cx| ChannelView::new(sends, me, channel, images, limits, window, cx));
             let image_preview_subscription =
                 cx.subscribe_in(&view, window, Self::open_image_preview);
             self.pane = Some(Pane::Chat {
@@ -305,6 +306,7 @@ impl MainView {
                 self.guild_features_changed(guild.id, guild.features, cx)
             }
             GatewayEvent::Message(event) => {
+                self.sends.update(cx, |sends, _| sends.apply_live(&event));
                 if let Some(Pane::Chat { view: chat, .. }) = &self.pane {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
                 }
@@ -566,5 +568,27 @@ impl Render for MainView {
                     .as_ref()
                     .map(|overlay| deferred(overlay.view.clone())),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChannelSelected, ChannelView, Context, Entity, MainView, Pane};
+
+    impl MainView {
+        pub(in crate::components) fn select_channel_for_test(
+            &self,
+            channel: ChannelSelected,
+            cx: &mut Context<Self>,
+        ) {
+            self.channels.update(cx, |_, cx| cx.emit(channel));
+        }
+
+        pub(in crate::components) fn active_chat_for_test(&self) -> Option<&Entity<ChannelView>> {
+            match &self.pane {
+                Some(Pane::Chat { view, .. }) => Some(view),
+                _ => None,
+            }
+        }
     }
 }

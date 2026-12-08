@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::stream;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
@@ -339,10 +340,12 @@ impl Session {
         nonce: &str,
         uploads: &[AttachmentUpload],
     ) -> Result<Message> {
-        let request = self.request(
-            Method::POST,
-            &format!("/channels/{}/messages", channel.as_str()),
-        );
+        let request = self
+            .request(
+                Method::POST,
+                &format!("/channels/{}/messages", channel.as_str()),
+            )
+            .timeout(Duration::from_secs(60));
         if uploads.is_empty() {
             return self
                 .send(request.json(&SendMessageRequest { content, nonce }))

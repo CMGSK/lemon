@@ -11,7 +11,8 @@ use gpui_kit::*;
 use super::composer::{Composer, Submit};
 use super::message_row::MessageRow;
 use super::picture_frame::ImagePreview;
-use super::timeline::{Author, Change, Delivery, Nonce, Timeline};
+use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
+use super::timeline::{Author, Change, Delivery, Timeline};
 use crate::api::{AttachmentLimits, ChannelId, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
 use crate::image_lru::ImageLru;
@@ -22,6 +23,7 @@ const PREFETCH_ROWS: usize = 15;
 
 pub struct ChannelView {
     session: Session,
+    sends: Entity<SendQueue>,
     channel: ChannelId,
     name: SharedString,
     me: Author,
@@ -29,11 +31,9 @@ pub struct ChannelView {
     scroller: Entity<MessageScrollerState>,
     composer: Entity<Composer>,
     history: History,
-    /// One send at a time keeps messages in the order they were written.
-    in_flight: Option<Nonce>,
     hovered: Option<usize>,
     images: Entity<ImageLru>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<ImagePreview> for ChannelView {}
@@ -55,7 +55,7 @@ impl ChannelView {
     }
 
     pub fn new(
-        session: Session,
+        sends: Entity<SendQueue>,
         me: Author,
         channel: &ChannelSelected,
         images: Entity<ImageLru>,
@@ -63,19 +63,26 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let queue = sends.read(cx);
+        let session = queue.session().clone();
+        let pending = queue.pending(&channel.id);
+        let mut timeline = Timeline::default();
+        for send in pending {
+            timeline.push_pending(me.clone(), send);
+        }
+        let count = pending.len();
+        let scroller = cx.new(|cx| MessageScrollerState::new(count, cx));
         let composer =
             cx.new(|cx| Composer::new(format!("Message #{}", channel.name), limits, window, cx));
         composer.update(cx, |composer, cx| composer.focus(window, cx));
 
         let subscriptions = [
-            cx.subscribe_in(
-                &composer,
-                window,
-                |this, _, submission: &Submit, window, cx| {
-                    this.send(submission.clone(), window, cx)
-                },
-            ),
+            cx.subscribe(&composer, |this, _, submission: &Submit, cx| {
+                this.send(submission.clone(), cx)
+            }),
+            cx.subscribe(&sends, |this, _, event: &SendFinished, cx| {
+                this.send_finished(event, cx)
+            }),
             // The scroller notifies on every scroll.
             cx.observe_in(&scroller, window, |this, scroller, window, cx| {
                 if scroller.read(cx).logical_scroll_top().item_ix < PREFETCH_ROWS {
@@ -86,14 +93,14 @@ impl ChannelView {
 
         let mut this = Self {
             session,
+            sends,
             channel: channel.id.clone(),
             name: channel.name.clone(),
             me,
-            timeline: Timeline::default(),
+            timeline,
             scroller,
             composer,
             history: History::Idle,
-            in_flight: None,
             hovered: None,
             images,
             _subscriptions: subscriptions,
@@ -116,6 +123,16 @@ impl ChannelView {
                 this.history = match result {
                     Ok(page) => {
                         let complete = page.len() < PAGE_SIZE;
+                        let confirmed = this.sends.update(cx, |sends, _| {
+                            page.iter()
+                                .filter_map(|message| sends.acknowledge(message))
+                                .collect::<Vec<_>>()
+                        });
+                        for nonce in confirmed {
+                            if let Some(change) = this.timeline.remove_pending(&nonce) {
+                                this.apply_change(change, cx);
+                            }
+                        }
                         let added = this.timeline.prepend(page, this.session.media());
                         this.hovered = this.hovered.map(|index| index + added);
                         this.scroller
@@ -140,56 +157,42 @@ impl ChannelView {
         self.load_older(window, cx);
     }
 
-    fn send(&mut self, submission: Submit, window: &mut Window, cx: &mut Context<Self>) {
-        self.timeline
-            .push_pending(self.me.clone(), submission.text, submission.uploads);
+    fn send(&mut self, submission: Submit, cx: &mut Context<Self>) {
+        let send = Pending::new(submission);
+        self.timeline.push_pending(self.me.clone(), &send);
         self.scroller.update(cx, |scroller, cx| {
             scroller.append(1, cx);
             scroller.scroll_to_end(cx);
         });
-        self.send_next(window, cx);
+        self.sends
+            .update(cx, |sends, cx| sends.enqueue(&self.channel, send, cx));
+        cx.notify();
     }
 
-    fn retry_send(&mut self, nonce: &Nonce, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.timeline.retry(nonce) {
-            self.remeasure(index, cx);
-            self.send_next(window, cx);
+    fn retry_send(&mut self, nonce: &Nonce, cx: &mut Context<Self>) {
+        if self
+            .sends
+            .update(cx, |sends, cx| sends.retry(&self.channel, nonce, cx))
+            && let Some(change) = self.timeline.retry(nonce)
+        {
+            self.apply_change(change, cx);
         }
     }
 
-    fn send_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.in_flight.is_some() {
+    fn send_finished(&mut self, event: &SendFinished, cx: &mut Context<Self>) {
+        if event.channel != self.channel {
             return;
         }
-        let Some((nonce, content, uploads)) = self.timeline.next_to_send() else {
-            return;
+        let change = match &event.result {
+            Ok(message) => {
+                self.timeline
+                    .confirm(&event.nonce, message.clone(), self.session.media())
+            }
+            Err(error) => self.timeline.fail(&event.nonce, error.clone()),
         };
-        self.in_flight = Some(nonce.clone());
-        let (session, channel, request_nonce) =
-            (self.session.clone(), self.channel.clone(), nonce.clone());
-        // Detached: a message the user sent should arrive even after they
-        // switch channels.
-        spawn_request(
-            window,
-            cx,
-            async move {
-                session
-                    .send_message(&channel, &content, request_nonce.as_str(), &uploads)
-                    .await
-            },
-            move |this, result, window, cx| {
-                this.in_flight = None;
-                let index = match result {
-                    Ok(message) => this.timeline.confirm(&nonce, message, this.session.media()),
-                    Err(error) => this.timeline.fail(&nonce, error.to_string().into()),
-                };
-                if let Some(index) = index {
-                    this.remeasure(index, cx);
-                }
-                this.send_next(window, cx);
-            },
-        )
-        .detach();
+        if let Some(change) = change {
+            self.apply_change(change, cx);
+        }
     }
 
     pub fn apply_live(&mut self, event: MessageEvent, cx: &mut Context<Self>) {
@@ -202,7 +205,12 @@ impl ChannelView {
             MessageEvent::Edited(message) => self.timeline.update(message, media),
             MessageEvent::Deleted { id, .. } => self.timeline.remove(&id),
         };
-        let Some(change) = change else { return };
+        if let Some(change) = change {
+            self.apply_change(change, cx);
+        }
+    }
+
+    fn apply_change(&mut self, change: Change, cx: &mut Context<Self>) {
         self.hovered = match (change, self.hovered) {
             (Change::Inserted(at), Some(hovered)) if at <= hovered => Some(hovered + 1),
             (Change::Removed(at), Some(hovered)) if at == hovered => None,
@@ -229,12 +237,6 @@ impl ChannelView {
             self.hovered = next;
             cx.notify();
         }
-    }
-
-    fn remeasure(&self, index: usize, cx: &mut Context<Self>) {
-        self.scroller.update(cx, |scroller, cx| {
-            scroller.remeasure_items(index..index + 1, cx);
-        });
     }
 
     fn render_messages(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -266,8 +268,8 @@ impl ChannelView {
             }
             if let Delivery::Failed { nonce, .. } = &entry.delivery {
                 let (view, nonce) = (view.clone(), nonce.clone());
-                row = row.on_retry(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.retry_send(&nonce, window, cx));
+                row = row.on_retry(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.retry_send(&nonce, cx));
                 });
             }
             // The list lays rows out in its prepaint, where the outer
@@ -367,5 +369,50 @@ impl Render for ChannelView {
                     .children(self.render_history_banner(cx)),
             )
             .child(self.composer.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{ChannelView, Context, Delivery, Window};
+
+    impl ChannelView {
+        pub(in crate::components::chat) fn submit_for_test(
+            &self,
+            text: &str,
+            path: Option<&Path>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> anyhow::Result<()> {
+            self.composer.update(cx, |composer, cx| {
+                composer.submit_for_test(text, path, window, cx)
+            })
+        }
+
+        pub(in crate::components::chat) fn deliveries_for_test(&self) -> Vec<&'static str> {
+            (0..)
+                .map_while(|index| self.timeline.get(index))
+                .map(|entry| match entry.delivery {
+                    Delivery::Sent(_) => "sent",
+                    Delivery::Sending(_) => "sending",
+                    Delivery::Failed { .. } => "failed",
+                })
+                .collect()
+        }
+
+        pub(in crate::components::chat) fn retry_for_test(
+            &mut self,
+            index: usize,
+            cx: &mut Context<Self>,
+        ) {
+            let Some(Delivery::Failed { nonce, .. }) =
+                self.timeline.get(index).map(|row| &row.delivery)
+            else {
+                panic!("expected failed message at row {index}");
+            };
+            self.retry_send(&nonce.clone(), cx);
+        }
     }
 }
