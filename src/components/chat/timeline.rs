@@ -1,6 +1,4 @@
 use std::collections::HashSet;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui_kit::SharedString;
 use jiff::tz::TimeZone;
@@ -10,7 +8,8 @@ use super::clip::{Clip, Playback};
 use super::content::content;
 use super::embed::{self, EmbedView};
 use super::picture::{Frame, Picture, Source};
-use crate::api::{self, AttachmentUpload, Media, MessageId, MessageKind, User, UserId};
+use super::send_queue::{Nonce, Pending};
+use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
 use crate::components::user_avatar::AvatarSource;
 use crate::markup::Rich;
 
@@ -33,7 +32,6 @@ pub struct Entry {
     pub sent_at: Timestamp,
     pub time_label: SharedString,
     pub delivery: Delivery,
-    uploads: Vec<AttachmentUpload>,
 }
 
 #[derive(Clone)]
@@ -71,22 +69,6 @@ pub enum Delivery {
     Sent(MessageId),
     Sending(Nonce),
     Failed { nonce: Nonce, error: SharedString },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Nonce(Arc<str>);
-
-impl Nonce {
-    fn generate() -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let micros = Timestamp::now().as_microsecond();
-        Self(format!("{micros}{count}").into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl Author {
@@ -130,18 +112,13 @@ impl Entry {
             sent_at: message.timestamp,
             time_label: time_label(message.timestamp),
             delivery: Delivery::Sent(message.id),
-            uploads: Vec::new(),
         }
     }
 
-    fn pending(
-        author: Author,
-        content: SharedString,
-        uploads: Vec<AttachmentUpload>,
-        nonce: Nonce,
-    ) -> Self {
-        let now = Timestamp::now();
-        let attachments = uploads
+    fn pending(author: Author, send: &Pending) -> Self {
+        let attachments = send
+            .submission
+            .uploads
             .iter()
             .map(|upload| Attachment::File {
                 name: upload.filename.clone().into(),
@@ -149,17 +126,24 @@ impl Entry {
                 url: None,
             })
             .collect();
+        let text = &send.submission.text;
+        let delivery = match &send.error {
+            Some(error) => Delivery::Failed {
+                nonce: send.nonce.clone(),
+                error: error.clone(),
+            },
+            None => Delivery::Sending(send.nonce.clone()),
+        };
         Self {
             author,
-            body: (!content.is_empty()).then(|| Body::Text(Rich::plain(content))),
+            body: (!text.is_empty()).then(|| Body::Text(Rich::plain(text.clone()))),
             attachments,
             embeds: Vec::new(),
             mentions: Vec::new(),
             mentions_everyone: false,
-            sent_at: now,
-            time_label: time_label(now),
-            delivery: Delivery::Sending(nonce),
-            uploads,
+            sent_at: send.submitted_at,
+            time_label: time_label(send.submitted_at),
+            delivery,
         }
     }
 
@@ -227,16 +211,15 @@ impl Timeline {
     }
 
     pub fn receive(&mut self, message: api::Message, media: &Media) -> Change {
-        let known = message
-            .nonce
-            .as_deref()
-            .and_then(|nonce| {
-                self.entries
-                    .iter()
-                    .rposition(|entry| entry.nonce().is_some_and(|own| own.as_str() == nonce))
+        if let Some(nonce) = message.nonce.as_deref()
+            && let Some(index) = self.entries.iter().rposition(|entry| {
+                entry.author.id == message.author.id
+                    && entry.nonce().is_some_and(|own| own.as_str() == nonce)
             })
-            .or_else(|| self.find(&message.id));
-        if let Some(index) = known {
+        {
+            return self.settle(index, message, media);
+        }
+        if let Some(index) = self.find(&message.id) {
             self.entries[index] = Entry::new(message, media);
             return Change::Replaced(index);
         }
@@ -261,29 +244,8 @@ impl Timeline {
         Some(Change::Removed(index))
     }
 
-    pub fn push_pending(
-        &mut self,
-        author: Author,
-        content: SharedString,
-        uploads: Vec<AttachmentUpload>,
-    ) -> Nonce {
-        let nonce = Nonce::generate();
-        self.entries
-            .push(Entry::pending(author, content, uploads, nonce.clone()));
-        nonce
-    }
-
-    pub fn next_to_send(&self) -> Option<(Nonce, SharedString, Vec<AttachmentUpload>)> {
-        self.entries.iter().find_map(|entry| {
-            let Delivery::Sending(nonce) = &entry.delivery else {
-                return None;
-            };
-            let content = match &entry.body {
-                Some(Body::Text(content)) => content.text.clone(),
-                _ => SharedString::default(),
-            };
-            Some((nonce.clone(), content, entry.uploads.clone()))
-        })
+    pub fn push_pending(&mut self, author: Author, send: &Pending) {
+        self.entries.push(Entry::pending(author, send));
     }
 
     pub fn confirm(
@@ -291,25 +253,38 @@ impl Timeline {
         nonce: &Nonce,
         message: api::Message,
         media: &Media,
-    ) -> Option<usize> {
-        let index = self.position(nonce)?;
-        self.entries[index] = Entry::new(message, media);
-        Some(index)
+    ) -> Option<Change> {
+        Some(self.settle(self.position(nonce)?, message, media))
     }
 
-    pub fn fail(&mut self, nonce: &Nonce, error: SharedString) -> Option<usize> {
+    fn settle(&mut self, index: usize, message: api::Message, media: &Media) -> Change {
+        if self.find(&message.id).is_some() {
+            self.entries.remove(index);
+            return Change::Removed(index);
+        }
+        self.entries[index] = Entry::new(message, media);
+        Change::Replaced(index)
+    }
+
+    pub fn remove_pending(&mut self, nonce: &Nonce) -> Option<Change> {
+        let index = self.position(nonce)?;
+        self.entries.remove(index);
+        Some(Change::Removed(index))
+    }
+
+    pub fn fail(&mut self, nonce: &Nonce, error: SharedString) -> Option<Change> {
         let index = self.position(nonce)?;
         self.entries[index].delivery = Delivery::Failed {
             nonce: nonce.clone(),
             error,
         };
-        Some(index)
+        Some(Change::Replaced(index))
     }
 
-    pub fn retry(&mut self, nonce: &Nonce) -> Option<usize> {
+    pub fn retry(&mut self, nonce: &Nonce) -> Option<Change> {
         let index = self.position(nonce)?;
         self.entries[index].delivery = Delivery::Sending(nonce.clone());
-        Some(index)
+        Some(Change::Replaced(index))
     }
 
     pub fn continues_group(&self, index: usize) -> bool {
@@ -407,6 +382,7 @@ pub(super) fn time_label(timestamp: Timestamp) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    use super::super::composer::Submit;
     use crate::markup::SpanKind;
     use gpui_kit::{px, size};
     use serde_json::json;
@@ -431,6 +407,15 @@ mod tests {
             name: "me".into(),
             avatar: None,
         }
+    }
+
+    fn pending(timeline: &mut Timeline, text: &str) -> Nonce {
+        let send = Pending::new(Submit {
+            text: text.to_owned().into(),
+            uploads: Vec::new(),
+        });
+        timeline.push_pending(me(), &send);
+        send.nonce
     }
 
     fn texts(timeline: &Timeline) -> Vec<String> {
@@ -640,70 +625,73 @@ mod tests {
     }
 
     #[test]
-    fn sends_go_out_in_order_and_confirm_in_place() {
+    fn sends_confirm_in_place() {
         let mut timeline = Timeline::default();
-        let first = timeline.push_pending(me(), "one".into(), Vec::new());
-        let second = timeline.push_pending(me(), "two".into(), Vec::new());
-        assert_eq!(
-            timeline.next_to_send(),
-            Some((first.clone(), "one".into(), Vec::new()))
-        );
+        let first = pending(&mut timeline, "one");
+        let second = pending(&mut timeline, "two");
 
-        let index = timeline.confirm(
+        let change = timeline.confirm(
             &first,
             message("9", "1", "2026-01-01T10:00:00Z", "one"),
             &media(),
         );
 
-        assert_eq!(index, Some(0));
+        assert_eq!(change, Some(Change::Replaced(0)));
         assert!(matches!(
             timeline.get(0).unwrap().delivery,
             Delivery::Sent(_)
         ));
-        assert_eq!(
-            timeline.next_to_send(),
-            Some((second, "two".into(), Vec::new()))
-        );
+        assert!(matches!(
+            &timeline.get(1).unwrap().delivery,
+            Delivery::Sending(nonce) if nonce == &second
+        ));
     }
 
     #[test]
     fn a_failed_send_waits_for_a_retry() {
         let mut timeline = Timeline::default();
-        let nonce = timeline.push_pending(me(), "hi".into(), Vec::new());
+        let nonce = pending(&mut timeline, "hi");
 
         timeline.fail(&nonce, "offline".into());
-        assert_eq!(timeline.next_to_send(), None);
+        assert!(matches!(
+            &timeline.get(0).unwrap().delivery,
+            Delivery::Failed { error, .. } if error == "offline"
+        ));
 
         timeline.retry(&nonce);
-        assert_eq!(
-            timeline.next_to_send(),
-            Some((nonce, "hi".into(), Vec::new()))
-        );
+        assert!(matches!(
+            &timeline.get(0).unwrap().delivery,
+            Delivery::Sending(sending) if sending == &nonce
+        ));
     }
 
     #[test]
-    fn image_only_send_retries_with_the_original_attachment() {
+    fn reopening_a_channel_restores_failed_attachment_rows() {
         let mut timeline = Timeline::default();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("cat.png");
         std::fs::write(&path, b"image data").unwrap();
         let metadata = path.metadata().unwrap();
-        let images = vec![AttachmentUpload::new(
+        let uploads = vec![api::AttachmentUpload::new(
             "cat.png".into(),
             "image/png",
             path,
             &metadata,
         )];
-        let nonce = timeline.push_pending(me(), "".into(), images.clone());
-        assert_eq!(
-            timeline.next_to_send(),
-            Some((nonce.clone(), "".into(), images.clone()))
-        );
+        let mut send = Pending::new(Submit {
+            text: "".into(),
+            uploads,
+        });
+        send.error = Some("offline".into());
+        timeline.push_pending(me(), &send);
 
-        timeline.fail(&nonce, "offline".into());
-        assert_eq!(timeline.next_to_send(), None);
-        timeline.retry(&nonce);
-        assert_eq!(timeline.next_to_send(), Some((nonce, "".into(), images)));
+        let row = timeline.get(0).unwrap();
+        assert!(row.body.is_none());
+        assert!(
+            matches!(&row.attachments[..], [Attachment::File { name, .. }] if name == "cat.png")
+        );
+        assert!(matches!(&row.delivery, Delivery::Failed { nonce, .. } if nonce == &send.nonce));
+        assert_eq!(row.sent_at, send.submitted_at);
     }
 
     #[test]
@@ -727,7 +715,7 @@ mod tests {
             vec![message("1", "2", "2026-01-01T10:00:00Z", "old")],
             &media(),
         );
-        timeline.push_pending(me(), "mine".into(), Vec::new());
+        pending(&mut timeline, "mine");
 
         let change = timeline.receive(message("2", "2", "2026-01-01T10:01:00Z", "new"), &media());
 
@@ -738,7 +726,7 @@ mod tests {
     #[test]
     fn our_echo_settles_the_pending_send_once() {
         let mut timeline = Timeline::default();
-        let nonce = timeline.push_pending(me(), "hi".into(), Vec::new());
+        let nonce = pending(&mut timeline, "hi");
         let mut echo = message("9", "1", "2026-01-01T10:00:00Z", "hi");
         echo.nonce = Some(nonce.as_str().to_owned());
 
@@ -750,7 +738,20 @@ mod tests {
         assert_eq!(timeline.confirm(&nonce, echo.clone(), &media()), None);
         assert_eq!(timeline.receive(echo, &media()), Change::Replaced(0));
         assert_eq!(texts(&timeline), ["hi"]);
-        assert_eq!(timeline.next_to_send(), None);
+    }
+
+    #[test]
+    fn send_confirmation_deduplicates_history_loaded_after_reopening() {
+        let mut timeline = Timeline::default();
+        let nonce = pending(&mut timeline, "hi");
+        let sent = message("9", "1", "2026-01-01T10:00:00Z", "hi");
+        timeline.prepend(vec![sent.clone()], &media());
+
+        assert_eq!(
+            timeline.confirm(&nonce, sent, &media()),
+            Some(Change::Removed(1))
+        );
+        assert_eq!(texts(&timeline), ["hi"]);
     }
 
     #[test]

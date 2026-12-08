@@ -9,18 +9,22 @@ mod embed;
 mod embed_card;
 mod embed_media;
 mod external_video;
+#[cfg(all(test, target_os = "linux"))]
+mod live_tests;
 mod mention;
 mod message_row;
 mod picture;
 mod picture_frame;
 mod play_button;
 mod scrub_track;
+mod send_queue;
 mod theater;
 mod timeline;
 mod watched_clip;
 
 pub use channel_view::ChannelView;
 pub use picture_frame::ImagePreview;
+pub use send_queue::SendQueue;
 pub use theater::{Stage, Theater};
 pub use timeline::Author;
 pub use watched_clip::WatchedClip;
