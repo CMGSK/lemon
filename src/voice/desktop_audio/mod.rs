@@ -26,6 +26,13 @@ use crate::runtime::RUNTIME;
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
 const QUEUE_MS: u32 = 100;
+/// WebRTC applies the latest track's to the microphone, and to nothing in a
+/// native source, so these keep the microphone's as they are.
+const MICROPHONE_OPTIONS: AudioSourceOptions = AudioSourceOptions {
+    echo_cancellation: true,
+    noise_suppression: true,
+    auto_gain_control: true,
+};
 /// PipeWire chunks waiting for LiveKit. More than this means LiveKit fell
 /// behind, and the newest audio is dropped rather than delayed.
 const QUEUED_CHUNKS: usize = 16;
@@ -39,12 +46,7 @@ pub struct DesktopAudio {
 impl DesktopAudio {
     /// Fails without a PipeWire server.
     pub async fn start() -> Result<Self, String> {
-        let source = NativeAudioSource::new(
-            AudioSourceOptions::default(),
-            SAMPLE_RATE,
-            CHANNELS,
-            QUEUE_MS,
-        );
+        let source = NativeAudioSource::new(MICROPHONE_OPTIONS, SAMPLE_RATE, CHANNELS, QUEUE_MS);
         let (samples, received) = mpsc::channel(QUEUED_CHUNKS);
         let (stop, stopped) = pw::channel::channel();
         let (ready, started) = oneshot::channel();
@@ -109,7 +111,7 @@ fn run(
     pipewire.mainloop.run();
 }
 
-fn capture_name() -> String {
+pub(super) fn capture_name() -> String {
     format!("lemon-screen-audio-{}", std::process::id())
 }
 

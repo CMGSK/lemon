@@ -3,6 +3,8 @@
 //!
 //! - `call`: the call as the UI sees it, a gpui entity from join to leave.
 //! - `connection`: the LiveKit room, the microphone and everyone's audio.
+//! - `devices`: the microphones and speakers to choose from.
+//! - `input_volume`: how loud others hear our microphone.
 //! - `screenshare`: who is sharing, and following the share being watched.
 //! - `speaking`: who is talking, measured on this client.
 //! - `forward`: decoding the watched share into frames and stats.
@@ -15,7 +17,9 @@ mod audio;
 mod call;
 mod connection;
 mod desktop_audio;
+mod devices;
 mod forward;
+mod input_volume;
 #[cfg(test)]
 mod live_tests;
 mod nv12_frame;
@@ -31,6 +35,7 @@ mod viewers;
 mod webrtc_pipewire;
 
 pub use call::{CallEvent, CallState, Sharing, StreamFrameChanged, VoiceCall, Watching};
+pub use devices::AudioDevices;
 pub use forward::Frame;
 pub use nv12_frame::Nv12Frame;
 pub use screenshare::LiveStream;

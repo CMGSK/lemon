@@ -19,6 +19,7 @@ use super::share_settings::ShareSettings;
 use super::stats::StreamStats;
 use super::viewers::StreamViewer;
 use crate::api::{CallLimits, ChannelId, Gateway, GuildId, VoiceServer, VoiceSession};
+use crate::settings::AppSettings;
 
 pub struct VoiceCall {
     channel: ChannelId,
@@ -35,6 +36,7 @@ pub struct VoiceCall {
     /// The channel's, kept across reconnects.
     mic_bitrate: u64,
     stream_volumes: StreamVolumes,
+    _settings: Subscription,
 }
 
 pub enum CallState {
@@ -124,6 +126,7 @@ impl VoiceCall {
         channel: ChannelId,
         name: SharedString,
         limits: CallLimits,
+        cx: &mut Context<Self>,
     ) -> Self {
         Self {
             voice: gateway.join_voice(guild, channel.clone()),
@@ -136,6 +139,12 @@ impl VoiceCall {
             share_settings: ShareSettings::new(limits.share),
             mic_bitrate: limits.mic_bitrate,
             stream_volumes: StreamVolumes::default(),
+            _settings: cx.observe_global::<AppSettings>(|this, cx| {
+                if let CallState::Live(live) = &this.state {
+                    live.connection
+                        .set_audio(AppSettings::get(cx).audio.clone());
+                }
+            }),
         }
     }
 
@@ -221,6 +230,7 @@ impl VoiceCall {
             Microphone::Publish {
                 bitrate: self.mic_bitrate,
             },
+            AppSettings::get(cx).audio.clone(),
         );
         connection.mute(self.muted(), self.deafened);
         let events = cx.spawn(async move |this, cx| {

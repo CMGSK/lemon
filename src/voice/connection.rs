@@ -14,6 +14,7 @@ use livekit::prelude::*;
 use tokio::sync::watch;
 
 use super::forward::Frame;
+use super::input_volume::InputVolume;
 use super::playback::StreamAudio;
 use super::screenshare::{LiveStream, Screenshare, parse_identity};
 use super::share::{Share, ShareId};
@@ -21,8 +22,10 @@ use super::share_settings::ShareSettings;
 use super::speaking::Speaking;
 use super::stats::StreamStats;
 use super::viewers::{StreamViewer, Viewers};
+use super::{devices, playback};
 use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
+use crate::settings::AudioSettings;
 
 #[derive(Debug)]
 pub enum VoiceEvent {
@@ -71,6 +74,7 @@ enum Request {
     ConfigureShare(ShareSettings),
     StopSharing,
     StreamAudio(StreamAudio),
+    Audio(AudioSettings),
     MicBitrate(u64),
 }
 
@@ -78,6 +82,7 @@ impl VoiceConnection {
     pub fn connect(
         server: &VoiceServer,
         microphone: Microphone,
+        settings: AudioSettings,
     ) -> (
         Self,
         UnboundedReceiver<VoiceEvent>,
@@ -90,11 +95,16 @@ impl VoiceConnection {
         let (endpoint, token) = (server.endpoint.clone(), server.token.clone());
         let me = server.connection_id.clone();
         RUNTIME.spawn(async move {
-            // Plays subscribed audio tracks on the default output, and records
-            // the default input once the mic track is published.
+            // Plays subscribed audio tracks, and records once the mic track is
+            // published.
             let audio = PlatformAudio::new()
                 .inspect_err(|error| eprintln!("voice: no audio device: {error}"))
                 .ok();
+            if let Some(audio) = &audio {
+                devices::choose_input(audio, settings.input.device.as_deref());
+                devices::choose_output(audio, settings.output.device.as_deref());
+            }
+            let input_volume = InputVolume::start(settings.input.volume);
             match Room::connect(&endpoint, &token, options).await {
                 Ok((room, room_events)) => {
                     let mic = match (audio.as_ref(), microphone) {
@@ -112,7 +122,9 @@ impl VoiceConnection {
                         stream_audio: StreamAudio::default(),
                         screenshare: Screenshare::new(events.clone(), frames),
                         events,
-                        _audio: audio,
+                        audio,
+                        input_volume,
+                        settings,
                     };
                     live.run(room_events, requests).await;
                 }
@@ -179,6 +191,11 @@ impl VoiceConnection {
         self.requests
             .unbounded_send(Request::MicBitrate(bitrate))
             .ok();
+    }
+
+    /// Moves the call to other devices, or changes how loud they are.
+    pub fn set_audio(&self, settings: AudioSettings) {
+        self.requests.unbounded_send(Request::Audio(settings)).ok();
     }
 
     /// How the watched stream's audio plays.
@@ -248,7 +265,9 @@ struct Live {
     deafened: bool,
     share: Option<Share>,
     stream_audio: StreamAudio,
-    _audio: Option<PlatformAudio>,
+    audio: Option<PlatformAudio>,
+    input_volume: InputVolume,
+    settings: AudioSettings,
 }
 
 impl Live {
@@ -273,7 +292,11 @@ impl Live {
                         }
                     }
                     Some(Request::StopSharing) => self.share = None,
-                    Some(Request::StreamAudio(audio)) => self.set_stream_audio(audio),
+                    Some(Request::StreamAudio(audio)) => {
+                        self.stream_audio = audio;
+                        self.apply_volumes();
+                    }
+                    Some(Request::Audio(settings)) => self.set_audio(settings),
                     Some(Request::MicBitrate(bitrate)) => {
                         if let Some((mic, _)) = &self.mic {
                             webrtc_sys::set_sender_max_bitrate(&mic.rtc_track().id(), Some(bitrate));
@@ -304,13 +327,31 @@ impl Live {
         self.share = Some(Share::start(id, settings, local, self.events.clone()));
     }
 
-    fn set_stream_audio(&mut self, audio: StreamAudio) {
-        self.stream_audio = audio;
-        for participant in self.room.remote_participants().into_values() {
-            for publication in participant.track_publications().into_values() {
-                audio.apply(&publication);
+    fn set_audio(&mut self, settings: AudioSettings) {
+        if let Some(audio) = &self.audio {
+            let (input, output) = (&settings.input.device, &settings.output.device);
+            if *input != self.settings.input.device {
+                devices::choose_input(audio, input.as_deref());
+            }
+            if *output != self.settings.output.device {
+                devices::choose_output(audio, output.as_deref());
             }
         }
+        self.input_volume.set(settings.input.volume);
+        self.settings = settings;
+        self.apply_volumes();
+    }
+
+    fn apply_volumes(&self) {
+        for participant in self.room.remote_participants().into_values() {
+            for publication in participant.track_publications().into_values() {
+                self.apply_volume(&publication);
+            }
+        }
+    }
+
+    fn apply_volume(&self, publication: &RemoteTrackPublication) {
+        playback::apply(self.settings.output.volume, self.stream_audio, publication);
     }
 
     fn mute(&mut self, muted: bool, deafened: bool) {
@@ -354,7 +395,7 @@ impl Live {
         } = &event
         {
             play(track, !self.deafened);
-            self.stream_audio.apply(publication);
+            self.apply_volume(publication);
         }
         match &event {
             RoomEvent::Connected {

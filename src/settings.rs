@@ -5,16 +5,48 @@ use tokio::{sync::watch, task::JoinHandle};
 
 use crate::{runtime::RUNTIME, store::Store};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) theme: ThemeMode,
+    pub(crate) audio: AudioSettings,
+}
+
+/// What calls record from and play on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct AudioSettings {
+    pub(crate) input: DeviceSettings,
+    pub(crate) output: DeviceSettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct DeviceSettings {
+    /// The name the system gives it. `None` follows the system's default.
+    pub(crate) device: Option<String>,
+    /// Percent, up to [`MAX_VOLUME`](Self::MAX_VOLUME).
+    pub(crate) volume: u8,
+}
+
+impl DeviceSettings {
+    pub(crate) const MAX_VOLUME: u8 = 200;
+}
+
+impl Default for DeviceSettings {
+    fn default() -> Self {
+        Self {
+            device: None,
+            volume: 100,
+        }
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Dark,
+            audio: AudioSettings::default(),
         }
     }
 }
@@ -52,11 +84,11 @@ impl AppSettings {
             .await
             .inspect_err(|error| eprintln!("lemon: couldn't load settings: {error}"))
             .unwrap_or_default();
-        let (sender, mut pending) = watch::channel(current);
+        let (sender, mut pending) = watch::channel(current.clone());
         // One writer serializes saves and skips superseded snapshots.
         let task = RUNTIME.spawn(async move {
             while pending.changed().await.is_ok() {
-                let settings = *pending.borrow_and_update();
+                let settings = pending.borrow_and_update().clone();
                 if let Err(error) = store.save_settings(&settings).await {
                     eprintln!("lemon: couldn't save settings: {error}");
                 }
@@ -73,19 +105,21 @@ impl AppSettings {
         cx.set_global(self);
     }
 
-    pub(crate) fn theme(cx: &App) -> ThemeMode {
-        cx.global::<Self>().current.theme
+    pub(crate) fn get(cx: &App) -> &Settings {
+        &cx.global::<Self>().current
     }
 
-    pub(crate) fn set_theme(theme: ThemeMode, cx: &mut App) {
+    /// Saves and applies a change. A running call follows it too.
+    pub(crate) fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         let settings = cx.global_mut::<Self>();
-        if settings.current.theme == theme {
-            return;
-        }
-        settings.current.theme = theme;
+        let old_theme = settings.current.theme;
+        change(&mut settings.current);
+        let theme = settings.current.theme;
         if let Some((pending, _)) = &settings.writer {
-            pending.send_replace(settings.current);
+            pending.send_replace(settings.current.clone());
         }
-        Theme::change(theme, None, cx);
+        if theme != old_theme {
+            Theme::change(theme, None, cx);
+        }
     }
 }

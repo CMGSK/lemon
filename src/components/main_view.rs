@@ -218,7 +218,7 @@ impl MainView {
             let gateway = &self.gateway;
             let (id, name) = (channel.id.clone(), channel.name.clone());
             let limits = self.limits.for_call(&guild, channel.bitrate);
-            let call = cx.new(|_| VoiceCall::new(gateway, guild.clone(), id, name, limits));
+            let call = cx.new(|cx| VoiceCall::new(gateway, guild.clone(), id, name, limits, cx));
             let voice = self.voice.clone();
             let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
             let events = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
@@ -505,8 +505,8 @@ impl MainView {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let user = self.me.clone();
         let sign_out = self.sign_out.clone();
-        self.show_overlay(window, cx, |focus, _, _| {
-            SettingsOverlay::new(focus, user, sign_out)
+        self.show_overlay(window, cx, |focus, _, cx| {
+            SettingsOverlay::new(focus, user, sign_out, cx)
         });
     }
 
