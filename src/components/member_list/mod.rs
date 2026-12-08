@@ -13,10 +13,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-use self::member_list::{MemberList, MemberRow, Presence, Row, viewport_ranges};
+use self::member_list::{MemberList, MemberRow, Row, viewport_ranges};
 use crate::api::{ChannelId, GuildId, MemberListUpdate, MemberRange, Session};
 use crate::components::emoji_text::EmojiText;
-use crate::components::user_avatar::UserAvatar;
+use crate::components::presence::Presence;
+use crate::components::presence_avatar::PresenceAvatar;
 use crate::guild_roles::GuildRoles;
 use crate::image_lru::ImageLru;
 
@@ -193,12 +194,6 @@ impl MemberListView {
 
     fn render_member(&self, member: &MemberRow, cx: &App) -> AnyElement {
         let theme = cx.theme();
-        let status_color = match member.presence {
-            Presence::Online => theme.success,
-            Presence::Idle => theme.warning,
-            Presence::Busy => theme.danger,
-            Presence::Offline => theme.muted_foreground,
-        };
         let name_color = match member.presence {
             Presence::Offline => theme.muted_foreground,
             _ => {
@@ -233,25 +228,17 @@ impl MemberListView {
             })
             .child(
                 div()
-                    .relative()
                     .flex_none()
                     .text_size(px(12.))
                     .line_height(px(14.))
                     .text_center()
-                    .child(
-                        UserAvatar::new(member.name.clone(), member.avatar.clone()).size(px(28.)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .right_0()
-                            .size(px(10.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(theme.sidebar)
-                            .bg(status_color),
-                    ),
+                    .child(PresenceAvatar::new(
+                        member.name.clone(),
+                        member.avatar.clone(),
+                        member.presence,
+                        px(28.),
+                        theme.sidebar,
+                    )),
             )
             .child(
                 div()

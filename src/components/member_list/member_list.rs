@@ -4,6 +4,7 @@ use std::ops::Range;
 use gpui_kit::SharedString;
 
 use crate::api::{GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate, MemberRange};
+use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 
 const PAGE: usize = 100;
@@ -32,14 +33,6 @@ pub struct MemberRow {
 pub struct GroupRow {
     pub id: String,
     pub count: usize,
-}
-
-#[derive(Clone, Copy)]
-pub enum Presence {
-    Online,
-    Idle,
-    Busy,
-    Offline,
 }
 
 impl Default for MemberList {
@@ -124,21 +117,12 @@ impl MemberRow {
             .as_deref()
             .filter(|nick| !nick.is_empty())
             .unwrap_or_else(|| member.user.display_name());
-        let status = member
-            .presence
-            .as_ref()
-            .and_then(|presence| presence.status.as_deref());
         Self {
             id: member.user.id.as_str().to_owned().into(),
             name: name.to_owned().into(),
             avatar: media.avatar(&member.user).map(Into::into),
+            presence: Presence::of(&member),
             roles: member.roles,
-            presence: match status {
-                Some("online") => Presence::Online,
-                Some("idle") => Presence::Idle,
-                Some("dnd") => Presence::Busy,
-                _ => Presence::Offline,
-            },
         }
     }
 }

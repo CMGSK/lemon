@@ -11,6 +11,8 @@ pub mod main_view;
 mod member_list;
 mod modal_overlay;
 mod mute_buttons;
+mod presence;
+mod presence_avatar;
 mod settings_overlay;
 mod share_settings_menu;
 pub(crate) mod sign_out_button;
