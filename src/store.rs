@@ -118,6 +118,7 @@ mod tests {
     use gpui_kit::component::ThemeMode;
 
     use super::*;
+    use crate::link_rewrite::{LinkSettings, Replacement};
     use crate::settings::{AudioSettings, DeviceSettings};
 
     fn run<T>(future: impl Future<Output = T>) -> T {
@@ -188,6 +189,10 @@ mod tests {
                         volume: 150,
                     },
                     output: DeviceSettings::default(),
+                },
+                links: LinkSettings {
+                    twitter: Replacement::Preset("fxtwitter.com".into()),
+                    tiktok: Replacement::Custom("tnktok.com".into()),
                 },
             };
             store.save_settings(&settings).await.expect("save settings");

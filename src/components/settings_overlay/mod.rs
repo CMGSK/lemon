@@ -1,5 +1,6 @@
 mod account;
 mod appearance;
+mod links;
 mod slider_field;
 mod voice;
 
@@ -53,7 +54,8 @@ impl SettingsOverlay {
             .section(
                 SettingSection::new("App Settings")
                     .page(appearance::page())
-                    .page(voice::page(window, cx)),
+                    .page(voice::page(window, cx))
+                    .page(links::page(cx)),
             )
     }
 }
