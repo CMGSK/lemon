@@ -9,6 +9,7 @@ mod formats;
 mod gpu;
 #[cfg(target_os = "linux")]
 mod portal;
+mod preview_frames;
 mod publisher;
 #[cfg(target_os = "linux")]
 mod stream;
@@ -20,6 +21,8 @@ use crate::runtime::RUNTIME;
 use crate::voice::share_settings::{Resolution, ShareSettings};
 use publisher::Publisher;
 
+pub use preview_frames::PreviewFrames;
+
 #[derive(Debug)]
 pub enum CaptureEvent {
     Started(Resolution, NativeVideoSource),
@@ -27,6 +30,7 @@ pub enum CaptureEvent {
 }
 
 pub struct ScreenCapture {
+    preview: PreviewFrames,
     stop: watch::Sender<bool>,
     #[cfg(target_os = "linux")]
     control: pipewire::channel::Sender<stream::Control>,
@@ -56,7 +60,8 @@ impl ScreenCapture {
         let (control, commands) = pipewire::channel::channel();
         #[cfg(target_os = "linux")]
         let sender = control.clone();
-        let mut publisher = Publisher::new(events.clone(), settings);
+        let (preview, tap) = preview_frames::channel();
+        let mut publisher = Publisher::new(events.clone(), settings, tap);
         let spawned = std::thread::Builder::new()
             .name("screen-capture".into())
             .spawn(move || {
@@ -86,12 +91,17 @@ impl ScreenCapture {
         }
         (
             Self {
+                preview,
                 stop,
                 #[cfg(target_os = "linux")]
                 control,
             },
             received,
         )
+    }
+
+    pub fn preview_frames(&self) -> PreviewFrames {
+        self.preview.clone()
     }
 }
 

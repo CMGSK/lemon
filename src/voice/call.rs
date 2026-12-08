@@ -393,12 +393,12 @@ impl VoiceCall {
         };
         match event {
             // Events of a share stopped before, which already shows as off.
-            VoiceEvent::ShareStarted(id) | VoiceEvent::ShareEnded(id)
+            VoiceEvent::ShareStarted(id, _) | VoiceEvent::ShareEnded(id)
                 if id != live.share_id || live.sharing == Sharing::Off =>
             {
                 return;
             }
-            VoiceEvent::ShareStarted(_) => set_sharing(&mut self.voice, live, Sharing::Live),
+            VoiceEvent::ShareStarted(..) => set_sharing(&mut self.voice, live, Sharing::Live),
             VoiceEvent::ShareEnded(_) => set_sharing(&mut self.voice, live, Sharing::Off),
             VoiceEvent::StreamStarted(stream) => {
                 if live

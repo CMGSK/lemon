@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use super::forward::Frame;
 use super::input_volume::InputVolume;
 use super::playback::StreamAudio;
+use super::screen_capture::PreviewFrames;
 use super::screenshare::{LiveStream, Screenshare, parse_identity};
 use super::share::{Share, ShareId};
 use super::share_settings::ShareSettings;
@@ -37,8 +38,9 @@ pub enum VoiceEvent {
     Stats(ParticipantIdentity, Box<StreamStats>),
     /// The voice connection ids talking right now, ours included.
     Speaking(HashSet<String>),
-    /// Our share went live, once the first frame was published.
-    ShareStarted(ShareId),
+    /// Our share went live, once the first frame was published. Its frames
+    /// can be copied for a preview.
+    ShareStarted(ShareId, PreviewFrames),
     /// Our share ended without being asked to: the picker was cancelled, the
     /// capture ended, or publishing failed.
     ShareEnded(ShareId),

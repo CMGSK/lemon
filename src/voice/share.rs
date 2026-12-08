@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::connection::VoiceEvent;
 use super::desktop_audio::DesktopAudio;
-use super::screen_capture::{CaptureEvent, ScreenCapture};
+use super::screen_capture::{CaptureEvent, PreviewFrames, ScreenCapture};
 use super::share_settings::{Resolution, ShareSettings};
 use super::share_upload::ShareUpload;
 use crate::runtime::RUNTIME;
@@ -60,6 +60,7 @@ impl Share {
             events,
             settings,
             captured,
+            preview: capture.preview_frames(),
             source: None,
             video: None,
             audio: None,
@@ -88,6 +89,7 @@ struct Publisher {
     /// Closes once the [`Share`] is dropped.
     settings: watch::Receiver<ShareSettings>,
     captured: mpsc::UnboundedReceiver<CaptureEvent>,
+    preview: PreviewFrames,
     source: Option<(Resolution, NativeVideoSource)>,
     video: Option<PublishedVideo>,
     /// Published with the first video, and kept as the video republishes.
@@ -146,7 +148,7 @@ impl Publisher {
             }
             if !announced && self.video.is_some() {
                 self.events
-                    .unbounded_send(VoiceEvent::ShareStarted(self.id))
+                    .unbounded_send(VoiceEvent::ShareStarted(self.id, self.preview.clone()))
                     .ok();
                 announced = true;
             }
