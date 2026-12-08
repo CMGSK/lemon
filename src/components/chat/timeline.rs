@@ -2,17 +2,20 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui_kit::{Pixels, SharedString, Size, px, size};
+use gpui_kit::SharedString;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::mention::Content;
+use super::clip::{Clip, Playback};
+use super::content::content;
+use super::embed::{self, EmbedView};
+use super::picture::{Frame, Picture, Source};
 use crate::api::{self, AttachmentUpload, Media, MessageId, MessageKind, User, UserId};
 use crate::components::user_avatar::AvatarSource;
+use crate::markup::Rich;
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
-const PICTURE_MAX: (u32, u32) = (400, 300);
-const PICTURE_FALLBACK: (u32, u32) = (300, 200);
+const ATTACHMENT: Frame = Frame::Fit(400, 300);
 
 #[derive(Default)]
 pub struct Timeline {
@@ -21,9 +24,10 @@ pub struct Timeline {
 
 pub struct Entry {
     pub author: Author,
-    /// `None` only when there are attachments to show instead.
+    /// `None` only when there are attachments or embeds to show instead.
     pub body: Option<Body>,
     pub attachments: Vec<Attachment>,
+    pub embeds: Vec<EmbedView>,
     pub mentions: Vec<UserId>,
     pub mentions_everyone: bool,
     pub sent_at: Timestamp,
@@ -41,27 +45,19 @@ pub struct Author {
 
 #[derive(Clone)]
 pub enum Body {
-    Text(Content),
+    Text(Rich),
     Notice(SharedString),
 }
 
 #[derive(Clone)]
 pub enum Attachment {
     Image(Picture),
+    Clip(Clip),
     File {
         name: SharedString,
         size: SharedString,
         url: Option<SharedString>,
     },
-}
-
-#[derive(Clone)]
-pub struct Picture {
-    pub name: SharedString,
-    pub still: SharedString,
-    pub animated: Option<SharedString>,
-    pub size: Size<Pixels>,
-    pub full: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,10 +107,12 @@ impl Entry {
             .iter()
             .map(|user| user.id.clone())
             .collect();
+        let embeds = embed::views(&message.embeds);
         let body = match message.kind {
             MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
-            _ if !message.content.is_empty() => Some(Body::Text(Content::new(&message))),
-            _ if !message.attachments.is_empty() => None,
+            _ if embed::replaces_text(&message.content, &message.embeds) => None,
+            _ if !message.content.is_empty() => Some(Body::Text(content(&message))),
+            _ if !message.attachments.is_empty() || !embeds.is_empty() => None,
             _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
         };
         let attachments = message
@@ -126,6 +124,7 @@ impl Entry {
             author,
             body,
             attachments,
+            embeds,
             mentions,
             mentions_everyone: message.mention_everyone,
             sent_at: message.timestamp,
@@ -152,8 +151,9 @@ impl Entry {
             .collect();
         Self {
             author,
-            body: (!content.is_empty()).then(|| Body::Text(Content::plain(content))),
+            body: (!content.is_empty()).then(|| Body::Text(Rich::plain(content))),
             attachments,
+            embeds: Vec::new(),
             mentions: Vec::new(),
             mentions_everyone: false,
             sent_at: now,
@@ -174,9 +174,12 @@ impl Entry {
             .as_ref()
             .is_some_and(|avatar| avatar.animated.is_some());
         avatar
-            || self.attachments.iter().any(|attachment| {
-                matches!(attachment, Attachment::Image(picture) if picture.animated.is_some())
+            || self.attachments.iter().any(|attachment| match attachment {
+                Attachment::Image(picture) => picture.animated.is_some(),
+                Attachment::Clip(clip) => clip.mode == Playback::Loop,
+                Attachment::File { .. } => false,
             })
+            || self.embeds.iter().any(EmbedView::animates)
     }
 
     fn is_notice(&self) -> bool {
@@ -337,60 +340,43 @@ impl Timeline {
 
 impl Attachment {
     fn new(attachment: api::Attachment) -> Self {
-        let is_image = attachment
-            .content_type
-            .as_deref()
-            .is_some_and(|kind| kind.starts_with("image/"));
-        let full = attachment.url.or(attachment.proxy_url.clone());
-        if is_image && let Some(source) = attachment.proxy_url.as_deref().or(full.as_deref()) {
-            let (width, height) = display_size(attachment.width, attachment.height);
-            let scaled = format!("width={}&height={}", width * 2, height * 2);
-            let (still, animated) = match attachment.proxy_url.as_deref() {
-                Some(proxy) => (
-                    with_query(proxy, &format!("format=webp&{scaled}&animated=false")),
-                    (attachment.content_type.as_deref() == Some("image/gif"))
-                        .then(|| with_query(proxy, &format!("{scaled}&animated=true")).into()),
-                ),
-                // The resize params only mean something to the media proxy.
-                None => (source.to_owned(), None),
-            };
-            return Self::Image(Picture {
-                name: attachment.filename.into(),
-                still: still.into(),
-                animated,
-                size: size(px(width as f32), px(height as f32)),
-                full: full.map(Into::into),
-            });
+        let kind = attachment.content_type.as_deref().unwrap_or_default();
+        let source = || Source {
+            name: &attachment.filename,
+            proxy_url: attachment.proxy_url.as_deref(),
+            url: attachment.url.as_deref(),
+            width: attachment.width,
+            height: attachment.height,
+            animated: kind == "image/gif",
+        };
+        let shown = match kind {
+            _ if kind.starts_with("image/") => Picture::new(source(), ATTACHMENT).map(Self::Image),
+            _ if kind.starts_with("video/") => {
+                Picture::of_video(source(), ATTACHMENT).map(|still| {
+                    Self::Clip(Clip {
+                        url: attachment
+                            .proxy_url
+                            .clone()
+                            .or(attachment.url.clone())
+                            .unwrap_or_default()
+                            .into(),
+                        page: still.full.clone(),
+                        still,
+                        mode: Playback::Watch,
+                    })
+                })
+            }
+            _ => None,
+        };
+        if let Some(shown) = shown {
+            return shown;
         }
         Self::File {
             name: attachment.filename.into(),
             size: file_size(attachment.size).into(),
-            url: full.map(Into::into),
+            url: attachment.url.or(attachment.proxy_url).map(Into::into),
         }
     }
-}
-
-/// Fits the image in `PICTURE_MAX` without upscaling. Decided before the
-/// image loads so the row's measured height never changes.
-fn display_size(width: Option<u32>, height: Option<u32>) -> (u32, u32) {
-    let (Some(width), Some(height)) = (width, height) else {
-        return PICTURE_FALLBACK;
-    };
-    if width == 0 || height == 0 {
-        return PICTURE_FALLBACK;
-    }
-    let (max_width, max_height) = PICTURE_MAX;
-    let scale = (f64::from(max_width) / f64::from(width))
-        .min(f64::from(max_height) / f64::from(height))
-        .min(1.0);
-    let fit = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
-    (fit(width), fit(height))
-}
-
-/// Proxy URLs can be signed, so they may already carry a query.
-fn with_query(url: &str, params: &str) -> String {
-    let separator = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{separator}{params}")
 }
 
 fn file_size(bytes: u64) -> String {
@@ -407,7 +393,7 @@ fn file_size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
-fn time_label(timestamp: Timestamp) -> SharedString {
+pub(super) fn time_label(timestamp: Timestamp) -> SharedString {
     let tz = TimeZone::system();
     let local = timestamp.to_zoned_datetime(tz.clone());
     let today = Timestamp::now().to_zoned_datetime(tz).date();
@@ -421,6 +407,8 @@ fn time_label(timestamp: Timestamp) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    use crate::markup::SpanKind;
+    use gpui_kit::{px, size};
     use serde_json::json;
 
     use super::*;
@@ -448,7 +436,7 @@ mod tests {
     fn texts(timeline: &Timeline) -> Vec<String> {
         (0..timeline.entries.len())
             .map(|index| match &timeline.get(index).expect("entry").body {
-                Some(Body::Text(Content { text, .. }) | Body::Notice(text)) => text.to_string(),
+                Some(Body::Text(Rich { text, .. }) | Body::Notice(text)) => text.to_string(),
                 None => String::new(),
             })
             .collect()
@@ -463,17 +451,8 @@ mod tests {
     fn picture(attachment: &Attachment) -> &Picture {
         match attachment {
             Attachment::Image(picture) => picture,
-            Attachment::File { .. } => panic!("expected an image"),
+            Attachment::Clip(_) | Attachment::File { .. } => panic!("expected an image"),
         }
-    }
-
-    #[test]
-    fn fits_pictures_in_the_box_without_upscaling() {
-        assert_eq!(display_size(Some(1600), Some(900)), (400, 225));
-        assert_eq!(display_size(Some(900), Some(1600)), (169, 300));
-        assert_eq!(display_size(Some(120), Some(80)), (120, 80));
-        assert_eq!(display_size(None, Some(80)), PICTURE_FALLBACK);
-        assert_eq!(display_size(Some(0), Some(0)), PICTURE_FALLBACK);
     }
 
     #[test]
@@ -523,6 +502,84 @@ mod tests {
         );
         assert_eq!(picture.animated, None);
         assert_eq!(picture.full.as_deref(), Some("https://media.test/cat.png"));
+    }
+
+    fn with_embeds(content: &str, embeds: serde_json::Value) -> Entry {
+        let mut message = message("1", "2", "2026-01-01T10:00:00Z", content);
+        message.embeds = serde_json::from_value(embeds).expect("embeds");
+        Entry::new(message, &media())
+    }
+
+    #[test]
+    fn a_gif_link_shows_only_the_gif() {
+        let entry = with_embeds(
+            "https://tenor.test/view/cat-1",
+            json!([{
+                "type": "gifv", "url": "https://tenor.test/view/cat-1",
+                "provider": {"name": "Tenor"},
+                "thumbnail": {
+                    "url": "https://cdn.tenor.test/cat.gif",
+                    "proxy_url": "https://media.test/cat.gif", "content_type": "image/gif",
+                },
+            }]),
+        );
+
+        assert!(entry.body.is_none());
+        assert!(matches!(entry.embeds.as_slice(), [EmbedView::Media(_)]));
+        assert!(entry.animates());
+    }
+
+    #[test]
+    fn links_in_text_stay_beside_their_card() {
+        let url = "https://a.test/post";
+        let entry = with_embeds(
+            &format!("read {url}"),
+            json!([{"type": "link", "url": url, "title": "Post"}]),
+        );
+
+        let Some(Body::Text(rich)) = &entry.body else {
+            panic!("expected text");
+        };
+        let spans: Vec<_> = rich
+            .spans
+            .iter()
+            .map(|span| (&rich.text[span.range.clone()], &span.kind))
+            .collect();
+        assert_eq!(spans, [(url, &SpanKind::Link(url.into()))]);
+        assert!(matches!(entry.embeds.as_slice(), [EmbedView::Card(_)]));
+        assert!(!entry.animates());
+    }
+
+    #[test]
+    fn embeds_alone_need_no_notice() {
+        let entry = with_embeds("", json!([{"type": "rich", "title": "From a bot"}]));
+        assert!(entry.body.is_none());
+    }
+
+    #[test]
+    fn a_video_attachment_plays_in_place() {
+        let entry = with_attachments(
+            "",
+            json!([{
+                "id": "9", "filename": "clip.mp4", "size": 1, "content_type": "video/mp4",
+                "url": "https://cdn.test/clip.mp4",
+                "proxy_url": "https://media.test/clip.mp4",
+                "width": 1920, "height": 1080,
+            }]),
+        );
+
+        let Attachment::Clip(clip) = &entry.attachments[0] else {
+            panic!("expected a clip");
+        };
+        assert_eq!(clip.mode, Playback::Watch);
+        assert_eq!(clip.url, "https://media.test/clip.mp4");
+        assert_eq!(clip.page.as_deref(), Some("https://cdn.test/clip.mp4"));
+        assert_eq!(clip.still.size, size(px(400.), px(225.)));
+        assert_eq!(
+            clip.still.still,
+            "https://media.test/clip.mp4?format=webp&width=800&height=450&animated=false"
+        );
+        assert!(!entry.animates());
     }
 
     #[test]

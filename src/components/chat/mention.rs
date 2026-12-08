@@ -1,8 +1,3 @@
-use std::ops::Range;
-use std::sync::Arc;
-
-use gpui_kit::SharedString;
-
 use crate::api;
 
 const PADDING: char = '\u{2005}';
@@ -12,13 +7,6 @@ const NO_BREAK_SPACE: char = '\u{00A0}';
 const UNKNOWN_ROLE: &str = "@Unknown role";
 const UNKNOWN_CHANNEL: &str = "#unknown-channel";
 
-#[derive(Clone)]
-pub struct Content {
-    pub text: SharedString,
-    /// Byte ranges of `text`, each one label with its padding.
-    pub mentions: Arc<[Range<usize>]>,
-}
-
 enum Tag<'a> {
     User(&'a str),
     Role,
@@ -27,37 +15,11 @@ enum Tag<'a> {
     Here,
 }
 
-impl Content {
-    pub fn new(message: &api::Message) -> Self {
-        let mut text = String::with_capacity(message.content.len());
-        let mut mentions = Vec::new();
-        let mut rest = message.content.as_str();
-        while let Some(at) = rest.find(['<', '@']) {
-            text.push_str(&rest[..at]);
-            rest = &rest[at..];
-            let Some((tag, len)) = parse(rest) else {
-                text.push_str(&rest[..1]);
-                rest = &rest[1..];
-                continue;
-            };
-            let start = text.len();
-            push_label(&mut text, &label(tag, message));
-            mentions.push(start..text.len());
-            rest = &rest[len..];
-        }
-        text.push_str(rest);
-        Self {
-            text: text.into(),
-            mentions: mentions.into(),
-        }
-    }
-
-    pub fn plain(text: SharedString) -> Self {
-        Self {
-            text,
-            mentions: Arc::default(),
-        }
-    }
+/// The mention `text` starts with: the label to show, padded for its pill,
+/// and how much of `text` it replaces.
+pub fn mention(text: &str, message: &api::Message) -> Option<(String, usize)> {
+    let (tag, len) = parse(text)?;
+    Some((padded(&label(tag, message)), len))
 }
 
 fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
@@ -107,7 +69,8 @@ fn label(tag: Tag<'_>, message: &api::Message) -> String {
     }
 }
 
-fn push_label(text: &mut String, label: &str) {
+fn padded(label: &str) -> String {
+    let mut text = String::with_capacity(label.len() + 12);
     text.push(PADDING);
     text.push(WORD_JOINER);
     text.extend(
@@ -116,16 +79,17 @@ fn push_label(text: &mut String, label: &str) {
             .map(|c| if c.is_whitespace() { NO_BREAK_SPACE } else { c }),
     );
     text.push(PADDING);
+    text
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use serde_json::json;
 
     use super::*;
 
-    fn content(content: &str) -> Content {
-        let message: api::Message = serde_json::from_value(json!({
+    pub fn message(content: &str) -> api::Message {
+        serde_json::from_value(json!({
             "id": "1", "channel_id": "5", "type": 0, "content": content,
             "timestamp": "2026-01-01T10:00:00Z",
             "author": {"id": "2", "username": "kit"},
@@ -134,50 +98,48 @@ mod tests {
             "mention_channels": [{"id": "30", "name": "general", "type": 0}],
             "mention_roles": [], "mention_everyone": false,
         }))
-        .expect("message");
-        Content::new(&message)
+        .expect("message")
     }
 
-    fn labels(content: &Content) -> Vec<String> {
-        content
-            .mentions
-            .iter()
-            .map(|range| {
-                content.text[range.clone()]
-                    .chars()
-                    .filter(|&c| c != PADDING && c != WORD_JOINER)
-                    .map(|c| if c == NO_BREAK_SPACE { ' ' } else { c })
-                    .collect()
-            })
+    /// A label as it reads, without the padding that shapes its pill.
+    pub fn unpadded(label: &str) -> String {
+        label
+            .chars()
+            .filter(|&c| c != PADDING && c != WORD_JOINER)
+            .map(|c| if c == NO_BREAK_SPACE { ' ' } else { c })
             .collect()
     }
 
-    #[test]
-    fn labels_users_by_display_name() {
-        let content = content("hi <@7> and <@!8>, apruebasela");
-        assert_eq!(labels(&content), ["@Ame Chan", "@calvo"]);
-        assert!(content.text.starts_with("hi \u{2005}"));
-        assert!(content.text.ends_with("\u{2005}, apruebasela"));
-        assert!(!content.text.contains('<'));
+    fn label_of(text: &str) -> Option<(String, usize)> {
+        mention(text, &message(text)).map(|(label, len)| (unpadded(&label), len))
     }
 
     #[test]
     fn labels_never_break_inside() {
-        let content = content("<@7>");
         assert_eq!(
-            content.text.as_ref(),
-            "\u{2005}\u{2060}@Ame\u{a0}Chan\u{2005}"
+            mention("<@7>!", &message("")),
+            Some(("\u{2005}\u{2060}@Ame\u{a0}Chan\u{2005}".to_owned(), 4))
         );
-        assert_eq!(content.mentions.len(), 1);
-        assert_eq!(content.mentions[0], 0..content.text.len());
     }
 
     #[test]
     fn falls_back_for_what_it_cannot_resolve() {
-        let content = content("<@99> <@&5> <#30> <#31> @everyone @here");
+        let labels: Vec<_> = [
+            "<@!8>",
+            "<@99>",
+            "<@&5>",
+            "<#30>",
+            "<#31>",
+            "@everyone",
+            "@here",
+        ]
+        .into_iter()
+        .map(|text| label_of(text).expect("mention").0)
+        .collect();
         assert_eq!(
-            labels(&content),
+            labels,
             [
+                "@calvo",
                 "@99",
                 UNKNOWN_ROLE,
                 "#general",
@@ -189,18 +151,17 @@ mod tests {
     }
 
     #[test]
-    fn leaves_other_angle_brackets_and_at_signs_alone() {
+    fn only_tags_with_snowflakes_are_mentions() {
         for text in [
-            "a < b > c",
+            "< b >",
             "<@>",
             "<@abc>",
             "<@7",
-            "mail@host",
+            "@host",
             "<:emoji:12>",
+            "<https://a.test>",
         ] {
-            let content = content(text);
-            assert_eq!(content.text.as_ref(), text);
-            assert!(content.mentions.is_empty());
+            assert_eq!(label_of(text), None, "{text}");
         }
     }
 }

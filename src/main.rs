@@ -6,6 +6,8 @@ mod disk_cache;
 mod emoji;
 mod fonts;
 mod image_lru;
+mod markup;
+mod media_player;
 mod runtime;
 mod settings;
 mod store;
@@ -25,6 +27,7 @@ fn main() {
             emoji::init(cx);
             settings::AppSettings::init(cx);
             fonts::init(cx);
+            media_player::available();
 
             open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Lemon::new(window, cx))

@@ -12,7 +12,7 @@ use crate::api::{
     AccountLimits, Authenticated, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
 };
 use crate::components::channel_list::{ChannelList, ChannelSelected, SettingsRequested};
-use crate::components::chat::{Author, ChannelView, ImagePreview};
+use crate::components::chat::{Author, ChannelView, ImagePreview, Stage, Theater};
 use crate::components::emoji_text::EmojiText;
 use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
@@ -20,6 +20,7 @@ use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::modal_overlay::OverlayCloseRequested;
 use crate::components::settings_overlay::SettingsOverlay;
 use crate::components::sign_out_button::SignOutButton;
+use crate::components::video_overlay::VideoOverlay;
 use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_view::VoiceView;
 use crate::emoji;
@@ -39,12 +40,14 @@ pub struct MainView {
     members: Option<GuildMembers>,
     members_open: bool,
     overlay: Option<OpenOverlay>,
+    /// The clip shown fullscreen, in the overlay.
+    screening: Option<Screening>,
     sign_out: Entity<SignOutButton>,
     /// Outlives switching to a chat or another guild. Dropping it leaves.
     call: Option<Call>,
     images: Entity<ImageLru>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 enum Pane {
@@ -58,7 +61,14 @@ enum Pane {
 
 struct OpenOverlay {
     view: AnyView,
+    previous_focus: Option<FocusHandle>,
     _closed: Subscription,
+}
+
+struct Screening {
+    stage: Stage,
+    /// Whether showing it made the window fullscreen, to undo on leaving.
+    made_fullscreen: bool,
 }
 
 struct Call {
@@ -113,6 +123,9 @@ impl MainView {
                 window,
                 |this, _, _: &SettingsRequested, window, cx| this.open_settings(window, cx),
             ),
+            cx.observe_global_in::<Theater>(window, |this, window, cx| {
+                this.theater_changed(window, cx)
+            }),
         ];
 
         let (gateway, mut events) = Gateway::connect(&auth.session);
@@ -140,6 +153,7 @@ impl MainView {
             members: None,
             members_open: true,
             overlay: None,
+            screening: None,
             sign_out,
             call: None,
             images: ImageLru::new(cx),
@@ -414,7 +428,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let images = self.images.clone();
-        self.show_overlay(window, cx, |focus| {
+        self.show_overlay(window, cx, |focus, _, _| {
             ImagePreviewOverlay::new(image.clone(), images, focus)
         });
     }
@@ -422,8 +436,52 @@ impl MainView {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let user = self.me.clone();
         let sign_out = self.sign_out.clone();
-        self.show_overlay(window, cx, |focus| {
+        self.show_overlay(window, cx, |focus, _, _| {
             SettingsOverlay::new(focus, user, sign_out)
+        });
+    }
+
+    /// Follows the clip watched fullscreen: shows it over everything, in a
+    /// fullscreen window, and undoes both once it leaves.
+    fn theater_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stage = Theater::stage(cx).cloned();
+        let showing = self
+            .screening
+            .as_ref()
+            .map(|screening| &screening.stage.player);
+        if stage.as_ref().map(|stage| &stage.player) == showing {
+            return;
+        }
+        if let Some(screening) = self.screening.take() {
+            self.close_overlay(window, cx);
+            if screening.made_fullscreen && window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+            let shown = screening.stage.shown;
+            screening
+                .stage
+                .player
+                .update(cx, |player, _| player.resize(shown, window.scale_factor()));
+        }
+        let Some(stage) = stage else {
+            return;
+        };
+        // Another overlay covers the clip; it cannot go fullscreen over it.
+        if self.overlay.is_some() {
+            Theater::leave(cx);
+            return;
+        }
+        let made_fullscreen = !window.is_fullscreen();
+        if made_fullscreen {
+            window.toggle_fullscreen();
+        }
+        let shown = stage.clone();
+        self.show_overlay(window, cx, |focus, window, cx| {
+            VideoOverlay::new(shown, focus, window, cx)
+        });
+        self.screening = Some(Screening {
+            stage,
+            made_fullscreen,
         });
     }
 
@@ -431,7 +489,7 @@ impl MainView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        build: impl FnOnce(FocusHandle) -> T,
+        build: impl FnOnce(FocusHandle, &mut Window, &mut Context<T>) -> T,
     ) {
         if self.overlay.is_some() {
             return;
@@ -439,24 +497,29 @@ impl MainView {
         let previous_focus = window.focused(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let view = cx.new(|_| build(focus));
+        let view = cx.new(|cx| build(focus, window, cx));
         let closed = cx.subscribe_in(
             &view,
             window,
-            move |this, _, _: &OverlayCloseRequested, window, cx| {
-                if let Some(previous) = &previous_focus {
-                    previous.focus(window, cx);
-                } else {
-                    window.blur(cx);
-                }
-                this.overlay = None;
-                cx.notify();
-            },
+            |this, _, _: &OverlayCloseRequested, window, cx| this.close_overlay(window, cx),
         );
         self.overlay = Some(OpenOverlay {
             view: view.into(),
+            previous_focus,
             _closed: closed,
         });
+        cx.notify();
+    }
+
+    /// Drops the overlay and gives focus back to what held it before.
+    fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(overlay) = self.overlay.take() else {
+            return;
+        };
+        match &overlay.previous_focus {
+            Some(previous) => previous.focus(window, cx),
+            None => window.blur(cx),
+        }
         cx.notify();
     }
 }

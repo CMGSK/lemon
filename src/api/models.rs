@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::GuildMember;
+use super::embed::Embed;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(transparent)]
@@ -208,6 +209,8 @@ pub struct Message {
     pub timestamp: jiff::Timestamp,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    #[serde(default, deserialize_with = "super::embed::lenient_embeds")]
+    pub embeds: Vec<Embed>,
     /// The users the content's `<@id>` tags notify.
     #[serde(default)]
     pub mentions: Vec<User>,

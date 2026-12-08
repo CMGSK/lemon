@@ -10,18 +10,16 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::author_line::AuthorLine;
-use super::timeline::{Attachment, Body, Delivery, Entry, Picture};
+use super::clip_frame::ClipFrame;
+use super::embed::EmbedView;
+use super::embed_card::EmbedCard;
+use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
+use super::timeline::{Attachment, Body, Delivery, Entry};
 use crate::components::ClickHandler;
 use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
 
 type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
-type ImagePreviewHandler = Rc<dyn Fn(ImagePreview, &mut App)>;
-
-#[derive(Clone)]
-pub struct ImagePreview {
-    pub full_size_url: SharedString,
-}
 
 #[derive(IntoElement)]
 pub struct MessageRow {
@@ -31,6 +29,7 @@ pub struct MessageRow {
     time: SharedString,
     body: Option<Body>,
     attachments: Vec<Attachment>,
+    embeds: Vec<EmbedView>,
     status: Status,
     continues_group: bool,
     mentioned: bool,
@@ -60,6 +59,7 @@ impl MessageRow {
             time: entry.time_label.clone(),
             body: entry.body.clone(),
             attachments: entry.attachments.clone(),
+            embeds: entry.embeds.clone(),
             status,
             continues_group,
             mentioned: false,
@@ -122,26 +122,47 @@ impl RenderOnce for MessageRow {
                 .when(matches!(self.status, Status::Sending), |this| {
                     this.text_color(muted)
                 })
-                .child(EmojiText::message(content.text).mentions(content.mentions)),
+                .child(EmojiText::message("content", content)),
             Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
         });
 
+        let frame = |id: (&'static str, usize), picture| {
+            PictureFrame::new(id, picture)
+                .playing(self.playing)
+                .on_preview(self.on_image_preview.clone())
+                .into_any_element()
+        };
         let attachments = (!self.attachments.is_empty()).then(|| {
             v_flex().gap_1().py_1().items_start().children(
                 self.attachments.into_iter().enumerate().map(
                     |(index, attachment)| match attachment {
-                        Attachment::Image(picture) => render_picture(
-                            index,
-                            picture,
-                            self.playing,
-                            self.on_image_preview.clone(),
-                            cx,
-                        ),
+                        Attachment::Image(picture) => frame(("attachment", index), picture),
+                        Attachment::Clip(clip) => {
+                            ClipFrame::new(("attachment", index), clip).into_any_element()
+                        }
                         Attachment::File { name, size, url } => {
                             render_file(index, name, size, url, cx)
                         }
                     },
                 ),
+            )
+        });
+
+        let embeds = (!self.embeds.is_empty()).then(|| {
+            v_flex().w_full().gap_1().py_1().items_start().children(
+                self.embeds
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, embed)| match embed {
+                        EmbedView::Media(picture) => frame(("embed", index), picture),
+                        EmbedView::Clip(clip) => ClipFrame::new(("embed", index), clip)
+                            .playing(self.playing)
+                            .into_any_element(),
+                        EmbedView::Card(card) => EmbedCard::new(("embed", index), *card)
+                            .playing(self.playing)
+                            .on_preview(self.on_image_preview.clone())
+                            .into_any_element(),
+                    }),
             )
         });
 
@@ -201,67 +222,10 @@ impl RenderOnce for MessageRow {
                     .when(!self.continues_group, |this| this.child(header))
                     .children(body)
                     .children(attachments)
+                    .children(embeds)
                     .children(failure),
             )
     }
-}
-
-fn render_picture(
-    index: usize,
-    picture: Picture,
-    playing: bool,
-    on_image_preview: Option<ImagePreviewHandler>,
-    cx: &App,
-) -> AnyElement {
-    let Picture {
-        name,
-        still,
-        animated,
-        size,
-        full,
-    } = picture;
-    let muted = cx.theme().muted_foreground;
-    let frame = move |url: SharedString| img(url).size_full().object_fit(ObjectFit::Cover);
-    let url = match (playing, animated) {
-        (true, Some(animated)) => animated,
-        _ => still.clone(),
-    };
-    div()
-        .id(("attachment", index))
-        .w(size.width)
-        .h(size.height)
-        .flex_none()
-        .overflow_hidden()
-        .rounded_md()
-        .bg(cx.theme().muted)
-        .when_some(
-            full.zip(on_image_preview),
-            |this, (full_size_url, on_image_preview)| {
-                let preview = ImagePreview { full_size_url };
-                this.cursor_pointer().on_click(move |_, _, cx| {
-                    on_image_preview(preview.clone(), cx);
-                })
-            },
-        )
-        .child(
-            frame(url)
-                // `img` keeps its current frame in element state, which needs an id.
-                .id("picture")
-                .with_loading(move || frame(still.clone()).into_any_element())
-                .with_fallback(move || {
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .p_2()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(name.clone())
-                        .into_any_element()
-                }),
-        )
-        .into_any_element()
 }
 
 fn render_file(
