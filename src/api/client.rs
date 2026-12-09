@@ -342,6 +342,23 @@ impl Session {
         self.send_expecting_nothing(request).await
     }
 
+    /// The JPEG last uploaded for `stream`, `None` before its first.
+    pub async fn stream_preview(&self, stream: &StreamKey) -> Result<Option<Vec<u8>>> {
+        let response = self
+            .request(
+                Method::GET,
+                &format!("/streams/{}/preview", stream.as_str()),
+            )
+            .send()
+            .await?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED => Err(Error::SessionExpired),
+            StatusCode::NOT_FOUND => Ok(None),
+            status if status.is_success() => Ok(Some(response.bytes().await?.into())),
+            _ => parse(response).await,
+        }
+    }
+
     pub async fn delete_stream_preview(&self, stream: &StreamKey) -> Result<()> {
         let request = self.request(
             Method::DELETE,
@@ -613,6 +630,55 @@ mod tests {
                 resolve(auth.session.refresh_limits().await.unwrap()),
                 12_000_000
             );
+        });
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn stream_preview_is_the_jpeg_none_before_one_and_expired_without_a_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let discovery = json!({
+            "api_code_version":1,
+            "endpoints":{"api":origin, "media":origin, "gateway":origin},
+        });
+        let responses = [
+            ("200 OK", discovery.to_string().into_bytes()),
+            ("200 OK", vec![0xFF, 0xD8, 0xFF, 0xD9]),
+            ("404 Not Found", br#"{"code":"UNKNOWN_STREAM_PREVIEW"}"#.to_vec()),
+            ("401 Unauthorized", Vec::new()),
+        ];
+        let server = std::thread::spawn(move || {
+            for (index, (status, body)) in responses.into_iter().enumerate() {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&socket).lines().map(|line| line.unwrap());
+                let request = lines.next().unwrap();
+                if index > 0 {
+                    assert_eq!(request, "GET /v1/streams/1:2:3/preview HTTP/1.1");
+                }
+                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                write!(
+                    socket,
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                socket.write_all(&body).unwrap();
+            }
+        });
+        crate::runtime::RUNTIME.block_on(async {
+            let client = Client::connect(&origin).await.unwrap();
+            let session = client.session("local-test").unwrap();
+            let guild = serde_json::from_value(json!("1")).unwrap();
+            let channel = serde_json::from_value(json!("2")).unwrap();
+            let stream = StreamKey::new(&guild, &channel, "3");
+            let preview = session.stream_preview(&stream).await.unwrap();
+            assert_eq!(preview, Some(vec![0xFF, 0xD8, 0xFF, 0xD9]));
+            assert_eq!(session.stream_preview(&stream).await.unwrap(), None);
+            assert!(matches!(
+                session.stream_preview(&stream).await,
+                Err(Error::SessionExpired)
+            ));
         });
         server.join().unwrap();
     }
