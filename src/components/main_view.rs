@@ -85,7 +85,7 @@ struct Call {
     view: Entity<VoiceView>,
     /// Loads the name and bitrate of the channel a moderator moved us to.
     _moved: Option<Task<()>>,
-    _subscriptions: [Subscription; 2],
+    _events: Subscription,
 }
 
 struct GuildMembers {
@@ -227,10 +227,7 @@ impl MainView {
             let call = cx.new(|cx| VoiceCall::new(gateway, guild.clone(), id, name, limits, cx));
             let voice = self.voice.clone();
             let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
-            let subscriptions = [
-                cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx)),
-                cx.subscribe_in(&view, window, Self::open_profile),
-            ];
+            let events = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
             let call = Call {
@@ -243,7 +240,7 @@ impl MainView {
                 call,
                 view,
                 _moved: None,
-                _subscriptions: subscriptions,
+                _events: events,
             };
             self.replace_call(Some(call), cx);
         }
