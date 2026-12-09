@@ -5,6 +5,7 @@ use gpui_kit::*;
 
 use crate::components::chat::Author;
 use crate::components::emoji_text::EmojiText;
+use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
 
 const AVATAR: f32 = 24.;
@@ -16,6 +17,7 @@ const OUTLINE: f32 = 2.4;
 pub struct VoiceMemberRow {
     id: ElementId,
     author: Author,
+    on_profile: ProfileHandler,
     muted: bool,
     deafened: bool,
     speaking: bool,
@@ -24,10 +26,11 @@ pub struct VoiceMemberRow {
 }
 
 impl VoiceMemberRow {
-    pub fn new(id: impl Into<ElementId>, author: Author) -> Self {
+    pub fn new(id: impl Into<ElementId>, author: Author, on_profile: ProfileHandler) -> Self {
         Self {
             id: id.into(),
             author,
+            on_profile,
             muted: false,
             deafened: false,
             speaking: false,
@@ -62,8 +65,7 @@ impl RenderOnce for VoiceMemberRow {
         );
         let avatar =
             UserAvatar::new(self.author.name.clone(), self.author.avatar.clone()).size(px(AVATAR));
-        div()
-            .id(self.id)
+        opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
             .flex()
             .items_center()
             .gap_1p5()

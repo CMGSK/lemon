@@ -15,9 +15,9 @@ use super::captcha;
 use super::limits::LimitConfig;
 use super::models::{
     AttachmentUpload, ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message,
-    MessageId, SendMessageRequest, StreamKey, TokenResponse, TotpRequest, User, WellKnown,
+    MessageId, SendMessageRequest, StreamKey, TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
-use super::{ApiError, Error, GuildRole, Result};
+use super::{ApiError, Error, GuildRole, Profile, ProfileBanner, Result};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -49,6 +49,7 @@ pub struct AvatarUrls {
 const AVATAR_PIXELS: u32 = 80;
 const GUILD_ICON_PIXELS: u32 = 96;
 const GUILD_BANNER_PIXELS: u32 = 640;
+const PROFILE_BANNER_PIXELS: u32 = 600;
 
 impl Media {
     pub fn new(base: &str) -> Self {
@@ -82,6 +83,20 @@ impl Media {
             "{}/banners/{}/{hash}.webp?size={GUILD_BANNER_PIXELS}&animated=false",
             self.0,
             guild.id.as_str()
+        ))
+    }
+
+    pub fn profile_banner(&self, profile: &Profile, guild: &GuildId) -> Option<String> {
+        let (media, user) = (&self.0, profile.user.id.as_str());
+        let path = match profile.banner()? {
+            ProfileBanner::User(hash) => format!("{media}/banners/{user}/{hash}"),
+            ProfileBanner::Guild(hash) => {
+                let guild = guild.as_str();
+                format!("{media}/guilds/{guild}/users/{user}/banners/{hash}")
+            }
+        };
+        Some(format!(
+            "{path}.webp?size={PROFILE_BANNER_PIXELS}&animated=false"
         ))
     }
 }
@@ -320,6 +335,13 @@ impl Session {
 
     pub async fn roles(&self, guild: &GuildId) -> Result<Vec<GuildRole>> {
         self.get(&format!("/guilds/{}/roles", guild.as_str())).await
+    }
+
+    /// Someone's profile as `guild` sees it.
+    pub async fn profile(&self, guild: &GuildId, user: &UserId) -> Result<Profile> {
+        let (user, guild) = (user.as_str(), guild.as_str());
+        self.get(&format!("/users/{user}/profile?guild_id={guild}"))
+            .await
     }
 
     /// Shows `jpeg` to those in `channel` not watching our share `stream`.

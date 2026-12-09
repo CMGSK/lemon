@@ -18,6 +18,8 @@ use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::modal_overlay::OverlayCloseRequested;
+use crate::components::profile_card::ProfileCard;
+use crate::components::profile_trigger::ProfileRequested;
 use crate::components::settings_overlay::SettingsOverlay;
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::video_overlay::VideoOverlay;
@@ -50,13 +52,13 @@ pub struct MainView {
     call: Option<Call>,
     images: Entity<ImageLru>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 enum Pane {
     Chat {
         view: Entity<ChannelView>,
-        _image_preview_subscription: Subscription,
+        _subscriptions: [Subscription; 2],
     },
     /// Shows the call.
     Voice,
@@ -64,6 +66,7 @@ enum Pane {
 
 struct OpenOverlay {
     view: AnyView,
+    focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
     _closed: Subscription,
 }
@@ -87,7 +90,7 @@ struct Call {
 
 struct GuildMembers {
     view: Entity<MemberListView>,
-    _ranges: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl MainView {
@@ -113,7 +116,7 @@ impl MainView {
                     this.limits.know_guild_features(&guild.id, &guild.features);
                     this.pane = None;
                     let roles = cx.new(|_| GuildRoles::new(this.session.clone(), guild.id.clone()));
-                    this.members = Some(this.guild_members(&guild.id, roles.clone(), cx));
+                    this.members = Some(this.guild_members(&guild.id, roles.clone(), window, cx));
                     this.roles = Some(roles);
                     this.channels
                         .update(cx, |channels, cx| channels.show_guild(guild, window, cx));
@@ -130,6 +133,7 @@ impl MainView {
                 window,
                 |this, _, _: &SettingsRequested, window, cx| this.open_settings(window, cx),
             ),
+            cx.subscribe_in(&channels, window, Self::open_profile),
             cx.observe_global_in::<Theater>(window, |this, window, cx| {
                 this.theater_changed(window, cx)
             }),
@@ -189,11 +193,13 @@ impl MainView {
                     None => view,
                 }
             });
-            let image_preview_subscription =
-                cx.subscribe_in(&view, window, Self::open_image_preview);
+            let subscriptions = [
+                cx.subscribe_in(&view, window, Self::open_image_preview),
+                cx.subscribe_in(&view, window, Self::open_profile),
+            ];
             self.pane = Some(Pane::Chat {
                 view,
-                _image_preview_subscription: image_preview_subscription,
+                _subscriptions: subscriptions,
             });
             if let Some(call) = &self.call {
                 // The stream draws above the window, so it cannot stay behind the chat.
@@ -412,6 +418,7 @@ impl MainView {
         &self,
         guild: &GuildId,
         roles: Entity<GuildRoles>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> GuildMembers {
         let (session, images) = (self.session.clone(), self.images.clone());
@@ -425,9 +432,10 @@ impl MainView {
                     .subscribe_members(Some((event.0.clone(), event.1.clone())));
             }
         });
+        let profile = cx.subscribe_in(&view, window, Self::open_profile);
         GuildMembers {
             view,
-            _ranges: ranges,
+            _subscriptions: [ranges, profile],
         }
     }
 
@@ -503,6 +511,27 @@ impl MainView {
         });
     }
 
+    fn open_profile<T>(
+        &mut self,
+        _: &Entity<T>,
+        request: &ProfileRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((guild, roles)) = self.guild.as_ref().zip(self.roles.clone()) else {
+            return;
+        };
+        let (session, guild) = (self.session.clone(), guild.id.clone());
+        let presence = self
+            .members
+            .as_ref()
+            .and_then(|members| members.view.read(cx).presence(&request.user.id));
+        self.show_overlay(window, cx, |focus, window, cx| {
+            let request = request.clone();
+            ProfileCard::new(request, session, guild, roles, focus, window, cx).presence(presence)
+        });
+    }
+
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let user = self.me.clone();
         let sign_out = self.sign_out.clone();
@@ -567,7 +596,7 @@ impl MainView {
         let previous_focus = window.focused(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let view = cx.new(|cx| build(focus, window, cx));
+        let view = cx.new(|cx| build(focus.clone(), window, cx));
         let closed = cx.subscribe_in(
             &view,
             window,
@@ -575,18 +604,24 @@ impl MainView {
         );
         self.overlay = Some(OpenOverlay {
             view: view.into(),
+            focus,
             previous_focus,
             _closed: closed,
         });
         cx.notify();
     }
 
-    /// Drops the overlay and gives focus back to what held it before.
+    /// Drops the overlay and gives focus back to what held it before, unless
+    /// something outside the overlay took it, as a click beside a card does.
     fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(overlay) = self.overlay.take() else {
             return;
         };
+        let taken = window
+            .focused(cx)
+            .is_some_and(|focused| !overlay.focus.contains(&focused, window));
         match &overlay.previous_focus {
+            _ if taken => {}
             Some(previous) => previous.focus(window, cx),
             None => window.blur(cx),
         }

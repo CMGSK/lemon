@@ -16,6 +16,7 @@ use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Timeline};
 use crate::api::{AttachmentLimits, ChannelId, MemberSearch, MembersChunk, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
+use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::guild_roles::GuildRoles;
 use crate::image_lru::ImageLru;
 use crate::runtime::spawn_request;
@@ -40,6 +41,8 @@ pub struct ChannelView {
 }
 
 impl EventEmitter<ImagePreview> for ChannelView {}
+
+impl EventEmitter<ProfileRequested> for ChannelView {}
 
 enum History {
     Idle,
@@ -277,6 +280,7 @@ impl ChannelView {
         }
         let view = cx.entity();
         let images = self.images.clone();
+        let on_profile = emit_from(cx.weak_entity());
         MessageScroller::new("messages", self.scroller.clone(), move |index, _, cx| {
             let this = view.read(cx);
             let Some(entry) = this.timeline.get(index) else {
@@ -290,6 +294,9 @@ impl ChannelView {
                 .on_image_preview(move |preview, cx| {
                     image_view.update(cx, |_, cx| cx.emit(preview)).ok();
                 });
+            if !entry.by_webhook {
+                row = row.on_profile(on_profile.clone());
+            }
             if entry.animates() {
                 let view = view.clone();
                 row = row

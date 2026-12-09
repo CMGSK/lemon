@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use super::GuildMember;
 use super::embed::Embed;
 
+/// The start of 2015, which ids count milliseconds from.
+const FLUXER_EPOCH: i64 = 1_420_070_400_000;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(transparent)]
 pub struct GuildId(String);
@@ -59,6 +62,12 @@ impl UserId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// When the account was made, which its id starts with.
+    pub fn created_at(&self) -> Option<jiff::Timestamp> {
+        let id: i64 = self.0.parse().ok()?;
+        jiff::Timestamp::from_millisecond((id >> 22) + FLUXER_EPOCH).ok()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -79,6 +88,9 @@ pub struct User {
     /// Hash of the uploaded avatar. `None` means the default one.
     #[serde(default)]
     pub avatar: Option<String>,
+    /// The main color of the avatar.
+    #[serde(default)]
+    pub avatar_color: Option<u32>,
     #[serde(default)]
     pub traits: Vec<String>,
 }
@@ -86,6 +98,12 @@ pub struct User {
 impl User {
     pub fn display_name(&self) -> &str {
         self.global_name.as_deref().unwrap_or(&self.username)
+    }
+
+    /// How a guild shows them: their nick there, unless it is empty.
+    pub(super) fn nick_or_display_name<'a>(&'a self, nick: Option<&'a str>) -> &'a str {
+        nick.filter(|nick| !nick.is_empty())
+            .unwrap_or_else(|| self.display_name())
     }
 }
 
@@ -235,6 +253,9 @@ pub struct Message {
     #[serde(rename = "type")]
     pub kind: MessageKind,
     pub author: User,
+    /// Set when a webhook sent it, and then the author is no real user.
+    #[serde(default)]
+    pub webhook_id: Option<String>,
     pub content: String,
     pub timestamp: jiff::Timestamp,
     #[serde(default)]

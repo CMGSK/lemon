@@ -34,13 +34,9 @@ pub enum MentionSection {
 
 impl MentionTarget {
     pub fn member(member: &GuildMember, media: &Media) -> Self {
-        let name = member
-            .nick
-            .as_deref()
-            .unwrap_or_else(|| member.user.display_name());
         Self::User {
             id: member.user.id.clone(),
-            name: name.to_owned().into(),
+            name: member.display_name().to_owned().into(),
             username: member.user.username.clone().into(),
             avatar: media.avatar(&member.user).map(Into::into),
             presence: Presence::of(member),
@@ -116,6 +112,7 @@ mod tests {
         let tokens: Vec<_> = [
             MentionTarget::member(&member(Some("Ami")), &media),
             MentionTarget::member(&member(None), &media),
+            MentionTarget::member(&member(Some("")), &media),
             MentionTarget::role(&role),
         ]
         .iter()
@@ -128,6 +125,7 @@ mod tests {
             tokens,
             [
                 ("<@7>".to_owned(), "@Ami".to_owned()),
+                ("<@7>".to_owned(), "@Ame Chan".to_owned()),
                 ("<@7>".to_owned(), "@Ame Chan".to_owned()),
                 ("<@&9>".to_owned(), "@mods".to_owned()),
             ]

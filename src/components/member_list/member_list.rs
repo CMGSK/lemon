@@ -1,11 +1,9 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use gpui_kit::SharedString;
-
 use crate::api::{GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate, MemberRange};
+use crate::components::chat::Author;
 use crate::components::presence::Presence;
-use crate::components::user_avatar::AvatarSource;
 
 const PAGE: usize = 100;
 const MAX_INDEX: usize = 100_000;
@@ -23,9 +21,8 @@ pub enum Row {
 }
 
 pub struct MemberRow {
-    pub id: SharedString,
-    pub name: SharedString,
-    pub avatar: Option<AvatarSource>,
+    /// Named as the guild knows them.
+    pub user: Author,
     pub roles: Vec<String>,
     pub presence: Presence,
 }
@@ -112,15 +109,11 @@ impl MemberList {
 
 impl MemberRow {
     fn new(member: GuildMember, media: &Media) -> Self {
-        let name = member
-            .nick
-            .as_deref()
-            .filter(|nick| !nick.is_empty())
-            .unwrap_or_else(|| member.user.display_name());
         Self {
-            id: member.user.id.as_str().to_owned().into(),
-            name: name.to_owned().into(),
-            avatar: media.avatar(&member.user).map(Into::into),
+            user: Author {
+                name: member.display_name().to_owned().into(),
+                ..Author::new(&member.user, media)
+            },
             presence: Presence::of(&member),
             roles: member.roles,
         }
@@ -191,7 +184,7 @@ mod tests {
         ));
         assert!(matches!(
             &list.rows[&1],
-            Row::Member(member) if member.name.as_ref() == "Aria L." && matches!(member.presence, Presence::Idle)
+            Row::Member(member) if member.user.name.as_ref() == "Aria L." && matches!(member.presence, Presence::Idle)
         ));
 
         list.apply(sync(vec![group]), &media);

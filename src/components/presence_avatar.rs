@@ -35,27 +35,30 @@ impl PresenceAvatar {
 
 impl RenderOnce for PresenceAvatar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let color = match self.presence {
-            Presence::Online => theme.success,
-            Presence::Idle => theme.warning,
-            Presence::Busy => theme.danger,
-            Presence::Offline => theme.muted_foreground,
-        };
         div()
             .relative()
             .flex_none()
             .child(UserAvatar::new(self.name, self.source).size(self.size))
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .right_0()
-                    .size(px(10.))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(self.ring)
-                    .bg(color),
-            )
+            .child(presence_dot(self.presence, px(10.), self.ring, cx))
     }
+}
+
+/// The dot itself, at the bottom right of what it is in.
+pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> Div {
+    let theme = cx.theme();
+    let color = match presence {
+        Presence::Online => theme.success,
+        Presence::Idle => theme.warning,
+        Presence::Busy => theme.danger,
+        Presence::Offline => theme.muted_foreground,
+    };
+    div()
+        .absolute()
+        .bottom_0()
+        .right_0()
+        .size(size)
+        .rounded_full()
+        .border(size * 0.2)
+        .border_color(ring)
+        .bg(color)
 }
