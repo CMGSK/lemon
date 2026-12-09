@@ -144,7 +144,8 @@ impl VoiceCall {
     ) -> Self {
         Self {
             voice: gateway.join_voice(guild.clone(), channel.clone()),
-            previews: cx.new(|cx| StreamPreviews::new(session.clone(), cx)),
+            previews: cx
+                .new(|cx| StreamPreviews::new(session.clone(), guild.clone(), channel.clone(), cx)),
             self_view: cx.new(SelfView::new),
             session,
             guild,
@@ -523,17 +524,14 @@ impl VoiceCall {
     /// Keeps the others' previews and our self view to the streams that are
     /// live.
     fn sync_share_views(&self, cx: &mut Context<Self>) {
-        let streams: Vec<(String, StreamKey)> = match &self.state {
+        let streams = match &self.state {
             CallState::Live(live) => live
                 .streams
                 .iter()
-                .filter(|stream| stream.connection_id != live.connection_id)
-                .map(|stream| {
-                    let key = StreamKey::new(&self.guild, &self.channel, &stream.connection_id);
-                    (stream.connection_id.clone(), key)
-                })
+                .map(|stream| stream.connection_id.clone())
+                .filter(|connection_id| *connection_id != live.connection_id)
                 .collect(),
-            CallState::Joining | CallState::Failed(_) => Vec::new(),
+            CallState::Joining | CallState::Failed(_) => HashSet::new(),
         };
         self.previews
             .update(cx, |previews, cx| previews.sync(streams, cx));

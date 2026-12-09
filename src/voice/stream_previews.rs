@@ -1,7 +1,7 @@
 //! The latest preview of each share in the call, shown to those not watching
 //! it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,25 +9,31 @@ use gpui_kit::{Context, RenderImage, Task};
 use image::ImageFormat;
 
 use super::preview_schedule::Schedule;
-use crate::api::{self, Session, StreamKey};
+use crate::api::{self, ChannelId, GuildId, Session, StreamKey};
 use crate::runtime::RUNTIME;
 
 const REFRESH: Duration = Duration::from_secs(60);
 
 pub struct StreamPreviews {
     session: Session,
+    guild: GuildId,
+    channel: ChannelId,
     /// By the streamer's voice connection.
     previews: HashMap<String, Preview>,
 }
 
 struct Preview {
-    stream: StreamKey,
     image: Option<Arc<RenderImage>>,
     _poll: Task<()>,
 }
 
 impl StreamPreviews {
-    pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        session: Session,
+        guild: GuildId,
+        channel: ChannelId,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.on_release(|this, cx| {
             for image in this
                 .previews
@@ -40,6 +46,8 @@ impl StreamPreviews {
         .detach();
         Self {
             session,
+            guild,
+            channel,
             previews: HashMap::new(),
         }
     }
@@ -48,36 +56,24 @@ impl StreamPreviews {
         self.previews.get(connection_id)?.image.clone()
     }
 
-    /// Polls the previews of `streams`, by their streamer's voice connection,
-    /// and lets go of the rest.
-    pub fn sync(
-        &mut self,
-        streams: impl IntoIterator<Item = (String, StreamKey)>,
-        cx: &mut Context<Self>,
-    ) {
-        let mut streams: HashMap<String, StreamKey> = streams.into_iter().collect();
-        let mut gone = Vec::new();
+    /// Polls the previews of the streams of `connection_ids`, and lets go of
+    /// the rest.
+    pub fn sync(&mut self, mut connection_ids: HashSet<String>, cx: &mut Context<Self>) {
         self.previews.retain(|connection_id, preview| {
-            let kept = streams.remove(connection_id).as_ref() == Some(&preview.stream);
-            if !kept {
-                gone.extend(preview.image.take());
+            let kept = connection_ids.remove(connection_id);
+            if !kept && let Some(image) = preview.image.take() {
+                cx.drop_image(image, None);
+                cx.notify();
             }
             kept
         });
-        for (connection_id, stream) in streams {
-            let poll = self.poll(connection_id.clone(), stream.clone(), cx);
+        for connection_id in connection_ids {
+            let stream = StreamKey::new(&self.guild, &self.channel, &connection_id);
             let preview = Preview {
-                stream,
                 image: None,
-                _poll: poll,
+                _poll: self.poll(connection_id.clone(), stream, cx),
             };
             self.previews.insert(connection_id, preview);
-        }
-        if !gone.is_empty() {
-            for image in gone {
-                cx.drop_image(image, None);
-            }
-            cx.notify();
         }
     }
 
