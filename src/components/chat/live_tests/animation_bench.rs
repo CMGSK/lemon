@@ -279,8 +279,8 @@ impl Run {
                 == TEXT_MESSAGES + 1
         })
         .await?;
-        // The chat gives a player, which shows a poster and plays on hover,
-        // only to a GIF. Anything else is a plain image GPUI plays by itself,
+        // The chat gives a GIF or WebP a player, which shows a poster and
+        // plays on hover. Anything else is a plain image GPUI plays by itself,
         // which the script tells by the window's redraws instead.
         let player = self
             .wait_for("the poster", Duration::from_secs(5), cx, |run, _| {

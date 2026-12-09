@@ -311,8 +311,8 @@ impl Animation {
         match &self.playback {
             Playback::Loading => Shown::Loading,
             Playback::Failed => Shown::Failed,
-            Playback::Cached(image) if image.frame_count() > 1 => Shown::Cached,
-            Playback::Cached(_) => Shown::Still,
+            Playback::Cached { image, .. } if image.frame_count() > 1 => Shown::Cached,
+            Playback::Cached { .. } => Shown::Still,
             Playback::Stream(stream) => Shown::Stream(stream.current.id),
         }
     }

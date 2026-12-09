@@ -351,7 +351,7 @@ impl Attachment {
             url: attachment.url.as_deref(),
             width: attachment.width,
             height: attachment.height,
-            animated: kind == "image/gif",
+            animated: matches!(kind, "image/gif" | "image/webp"),
         };
         let shown = match kind {
             _ if kind.starts_with("image/") => Picture::new(source(), ATTACHMENT).map(Self::Image),
@@ -494,6 +494,21 @@ mod tests {
             Some("https://media.test/cat.gif?sig=x&width=800&height=600&animated=true")
         );
         assert_eq!(picture.full.as_deref(), Some("https://cdn.test/cat.gif"));
+    }
+
+    #[test]
+    fn a_webp_waits_for_hover_like_a_gif() {
+        let entry = with_attachments(
+            "",
+            json!([{
+                "id": "9", "filename": "cat.webp", "size": 1, "content_type": "image/webp",
+                "url": "https://cdn.test/cat.webp", "width": 800, "height": 600,
+            }]),
+        );
+
+        assert!(entry.animates());
+        let picture = picture(&entry.attachments[0]);
+        assert_eq!(picture.animated.as_deref(), Some("https://cdn.test/cat.webp"));
     }
 
     #[test]
