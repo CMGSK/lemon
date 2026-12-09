@@ -430,6 +430,10 @@ mod tests {
             })
         }
 
+        pub(in crate::components::chat) fn hovered_for_test(&self) -> Option<usize> {
+            self.hovered
+        }
+
         pub(in crate::components::chat) fn deliveries_for_test(&self) -> Vec<&'static str> {
             (0..)
                 .map_while(|index| self.timeline.get(index))

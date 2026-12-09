@@ -41,12 +41,17 @@ pub fn sample() -> Threads {
 
 impl Threads {
     pub fn usage_since(&self, before: &Self) -> ThreadUsage {
+        self.usage_on(before, std::process::id())
+    }
+
+    /// As [`Self::usage_since`], with GPUI on the thread `main_id` instead of the
+    /// process's first thread, as in a test.
+    pub fn usage_on(&self, before: &Self, main_id: u32) -> ThreadUsage {
         let wall = (self.at - before.at).as_nanos() as f64;
         let percent = |tid: &u32, nanos: u64| {
             let was = before.cpu.get(tid).map_or(0, |(_, nanos)| *nanos);
             nanos.saturating_sub(was) as f64 / wall * 100.0
         };
-        let main_id = std::process::id();
         let mut main = 0.0;
         let mut by_name = BTreeMap::new();
         for (tid, (name, nanos)) in &self.cpu {
