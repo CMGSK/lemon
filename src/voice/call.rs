@@ -182,6 +182,14 @@ impl VoiceCall {
         &self.previews
     }
 
+    /// Our voice connection, while our share is live.
+    pub fn live_share(&self) -> Option<&str> {
+        match &self.state {
+            CallState::Live(live) if live.sharing == Sharing::Live => Some(&live.connection_id),
+            _ => None,
+        }
+    }
+
     pub fn connection_id(&self) -> Option<&str> {
         match &self.state {
             CallState::Live(live) => Some(&live.connection_id),
@@ -363,6 +371,7 @@ impl VoiceCall {
         };
         live.connection.stop_sharing();
         set_sharing(&mut self.voice, live, Sharing::Off);
+        self.sync_previews(cx);
         cx.notify();
     }
 
@@ -426,8 +435,12 @@ impl VoiceCall {
                     self.channel.clone(),
                     frames,
                 )));
+                self.sync_previews(cx);
             }
-            VoiceEvent::ShareEnded(_) => set_sharing(&mut self.voice, live, Sharing::Off),
+            VoiceEvent::ShareEnded(_) => {
+                set_sharing(&mut self.voice, live, Sharing::Off);
+                self.sync_previews(cx);
+            }
             VoiceEvent::StreamStarted(stream) => {
                 if live
                     .streams
@@ -498,16 +511,18 @@ impl VoiceCall {
         cx.notify();
     }
 
-    /// Ours shows no preview, so it is not fetched.
+    /// Ours is fetched back too, so our tile shows what the others see.
     fn sync_previews(&self, cx: &mut Context<Self>) {
         let streams: Vec<(String, StreamKey)> = match &self.state {
             CallState::Live(live) => live
                 .streams
                 .iter()
-                .filter(|stream| stream.connection_id != live.connection_id)
-                .map(|stream| {
-                    let key = StreamKey::new(&self.guild, &self.channel, &stream.connection_id);
-                    (stream.connection_id.clone(), key)
+                .map(|stream| stream.connection_id.as_str())
+                .filter(|connection_id| *connection_id != live.connection_id)
+                .chain(self.live_share())
+                .map(|connection_id| {
+                    let key = StreamKey::new(&self.guild, &self.channel, connection_id);
+                    (connection_id.to_owned(), key)
                 })
                 .collect(),
             CallState::Joining | CallState::Failed(_) => Vec::new(),

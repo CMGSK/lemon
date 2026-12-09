@@ -20,13 +20,18 @@ const OUTLINE: f32 = 3.;
 /// Darkens a live preview under the button and the name.
 const SCRIM: f32 = 0.35;
 
+enum Stream {
+    Theirs(ClickHandler),
+    Ours,
+}
+
 /// Someone in the call, as a tile in the call view.
 #[derive(IntoElement)]
 pub struct VoiceMemberCard {
     member: VoiceMember,
     speaking: bool,
     /// Set while they share their screen.
-    on_watch: Option<ClickHandler>,
+    stream: Option<Stream>,
     /// Their stream's latest still, drawn behind the button.
     preview: Option<Arc<RenderImage>>,
 }
@@ -36,7 +41,7 @@ impl VoiceMemberCard {
         Self {
             member,
             speaking,
-            on_watch: None,
+            stream: None,
             preview: None,
         }
     }
@@ -46,7 +51,13 @@ impl VoiceMemberCard {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_watch = Some(Box::new(handler));
+        self.stream = Some(Stream::Theirs(Box::new(handler)));
+        self
+    }
+
+    /// Shows us as live. There's nothing to watch, our screen is right here.
+    pub fn own_stream(mut self) -> Self {
+        self.stream = Some(Stream::Ours);
         self
     }
 
@@ -101,9 +112,9 @@ impl RenderOnce for VoiceMemberCard {
             .justify_center()
             .rounded_lg()
             .bg(theme.secondary);
-        let card = match self.on_watch {
+        let card = match self.stream {
             // Fluxer shows the button where the avatar was.
-            Some(on_watch) => card
+            Some(stream) => card
                 .when_some(self.preview, |card, preview| {
                     card.child(
                         img(preview)
@@ -135,14 +146,22 @@ impl RenderOnce for VoiceMemberCard {
                         .whitespace_nowrap()
                         .child("LIVE"),
                 )
-                .child(
-                    Button::new("watch-stream")
+                .child(match stream {
+                    Stream::Theirs(on_watch) => Button::new("watch-stream")
                         .primary()
                         .small()
                         .icon(IconName::ScreenShare)
                         .label("Watch stream")
-                        .on_click(on_watch),
-                ),
+                        .on_click(on_watch)
+                        .into_any_element(),
+                    Stream::Ours => div()
+                        .relative()
+                        .text_sm()
+                        .font_medium()
+                        .text_color(white())
+                        .child("Your stream is live")
+                        .into_any_element(),
+                }),
             None => card.child(
                 div()
                     .relative()

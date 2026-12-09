@@ -108,11 +108,18 @@ impl VoiceView {
         let cards = members
             .into_iter()
             .map(|member| {
-                let speaking = call.speaking().contains(member.connection_id.as_ref());
+                let connection_id = member.connection_id.clone();
+                let speaking = call.speaking().contains(connection_id.as_ref());
+                let card = VoiceMemberCard::new(member, speaking);
+                if call.live_share() == Some(connection_id.as_ref()) {
+                    return card
+                        .own_stream()
+                        .preview(previews.preview(connection_id.as_ref()));
+                }
                 let stream = streams
                     .iter()
-                    .find(|stream| *stream.connection_id == *member.connection_id);
-                VoiceMemberCard::new(member, speaking).when_some(stream, |card, stream| {
+                    .find(|stream| *stream.connection_id == *connection_id);
+                card.when_some(stream, |card, stream| {
                     let streamer = stream.streamer.clone();
                     card.preview(previews.preview(&stream.connection_id))
                         .on_watch(cx.listener(move |this, _, _, cx| {
