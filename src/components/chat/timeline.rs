@@ -173,7 +173,7 @@ impl Entry {
             .is_some_and(|avatar| avatar.animated.is_some());
         avatar
             || self.attachments.iter().any(|attachment| match attachment {
-                Attachment::Image(picture) => picture.animated.is_some(),
+                Attachment::Image(picture) => picture.is_animated(),
                 Attachment::Clip(clip) => clip.mode == Playback::Loop,
                 Attachment::File { .. } => false,
             })
@@ -486,12 +486,12 @@ mod tests {
         let picture = picture(&entry.attachments[0]);
         assert_eq!(picture.size, size(px(400.), px(300.)));
         assert_eq!(
-            picture.still,
-            "https://media.test/cat.gif?sig=x&format=webp&width=800&height=600&animated=false"
+            picture.still(1.).as_deref().unwrap_or_default(),
+            "https://media.test/cat.gif?sig=x&format=webp&width=480&animated=false"
         );
         assert_eq!(
-            picture.animated.as_deref(),
-            Some("https://media.test/cat.gif?sig=x&width=800&height=600&animated=true")
+            picture.animated(1.).as_deref(),
+            Some("https://media.test/cat.gif?sig=x&width=480&animated=true")
         );
         assert_eq!(picture.full.as_deref(), Some("https://cdn.test/cat.gif"));
     }
@@ -508,7 +508,10 @@ mod tests {
 
         assert!(entry.animates());
         let picture = picture(&entry.attachments[0]);
-        assert_eq!(picture.animated.as_deref(), Some("https://cdn.test/cat.webp"));
+        assert_eq!(
+            picture.animated(1.).as_deref(),
+            Some("https://cdn.test/cat.webp")
+        );
     }
 
     #[test]
@@ -526,10 +529,10 @@ mod tests {
         let picture = picture(&entry.attachments[0]);
         assert_eq!(picture.size, size(px(300.), px(200.)));
         assert_eq!(
-            picture.still,
-            "https://media.test/cat.png?format=webp&width=600&height=400&animated=false"
+            picture.still(1.).as_deref().unwrap_or_default(),
+            "https://media.test/cat.png?format=webp&width=300&animated=false"
         );
-        assert_eq!(picture.animated, None);
+        assert_eq!(picture.animated(1.), None);
         assert_eq!(picture.full.as_deref(), Some("https://media.test/cat.png"));
     }
 
@@ -605,8 +608,8 @@ mod tests {
         assert_eq!(clip.page.as_deref(), Some("https://cdn.test/clip.mp4"));
         assert_eq!(clip.still.size, size(px(400.), px(225.)));
         assert_eq!(
-            clip.still.still,
-            "https://media.test/clip.mp4?format=webp&width=800&height=450&animated=false"
+            clip.still.still(1.).as_deref().unwrap_or_default(),
+            "https://media.test/clip.mp4?format=webp&width=480&animated=false"
         );
         assert!(!entry.animates());
     }

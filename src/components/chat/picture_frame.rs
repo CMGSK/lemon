@@ -54,12 +54,11 @@ impl PictureFrame {
 
 impl RenderOnce for PictureFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let still = self.picture.still(scale);
+        let animated = self.picture.animated(scale);
         let Picture {
-            name,
-            still,
-            animated,
-            size,
-            full,
+            name, size, full, ..
         } = self.picture;
         let muted = cx.theme().muted_foreground;
         let frame = move |url: SharedString| img(url).size_full().object_fit(ObjectFit::Cover);
@@ -77,7 +76,7 @@ impl RenderOnce for PictureFrame {
         };
         let mut picture = None;
         if let Some(url) = animated {
-            let direct = url == still;
+            let direct = still.as_ref() == Some(&url);
             let first_only = !self.playing || cx.reduce_motion();
             if direct || !first_only {
                 let animation = Animation::for_url(self.id.clone(), url, first_only, window, cx);
@@ -93,7 +92,7 @@ impl RenderOnce for PictureFrame {
             }
         }
         let picture = picture.or_else(|| {
-            (!still.is_empty()).then(|| {
+            still.map(|still| {
                 frame(still)
                     .id("picture")
                     .with_fallback(move || fallback().into_any_element())

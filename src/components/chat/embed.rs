@@ -134,7 +134,7 @@ impl EmbedView {
             .chain(&card.thumbnail)
             .collect(),
         };
-        pictures.iter().any(|picture| picture.animated.is_some())
+        pictures.iter().any(|picture| picture.is_animated())
     }
 }
 
@@ -449,8 +449,12 @@ mod tests {
             ("Ann (@ann)", Some("https://x.com/ann"))
         );
         assert_eq!(
-            author.icon.as_ref().map(|icon| icon.still.as_ref()),
-            Some("https://media.test/ann.jpg?format=webp&width=40&height=40&animated=false")
+            author
+                .icon
+                .as_ref()
+                .and_then(|icon| icon.still(1.))
+                .as_deref(),
+            Some("https://media.test/ann.jpg?format=webp&width=20&animated=false")
         );
         assert_eq!(card.title, None);
 
@@ -471,15 +475,15 @@ mod tests {
         let Some(CardMedia::Gallery(gallery)) = &card.media else {
             panic!("expected a gallery: {:?}", card.media);
         };
-        let stills: Vec<&str> = gallery
+        let stills: Vec<SharedString> = gallery
             .iter()
-            .map(|picture| picture.still.as_ref())
+            .filter_map(|picture| picture.still(1.))
             .collect();
         assert_eq!(
             stills,
             [
-                "https://media.test/1.jpg?format=webp&width=480&height=320&animated=false",
-                "https://media.test/2.jpg?format=webp&width=428&height=428&animated=false",
+                "https://media.test/1.jpg?format=webp&width=240&animated=false",
+                "https://media.test/2.jpg?format=webp&width=240&animated=false",
             ]
         );
         assert_eq!(card.thumbnail, None);
@@ -514,8 +518,8 @@ mod tests {
             gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(225.))
         );
         assert_eq!(
-            clip.still.animated.as_deref(),
-            Some("https://media.test/cat?width=800&height=450&animated=true")
+            clip.still.animated(1.).as_deref(),
+            Some("https://media.test/cat?width=480&animated=true")
         );
         assert!(views[0].animates());
         assert!(replaces_text(" https://tenor.test/view/cat-1/ ", &embeds));
@@ -558,7 +562,7 @@ mod tests {
             panic!("expected a video to open: {:?}", card.media);
         };
         assert_eq!(url, "https://yt.test/watch?v=1");
-        assert_eq!(still.still, "https://i.yt.test/1.jpg");
+        assert_eq!(still.still(1.).as_deref(), Some("https://i.yt.test/1.jpg"));
         assert!(!views[0].animates());
         assert!(!replaces_text("https://yt.test/watch?v=1", &embeds));
     }
@@ -587,8 +591,8 @@ mod tests {
         assert_eq!(clip.url, "https://media.test/2.mp4");
         assert_eq!(clip.page.as_deref(), Some(post));
         assert_eq!(
-            clip.still.still,
-            "https://media.test/2.jpg?format=webp&width=860&height=484&animated=false"
+            clip.still.still(1.).as_deref().unwrap_or_default(),
+            "https://media.test/2.jpg?format=webp&width=480&animated=false"
         );
         assert!(!views[0].animates());
     }

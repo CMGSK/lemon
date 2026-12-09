@@ -76,7 +76,7 @@ impl RenderOnce for ClipFrame {
                     shown,
                 };
                 WatchedClip::new(self.id, stage, shown)
-                    .when(still.has_still(), |clip| clip.still(still.still))
+                    .when_some(still.still(scale), |clip, still| clip.still(still))
                     .into_any_element()
             }
         }
