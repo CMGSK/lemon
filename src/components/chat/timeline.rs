@@ -26,6 +26,8 @@ pub struct Timeline {
 
 pub struct Entry {
     pub author: Author,
+    /// A webhook has no profile.
+    pub by_webhook: bool,
     /// `None` only when there are attachments or embeds to show instead.
     pub body: Option<Body>,
     pub attachments: Vec<Attachment>,
@@ -112,6 +114,7 @@ impl Entry {
             .collect();
         Self {
             author,
+            by_webhook: message.webhook_id.is_some(),
             body,
             attachments,
             embeds,
@@ -145,6 +148,7 @@ impl Entry {
         };
         Self {
             author,
+            by_webhook: false,
             body: (!text.is_empty()).then(|| Body::Text(Rich::plain(text.clone()))),
             attachments,
             embeds: Vec::new(),

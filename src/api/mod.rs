@@ -8,6 +8,7 @@ mod gateway;
 mod limits;
 mod members;
 mod models;
+mod profile;
 mod share_limits;
 mod voice_bitrate;
 
@@ -29,3 +30,4 @@ pub use models::{
     Attachment, AttachmentUpload, Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId,
     Message, MessageId, MessageKind, User, UserId, VoiceState,
 };
+pub use profile::{Profile, ProfileBanner, ProfileMember};
