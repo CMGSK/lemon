@@ -8,11 +8,10 @@ use std::time::Duration;
 use gpui_kit::{Context, RenderImage, Task};
 use image::ImageFormat;
 
+use super::preview_schedule::Schedule;
 use crate::api::{self, Session, StreamKey};
 use crate::runtime::RUNTIME;
 
-const RETRY: Duration = Duration::from_secs(1);
-const FIRST_ATTEMPTS: u32 = 10;
 const REFRESH: Duration = Duration::from_secs(60);
 
 pub struct StreamPreviews {
@@ -85,7 +84,7 @@ impl StreamPreviews {
     fn poll(&self, connection_id: String, stream: StreamKey, cx: &mut Context<Self>) -> Task<()> {
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
-            let mut schedule = Schedule::default();
+            let mut schedule = Schedule::new(REFRESH, Duration::ZERO);
             loop {
                 let fetched = RUNTIME
                     .spawn(fetch(session.clone(), stream.clone()))
@@ -148,69 +147,14 @@ fn decode(jpeg: &[u8]) -> Option<RenderImage> {
     Some(RenderImage::new([image::Frame::new(pixels)]))
 }
 
-/// When to fetch next: every second while the streamer's first upload is on
-/// its way, giving up on that after ten tries, then every minute.
-#[derive(Debug, PartialEq)]
-enum Schedule {
-    Waiting { misses: u32 },
-    Refreshing,
-}
-
-impl Default for Schedule {
-    fn default() -> Self {
-        Self::Waiting { misses: 0 }
-    }
-}
-
-impl Schedule {
-    fn next_delay(&mut self, found: bool) -> Duration {
-        if let Self::Waiting { misses } = self
-            && !found
-            && *misses + 1 < FIRST_ATTEMPTS
-        {
-            *misses += 1;
-            return RETRY;
-        }
-        *self = Self::Refreshing;
-        REFRESH
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice::preview_image;
-
-    #[test]
-    fn retries_every_second_until_the_first_preview() {
-        let mut schedule = Schedule::default();
-        assert_eq!(schedule.next_delay(false), RETRY);
-        assert_eq!(schedule.next_delay(false), RETRY);
-        assert_eq!(schedule.next_delay(true), REFRESH);
-        assert_eq!(schedule, Schedule::Refreshing);
-    }
-
-    #[test]
-    fn gives_up_retrying_after_ten_attempts() {
-        let mut schedule = Schedule::default();
-        let delays: Vec<Duration> = (0..FIRST_ATTEMPTS)
-            .map(|_| schedule.next_delay(false))
-            .collect();
-        assert_eq!(delays[..9], [RETRY; 9]);
-        assert_eq!(delays[9], REFRESH);
-    }
-
-    #[test]
-    fn refreshes_every_minute_found_or_not() {
-        let mut schedule = Schedule::Refreshing;
-        assert_eq!(schedule.next_delay(false), REFRESH);
-        assert_eq!(schedule.next_delay(true), REFRESH);
-        assert_eq!(schedule, Schedule::Refreshing);
-    }
+    use crate::voice::{frame_pixels, preview_image};
 
     #[test]
     fn decodes_an_uploaded_preview_as_bgra() {
-        let mut frame = preview_image::tests::frame(320, 200, [220, 30, 30]);
+        let mut frame = frame_pixels::tests::frame(320, 200, [220, 30, 30]);
         let jpeg = preview_image::encode(&mut frame).expect("jpeg");
         let image = decode(&jpeg).expect("decodes");
         let size = image.size(0);
