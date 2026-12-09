@@ -3,6 +3,7 @@ mod channel_view;
 mod clip;
 mod clip_controls;
 mod clip_frame;
+mod clipboard;
 mod composer;
 mod content;
 mod embed;
