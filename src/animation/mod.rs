@@ -31,8 +31,15 @@ enum Playback {
 
 struct Stream {
     current: Arc<RenderImage>,
-    uploaded: bool,
+    /// Where `current` differs from what the texture holds.
+    stale: Bounds<DevicePixels>,
     surface: Surface,
+}
+
+/// A streamed frame waiting for its turn, and where it differs from the one before.
+struct Next {
+    image: Arc<RenderImage>,
+    dirty: Bounds<DevicePixels>,
 }
 
 enum Surface {
@@ -121,9 +128,7 @@ impl Animation {
 
     /// How long the frame on screen stays, or `None` for a still.
     fn delay(&self) -> Option<Duration> {
-        let delay = |image: &RenderImage, frame| {
-            Duration::from(image.delay(frame)).max(Duration::from_millis(10))
-        };
+        let delay = |image: &RenderImage, frame| Duration::from(image.delay(frame));
         match &self.playback {
             Playback::Cached { image, frame } if image.frame_count() > 1 => {
                 Some(delay(image, *frame))
@@ -133,18 +138,23 @@ impl Animation {
         }
     }
 
-    /// Shows the next frame: `next` for a stream, the following cached one otherwise.
-    fn advance(&mut self, next: Option<Arc<RenderImage>>, cx: &mut App) {
+    /// Shows the next frame: `next` for a stream, the following cached one
+    /// otherwise. Returns whether any pixel changed.
+    fn advance(&mut self, next: Option<Next>, cx: &mut App) -> bool {
         match (&mut self.playback, next) {
-            (Playback::Cached { image, frame }, _) => *frame = (*frame + 1) % image.frame_count(),
-            (Playback::Stream(stream), Some(next)) => {
-                let previous = std::mem::replace(&mut stream.current, next);
+            (Playback::Cached { image, frame }, _) => {
+                *frame = (*frame + 1) % image.frame_count();
+                true
+            }
+            (Playback::Stream(stream), Some(Next { image, dirty })) => {
+                let previous = std::mem::replace(&mut stream.current, image);
                 if matches!(stream.surface, Surface::Atlas) {
                     cx.drop_image(previous, None);
                 }
-                stream.uploaded = false;
+                stream.stale = stream.stale.join(&dirty);
+                !dirty.is_empty()
             }
-            _ => (),
+            _ => false,
         }
     }
 
@@ -163,9 +173,9 @@ impl Animation {
 async fn drive(this: WeakEntity<Animation>, mut frames: Receiver<Output>, cx: &mut AsyncApp) {
     let playback = match frames.recv().await {
         Some(Output::Cached(image)) => Playback::Cached { image, frame: 0 },
-        Some(Output::Frame(current)) => Playback::Stream(Stream {
-            current,
-            uploaded: false,
+        Some(Output::Frame { image, .. }) => Playback::Stream(Stream {
+            current: image,
+            stale: Bounds::default(),
             surface: Surface::New,
         }),
         None => Playback::Failed,
@@ -183,7 +193,7 @@ async fn drive(this: WeakEntity<Animation>, mut frames: Receiver<Output>, cx: &m
         due = (due + delay).max(Instant::now());
         let next = match streaming {
             true => match frames.recv().await {
-                Some(Output::Frame(image)) => Some(image),
+                Some(Output::Frame { image, dirty }) => Some(Next { image, dirty }),
                 _ => return,
             },
             false => None,
@@ -198,8 +208,9 @@ async fn drive(this: WeakEntity<Animation>, mut frames: Receiver<Output>, cx: &m
             due = Instant::now();
         }
         let shown = this.update(cx, |this, cx| {
-            this.advance(next, cx);
-            cx.notify();
+            if this.advance(next, cx) {
+                cx.notify();
+            }
         });
         if shown.is_err() {
             return;
@@ -242,29 +253,28 @@ impl Playback {
 impl Stream {
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
         let size = self.current.size(0);
-        if !self.uploaded {
-            self.uploaded = true;
-            let pixels = self.current.as_bytes(0).expect("a decoded frame");
-            let stride = size.width.0 as u32 * 4;
-            match self.surface {
-                Surface::New => {
-                    self.surface = match window.create_dynamic_texture(size, pixels, stride) {
-                        Ok(texture) => Surface::Texture(texture),
-                        Err(_) => Surface::Atlas,
-                    };
-                }
-                Surface::Texture(texture) => {
-                    let region = Bounds::new(Point::default(), size);
-                    if window
-                        .update_dynamic_texture(texture, region, pixels, stride)
-                        .is_err()
-                    {
-                        window.remove_dynamic_texture(texture);
-                        self.surface = Surface::Atlas;
-                    }
-                }
-                Surface::Atlas => (),
+        let pixels = self.current.as_bytes(0).expect("a decoded frame");
+        let stride = size.width.0 as u32 * 4;
+        match self.surface {
+            Surface::New => {
+                self.surface = match window.create_dynamic_texture(size, pixels, stride) {
+                    Ok(texture) => Surface::Texture(texture),
+                    Err(_) => Surface::Atlas,
+                };
             }
+            Surface::Texture(texture) if !self.stale.is_empty() => {
+                let region = std::mem::take(&mut self.stale);
+                let start = region.origin.y.0 as usize * stride as usize
+                    + region.origin.x.0 as usize * 4;
+                if window
+                    .update_dynamic_texture(texture, region, &pixels[start..], stride)
+                    .is_err()
+                {
+                    window.remove_dynamic_texture(texture);
+                    self.surface = Surface::Atlas;
+                }
+            }
+            Surface::Texture(_) | Surface::Atlas => (),
         }
         let target = ObjectFit::Cover.get_bounds(bounds, size);
         match self.surface {
