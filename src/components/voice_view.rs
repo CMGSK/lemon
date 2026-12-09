@@ -58,7 +58,7 @@ pub struct VoiceView {
     /// Kept while switching streams.
     show_stats: bool,
     video: Option<Entity<StreamVideo>>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 5],
 }
 
 impl VoiceView {
@@ -69,10 +69,14 @@ impl VoiceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let previews = call.read(cx).previews().clone();
+        let self_view = call.read(cx).self_view().clone();
         let subscriptions = [
             cx.observe(&call, |_, _, cx| cx.notify()),
             cx.observe(&voice, |_, _, cx| cx.notify()),
             cx.observe(&previews, |_, _, cx| cx.notify()),
+            cx.observe(&self_view, |_, _, cx| cx.notify()),
+            // Our tile pauses while the window is in the background.
+            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
         ];
         Self {
             stream_volume: cx.new(|cx| StreamVolume::new(call.clone(), window, cx)),
@@ -101,10 +105,16 @@ impl VoiceView {
 
     /// A card for everyone in the call, as large as the pane allows, with a
     /// short last row centered.
-    fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
+    fn render_members(
+        &self,
+        streams: &[LiveStream],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let call = self.call.read(cx);
         let members = self.voice.read(cx).in_channel(call.channel_id());
         let previews = call.previews().read(cx);
+        let self_view = call.self_view().read(cx);
         let cards = members
             .into_iter()
             .map(|member| {
@@ -112,9 +122,14 @@ impl VoiceView {
                 let speaking = call.speaking().contains(connection_id.as_ref());
                 let card = VoiceMemberCard::new(member, speaking);
                 if call.live_share() == Some(connection_id.as_ref()) {
-                    return card
-                        .own_stream()
-                        .preview(previews.preview(connection_id.as_ref()));
+                    let paused = !window.is_window_active();
+                    if !paused {
+                        self_view.want_next();
+                    }
+                    let preview = self_view
+                        .image()
+                        .or_else(|| previews.preview(connection_id.as_ref()));
+                    return card.own_stream(paused).preview(preview);
                 }
                 let stream = streams
                     .iter()
@@ -269,7 +284,7 @@ impl Render for VoiceView {
                 (Some(watching), Some(video)) => {
                     self.render_watching(live.streams(), watching, video, cx)
                 }
-                _ => self.render_members(live.streams(), cx),
+                _ => self.render_members(live.streams(), window, cx),
             },
         };
 

@@ -73,7 +73,7 @@ fn jpeg(frame: &mut I420Buffer, max_side: u32, quality: u8) -> Option<Vec<u8>> {
 
 /// `width` x `height` shrunk to have no side over `max_side`, keeping its
 /// aspect ratio. Never enlarged.
-fn fit(width: u32, height: u32, max_side: u32) -> (u32, u32) {
+pub(super) fn fit(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     let longest = width.max(height);
     if longest <= max_side {
         return (width, height);

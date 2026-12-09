@@ -2,6 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use std::sync::Arc;
@@ -19,10 +20,16 @@ const AVATAR: f32 = 80.;
 const OUTLINE: f32 = 3.;
 /// Darkens a live preview under the button and the name.
 const SCRIM: f32 = 0.35;
+/// Darkens our frozen share under the message that it is paused.
+const PAUSED_SCRIM: f32 = 0.6;
+const PAUSE_ICON: f32 = 40.;
 
 enum Stream {
     Theirs(ClickHandler),
-    Ours,
+    /// Paused while the window is in the background.
+    Ours {
+        paused: bool,
+    },
 }
 
 /// Someone in the call, as a tile in the call view.
@@ -55,9 +62,9 @@ impl VoiceMemberCard {
         self
     }
 
-    /// Shows us as live. There's nothing to watch, our screen is right here.
-    pub fn own_stream(mut self) -> Self {
-        self.stream = Some(Stream::Ours);
+    /// Shows us as live, our share moving as the preview unless `paused`.
+    pub fn own_stream(mut self, paused: bool) -> Self {
+        self.stream = Some(Stream::Ours { paused });
         self
     }
 
@@ -112,10 +119,21 @@ impl RenderOnce for VoiceMemberCard {
             .justify_center()
             .rounded_lg()
             .bg(theme.secondary);
+        // Over a preview the text is white, else it follows the theme.
+        let ink = if self.preview.is_some() {
+            white()
+        } else {
+            theme.foreground
+        };
         let card = match self.stream {
             // Fluxer shows the button where the avatar was.
             Some(stream) => card
                 .when_some(self.preview, |card, preview| {
+                    let scrim = match stream {
+                        Stream::Theirs(_) => SCRIM,
+                        Stream::Ours { paused: false } => 0.,
+                        Stream::Ours { paused: true } => PAUSED_SCRIM,
+                    };
                     card.child(
                         img(preview)
                             .absolute()
@@ -129,7 +147,7 @@ impl RenderOnce for VoiceMemberCard {
                             .absolute()
                             .inset_0()
                             .rounded_lg()
-                            .bg(black().opacity(SCRIM)),
+                            .bg(black().opacity(scrim)),
                     )
                 })
                 .child(
@@ -154,12 +172,26 @@ impl RenderOnce for VoiceMemberCard {
                         .label("Watch stream")
                         .on_click(on_watch)
                         .into_any_element(),
-                    Stream::Ours => div()
+                    Stream::Ours { paused: false } => Empty.into_any_element(),
+                    Stream::Ours { paused: true } => v_flex()
                         .relative()
-                        .text_sm()
-                        .font_medium()
-                        .text_color(white())
-                        .child("Your stream is live")
+                        .items_center()
+                        .gap_1()
+                        .text_color(ink)
+                        .child(Icon::new(IconName::Pause).size(px(PAUSE_ICON)))
+                        .child(
+                            div()
+                                .mt_2()
+                                .text_lg()
+                                .font_bold()
+                                .child("Preview paused to save resources"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(ink.opacity(0.8))
+                                .child("Your stream is still live"),
+                        )
                         .into_any_element(),
                 }),
             None => card.child(

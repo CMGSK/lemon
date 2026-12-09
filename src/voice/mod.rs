@@ -14,6 +14,7 @@
 //! - `preview_image` and `preview_uploader`: a still of our share, kept
 //!   current for those not watching it.
 //! - `stream_previews`: the stills of the others' shares, for their tiles.
+//! - `self_view`: our share, moving on our own tile while it is drawn.
 //! - [`stats`]: turning WebRTC stats into the numbers shown for nerds.
 
 mod audio;
@@ -32,6 +33,7 @@ mod preview_image;
 mod preview_uploader;
 mod screen_capture;
 mod screenshare;
+mod self_view;
 mod share;
 mod share_settings;
 mod share_upload;

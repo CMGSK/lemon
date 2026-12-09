@@ -15,6 +15,7 @@ use super::forward::{self, Frame, FrameSize};
 use super::playback::StreamAudio;
 use super::preview_uploader::PreviewUploader;
 use super::screenshare::LiveStream;
+use super::self_view::SelfView;
 use super::share::ShareId;
 use super::share_settings::ShareSettings;
 use super::stats::StreamStats;
@@ -44,6 +45,8 @@ pub struct VoiceCall {
     stream_volumes: StreamVolumes,
     /// Of the others' streams while live.
     previews: Entity<StreamPreviews>,
+    /// Our share, for our own tile while live.
+    self_view: Entity<SelfView>,
     _settings: Subscription,
 }
 
@@ -142,6 +145,7 @@ impl VoiceCall {
         Self {
             voice: gateway.join_voice(guild.clone(), channel.clone()),
             previews: cx.new(|cx| StreamPreviews::new(session.clone(), cx)),
+            self_view: cx.new(SelfView::new),
             session,
             guild,
             channel,
@@ -176,6 +180,10 @@ impl VoiceCall {
 
     pub fn speaking(&self) -> &HashSet<String> {
         &self.speaking
+    }
+
+    pub fn self_view(&self) -> &Entity<SelfView> {
+        &self.self_view
     }
 
     pub fn previews(&self) -> &Entity<StreamPreviews> {
@@ -371,7 +379,7 @@ impl VoiceCall {
         };
         live.connection.stop_sharing();
         set_sharing(&mut self.voice, live, Sharing::Off);
-        self.sync_previews(cx);
+        self.sync_share_views(cx);
         cx.notify();
     }
 
@@ -433,13 +441,14 @@ impl VoiceCall {
                     self.session.clone(),
                     stream,
                     self.channel.clone(),
-                    frames,
+                    frames.clone(),
                 )));
-                self.sync_previews(cx);
+                self.self_view.update(cx, |view, cx| view.start(frames, cx));
+                self.sync_share_views(cx);
             }
             VoiceEvent::ShareEnded(_) => {
                 set_sharing(&mut self.voice, live, Sharing::Off);
-                self.sync_previews(cx);
+                self.sync_share_views(cx);
             }
             VoiceEvent::StreamStarted(stream) => {
                 if live
@@ -450,7 +459,7 @@ impl VoiceCall {
                     return;
                 }
                 live.streams.push(stream);
-                self.sync_previews(cx);
+                self.sync_share_views(cx);
             }
             VoiceEvent::StreamEnded(streamer) => {
                 live.streams.retain(|stream| stream.streamer != streamer);
@@ -461,7 +470,7 @@ impl VoiceCall {
                 {
                     self.watch(None, cx);
                 }
-                self.sync_previews(cx);
+                self.sync_share_views(cx);
             }
             VoiceEvent::Stats(streamer, stats) => {
                 // Stats of a stream watched before are stale.
@@ -507,12 +516,13 @@ impl VoiceCall {
             set_sharing(&mut self.voice, live, Sharing::Off);
         }
         self.state = state;
-        self.sync_previews(cx);
+        self.sync_share_views(cx);
         cx.notify();
     }
 
-    /// Ours is fetched back too, so our tile shows what the others see.
-    fn sync_previews(&self, cx: &mut Context<Self>) {
+    /// Keeps the previews and our self view to the streams that are live.
+    /// Our own preview is fetched too, for our tile until it has a frame.
+    fn sync_share_views(&self, cx: &mut Context<Self>) {
         let streams: Vec<(String, StreamKey)> = match &self.state {
             CallState::Live(live) => live
                 .streams
@@ -529,6 +539,9 @@ impl VoiceCall {
         };
         self.previews
             .update(cx, |previews, cx| previews.sync(streams, cx));
+        if self.live_share().is_none() {
+            self.self_view.update(cx, |view, cx| view.stop(cx));
+        }
     }
 }
 
