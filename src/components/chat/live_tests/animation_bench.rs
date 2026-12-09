@@ -13,8 +13,6 @@
 //! It draws in a real window, so run it in a compositor of its own, as
 //! bench/chat_animation.sh does.
 
-#[path = "../../../voice/live_tests/metrics.rs"]
-mod metrics;
 // Its `usage_since` serves the window bench, where GPUI owns the first thread.
 #[allow(dead_code)]
 #[path = "../../../../examples/window_bench/threads.rs"]
@@ -33,6 +31,7 @@ use gpui_kit::{
     init, open_window, point, px, size,
 };
 use image::AnimationDecoder as _;
+use crate::voice::live_tests::metrics::Sample;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -42,7 +41,6 @@ use crate::animation::{Animation, Shown};
 use crate::components::main_view::MainView;
 use crate::components::sign_out_button::SignOutButton;
 use crate::{emoji, fonts, runtime, settings};
-use metrics::Sample;
 
 const CHANNEL: &str = "10";
 const TEXT_MESSAGES: usize = 40;
@@ -142,31 +140,35 @@ impl Fixture {
         let (kind, frames) = match path.extension().and_then(|e| e.to_str()) {
             Some("gif") => (
                 "image/gif",
-                image::codecs::gif::GifDecoder::new(cursor)?
-                    .into_frames()
-                    .collect_frames()?,
+                image::codecs::gif::GifDecoder::new(cursor)?.into_frames(),
             ),
             Some("webp") => (
                 "image/webp",
-                image::codecs::webp::WebPDecoder::new(cursor)?
-                    .into_frames()
-                    .collect_frames()?,
+                image::codecs::webp::WebPDecoder::new(cursor)?.into_frames(),
             ),
             _ => bail!("{} is neither a GIF nor a WebP", path.display()),
         };
-        ensure!(frames.len() > 1, "{} is not animated", path.display());
-        let (width, height) = frames[0].buffer().dimensions();
-        // As the player does, which waits at least 10 ms on a frame.
-        let total: f64 = frames
-            .iter()
-            .map(|frame| Duration::from(frame.delay()).as_secs_f64().max(0.01))
-            .sum();
+        // One frame at a time: holding them all would add hundreds of MiB to
+        // the peak memory this measures.
+        let (mut count, mut total, mut size) = (0, 0.0, (0, 0));
+        for frame in frames {
+            let frame = frame?;
+            if count == 0 {
+                size = frame.buffer().dimensions();
+            }
+            count += 1;
+            // As the decoder does, which plays 10 ms or less as 100 ms.
+            let delay = Duration::from(frame.delay());
+            total += if delay <= Duration::from_millis(10) { 0.1 } else { delay.as_secs_f64() };
+        }
+        ensure!(count > 1, "{} is not animated", path.display());
+        let (width, height) = size;
         Ok(Self {
             name: name.into_owned(),
             kind,
             width,
             height,
-            fps: frames.len() as f64 / total,
+            fps: count as f64 / total,
             bytes,
         })
     }

@@ -22,7 +22,7 @@ mod devices;
 mod forward;
 mod input_volume;
 #[cfg(test)]
-mod live_tests;
+pub(crate) mod live_tests;
 mod nv12_frame;
 mod playback;
 mod screen_capture;

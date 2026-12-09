@@ -9,7 +9,7 @@
 
 mod bench;
 mod content;
-mod metrics;
+pub(crate) mod metrics;
 
 use std::net::{TcpListener, UdpSocket};
 use std::process::{Child, Command, Stdio};
