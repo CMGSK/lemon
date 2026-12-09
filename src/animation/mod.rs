@@ -1,5 +1,7 @@
 //! Hovered chat animations and their full-size previews.
 mod decode;
+#[cfg(target_os = "linux")]
+mod gpu_frame;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,21 +19,28 @@ use decode::Output;
 /// redrawing the window on every display refresh.
 pub struct Animation {
     playback: Playback,
+    window: AnyWindowHandle,
     active: bool,
     resume: Option<oneshot::Sender<()>>,
     _driver: Task<()>,
+    #[cfg(test)]
+    frames_shown: u64,
 }
 
 enum Playback {
     Loading,
     Failed,
-    Cached { image: Arc<RenderImage>, frame: usize },
+    Still(Arc<RenderImage>),
     Stream(Stream),
 }
 
+/// Frames shown through one surface: those the decoder sends one at a time,
+/// or every frame of a small animation decoded up front.
 struct Stream {
     current: Arc<RenderImage>,
-    /// Where `current` differs from what the texture holds.
+    /// The frame of `current` on screen.
+    frame: usize,
+    /// Where that frame differs from what the surface holds.
     stale: Bounds<DevicePixels>,
     surface: Surface,
 }
@@ -44,6 +53,10 @@ struct Next {
 
 enum Surface {
     New,
+    /// Presents each frame without a redraw.
+    #[cfg(target_os = "linux")]
+    Gpu(Box<gpu_frame::GpuFrame>),
+    /// Takes each frame while the view paints.
     Texture(DynamicTexture),
     Atlas,
 }
@@ -91,7 +104,7 @@ impl Animation {
             });
             let handle = window.window_handle();
             cx.on_release(move |this, cx| match &this.playback {
-                Playback::Cached { image, .. } => cx.drop_image(image.clone(), None),
+                Playback::Still(image) => cx.drop_image(image.clone(), None),
                 Playback::Stream(stream) => match stream.surface {
                     Surface::Texture(texture) => cx.defer(move |cx| {
                         handle
@@ -99,6 +112,8 @@ impl Animation {
                             .ok();
                     }),
                     Surface::Atlas => cx.drop_image(stream.current.clone(), None),
+                    #[cfg(target_os = "linux")]
+                    Surface::Gpu(_) => (),
                     Surface::New => (),
                 },
                 _ => (),
@@ -115,16 +130,19 @@ impl Animation {
             .detach();
             Self {
                 playback: Playback::Loading,
+                window: handle,
                 active: window.is_window_active(),
                 resume: None,
                 _driver: driver,
+                #[cfg(test)]
+                frames_shown: 0,
             }
         })
     }
 
     pub fn size(&self) -> Option<Size<DevicePixels>> {
         match &self.playback {
-            Playback::Cached { image, .. } => Some(image.size(0)),
+            Playback::Still(image) => Some(image.size(0)),
             Playback::Stream(stream) => Some(stream.current.size(0)),
             _ => None,
         }
@@ -136,23 +154,21 @@ impl Animation {
 
     /// How long the frame on screen stays, or `None` for a still.
     fn delay(&self) -> Option<Duration> {
-        let delay = |image: &RenderImage, frame| Duration::from(image.delay(frame));
         match &self.playback {
-            Playback::Cached { image, frame } if image.frame_count() > 1 => {
-                Some(delay(image, *frame))
-            }
-            Playback::Stream(stream) => Some(delay(&stream.current, 0)),
+            Playback::Stream(stream) => Some(stream.current.delay(stream.frame).into()),
             _ => None,
         }
     }
 
-    /// Shows the next frame: `next` for a stream, the following cached one
-    /// otherwise. Returns whether any pixel changed.
+    /// Shows the next frame: `next` from the decoder, else the following one
+    /// decoded up front. Returns whether any pixel changed.
     fn advance(&mut self, next: Option<Next>, cx: &mut App) -> bool {
         match (&mut self.playback, next) {
-            (Playback::Cached { image, frame }, _) => {
-                *frame = (*frame + 1) % image.frame_count();
-                true
+            (Playback::Stream(stream), None) => {
+                let count = stream.current.frame_count();
+                stream.frame = (stream.frame + 1) % count;
+                stream.stale = Bounds::new(Point::default(), stream.current.size(0));
+                count > 1
             }
             (Playback::Stream(stream), Some(Next { image, dirty })) => {
                 let previous = std::mem::replace(&mut stream.current, image);
@@ -164,6 +180,21 @@ impl Animation {
             }
             _ => false,
         }
+    }
+
+    /// Writes a streamed frame straight into the GPU texture the window
+    /// already shows, which presents it without laying out or painting the
+    /// view. Returns false when the frame still has to be painted.
+    fn upload(&mut self, cx: &mut App) -> bool {
+        let Playback::Stream(stream) = &mut self.playback else {
+            return false;
+        };
+        stream.on_gpu()
+            && self
+                .window
+                .update(cx, |_, window, _| stream.flush(window))
+                .is_ok()
+            && stream.on_gpu()
     }
 
     /// Resolves once the window is active again, or at once if it is.
@@ -179,16 +210,18 @@ impl Animation {
 /// Waits for the first output, then shows each frame when the one before it
 /// has been on screen for its delay. Ends with the entity or the decoder.
 async fn drive(this: WeakEntity<Animation>, mut frames: Receiver<Output>, cx: &mut AsyncApp) {
-    let playback = match frames.recv().await {
-        Some(Output::Cached(image)) => Playback::Cached { image, frame: 0 },
-        Some(Output::Frame { image, .. }) => Playback::Stream(Stream {
+    let first = frames.recv().await;
+    let streaming = matches!(first, Some(Output::Frame { .. }));
+    let playback = match first {
+        Some(Output::Cached(image)) if image.frame_count() == 1 => Playback::Still(image),
+        Some(Output::Cached(image) | Output::Frame { image, .. }) => Playback::Stream(Stream {
             current: image,
+            frame: 0,
             stale: Bounds::default(),
             surface: Surface::New,
         }),
         None => Playback::Failed,
     };
-    let streaming = matches!(playback, Playback::Stream(_));
     let set = this.update(cx, |this, cx| {
         this.playback = playback;
         cx.notify();
@@ -216,7 +249,14 @@ async fn drive(this: WeakEntity<Animation>, mut frames: Receiver<Output>, cx: &m
             due = Instant::now();
         }
         let shown = this.update(cx, |this, cx| {
-            if this.advance(next, cx) {
+            if !this.advance(next, cx) {
+                return;
+            }
+            #[cfg(test)]
+            {
+                this.frames_shown += 1;
+            }
+            if !this.upload(cx) {
                 cx.notify();
             }
         });
@@ -246,10 +286,10 @@ impl Render for Animation {
 impl Playback {
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
         match self {
-            Playback::Cached { image, frame } => {
-                let target = ObjectFit::Cover.get_bounds(bounds, image.size(*frame));
+            Playback::Still(image) => {
+                let target = ObjectFit::Cover.get_bounds(bounds, image.size(0));
                 window
-                    .paint_image(bounds, target, Corners::default(), image.clone(), *frame, false)
+                    .paint_image(bounds, target, Corners::default(), image.clone(), 0, false)
                     .ok();
             }
             Playback::Stream(stream) => stream.paint(bounds, window),
@@ -259,21 +299,32 @@ impl Playback {
 }
 
 impl Stream {
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+    fn on_gpu(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return matches!(self.surface, Surface::Gpu(_));
+        #[cfg(not(target_os = "linux"))]
+        return false;
+    }
+
+    /// Brings the surface up to date with `current`, creating it first if
+    /// needed, and falls back to the atlas when the GPU refuses a frame.
+    fn flush(&mut self, window: &mut Window) {
         let size = self.current.size(0);
-        let pixels = self.current.as_bytes(0).expect("a decoded frame");
+        let pixels = self.current.as_bytes(self.frame).expect("a decoded frame");
         let stride = size.width.0 as u32 * 4;
-        match self.surface {
-            Surface::New => {
-                self.surface = match window.create_dynamic_texture(size, pixels, stride) {
-                    Ok(texture) => Surface::Texture(texture),
-                    Err(_) => Surface::Atlas,
-                };
+        let region = std::mem::take(&mut self.stale);
+        match &self.surface {
+            Surface::New => self.surface = create(size, pixels, window),
+            _ if region.is_empty() => (),
+            #[cfg(target_os = "linux")]
+            Surface::Gpu(frame) => {
+                if frame.write(region, pixels, window).is_err() {
+                    self.surface = Surface::Atlas;
+                }
             }
-            Surface::Texture(texture) if !self.stale.is_empty() => {
-                let region = std::mem::take(&mut self.stale);
-                let start = region.origin.y.0 as usize * stride as usize
-                    + region.origin.x.0 as usize * 4;
+            &Surface::Texture(texture) => {
+                let start =
+                    region.origin.y.0 as usize * stride as usize + region.origin.x.0 as usize * 4;
                 if window
                     .update_dynamic_texture(texture, region, &pixels[start..], stride)
                     .is_err()
@@ -282,20 +333,48 @@ impl Stream {
                     self.surface = Surface::Atlas;
                 }
             }
-            Surface::Texture(_) | Surface::Atlas => (),
+            Surface::Atlas => (),
         }
-        let target = ObjectFit::Cover.get_bounds(bounds, size);
-        match self.surface {
-            Surface::Texture(texture) => {
+    }
+
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+        self.flush(window);
+        let target = ObjectFit::Cover.get_bounds(bounds, self.current.size(0));
+        match &self.surface {
+            #[cfg(target_os = "linux")]
+            Surface::Gpu(frame) => {
+                frame.paint(target, window).ok();
+            }
+            &Surface::Texture(texture) => {
                 window.paint_dynamic_texture(target, texture).ok();
             }
             Surface::Atlas => {
                 window
-                    .paint_image(bounds, target, Corners::default(), self.current.clone(), 0, false)
+                    .paint_image(
+                        bounds,
+                        target,
+                        Corners::default(),
+                        self.current.clone(),
+                        self.frame,
+                        false,
+                    )
                     .ok();
             }
             Surface::New => (),
         }
+    }
+}
+
+/// Puts the first frame on the GPU, preferring a surface that presents
+/// later frames without a redraw.
+fn create(size: Size<DevicePixels>, pixels: &[u8], window: &mut Window) -> Surface {
+    #[cfg(target_os = "linux")]
+    if let Ok(frame) = gpu_frame::GpuFrame::new(size, pixels, window) {
+        return Surface::Gpu(Box::new(frame));
+    }
+    match window.create_dynamic_texture(size, pixels, size.width.0 as u32 * 4) {
+        Ok(texture) => Surface::Texture(texture),
+        Err(_) => Surface::Atlas,
     }
 }
 
@@ -307,7 +386,7 @@ pub enum Shown {
     Failed,
     /// One frame, such as the poster shown while not hovered.
     Still,
-    /// Every frame decoded up front, which GPUI's `img` steps through.
+    /// Every frame decoded up front.
     Cached,
     /// The frame a streamed animation shows now.
     Stream(ImageId),
@@ -319,10 +398,15 @@ impl Animation {
         match &self.playback {
             Playback::Loading => Shown::Loading,
             Playback::Failed => Shown::Failed,
-            Playback::Cached { image, .. } if image.frame_count() > 1 => Shown::Cached,
-            Playback::Cached { .. } => Shown::Still,
+            Playback::Still(_) => Shown::Still,
+            Playback::Stream(stream) if stream.current.frame_count() > 1 => Shown::Cached,
             Playback::Stream(stream) => Shown::Stream(stream.current.id),
         }
+    }
+
+    /// Frames shown after the first, whether painted or presented.
+    pub fn frames_shown_for_test(&self) -> u64 {
+        self.frames_shown
     }
 }
 

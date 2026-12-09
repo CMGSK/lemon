@@ -23,15 +23,15 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::voice::live_tests::metrics::Sample;
 use anyhow::{Context as _, Result, bail, ensure};
 use futures::FutureExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, ImageId, InputEvent as _,
-    Modifiers, MouseMoveEvent, Pixels, Point, WindowBounds, WindowOptions, application, assets,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, InputEvent as _, Modifiers,
+    MouseMoveEvent, Pixels, Point, WeakEntity, WindowBounds, WindowOptions, application, assets,
     init, open_window, point, px, size,
 };
 use image::AnimationDecoder as _;
-use crate::voice::live_tests::metrics::Sample;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -159,7 +159,11 @@ impl Fixture {
             count += 1;
             // As the decoder does, which plays 10 ms or less as 100 ms.
             let delay = Duration::from(frame.delay());
-            total += if delay <= Duration::from_millis(10) { 0.1 } else { delay.as_secs_f64() };
+            total += if delay <= Duration::from_millis(10) {
+                0.1
+            } else {
+                delay.as_secs_f64()
+            };
         }
         ensure!(count > 1, "{} is not animated", path.display());
         let (width, height) = size;
@@ -217,17 +221,13 @@ fn messages(origin: &str, fixture: &Fixture) -> Vec<Value> {
     messages
 }
 
-/// What every animation in the window showed, counted on each notify: the
-/// player notifies itself once per frame it asks for while it plays.
+/// What every animation in the window showed. Players count the frames they
+/// put on screen themselves, since most present them without notifying.
 #[derive(Default)]
 struct Tally {
-    /// Notifies from players stepping through frames.
-    playing_notifies: u64,
-    /// Times a streamed player showed a frame other than the last one.
-    stream_frames: u64,
     /// What the latest player to notify showed.
     shown: Option<Shown>,
-    last_stream_frame: Option<ImageId>,
+    players: Vec<WeakEntity<Animation>>,
 }
 
 impl Tally {
@@ -235,9 +235,10 @@ impl Tally {
         let tally = Rc::new(RefCell::new(Self::default()));
         let observer = tally.clone();
         cx.observe_new(move |_: &mut Animation, _, cx| {
+            observer.borrow_mut().players.push(cx.weak_entity());
             let tally = observer.clone();
             cx.observe_self(move |animation, _| {
-                tally.borrow_mut().note(animation.shown_for_test())
+                tally.borrow_mut().shown = Some(animation.shown_for_test())
             })
             .detach();
         })
@@ -245,18 +246,13 @@ impl Tally {
         tally
     }
 
-    fn note(&mut self, shown: Shown) {
-        self.shown = Some(shown);
-        match shown {
-            Shown::Cached => self.playing_notifies += 1,
-            Shown::Stream(frame) => {
-                self.playing_notifies += 1;
-                if self.last_stream_frame.replace(frame) != Some(frame) {
-                    self.stream_frames += 1;
-                }
-            }
-            _ => (),
-        }
+    /// Frames every player has shown so far.
+    fn frames(&self, cx: &App) -> u64 {
+        self.players
+            .iter()
+            .filter_map(|player| player.upgrade())
+            .map(|player| player.read(cx).frames_shown_for_test())
+            .sum()
     }
 }
 
@@ -319,40 +315,31 @@ impl Run {
         // with WAYLAND_DEBUG: on stderr, where libwayland logs them.
         eprintln!("BENCH_WINDOW start");
         let (before, thread_before) = (Sample::now(), threads::sample());
-        let (notifies_before, frames_before) = {
-            let tally = self.tally.borrow();
-            (tally.playing_notifies, tally.stream_frames)
-        };
+        let frames_before = cx.update(|cx| self.tally.borrow().frames(cx));
         self.sleep(Duration::from_secs(self.seconds), cx).await;
         eprintln!("BENCH_WINDOW end");
         let usage = Sample::now().usage_since(&before);
         // GPUI runs on the test's thread, which this runs on, not the first.
         let gpui_thread = unsafe { libc::gettid() } as u32;
         let thread_usage = threads::sample().usage_on(&thread_before, gpui_thread);
-        let tally = self.tally.borrow();
         let seconds = (Sample::now().at() - before.at()).as_secs_f64();
-        let notifies = (tally.playing_notifies - notifies_before) as f64 / seconds;
-        let frames = (tally.stream_frames - frames_before) as f64 / seconds;
-        let shown = tally.shown;
-        drop(tally);
-        // GPUI's `img` steps a cached animation's frames inside the element,
-        // so its notifies are the evidence it ran: one per frame it asks for,
-        // at least as many as the animation has frames.
-        let played = match shown {
-            Some(Shown::Stream(_)) => frames,
-            Some(Shown::Cached) => notifies,
-            _ => 0.0,
-        };
+        let (frames, shown) = cx.update(|cx| {
+            let tally = self.tally.borrow();
+            (
+                (tally.frames(cx) - frames_before) as f64 / seconds,
+                tally.shown,
+            )
+        });
         match (self.pointer, player) {
             (Pointer::Image, true) => ensure!(
-                played >= self.fixture.fps * PLAYED,
-                "showed {played:.1} frames/s of {:.1}: did not play ({shown:?})",
+                frames >= self.fixture.fps * PLAYED,
+                "showed {frames:.1} frames/s of {:.1}: did not play ({shown:?})",
                 self.fixture.fps
             ),
             (Pointer::Image, false) => (),
             (Pointer::Text, _) => ensure!(
-                notifies == 0.0 && frames == 0.0,
-                "played while not hovered: {notifies:.1} notifies/s, {frames:.1} frames/s"
+                frames == 0.0,
+                "played while not hovered: {frames:.1} frames/s"
             ),
         }
         Ok(json!({
@@ -364,8 +351,7 @@ impl Run {
             "animation": {
                 "shown": shown.map(|shown| format!("{shown:?}").split('(').next().unwrap().to_owned()),
                 "fps": self.fixture.fps,
-                "stream_frames_per_second": frames,
-                "notifies_per_second": notifies,
+                "frames_per_second": frames,
             },
             "process": {
                 "cpu_percent": usage.cpu_percent,

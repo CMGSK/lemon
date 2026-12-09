@@ -49,6 +49,8 @@ pipewire = "0.10"
 ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "file_chooser", "screencast"] }
 # Draws the watched stream on its own composition surface; the wgpu GPUI uses.
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "vulkan", "gles", "wgsl"] }
+# Animations write frames into textures GPUI samples, so a new frame only presents.
+gpui-fast-wgpu = "0.1.20"
 raw-window-handle = "0.6"
 # Plays videos and gifv embeds inline; the glib livekit already uses.
 gstreamer = "0.24"

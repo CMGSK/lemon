@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use super::{Animation, Playback, Surface};
+use super::{Animation, Playback};
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, WeakEntity, Window, WindowOptions, application, div, init,
@@ -49,7 +49,7 @@ fn live_animation_smoke() {
             })
             .unwrap();
             cx.spawn(async move |cx| {
-                // A streamed clip shows distinct frames through one texture.
+                // A streamed clip shows distinct frames through one GPU texture.
                 let mut frames = HashSet::new();
                 for _ in 0..60 {
                     cx.background_executor()
@@ -58,7 +58,7 @@ fn live_animation_smoke() {
                     if let Some(player) = player(&host, cx) {
                         player.read_with(cx, |player, _| {
                             if let Playback::Stream(stream) = &player.playback
-                                && matches!(stream.surface, Surface::Texture(_))
+                                && stream.on_gpu()
                             {
                                 frames.insert(stream.current.id);
                             }
@@ -78,7 +78,7 @@ fn live_animation_smoke() {
                     .await;
                 let cached = player(&host, cx).is_some_and(|player| {
                     player.read_with(cx, |player, _| {
-                        matches!(&player.playback, Playback::Cached { image, .. } if image.frame_count() == 15)
+                        matches!(&player.playback, Playback::Stream(stream) if stream.current.frame_count() == 15)
                     })
                 });
                 send.send((frames.len(), cached, large.upgrade().is_none()))
