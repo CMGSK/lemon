@@ -18,6 +18,7 @@ use super::screenshare::LiveStream;
 use super::share::ShareId;
 use super::share_settings::ShareSettings;
 use super::stats::StreamStats;
+use super::stream_previews::StreamPreviews;
 use super::viewers::StreamViewer;
 use crate::api::{
     CallLimits, ChannelId, Gateway, GuildId, Session, StreamKey, VoiceServer, VoiceSession,
@@ -41,6 +42,8 @@ pub struct VoiceCall {
     /// The channel's, kept across reconnects.
     mic_bitrate: u64,
     stream_volumes: StreamVolumes,
+    /// Of the others' streams while live.
+    previews: Entity<StreamPreviews>,
     _settings: Subscription,
 }
 
@@ -138,6 +141,7 @@ impl VoiceCall {
     ) -> Self {
         Self {
             voice: gateway.join_voice(guild.clone(), channel.clone()),
+            previews: cx.new(|cx| StreamPreviews::new(session.clone(), cx)),
             session,
             guild,
             channel,
@@ -172,6 +176,10 @@ impl VoiceCall {
 
     pub fn speaking(&self) -> &HashSet<String> {
         &self.speaking
+    }
+
+    pub fn previews(&self) -> &Entity<StreamPreviews> {
+        &self.previews
     }
 
     pub fn connection_id(&self) -> Option<&str> {
@@ -429,6 +437,7 @@ impl VoiceCall {
                     return;
                 }
                 live.streams.push(stream);
+                self.sync_previews(cx);
             }
             VoiceEvent::StreamEnded(streamer) => {
                 live.streams.retain(|stream| stream.streamer != streamer);
@@ -439,6 +448,7 @@ impl VoiceCall {
                 {
                     self.watch(None, cx);
                 }
+                self.sync_previews(cx);
             }
             VoiceEvent::Stats(streamer, stats) => {
                 // Stats of a stream watched before are stale.
@@ -484,7 +494,26 @@ impl VoiceCall {
             set_sharing(&mut self.voice, live, Sharing::Off);
         }
         self.state = state;
+        self.sync_previews(cx);
         cx.notify();
+    }
+
+    /// Ours shows no preview, so it is not fetched.
+    fn sync_previews(&self, cx: &mut Context<Self>) {
+        let streams: Vec<(String, StreamKey)> = match &self.state {
+            CallState::Live(live) => live
+                .streams
+                .iter()
+                .filter(|stream| stream.connection_id != live.connection_id)
+                .map(|stream| {
+                    let key = StreamKey::new(&self.guild, &self.channel, &stream.connection_id);
+                    (stream.connection_id.clone(), key)
+                })
+                .collect(),
+            CallState::Joining | CallState::Failed(_) => Vec::new(),
+        };
+        self.previews
+            .update(cx, |previews, cx| previews.sync(streams, cx));
     }
 }
 
