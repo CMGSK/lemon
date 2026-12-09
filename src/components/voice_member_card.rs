@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use crate::components::ClickHandler;
 use crate::components::emoji_text::EmojiText;
+use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
 use crate::components::voice_members::VoiceMember;
 
@@ -21,15 +22,17 @@ const OUTLINE: f32 = 3.;
 pub struct VoiceMemberCard {
     member: VoiceMember,
     speaking: bool,
+    on_profile: ProfileHandler,
     /// Set while they share their screen.
     on_watch: Option<ClickHandler>,
 }
 
 impl VoiceMemberCard {
-    pub fn new(member: VoiceMember, speaking: bool) -> Self {
+    pub fn new(member: VoiceMember, speaking: bool, on_profile: ProfileHandler) -> Self {
         Self {
             member,
             speaking,
+            on_profile,
             on_watch: None,
         }
     }
@@ -54,7 +57,9 @@ impl RenderOnce for VoiceMemberCard {
             deafened,
         } = self.member;
         let status_icon = |icon: IconName| Icon::new(icon).size_3p5().text_color(theme.danger);
-        let label = div()
+        let opens_profile =
+            |id| opens_profile(div().id(id), author.clone(), self.on_profile.clone());
+        let label = opens_profile("name")
             .absolute()
             .bottom_2()
             .left_2()
@@ -114,10 +119,13 @@ impl RenderOnce for VoiceMemberCard {
                         .on_click(on_watch),
                 ),
             None => card.child(
-                div()
+                opens_profile("avatar")
                     .relative()
                     .size(px(AVATAR))
-                    .child(UserAvatar::new(author.name, author.avatar).size(px(AVATAR)))
+                    .child(
+                        UserAvatar::new(author.name.clone(), author.avatar.clone())
+                            .size(px(AVATAR)),
+                    )
                     .when(self.speaking, |avatar| {
                         avatar.child(
                             div()

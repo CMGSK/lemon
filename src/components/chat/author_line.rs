@@ -1,7 +1,10 @@
 use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::timeline::Author;
 use crate::components::emoji_text::EmojiText;
+use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 
 /// `--message-line-height`, 1.375rem.
 const LINE_HEIGHT: Rems = Rems(1.375);
@@ -13,13 +16,24 @@ const TIME_SIZE: Rems = Rems(0.75);
 /// `align-items: baseline` puts them.
 #[derive(IntoElement)]
 pub struct AuthorLine {
-    name: SharedString,
+    author: Author,
     time: SharedString,
+    on_profile: Option<ProfileHandler>,
 }
 
 impl AuthorLine {
-    pub fn new(name: SharedString, time: SharedString) -> Self {
-        Self { name, time }
+    pub fn new(author: Author, time: SharedString) -> Self {
+        Self {
+            author,
+            time,
+            on_profile: None,
+        }
+    }
+
+    /// Makes clicking the name request the author's profile.
+    pub fn on_profile(mut self, handler: Option<ProfileHandler>) -> Self {
+        self.on_profile = handler;
+        self
     }
 }
 
@@ -46,9 +60,13 @@ impl RenderOnce for AuthorLine {
             .line_height(line_height)
             .child(
                 div()
+                    .id("author-name")
                     .text_size(NAME_SIZE)
                     .font_weight(FontWeight::MEDIUM)
-                    .child(EmojiText::new(self.name)),
+                    .child(EmojiText::new(self.author.name.clone()))
+                    .when_some(self.on_profile, |name, on_profile| {
+                        opens_profile(name, self.author, on_profile).hover(|name| name.underline())
+                    }),
             )
             .child(
                 div()

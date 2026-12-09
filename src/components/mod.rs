@@ -14,6 +14,8 @@ mod mute_buttons;
 mod noise_suppression_button;
 mod presence;
 mod presence_avatar;
+mod profile_card;
+mod profile_trigger;
 mod settings_overlay;
 mod share_settings_menu;
 pub(crate) mod sign_out_button;

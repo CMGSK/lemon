@@ -14,18 +14,18 @@ use super::clip_frame::ClipFrame;
 use super::embed::EmbedView;
 use super::embed_card::EmbedCard;
 use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
-use super::timeline::{Attachment, Body, Delivery, Entry};
+use super::timeline::{Attachment, Author, Body, Delivery, Entry};
 use crate::components::ClickHandler;
 use crate::components::emoji_text::EmojiText;
-use crate::components::user_avatar::{AvatarSource, UserAvatar};
+use crate::components::profile_trigger::{ProfileHandler, opens_profile};
+use crate::components::user_avatar::UserAvatar;
 
 type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
 pub struct MessageRow {
     id: ElementId,
-    author: SharedString,
-    avatar: Option<AvatarSource>,
+    author: Author,
     time: SharedString,
     body: Option<Body>,
     attachments: Vec<Attachment>,
@@ -37,6 +37,7 @@ pub struct MessageRow {
     playing: bool,
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
+    on_profile: Option<ProfileHandler>,
 }
 
 enum Status {
@@ -54,8 +55,7 @@ impl MessageRow {
         };
         Self {
             id: ElementId::NamedInteger("message".into(), index as u64),
-            author: entry.author.name.clone(),
-            avatar: entry.author.avatar.clone(),
+            author: entry.author.clone(),
             time: entry.time_label.clone(),
             body: entry.body.clone(),
             attachments: entry.attachments.clone(),
@@ -67,6 +67,7 @@ impl MessageRow {
             playing: false,
             on_hover: None,
             on_image_preview: None,
+            on_profile: None,
         }
     }
 
@@ -90,6 +91,12 @@ impl MessageRow {
         self
     }
 
+    /// Makes clicking the author request their profile.
+    pub fn on_profile(mut self, handler: ProfileHandler) -> Self {
+        self.on_profile = Some(handler);
+        self
+    }
+
     pub fn on_retry(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -110,10 +117,17 @@ impl RenderOnce for MessageRow {
             // `--message-avatar-align-offset`: centred on the first two lines.
             .mt(px(2.))
             .when(!self.continues_group, |this| {
-                this.child(UserAvatar::new(self.author.clone(), self.avatar).playing(self.playing))
+                let Author { name, avatar, .. } = self.author.clone();
+                let avatar = div()
+                    .id("author-avatar")
+                    .child(UserAvatar::new(name, avatar).playing(self.playing));
+                this.child(match self.on_profile.clone() {
+                    Some(on_profile) => opens_profile(avatar, self.author.clone(), on_profile),
+                    None => avatar,
+                })
             });
 
-        let header = AuthorLine::new(self.author, self.time);
+        let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile);
 
         // Fluxer's `.messageText`: 1rem, with `.markup`'s 1.5 line height.
         let body_text = || div().text_base().line_height(relative(1.5)).pb(px(1.));

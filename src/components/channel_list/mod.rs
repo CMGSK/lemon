@@ -13,6 +13,7 @@ use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, Session};
 use crate::components::chat::Author;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
+use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::user_panel::UserPanel;
 use crate::components::voice_members::VoiceMembers;
 use crate::runtime::spawn_request;
@@ -53,6 +54,8 @@ impl EventEmitter<ChannelSelected> for ChannelList {}
 pub(super) struct SettingsRequested;
 
 impl EventEmitter<SettingsRequested> for ChannelList {}
+
+impl EventEmitter<ProfileRequested> for ChannelList {}
 
 impl ChannelList {
     pub fn new(
@@ -184,20 +187,25 @@ impl ChannelList {
 
     /// Whoever is in the channel, under its row. Who is speaking is only
     /// known for the call this session is in.
-    fn render_voice_members(&self, channel: &ChannelId, cx: &App) -> Option<AnyElement> {
+    fn render_voice_members(&self, channel: &ChannelId, cx: &Context<Self>) -> Option<AnyElement> {
         let members = self.voice.read(cx).in_channel(channel);
         if members.is_empty() {
             return None;
         }
         let call = self.call.as_ref().map(|(call, _)| call.read(cx));
+        let on_profile = emit_from(cx.weak_entity());
         let rows = members.into_iter().map(|member| {
             let id = member.connection_id.as_ref();
             let speaking = call.is_some_and(|call| call.speaking().contains(id));
             let current = call.and_then(VoiceCall::connection_id) == Some(id);
-            VoiceMemberRow::new(member.connection_id.clone(), member.author)
-                .muted(member.muted, member.deafened)
-                .speaking(speaking)
-                .current(current)
+            VoiceMemberRow::new(
+                member.connection_id.clone(),
+                member.author,
+                on_profile.clone(),
+            )
+            .muted(member.muted, member.deafened)
+            .speaking(speaking)
+            .current(current)
         });
         // Fluxer indents the list 1.5rem, putting avatars 1rem past channel icons.
         let list = div()

@@ -14,10 +14,13 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use self::member_list::{MemberList, MemberRow, Row, viewport_ranges};
-use crate::api::{ChannelId, GuildId, MemberListUpdate, MemberRange, Session};
+use crate::api::{ChannelId, GuildId, MemberListUpdate, MemberRange, Session, UserId};
 use crate::components::emoji_text::EmojiText;
 use crate::components::presence::Presence;
 use crate::components::presence_avatar::PresenceAvatar;
+use crate::components::profile_trigger::{
+    ProfileHandler, ProfileRequested, emit_from, opens_profile,
+};
 use crate::guild_roles::GuildRoles;
 use crate::image_lru::ImageLru;
 
@@ -43,6 +46,8 @@ struct ChannelMemberList {
 pub struct MemberRangesChanged(pub ChannelId, pub Vec<MemberRange>);
 
 impl EventEmitter<MemberRangesChanged> for MemberListView {}
+
+impl EventEmitter<ProfileRequested> for MemberListView {}
 
 impl MemberListView {
     pub fn new(
@@ -76,6 +81,15 @@ impl MemberListView {
 
     pub fn hide(&mut self) {
         self.channel = None;
+    }
+
+    /// Known only for the members around those on screen.
+    pub fn presence(&self, user: &UserId) -> Option<Presence> {
+        let channel = self.channel.as_ref()?;
+        channel.list.rows.values().find_map(|row| match row {
+            Row::Member(member) if member.user.id == *user => Some(member.presence),
+            Row::Member(_) | Row::Group(_) => None,
+        })
     }
 
     pub fn apply_live(&mut self, update: MemberListUpdate, cx: &mut Context<Self>) {
@@ -133,12 +147,15 @@ impl MemberListView {
 
     fn render_rows(&self, channel: &ChannelMemberList, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.entity();
+        let on_profile = emit_from(cx.weak_entity());
         uniform_list(
             "member-rows",
             channel.list.row_count,
             move |range, _, cx| {
                 let this = view.read(cx);
-                range.map(|index| this.render_row(index, cx)).collect()
+                range
+                    .map(|index| this.render_row(index, &on_profile, cx))
+                    .collect()
             },
         )
         .track_scroll(&channel.scroll)
@@ -152,7 +169,7 @@ impl MemberListView {
         .w_full()
     }
 
-    fn render_row(&self, index: usize, cx: &App) -> AnyElement {
+    fn render_row(&self, index: usize, on_profile: &ProfileHandler, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let row = h_flex().h(px(ROW_HEIGHT)).w_full().min_w_0().gap_2().px_3();
         let Some(item) = self
@@ -188,11 +205,16 @@ impl MemberListView {
                     )
                     .into_any_element()
             }
-            Row::Member(member) => self.render_member(member, cx),
+            Row::Member(member) => self.render_member(member, on_profile.clone(), cx),
         }
     }
 
-    fn render_member(&self, member: &MemberRow, cx: &App) -> AnyElement {
+    fn render_member(
+        &self,
+        member: &MemberRow,
+        on_profile: ProfileHandler,
+        cx: &App,
+    ) -> AnyElement {
         let theme = cx.theme();
         let name_color = match member.presence {
             Presence::Offline => theme.muted_foreground,
@@ -215,7 +237,7 @@ impl MemberListView {
 
         // UniformList lays out rows in prepaint, outside the outer image cache.
         let row = h_flex()
-            .id(member.id.clone())
+            .id(SharedString::from(member.user.id.as_str().to_owned()))
             .mx_2()
             .px_2()
             .h_8()
@@ -233,8 +255,8 @@ impl MemberListView {
                     .line_height(px(14.))
                     .text_center()
                     .child(PresenceAvatar::new(
-                        member.name.clone(),
-                        member.avatar.clone(),
+                        member.user.name.clone(),
+                        member.user.avatar.clone(),
                         member.presence,
                         px(28.),
                         theme.sidebar,
@@ -245,8 +267,9 @@ impl MemberListView {
                     .min_w_0()
                     .truncate()
                     .text_sm()
-                    .child(EmojiText::new(member.name.clone())),
+                    .child(EmojiText::new(member.user.name.clone())),
             );
+        let row = opens_profile(row, member.user.clone(), on_profile);
         image_cache(self.images.clone())
             .w_full()
             .child(

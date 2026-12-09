@@ -9,6 +9,17 @@ pub(super) fn dismiss_listener<E: ?Sized, T: EventEmitter<OverlayCloseRequested>
     cx.listener(|_, _, _, cx| cx.emit(OverlayCloseRequested))
 }
 
+pub(super) fn close_on_escape<T: EventEmitter<OverlayCloseRequested>>(
+    cx: &Context<T>,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    cx.listener(|_, event: &KeyDownEvent, _, cx| {
+        if event.keystroke.key == "escape" {
+            cx.stop_propagation();
+            cx.emit(OverlayCloseRequested);
+        }
+    })
+}
+
 pub(super) fn backdrop<T: EventEmitter<OverlayCloseRequested>>(
     id: &'static str,
     cx: &Context<T>,
@@ -30,12 +41,7 @@ pub(super) fn render<T: EventEmitter<OverlayCloseRequested>>(
 ) -> impl IntoElement {
     deferred(
         frame
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    cx.emit(OverlayCloseRequested);
-                }
-            }))
+            .on_key_down(close_on_escape(cx))
             .absolute()
             .inset_0()
             .flex()

@@ -61,6 +61,12 @@ pub struct GuildMember {
     pub presence: Option<MemberPresence>,
 }
 
+impl GuildMember {
+    pub fn display_name(&self) -> &str {
+        self.user.nick_or_display_name(self.nick.as_deref())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MemberPresence {
     pub status: Option<String>,

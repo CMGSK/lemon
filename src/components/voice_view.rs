@@ -17,6 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::call_controls;
+use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::stream_stats;
 #[cfg(target_os = "linux")]
 use crate::components::stream_surface::stream_surface;
@@ -61,6 +62,8 @@ pub struct VoiceView {
     _subscriptions: [Subscription; 2],
 }
 
+impl EventEmitter<ProfileRequested> for VoiceView {}
+
 impl VoiceView {
     pub fn new(
         call: Entity<VoiceCall>,
@@ -102,6 +105,7 @@ impl VoiceView {
     fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
         let call = self.call.read(cx);
         let members = self.voice.read(cx).in_channel(call.channel_id());
+        let on_profile = emit_from(cx.weak_entity());
         let cards = members
             .into_iter()
             .map(|member| {
@@ -109,13 +113,16 @@ impl VoiceView {
                 let stream = streams
                     .iter()
                     .find(|stream| *stream.connection_id == *member.connection_id);
-                VoiceMemberCard::new(member, speaking).when_some(stream, |card, stream| {
-                    let streamer = stream.streamer.clone();
-                    card.on_watch(cx.listener(move |this, _, _, cx| {
-                        let streamer = Some(streamer.clone());
-                        this.call.update(cx, |call, cx| call.watch(streamer, cx));
-                    }))
-                })
+                VoiceMemberCard::new(member, speaking, on_profile.clone()).when_some(
+                    stream,
+                    |card, stream| {
+                        let streamer = stream.streamer.clone();
+                        card.on_watch(cx.listener(move |this, _, _, cx| {
+                            let streamer = Some(streamer.clone());
+                            this.call.update(cx, |call, cx| call.watch(streamer, cx));
+                        }))
+                    },
+                )
             })
             .collect::<Vec<_>>();
         let grid = container_query(move |area, _, _| {
