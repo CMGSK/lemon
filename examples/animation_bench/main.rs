@@ -1,5 +1,6 @@
 //! Compares animation playback through GPUI's image atlas and a bounded
-//! decoder feeding a reusable texture. Run with bench/animations.sh.
+//! decoder feeding a reusable texture. Run with bench/animations.sh. The
+//! `decode` mode times decoding alone, old `image` path against the direct one.
 mod decode;
 #[allow(dead_code)]
 #[path = "../../src/voice/live_tests/metrics.rs"]
@@ -161,12 +162,17 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     anyhow::ensure!(
         matches!(args.as_slice(), [mode, _] if mode == "verify")
+            || matches!(args.as_slice(), [mode, _, _] if mode == "decode")
             || matches!(args.as_slice(), [mode, _, _, _] if mode == "cached" || mode == "stream"),
-        "usage: animation_bench verify FILE | {{cached|stream}} FILE FRAMES LOOPS"
+        "usage: animation_bench verify FILE | decode FILE RUNS | {{cached|stream}} FILE FRAMES LOOPS"
     );
     let bytes = std::fs::read(&args[1])?;
     if args[0] == "verify" {
         println!("{}", decode::verify(bytes)?);
+        return Ok(());
+    }
+    if args[0] == "decode" {
+        println!("DECODE {}", decode::compare(bytes, args[2].parse()?)?);
         return Ok(());
     }
     let streaming = args[0] == "stream";

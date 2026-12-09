@@ -69,7 +69,7 @@ impl Animation {
                 });
                 let playback = match frames.recv().await {
                     Some(Output::Cached(image)) => Playback::Cached(image),
-                    Some(Output::Frame(current)) => Playback::Stream(Stream {
+                    Some(Output::Frame { image: current, .. }) => Playback::Stream(Stream {
                         frames,
                         current,
                         next: None,
@@ -164,7 +164,7 @@ impl Stream {
         if playing {
             let next = self.next.get_or_insert_with(|| now + delay(&self.current));
             if now >= *next
-                && let Ok(Output::Frame(image)) = self.frames.try_recv()
+                && let Ok(Output::Frame { image, .. }) = self.frames.try_recv()
             {
                 if matches!(self.surface, Surface::Atlas) {
                     cx.drop_image(self.current.clone(), Some(window));
