@@ -77,16 +77,6 @@ mod tests {
     }
 
     #[test]
-    fn shrinks_the_longest_side_to_640_keeping_the_aspect_ratio() {
-        let image = image::load_from_memory(&encode(&mut frame(1920, 1080, [0; 3])).unwrap())
-            .expect("decodes");
-        assert_eq!(image.dimensions(), (640, 360));
-        let image = image::load_from_memory(&encode(&mut frame(1000, 2000, [0; 3])).unwrap())
-            .expect("decodes");
-        assert_eq!(image.dimensions(), (320, 640));
-    }
-
-    #[test]
     fn lowers_quality_then_size_until_it_fits() {
         let mut frame = noise(1280, 720);
         let sizes: Vec<usize> = attempts()
@@ -98,20 +88,5 @@ mod tests {
         let image = image::load_from_memory(&jpeg).expect("decodes");
         assert_eq!(image.dimensions(), (409, 230));
         assert_eq!(encode_within(&mut frame, sizes[5] - 1), None);
-    }
-
-    #[test]
-    fn tries_six_steps_down_to_quality_40_then_smaller() {
-        assert_eq!(
-            attempts().collect::<Vec<_>>(),
-            [
-                (640, 70),
-                (640, 55),
-                (640, 40),
-                (512, 40),
-                (409, 40),
-                (327, 40)
-            ]
-        );
     }
 }

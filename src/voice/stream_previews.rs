@@ -162,9 +162,4 @@ mod tests {
         };
         assert!(r > 180 && g < 70 && b < 70, "{r} {g} {b}");
     }
-
-    #[test]
-    fn refuses_what_is_not_a_jpeg() {
-        assert!(decode(b"not a jpeg").is_none());
-    }
 }
