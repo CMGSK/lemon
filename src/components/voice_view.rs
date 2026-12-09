@@ -125,10 +125,7 @@ impl VoiceView {
                     if !paused {
                         self_view.want_next();
                     }
-                    let preview = self_view
-                        .image()
-                        .or_else(|| previews.preview(connection_id.as_ref()));
-                    return card.own_stream(paused).preview(preview);
+                    return card.own_stream(paused).preview(self_view.image());
                 }
                 let stream = streams
                     .iter()

@@ -520,19 +520,17 @@ impl VoiceCall {
         cx.notify();
     }
 
-    /// Keeps the previews and our self view to the streams that are live.
-    /// Our own preview is fetched too, for our tile until it has a frame.
+    /// Keeps the others' previews and our self view to the streams that are
+    /// live.
     fn sync_share_views(&self, cx: &mut Context<Self>) {
         let streams: Vec<(String, StreamKey)> = match &self.state {
             CallState::Live(live) => live
                 .streams
                 .iter()
-                .map(|stream| stream.connection_id.as_str())
-                .filter(|connection_id| *connection_id != live.connection_id)
-                .chain(self.live_share())
-                .map(|connection_id| {
-                    let key = StreamKey::new(&self.guild, &self.channel, connection_id);
-                    (connection_id.to_owned(), key)
+                .filter(|stream| stream.connection_id != live.connection_id)
+                .map(|stream| {
+                    let key = StreamKey::new(&self.guild, &self.channel, &stream.connection_id);
+                    (stream.connection_id.clone(), key)
                 })
                 .collect(),
             CallState::Joining | CallState::Failed(_) => Vec::new(),
