@@ -3,6 +3,7 @@ use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use super::GuildMember;
@@ -349,12 +350,17 @@ pub(crate) struct SendMessageRequest<'a> {
 pub struct AttachmentUpload {
     pub filename: String,
     pub content_type: &'static str,
-    pub(super) path: PathBuf,
-    file: AttachmentFileMetadata,
+    pub(super) source: AttachmentSource,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct AttachmentFileMetadata {
+pub(super) enum AttachmentSource {
+    File(PathBuf, AttachmentFileMetadata),
+    Bytes(Bytes),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AttachmentFileMetadata {
     size: u64,
     device: u64,
     inode: u64,
@@ -384,17 +390,23 @@ impl AttachmentUpload {
         Self {
             filename,
             content_type,
-            path,
-            file: metadata.into(),
+            source: AttachmentSource::File(path, metadata.into()),
+        }
+    }
+
+    pub fn from_bytes(filename: String, content_type: &'static str, bytes: Vec<u8>) -> Self {
+        Self {
+            filename,
+            content_type,
+            source: AttachmentSource::Bytes(bytes.into()),
         }
     }
 
     pub fn size(&self) -> u64 {
-        self.file.size
-    }
-
-    pub(super) fn matches_file(&self, metadata: &Metadata) -> bool {
-        self.file == AttachmentFileMetadata::from(metadata)
+        match &self.source {
+            AttachmentSource::File(_, metadata) => metadata.size,
+            AttachmentSource::Bytes(bytes) => bytes.len() as u64,
+        }
     }
 }
 
