@@ -330,10 +330,7 @@ impl Session {
         jpeg: &[u8],
     ) -> Result<()> {
         let request = self
-            .request(
-                Method::POST,
-                &format!("/streams/{}/preview", stream.as_str()),
-            )
+            .request(Method::POST, &preview_path(stream))
             .json(&json!({
                 "channel_id": channel.as_str(),
                 "thumbnail": STANDARD.encode(jpeg),
@@ -345,10 +342,7 @@ impl Session {
     /// The JPEG last uploaded for `stream`, `None` before its first.
     pub async fn stream_preview(&self, stream: &StreamKey) -> Result<Option<Vec<u8>>> {
         let response = self
-            .request(
-                Method::GET,
-                &format!("/streams/{}/preview", stream.as_str()),
-            )
+            .request(Method::GET, &preview_path(stream))
             .send()
             .await?;
         match response.status() {
@@ -360,10 +354,7 @@ impl Session {
     }
 
     pub async fn delete_stream_preview(&self, stream: &StreamKey) -> Result<()> {
-        let request = self.request(
-            Method::DELETE,
-            &format!("/streams/{}/preview", stream.as_str()),
-        );
+        let request = self.request(Method::DELETE, &preview_path(stream));
         self.send_expecting_nothing(request).await
     }
 
@@ -479,6 +470,10 @@ impl AttachmentUpload {
             source: source.into(),
         }
     }
+}
+
+fn preview_path(stream: &StreamKey) -> String {
+    format!("/streams/{}/preview", stream.as_str())
 }
 
 async fn parse<T: DeserializeOwned>(response: Response) -> Result<T> {
