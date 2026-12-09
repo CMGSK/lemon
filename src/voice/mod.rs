@@ -15,6 +15,8 @@
 //!   current for those not watching it.
 //! - `stream_previews`: the stills of the others' shares, for their tiles.
 //! - `self_view`: our share, moving on our own tile while it is drawn.
+//! - `frame_pixels`: a captured frame, scaled down into RGBA or BGRA.
+//! - `preview_schedule`: when to next upload or fetch a still.
 //! - [`stats`]: turning WebRTC stats into the numbers shown for nerds.
 
 mod audio;
@@ -24,12 +26,14 @@ pub mod denoise;
 mod desktop_audio;
 mod devices;
 mod forward;
+mod frame_pixels;
 mod input_volume;
 #[cfg(test)]
 mod live_tests;
 mod nv12_frame;
 mod playback;
 mod preview_image;
+mod preview_schedule;
 mod preview_uploader;
 mod screen_capture;
 mod screenshare;

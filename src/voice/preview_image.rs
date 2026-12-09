@@ -1,9 +1,10 @@
 //! A still frame of our share, as the JPEG uploaded for its preview.
 
-use image::ExtendedColorType;
 use image::codecs::jpeg::JpegEncoder;
-use livekit::webrtc::native::yuv_helper;
-use livekit::webrtc::prelude::{I420Buffer, VideoBuffer as _};
+use image::{DynamicImage, ExtendedColorType};
+use livekit::webrtc::prelude::I420Buffer;
+
+use super::frame_pixels;
 
 const MAX_BYTES: usize = 1_000_000;
 const MAX_SIDE: u32 = 640;
@@ -39,31 +40,8 @@ fn attempts() -> impl Iterator<Item = (u32, u8)> {
 }
 
 fn jpeg(frame: &mut I420Buffer, max_side: u32, quality: u8) -> Option<Vec<u8>> {
-    let (width, height) = fit(frame.width(), frame.height(), max_side);
-    let scaled = frame.scale(width as i32, height as i32);
-    let (stride_y, stride_u, stride_v) = scaled.strides();
-    let (y, u, v) = scaled.data();
-    let mut rgba = vec![0; (width * height * 4) as usize];
-    // libyuv's ABGR is R, G, B, A in memory.
-    yuv_helper::i420_to_abgr(
-        y,
-        stride_y,
-        u,
-        stride_u,
-        v,
-        stride_v,
-        &mut rgba,
-        width * 4,
-        width as i32,
-        height as i32,
-    );
-    let rgb: Vec<u8> = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|pixel| &pixel[..3])
-        .copied()
-        .collect();
+    let rgb = DynamicImage::from(frame_pixels::rgba(frame, max_side)).into_rgb8();
+    let (width, height) = rgb.dimensions();
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, quality)
         .encode(&rgb, width, height, ExtendedColorType::Rgb8)
@@ -71,44 +49,12 @@ fn jpeg(frame: &mut I420Buffer, max_side: u32, quality: u8) -> Option<Vec<u8>> {
     Some(jpeg)
 }
 
-/// `width` x `height` shrunk to have no side over `max_side`, keeping its
-/// aspect ratio. Never enlarged.
-pub(super) fn fit(width: u32, height: u32, max_side: u32) -> (u32, u32) {
-    let longest = width.max(height);
-    if longest <= max_side {
-        return (width, height);
-    }
-    let shrink = |side: u32| ((side as u64 * max_side as u64 / longest as u64) as u32).max(1);
-    (shrink(width), shrink(height))
-}
-
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use image::GenericImageView as _;
 
     use super::*;
-
-    pub(in crate::voice) fn frame(width: u32, height: u32, rgb: [u8; 3]) -> I420Buffer {
-        let pixels: Vec<u8> = (0..width * height)
-            .flat_map(|_| [rgb[0], rgb[1], rgb[2], 255])
-            .collect();
-        let mut frame = I420Buffer::new(width, height);
-        let (stride_y, stride_u, stride_v) = frame.strides();
-        let (y, u, v) = frame.data_mut();
-        yuv_helper::abgr_to_i420(
-            &pixels,
-            width * 4,
-            y,
-            stride_y,
-            u,
-            stride_u,
-            v,
-            stride_v,
-            width as i32,
-            height as i32,
-        );
-        frame
-    }
+    use crate::voice::frame_pixels::tests::frame;
 
     fn noise(width: u32, height: u32) -> I420Buffer {
         let mut frame = I420Buffer::new(width, height);

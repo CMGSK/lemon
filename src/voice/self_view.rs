@@ -4,11 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, RenderImage, Task};
-use livekit::webrtc::native::yuv_helper;
-use livekit::webrtc::prelude::{I420Buffer, VideoBuffer as _};
+use livekit::webrtc::prelude::I420Buffer;
 use tokio::sync::Notify;
 
-use super::preview_image::fit;
+use super::frame_pixels;
 use super::screen_capture::PreviewFrames;
 
 /// A tile is small, so this is plenty sharp.
@@ -53,7 +52,9 @@ impl SelfView {
                 let Some(frame) = frames.next().await else {
                     return;
                 };
-                let image = cx.background_spawn(async move { bgra(frame) }).await;
+                let image = cx
+                    .background_spawn(async move { render_image(frame) })
+                    .await;
                 if this.update(cx, |this, cx| this.show(image, cx)).is_err() {
                     return;
                 }
@@ -78,44 +79,6 @@ impl SelfView {
     }
 }
 
-/// `frame` shrunk to fit a tile, in the BGRA GPUI draws.
-fn bgra(mut frame: I420Buffer) -> RenderImage {
-    let (width, height) = fit(frame.width(), frame.height(), MAX_SIDE);
-    let scaled = frame.scale(width as i32, height as i32);
-    let (stride_y, stride_u, stride_v) = scaled.strides();
-    let (y, u, v) = scaled.data();
-    let mut pixels = image::RgbaImage::new(width, height);
-    // libyuv's ARGB is B, G, R, A in memory.
-    yuv_helper::i420_to_argb(
-        y,
-        stride_y,
-        u,
-        stride_u,
-        v,
-        stride_v,
-        &mut pixels,
-        width * 4,
-        width as i32,
-        height as i32,
-    );
-    RenderImage::new([image::Frame::new(pixels)])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::voice::preview_image;
-
-    #[test]
-    fn shrinks_a_frame_to_a_tile_in_bgra() {
-        let image = bgra(preview_image::tests::frame(1920, 1080, [220, 30, 30]));
-        let size = image.size(0);
-        assert_eq!((size.width.0, size.height.0), (960, 540));
-        let bytes = image.as_bytes(0).expect("one frame");
-        let center = (270 * 960 + 480) * 4;
-        let [b, g, r, _] = bytes[center..center + 4] else {
-            unreachable!()
-        };
-        assert!(r > 180 && g < 70 && b < 70, "{r} {g} {b}");
-    }
+fn render_image(mut frame: I420Buffer) -> RenderImage {
+    RenderImage::new([image::Frame::new(frame_pixels::bgra(&mut frame, MAX_SIDE))])
 }
