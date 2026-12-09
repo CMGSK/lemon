@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::AsyncReadExt as _;
+use futures::channel::oneshot;
 use gpui_kit::http_client::AsyncBody;
 use gpui_kit::*;
 use tokio::sync::mpsc::{self, Receiver};
@@ -12,22 +13,25 @@ use tokio::sync::mpsc::{self, Receiver};
 use crate::runtime::RUNTIME;
 use decode::Output;
 
+/// Plays one animation, waking only when its next frame is due rather than
+/// redrawing the window on every display refresh.
 pub struct Animation {
     playback: Playback,
-    _load: Task<()>,
+    active: bool,
+    resume: Option<oneshot::Sender<()>>,
+    _driver: Task<()>,
 }
 
 enum Playback {
     Loading,
     Failed,
-    Cached(Arc<RenderImage>),
+    Cached { image: Arc<RenderImage>, frame: usize },
     Stream(Stream),
 }
 
 struct Stream {
-    frames: Receiver<Output>,
     current: Arc<RenderImage>,
-    next: Option<Instant>,
+    uploaded: bool,
     surface: Surface,
 }
 
@@ -52,41 +56,27 @@ impl Animation {
         );
         window.use_keyed_state(key, cx, |window, cx: &mut Context<Self>| {
             let client = cx.http_client();
-            let load = cx.spawn(async move |this, cx| {
-                let (sender, mut frames) = mpsc::channel(1);
-                let worker = cx.background_executor().spawn(async move {
-                    let mut response = client.get(&url, AsyncBody::empty(), true).await?;
-                    anyhow::ensure!(response.status().is_success(), "animation request failed");
-                    let mut bytes = Vec::new();
-                    response.body_mut().read_to_end(&mut bytes).await?;
-                    RUNTIME
-                        .spawn_blocking(move || {
-                            decode::play(&bytes, first_only, |output| {
-                                sender.blocking_send(output).is_ok()
-                            })
+            let (sender, frames) = mpsc::channel(1);
+            let decoder = cx.background_executor().spawn(async move {
+                let mut response = client.get(&url, AsyncBody::empty(), true).await?;
+                anyhow::ensure!(response.status().is_success(), "animation request failed");
+                let mut bytes = Vec::new();
+                response.body_mut().read_to_end(&mut bytes).await?;
+                RUNTIME
+                    .spawn_blocking(move || {
+                        decode::play(&bytes, first_only, |output| {
+                            sender.blocking_send(output).is_ok()
                         })
-                        .await?
-                });
-                let playback = match frames.recv().await {
-                    Some(Output::Cached(image)) => Playback::Cached(image),
-                    Some(Output::Frame(current)) => Playback::Stream(Stream {
-                        frames,
-                        current,
-                        next: None,
-                        surface: Surface::New,
-                    }),
-                    None => Playback::Failed,
-                };
-                this.update(cx, |this, cx| {
-                    this.playback = playback;
-                    cx.notify();
-                })
-                .ok();
-                let _ = worker.await;
+                    })
+                    .await?
+            });
+            let driver = cx.spawn(async move |this, cx| {
+                let _decoder = decoder;
+                drive(this, frames, cx).await;
             });
             let handle = window.window_handle();
             cx.on_release(move |this, cx| match &this.playback {
-                Playback::Cached(image) => cx.drop_image(image.clone(), None),
+                Playback::Cached { image, .. } => cx.drop_image(image.clone(), None),
                 Playback::Stream(stream) => match stream.surface {
                     Surface::Texture(texture) => cx.defer(move |cx| {
                         handle
@@ -99,23 +89,27 @@ impl Animation {
                 _ => (),
             })
             .detach();
-            cx.observe_window_activation(window, |this, _, cx| {
-                if let Playback::Stream(stream) = &mut this.playback {
-                    stream.next = None;
-                    cx.notify();
+            cx.observe_window_activation(window, |this, window, _| {
+                this.active = window.is_window_active();
+                if this.active
+                    && let Some(resume) = this.resume.take()
+                {
+                    resume.send(()).ok();
                 }
             })
             .detach();
             Self {
                 playback: Playback::Loading,
-                _load: load,
+                active: window.is_window_active(),
+                resume: None,
+                _driver: driver,
             }
         })
     }
 
     pub fn size(&self) -> Option<Size<DevicePixels>> {
         match &self.playback {
-            Playback::Cached(image) => Some(image.size(0)),
+            Playback::Cached { image, .. } => Some(image.size(0)),
             Playback::Stream(stream) => Some(stream.current.size(0)),
             _ => None,
         }
@@ -124,65 +118,132 @@ impl Animation {
     pub fn failed(&self) -> bool {
         matches!(self.playback, Playback::Failed)
     }
+
+    /// How long the frame on screen stays, or `None` for a still.
+    fn delay(&self) -> Option<Duration> {
+        let delay = |image: &RenderImage, frame| {
+            Duration::from(image.delay(frame)).max(Duration::from_millis(10))
+        };
+        match &self.playback {
+            Playback::Cached { image, frame } if image.frame_count() > 1 => {
+                Some(delay(image, *frame))
+            }
+            Playback::Stream(stream) => Some(delay(&stream.current, 0)),
+            _ => None,
+        }
+    }
+
+    /// Shows the next frame: `next` for a stream, the following cached one otherwise.
+    fn advance(&mut self, next: Option<Arc<RenderImage>>, cx: &mut App) {
+        match (&mut self.playback, next) {
+            (Playback::Cached { image, frame }, _) => *frame = (*frame + 1) % image.frame_count(),
+            (Playback::Stream(stream), Some(next)) => {
+                let previous = std::mem::replace(&mut stream.current, next);
+                if matches!(stream.surface, Surface::Atlas) {
+                    cx.drop_image(previous, None);
+                }
+                stream.uploaded = false;
+            }
+            _ => (),
+        }
+    }
+
+    /// Resolves once the window is active again, or at once if it is.
+    fn paused(&mut self) -> Option<oneshot::Receiver<()>> {
+        (!self.active).then(|| {
+            let (resume, resumed) = oneshot::channel();
+            self.resume = Some(resume);
+            resumed
+        })
+    }
+}
+
+/// Waits for the first output, then shows each frame when the one before it
+/// has been on screen for its delay. Ends with the entity or the decoder.
+async fn drive(this: WeakEntity<Animation>, mut frames: Receiver<Output>, cx: &mut AsyncApp) {
+    let playback = match frames.recv().await {
+        Some(Output::Cached(image)) => Playback::Cached { image, frame: 0 },
+        Some(Output::Frame(current)) => Playback::Stream(Stream {
+            current,
+            uploaded: false,
+            surface: Surface::New,
+        }),
+        None => Playback::Failed,
+    };
+    let streaming = matches!(playback, Playback::Stream(_));
+    let set = this.update(cx, |this, cx| {
+        this.playback = playback;
+        cx.notify();
+    });
+    if set.is_err() {
+        return;
+    }
+    let mut due = Instant::now();
+    while let Ok(Some(delay)) = this.read_with(cx, |this, _| this.delay()) {
+        due = (due + delay).max(Instant::now());
+        let next = match streaming {
+            true => match frames.recv().await {
+                Some(Output::Frame(image)) => Some(image),
+                _ => return,
+            },
+            false => None,
+        };
+        cx.background_executor()
+            .timer(due.saturating_duration_since(Instant::now()))
+            .await;
+        while let Ok(Some(resumed)) = this.update(cx, |this, _| this.paused()) {
+            if resumed.await.is_err() {
+                return;
+            }
+            due = Instant::now();
+        }
+        let shown = this.update(cx, |this, cx| {
+            this.advance(next, cx);
+            cx.notify();
+        });
+        if shown.is_err() {
+            return;
+        }
+    }
 }
 
 impl Render for Animation {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match &self.playback {
-            Playback::Cached(image) => img(image.clone())
-                .id("animation")
-                .object_fit(ObjectFit::Cover)
-                .size_full()
-                .into_any_element(),
-            Playback::Stream(_) => {
-                let this = cx.entity();
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| {
-                        this.update(cx, |this, cx| {
-                            if let Playback::Stream(stream) = &mut this.playback {
-                                stream.paint(bounds, window, cx);
-                            }
-                        });
-                    },
-                )
-                .size_full()
-                .into_any_element()
+        if matches!(self.playback, Playback::Loading | Playback::Failed) {
+            return Empty.into_any_element();
+        }
+        let this = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                this.update(cx, |this, _| this.playback.paint(bounds, window));
+            },
+        )
+        .size_full()
+        .into_any_element()
+    }
+}
+
+impl Playback {
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+        match self {
+            Playback::Cached { image, frame } => {
+                let target = ObjectFit::Cover.get_bounds(bounds, image.size(*frame));
+                window
+                    .paint_image(bounds, target, Corners::default(), image.clone(), *frame, false)
+                    .ok();
             }
-            _ => Empty.into_any_element(),
+            Playback::Stream(stream) => stream.paint(bounds, window),
+            Playback::Loading | Playback::Failed => (),
         }
     }
 }
 
 impl Stream {
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let now = Instant::now();
-        let playing = window.is_window_active() && !cx.reduce_motion();
-        let mut upload = matches!(self.surface, Surface::New);
-        let delay =
-            |image: &RenderImage| Duration::from(image.delay(0)).max(Duration::from_millis(10));
-        if playing {
-            let next = self.next.get_or_insert_with(|| now + delay(&self.current));
-            if now >= *next
-                && let Ok(Output::Frame(image)) = self.frames.try_recv()
-            {
-                if matches!(self.surface, Surface::Atlas) {
-                    cx.drop_image(self.current.clone(), Some(window));
-                }
-                self.current = image;
-                let duration = delay(&self.current);
-                *next = (*next + duration).max(now);
-                upload = true;
-            }
-            if !self.frames.is_closed() || !self.frames.is_empty() {
-                window.request_animation_frame();
-            }
-        } else {
-            self.next = None;
-        }
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
         let size = self.current.size(0);
-        let target = ObjectFit::Cover.get_bounds(bounds, size);
-        if upload {
+        if !self.uploaded {
+            self.uploaded = true;
             let pixels = self.current.as_bytes(0).expect("a decoded frame");
             let stride = size.width.0 as u32 * 4;
             match self.surface {
@@ -193,13 +254,9 @@ impl Stream {
                     };
                 }
                 Surface::Texture(texture) => {
+                    let region = Bounds::new(Point::default(), size);
                     if window
-                        .update_dynamic_texture(
-                            texture,
-                            Bounds::new(Point::default(), size),
-                            pixels,
-                            stride,
-                        )
+                        .update_dynamic_texture(texture, region, pixels, stride)
                         .is_err()
                     {
                         window.remove_dynamic_texture(texture);
@@ -209,20 +266,14 @@ impl Stream {
                 Surface::Atlas => (),
             }
         }
+        let target = ObjectFit::Cover.get_bounds(bounds, size);
         match self.surface {
             Surface::Texture(texture) => {
                 window.paint_dynamic_texture(target, texture).ok();
             }
             Surface::Atlas => {
                 window
-                    .paint_image(
-                        bounds,
-                        target,
-                        Corners::default(),
-                        self.current.clone(),
-                        0,
-                        false,
-                    )
+                    .paint_image(bounds, target, Corners::default(), self.current.clone(), 0, false)
                     .ok();
             }
             Surface::New => (),

@@ -78,7 +78,7 @@ fn live_animation_smoke() {
                     .await;
                 let cached = player(&host, cx).is_some_and(|player| {
                     player.read_with(cx, |player, _| {
-                        matches!(&player.playback, Playback::Cached(image) if image.frame_count() == 15)
+                        matches!(&player.playback, Playback::Cached { image, .. } if image.frame_count() == 15)
                     })
                 });
                 send.send((frames.len(), cached, large.upgrade().is_none()))
