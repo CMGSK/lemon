@@ -11,8 +11,8 @@ use crate::runtime::RUNTIME;
 
 const RETRY: Duration = Duration::from_secs(1);
 const FIRST_ATTEMPTS: u32 = 10;
-const REFRESH: Duration = Duration::from_secs(4 * 60);
-const JITTER: Duration = Duration::from_secs(60);
+const REFRESH: Duration = Duration::from_secs(60);
+const JITTER: Duration = Duration::from_secs(10);
 
 /// Uploads a preview from the share's frames until dropped, then deletes it.
 pub struct PreviewUploader {
@@ -86,7 +86,7 @@ async fn upload(
 }
 
 /// When to upload next: every second until the first upload lands, giving up
-/// on that after ten tries, then every four minutes give or take one.
+/// on that after ten tries, then every minute give or take ten seconds.
 #[derive(Debug, PartialEq)]
 enum Schedule {
     Starting { failures: u32 },
@@ -138,11 +138,11 @@ mod tests {
     }
 
     #[test]
-    fn refreshes_every_four_minutes_give_or_take_one() {
+    fn refreshes_every_minute_give_or_take_ten_seconds() {
         let mut schedule = Schedule::Refreshing;
-        assert_eq!(schedule.next_delay(true, -1.0), Duration::from_secs(180));
-        assert_eq!(schedule.next_delay(false, 1.0), Duration::from_secs(300));
-        assert_eq!(schedule.next_delay(true, 0.5), Duration::from_secs(270));
+        assert_eq!(schedule.next_delay(true, -1.0), Duration::from_secs(50));
+        assert_eq!(schedule.next_delay(false, 1.0), Duration::from_secs(70));
+        assert_eq!(schedule.next_delay(true, 0.5), Duration::from_secs(65));
         assert_eq!(schedule, Schedule::Refreshing);
     }
 }
