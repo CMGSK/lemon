@@ -4,6 +4,8 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
+use std::sync::Arc;
+
 use gpui_kit::*;
 
 use crate::components::ClickHandler;
@@ -15,6 +17,8 @@ use crate::components::voice_members::VoiceMember;
 pub const ASPECT_RATIO: f32 = 16. / 9.;
 const AVATAR: f32 = 80.;
 const OUTLINE: f32 = 3.;
+/// Darkens a live preview under the button and the name.
+const SCRIM: f32 = 0.35;
 
 /// Someone in the call, as a tile in the call view.
 #[derive(IntoElement)]
@@ -23,6 +27,8 @@ pub struct VoiceMemberCard {
     speaking: bool,
     /// Set while they share their screen.
     on_watch: Option<ClickHandler>,
+    /// Their stream's latest still, drawn behind the button.
+    preview: Option<Arc<RenderImage>>,
 }
 
 impl VoiceMemberCard {
@@ -31,6 +37,7 @@ impl VoiceMemberCard {
             member,
             speaking,
             on_watch: None,
+            preview: None,
         }
     }
 
@@ -40,6 +47,12 @@ impl VoiceMemberCard {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_watch = Some(Box::new(handler));
+        self
+    }
+
+    /// Shown only while they are live.
+    pub fn preview(mut self, preview: Option<Arc<RenderImage>>) -> Self {
+        self.preview = preview;
         self
     }
 }
@@ -91,6 +104,23 @@ impl RenderOnce for VoiceMemberCard {
         let card = match self.on_watch {
             // Fluxer shows the button where the avatar was.
             Some(on_watch) => card
+                .when_some(self.preview, |card, preview| {
+                    card.child(
+                        img(preview)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .rounded_lg(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_lg()
+                            .bg(black().opacity(SCRIM)),
+                    )
+                })
                 .child(
                     div()
                         .absolute()

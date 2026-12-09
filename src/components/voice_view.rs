@@ -58,7 +58,7 @@ pub struct VoiceView {
     /// Kept while switching streams.
     show_stats: bool,
     video: Option<Entity<StreamVideo>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl VoiceView {
@@ -68,9 +68,11 @@ impl VoiceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let previews = call.read(cx).previews().clone();
         let subscriptions = [
             cx.observe(&call, |_, _, cx| cx.notify()),
             cx.observe(&voice, |_, _, cx| cx.notify()),
+            cx.observe(&previews, |_, _, cx| cx.notify()),
         ];
         Self {
             stream_volume: cx.new(|cx| StreamVolume::new(call.clone(), window, cx)),
@@ -102,6 +104,7 @@ impl VoiceView {
     fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
         let call = self.call.read(cx);
         let members = self.voice.read(cx).in_channel(call.channel_id());
+        let previews = call.previews().read(cx);
         let cards = members
             .into_iter()
             .map(|member| {
@@ -111,10 +114,11 @@ impl VoiceView {
                     .find(|stream| *stream.connection_id == *member.connection_id);
                 VoiceMemberCard::new(member, speaking).when_some(stream, |card, stream| {
                     let streamer = stream.streamer.clone();
-                    card.on_watch(cx.listener(move |this, _, _, cx| {
-                        let streamer = Some(streamer.clone());
-                        this.call.update(cx, |call, cx| call.watch(streamer, cx));
-                    }))
+                    card.preview(previews.preview(&stream.connection_id))
+                        .on_watch(cx.listener(move |this, _, _, cx| {
+                            let streamer = Some(streamer.clone());
+                            this.call.update(cx, |call, cx| call.watch(streamer, cx));
+                        }))
                 })
             })
             .collect::<Vec<_>>();
