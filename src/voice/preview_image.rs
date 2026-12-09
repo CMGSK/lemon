@@ -83,12 +83,12 @@ fn fit(width: u32, height: u32, max_side: u32) -> (u32, u32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use image::GenericImageView as _;
 
     use super::*;
 
-    fn frame(width: u32, height: u32, rgb: [u8; 3]) -> I420Buffer {
+    pub(in crate::voice) fn frame(width: u32, height: u32, rgb: [u8; 3]) -> I420Buffer {
         let pixels: Vec<u8> = (0..width * height)
             .flat_map(|_| [rgb[0], rgb[1], rgb[2], 255])
             .collect();

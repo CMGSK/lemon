@@ -13,6 +13,7 @@
 //! - `screen_capture`: our own screen, as frames for the share to publish.
 //! - `preview_image` and `preview_uploader`: a still of our share, kept
 //!   current for those not watching it.
+//! - `stream_previews`: the stills of the others' shares, for their tiles.
 //! - [`stats`]: turning WebRTC stats into the numbers shown for nerds.
 
 mod audio;
@@ -35,6 +36,7 @@ mod share;
 mod share_settings;
 mod share_upload;
 mod speaking;
+mod stream_previews;
 pub mod stats;
 mod viewers;
 mod webrtc_pipewire;
@@ -45,4 +47,5 @@ pub use forward::Frame;
 pub use nv12_frame::Nv12Frame;
 pub use screenshare::LiveStream;
 pub use share_settings::{Encoder, FrameRate, Resolution, ShareSettings};
+pub use stream_previews::StreamPreviews;
 pub use viewers::StreamViewer;
