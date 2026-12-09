@@ -69,7 +69,10 @@ impl Picture {
                     .then(|| with_query(proxy, &format!("{scaled}&animated=true")).into()),
             ),
             // The resize params only mean something to the media proxy.
-            None => (original.to_owned(), None),
+            None => (
+                original.to_owned(),
+                source.animated.then(|| original.into()),
+            ),
         };
         Some(Self {
             name: source.name.to_owned().into(),

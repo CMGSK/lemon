@@ -1,6 +1,7 @@
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
+use crate::animation::Animation;
 use crate::components::chat::ImagePreview;
 use crate::components::modal_overlay::{self, OverlayCloseRequested};
 use crate::image_lru::ImageLru;
@@ -76,16 +77,46 @@ impl ImagePreviewOverlay {
 
 impl Render for ImagePreviewOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let full_size = Resource::Uri(self.image.full_size_url.clone().into());
-        let decoded = self
-            .images
-            .update(cx, |cache, cx| cache.load(&full_size, window, cx));
+        let decoded = if self.image.animated {
+            let animation = Animation::for_url(
+                "full-animation".into(),
+                self.image.full_size_url.clone(),
+                cx.reduce_motion(),
+                window,
+                cx,
+            );
+            let player = animation.read(cx);
+            if player.failed() {
+                Some(Err(()))
+            } else {
+                player
+                    .size()
+                    .map(|size| Ok((size, animation.into_any_element())))
+            }
+        } else {
+            let full_size = Resource::Uri(self.image.full_size_url.clone().into());
+            self.images
+                .update(cx, |cache, cx| cache.load(&full_size, window, cx))
+                .map(|result| {
+                    result
+                        .map(|image| {
+                            (
+                                image.size(0),
+                                img(image)
+                                    .id("preview-image")
+                                    .size_full()
+                                    .into_any_element(),
+                            )
+                        })
+                        .map_err(|_| ())
+                })
+        };
         let mut backdrop = modal_overlay::backdrop("image-backdrop", cx);
         // avoid triggering backdrop effect when clicking the image
         let content = div().id("image-preview-content").flex_none().occlude();
         let content = match decoded {
-            Some(Ok(decoded)) => {
-                let natural = decoded.size(0).map(|side| px(side.0 as f32));
+            Some(Ok((size, image))) => {
+                let natural = size.map(|side| px(side.0 as f32));
                 let viewport = window.viewport_size();
                 let fit_scale = (viewport.width * 0.7 / natural.width)
                     .min(viewport.height * 0.7 / natural.height)
@@ -111,7 +142,7 @@ impl Render for ImagePreviewOverlay {
                     .w(width)
                     .h(height)
                     .cursor_pointer()
-                    .child(img(decoded).id("preview-image").size_full());
+                    .child(image);
 
                 if pan_limit == Point::default() {
                     content.on_click(cx.listener(|this, _, _, cx| this.toggle_zoom(cx)))
