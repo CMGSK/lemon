@@ -1,10 +1,13 @@
+use std::sync::Arc;
+
 use swash::{CacheKey, FontRef};
 
 /// The font Chromium picks for emoji through fontconfig, which Fluxer shows.
 const FAMILY: &str = "Noto Color Emoji";
 
 pub struct EmojiFont {
-    data: Vec<u8>,
+    /// The file mapped, so only the glyphs drawn take memory.
+    data: Arc<dyn AsRef<[u8]> + Send + Sync>,
     offset: u32,
     key: CacheKey,
 }
@@ -18,15 +21,17 @@ impl EmojiFont {
             families: &[fontdb::Family::Name(FAMILY)],
             ..fontdb::Query::default()
         })?;
-        let (data, index) = fonts.with_face_data(id, |data, index| (data.to_vec(), index))?;
-        let font = FontRef::from_index(&data, index as usize)?;
+        // SAFETY: a font file another process rewrites while it is mapped can
+        // crash the app, a risk every font stack that maps fonts takes.
+        let (data, index) = unsafe { fonts.make_shared_face_data(id) }?;
+        let font = FontRef::from_index((*data).as_ref(), index as usize)?;
         let (offset, key) = (font.offset, font.key);
         Some(Self { data, offset, key })
     }
 
     pub fn as_ref(&self) -> FontRef<'_> {
         FontRef {
-            data: &self.data,
+            data: (*self.data).as_ref(),
             offset: self.offset,
             key: self.key,
         }

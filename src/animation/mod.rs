@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use futures::AsyncReadExt as _;
 use futures::channel::oneshot;
-use gpui_kit::http_client::AsyncBody;
+use gpui_kit::http_client::{AsyncBody, Inner};
 use gpui_kit::*;
 use tokio::sync::mpsc::{self, Receiver};
 
@@ -65,10 +65,18 @@ impl Animation {
             let client = cx.http_client();
             let (sender, frames) = mpsc::channel(1);
             let decoder = cx.background_executor().spawn(async move {
-                let mut response = client.get(&url, AsyncBody::empty(), true).await?;
+                let response = client.get(&url, AsyncBody::empty(), true).await?;
                 anyhow::ensure!(response.status().is_success(), "animation request failed");
-                let mut bytes = Vec::new();
-                response.body_mut().read_to_end(&mut bytes).await?;
+                // The client hands over the file whole, so playback shares it
+                // instead of keeping a copy beside it.
+                let bytes = match response.into_body().0 {
+                    Inner::Bytes(cursor) => cursor.into_inner(),
+                    inner => {
+                        let mut bytes = Vec::new();
+                        AsyncBody(inner).read_to_end(&mut bytes).await?;
+                        bytes.into()
+                    }
+                };
                 RUNTIME
                     .spawn_blocking(move || {
                         decode::play(&bytes, first_only, |output| {
