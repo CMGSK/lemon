@@ -645,7 +645,10 @@ mod tests {
         let responses = [
             ("200 OK", discovery.to_string().into_bytes()),
             ("200 OK", vec![0xFF, 0xD8, 0xFF, 0xD9]),
-            ("404 Not Found", br#"{"code":"UNKNOWN_STREAM_PREVIEW"}"#.to_vec()),
+            (
+                "404 Not Found",
+                br#"{"code":"UNKNOWN_STREAM_PREVIEW"}"#.to_vec(),
+            ),
             ("401 Unauthorized", Vec::new()),
         ];
         let server = std::thread::spawn(move || {

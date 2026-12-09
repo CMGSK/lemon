@@ -30,7 +30,11 @@ struct Preview {
 impl StreamPreviews {
     pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| {
-            for image in this.previews.drain().filter_map(|(_, preview)| preview.image) {
+            for image in this
+                .previews
+                .drain()
+                .filter_map(|(_, preview)| preview.image)
+            {
                 cx.drop_image(image, None);
             }
         })
@@ -41,7 +45,6 @@ impl StreamPreviews {
         }
     }
 
-    /// The preview of the share on voice connection `connection_id`.
     pub fn preview(&self, connection_id: &str) -> Option<Arc<RenderImage>> {
         self.previews.get(connection_id)?.image.clone()
     }

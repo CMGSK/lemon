@@ -36,8 +36,8 @@ mod share;
 mod share_settings;
 mod share_upload;
 mod speaking;
-mod stream_previews;
 pub mod stats;
+mod stream_previews;
 mod viewers;
 mod webrtc_pipewire;
 
@@ -47,5 +47,4 @@ pub use forward::Frame;
 pub use nv12_frame::Nv12Frame;
 pub use screenshare::LiveStream;
 pub use share_settings::{Encoder, FrameRate, Resolution, ShareSettings};
-pub use stream_previews::StreamPreviews;
 pub use viewers::StreamViewer;
