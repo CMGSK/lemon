@@ -291,5 +291,32 @@ impl Stream {
     }
 }
 
+/// What an animation shows, for live tests that check it played.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shown {
+    Loading,
+    Failed,
+    /// One frame, such as the poster shown while not hovered.
+    Still,
+    /// Every frame decoded up front, which GPUI's `img` steps through.
+    Cached,
+    /// The frame a streamed animation shows now.
+    Stream(ImageId),
+}
+
+#[cfg(test)]
+impl Animation {
+    pub fn shown_for_test(&self) -> Shown {
+        match &self.playback {
+            Playback::Loading => Shown::Loading,
+            Playback::Failed => Shown::Failed,
+            Playback::Cached(image) if image.frame_count() > 1 => Shown::Cached,
+            Playback::Cached(_) => Shown::Still,
+            Playback::Stream(stream) => Shown::Stream(stream.current.id),
+        }
+    }
+}
+
 #[cfg(test)]
 mod smoke;
