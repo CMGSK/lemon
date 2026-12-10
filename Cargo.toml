@@ -25,7 +25,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 dirs = "7.0.0"
 sha2 = "0.10"
 # Suppresses noise on the microphone with DPDFNet; see src/voice/denoise.
-tract-onnx = "0.23.11"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
 realfft = "3.5.1"
 # glib-main-loop: screen capture on Wayland goes through the desktop portal.
 livekit = { version = "0.12.2", default-features = false, features = ["tokio", "rustls-tls-webpki-roots", "glib-main-loop"] }
