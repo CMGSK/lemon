@@ -14,6 +14,7 @@ use livekit::webrtc::video_frame::native::{DmaBufPixelFormat, NativeBuffer};
 use webrtc_sys::vaapi_capture::{self, Converter};
 use webrtc_sys::vaapi_dmabuf::{self, DmaBufFrame};
 use webrtc_sys::vaapi_encoder;
+use webrtc_sys::video_frame_buffer::ffi::read_dmabuf_i420;
 
 #[allow(dead_code)]
 #[path = "../src/voice/stats.rs"]
@@ -127,6 +128,35 @@ fn captured_frames_convert_like_libyuv() {
     drop(surface);
     assert_eq!(vaapi_dmabuf::live_dmabuf_frames(), 1);
     let gpu = native.to_i420();
+
+    // The preview's readback copies the same planes.
+    let mut copied = I420Buffer::new(WIDTH, HEIGHT);
+    let (stride_y, stride_u, stride_v) = copied.strides();
+    let (y, u, v) = copied.data_mut();
+    assert!(read_dmabuf_i420(
+        native.get_dmabuf_fd().expect("dmabuf fd"),
+        WIDTH as i32,
+        HEIGHT as i32,
+        y,
+        stride_y as i32,
+        u,
+        stride_u as i32,
+        v,
+        stride_v as i32,
+    ));
+    assert_eq!(copied.data(), gpu.data());
+    let (y, u, v) = copied.data_mut();
+    assert!(!read_dmabuf_i420(
+        native.get_dmabuf_fd().expect("dmabuf fd"),
+        WIDTH as i32 / 2,
+        HEIGHT as i32 / 2,
+        y,
+        stride_y as i32,
+        u,
+        stride_u as i32,
+        v,
+        stride_v as i32,
+    ));
 
     let mut cpu = I420Buffer::new(WIDTH, HEIGHT);
     let (stride_y, stride_u, stride_v) = cpu.strides();

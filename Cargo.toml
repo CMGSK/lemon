@@ -31,7 +31,7 @@ realfft = "3.5.1"
 livekit = { version = "0.12.2", default-features = false, features = ["tokio", "rustls-tls-webpki-roots", "glib-main-loop"] }
 # Sets how loud each received track plays; patched to vendor/webrtc-sys.
 webrtc-sys = "=0.3.55"
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 emojis = "0.9.1"
 unicode-segmentation = "1.13.3"
 # Draws emoji from the system color emoji font; the versions cosmic-text already uses.

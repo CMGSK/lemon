@@ -30,6 +30,7 @@ mod video_overlay;
 mod voice_member_card;
 mod voice_members;
 pub mod voice_view;
+mod window_focus;
 
 use gpui_kit::{App, ClickEvent, Window};
 

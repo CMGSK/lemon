@@ -225,6 +225,15 @@ PlatformImageBuffer* native_buffer_to_platform_image_buffer(const std::unique_pt
 
 std::unique_ptr<VideoFrameBuffer> new_native_buffer_from_dmabuf(int dmabuf_fd, int width, int height, int pixel_format);
 int native_buffer_to_dmabuf_fd(const std::unique_ptr<VideoFrameBuffer> &);
+bool read_dmabuf_i420(int dmabuf_fd,
+                      int width,
+                      int height,
+                      rust::Slice<uint8_t> dst_y,
+                      int dst_stride_y,
+                      rust::Slice<uint8_t> dst_u,
+                      int dst_stride_u,
+                      rust::Slice<uint8_t> dst_v,
+                      int dst_stride_v);
 
 static const VideoFrameBuffer* yuv_to_vfb(const PlanarYuvBuffer* yuv) {
   return yuv;

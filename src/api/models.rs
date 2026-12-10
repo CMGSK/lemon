@@ -32,6 +32,25 @@ impl ChannelId {
     }
 }
 
+/// Names a screen share: the guild and channel it is in, and the voice
+/// connection sharing it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StreamKey(String);
+
+impl StreamKey {
+    pub fn new(guild: &GuildId, channel: &ChannelId, connection_id: &str) -> Self {
+        Self(format!(
+            "{}:{}:{connection_id}",
+            guild.as_str(),
+            channel.as_str()
+        ))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(transparent)]
 pub struct UserId(String);

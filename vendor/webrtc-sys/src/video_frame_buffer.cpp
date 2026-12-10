@@ -18,6 +18,7 @@
 
 #include "api/make_ref_counted.h"
 #include "livekit/dmabuf_video_frame_buffer.h"
+#include "libyuv/planar_functions.h"
 
 #if defined(USE_VAAPI_VIDEO_DECODER)
 #include "vaapi/vaapi_surface_buffer.h"
@@ -390,6 +391,45 @@ int native_buffer_to_dmabuf_fd(
   auto* dmabuf =
       livekit::DmaBufVideoFrameBuffer::FromNative(buffer->get().get());
   return dmabuf ? dmabuf->dmabuf_fd() : -1;
+}
+
+bool read_dmabuf_i420(int dmabuf_fd,
+                      int width,
+                      int height,
+                      rust::Slice<uint8_t> dst_y,
+                      int dst_stride_y,
+                      rust::Slice<uint8_t> dst_u,
+                      int dst_stride_u,
+                      rust::Slice<uint8_t> dst_v,
+                      int dst_stride_v) {
+#if defined(USE_VAAPI_VIDEO_DECODER)
+  // A plain DMA-BUF maps on Jetson alone, so only a VA-API surface reads.
+  lk_vaapi_surface* surface = lk_vaapi_surface_find(dmabuf_fd);
+  if (!surface) {
+    return false;
+  }
+  webrtc::scoped_refptr<webrtc::I420BufferInterface> i420 =
+      webrtc::make_ref_counted<webrtc::VaapiSurfaceBuffer>(surface)->ToI420();
+  if (!i420 || i420->width() != width || i420->height() != height) {
+    return false;
+  }
+  auto fits = [](rust::Slice<uint8_t> plane, int stride, int row, int rows) {
+    return stride >= row &&
+           plane.size() >= static_cast<size_t>(stride) * rows;
+  };
+  if (!fits(dst_y, dst_stride_y, width, height) ||
+      !fits(dst_u, dst_stride_u, i420->ChromaWidth(), i420->ChromaHeight()) ||
+      !fits(dst_v, dst_stride_v, i420->ChromaWidth(), i420->ChromaHeight())) {
+    return false;
+  }
+  return libyuv::I420Copy(i420->DataY(), i420->StrideY(), i420->DataU(),
+                          i420->StrideU(), i420->DataV(), i420->StrideV(),
+                          dst_y.data(), dst_stride_y, dst_u.data(),
+                          dst_stride_u, dst_v.data(), dst_stride_v, width,
+                          height) == 0;
+#else
+  return false;
+#endif
 }
 
 #ifndef __APPLE__

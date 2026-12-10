@@ -13,17 +13,24 @@ use super::audio::StreamVolumes;
 use super::connection::{Microphone, VoiceConnection, VoiceEvent};
 use super::forward::{self, Frame, FrameSize};
 use super::playback::StreamAudio;
+use super::preview_uploader::PreviewUploader;
 use super::screenshare::LiveStream;
+use super::self_view::SelfView;
 use super::share::ShareId;
 use super::share_settings::ShareSettings;
 use super::stats::StreamStats;
+use super::stream_previews::StreamPreviews;
 use super::viewers::StreamViewer;
-use crate::api::{CallLimits, ChannelId, Gateway, GuildId, VoiceServer, VoiceSession};
+use crate::api::{
+    CallLimits, ChannelId, Gateway, GuildId, Session, StreamKey, VoiceServer, VoiceSession,
+};
 use crate::settings::AppSettings;
 
 pub struct VoiceCall {
+    guild: GuildId,
     channel: ChannelId,
     name: SharedString,
+    session: Session,
     voice: VoiceSession,
     state: CallState,
     /// The voice connection ids talking right now. Empty unless live.
@@ -36,6 +43,10 @@ pub struct VoiceCall {
     /// The channel's, kept across reconnects.
     mic_bitrate: u64,
     stream_volumes: StreamVolumes,
+    /// Of the others' streams while live.
+    previews: Entity<StreamPreviews>,
+    /// Our share, for our own tile while live.
+    self_view: Entity<SelfView>,
     _settings: Subscription,
 }
 
@@ -54,6 +65,8 @@ pub struct Live {
     sharing: Sharing,
     /// The latest share asked for, whose events are the only ones that count.
     share_id: ShareId,
+    /// Set while our share is live.
+    preview: Option<Box<PreviewUploader>>,
     /// The decoded frames of the watched stream, for a presenter of its own.
     frames: watch::Receiver<Option<Frame>>,
     /// Their streamer and size, which the layout follows.
@@ -122,6 +135,7 @@ impl Live {
 impl VoiceCall {
     pub fn new(
         gateway: &Gateway,
+        session: Session,
         guild: GuildId,
         channel: ChannelId,
         name: SharedString,
@@ -129,7 +143,12 @@ impl VoiceCall {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            voice: gateway.join_voice(guild, channel.clone()),
+            voice: gateway.join_voice(guild.clone(), channel.clone()),
+            previews: cx
+                .new(|cx| StreamPreviews::new(session.clone(), guild.clone(), channel.clone(), cx)),
+            self_view: cx.new(SelfView::new),
+            session,
+            guild,
             channel,
             name,
             state: CallState::Joining,
@@ -162,6 +181,22 @@ impl VoiceCall {
 
     pub fn speaking(&self) -> &HashSet<String> {
         &self.speaking
+    }
+
+    pub fn self_view(&self) -> &Entity<SelfView> {
+        &self.self_view
+    }
+
+    pub fn previews(&self) -> &Entity<StreamPreviews> {
+        &self.previews
+    }
+
+    /// Our voice connection, while our share is live.
+    pub fn live_share(&self) -> Option<&str> {
+        match &self.state {
+            CallState::Live(live) if live.sharing == Sharing::Live => Some(&live.connection_id),
+            _ => None,
+        }
     }
 
     pub fn connection_id(&self) -> Option<&str> {
@@ -257,6 +292,7 @@ impl VoiceCall {
                 watching: None,
                 sharing: Sharing::Off,
                 share_id: ShareId::default(),
+                preview: None,
                 frames,
                 sizes,
                 _events: events,
@@ -344,6 +380,7 @@ impl VoiceCall {
         };
         live.connection.stop_sharing();
         set_sharing(&mut self.voice, live, Sharing::Off);
+        self.sync_share_views(cx);
         cx.notify();
     }
 
@@ -393,13 +430,27 @@ impl VoiceCall {
         };
         match event {
             // Events of a share stopped before, which already shows as off.
-            VoiceEvent::ShareStarted(id) | VoiceEvent::ShareEnded(id)
+            VoiceEvent::ShareStarted(id, _) | VoiceEvent::ShareEnded(id)
                 if id != live.share_id || live.sharing == Sharing::Off =>
             {
                 return;
             }
-            VoiceEvent::ShareStarted(_) => set_sharing(&mut self.voice, live, Sharing::Live),
-            VoiceEvent::ShareEnded(_) => set_sharing(&mut self.voice, live, Sharing::Off),
+            VoiceEvent::ShareStarted(_, frames) => {
+                set_sharing(&mut self.voice, live, Sharing::Live);
+                let stream = StreamKey::new(&self.guild, &self.channel, &live.connection_id);
+                live.preview = Some(Box::new(PreviewUploader::start(
+                    self.session.clone(),
+                    stream,
+                    self.channel.clone(),
+                    frames.clone(),
+                )));
+                self.self_view.update(cx, |view, cx| view.start(frames, cx));
+                self.sync_share_views(cx);
+            }
+            VoiceEvent::ShareEnded(_) => {
+                set_sharing(&mut self.voice, live, Sharing::Off);
+                self.sync_share_views(cx);
+            }
             VoiceEvent::StreamStarted(stream) => {
                 if live
                     .streams
@@ -409,6 +460,7 @@ impl VoiceCall {
                     return;
                 }
                 live.streams.push(stream);
+                self.sync_share_views(cx);
             }
             VoiceEvent::StreamEnded(streamer) => {
                 live.streams.retain(|stream| stream.streamer != streamer);
@@ -419,6 +471,7 @@ impl VoiceCall {
                 {
                     self.watch(None, cx);
                 }
+                self.sync_share_views(cx);
             }
             VoiceEvent::Stats(streamer, stats) => {
                 // Stats of a stream watched before are stale.
@@ -464,14 +517,37 @@ impl VoiceCall {
             set_sharing(&mut self.voice, live, Sharing::Off);
         }
         self.state = state;
+        self.sync_share_views(cx);
         cx.notify();
+    }
+
+    /// Keeps the others' previews and our self view to the streams that are
+    /// live.
+    fn sync_share_views(&self, cx: &mut Context<Self>) {
+        let streams = match &self.state {
+            CallState::Live(live) => live
+                .streams
+                .iter()
+                .map(|stream| stream.connection_id.clone())
+                .filter(|connection_id| *connection_id != live.connection_id)
+                .collect(),
+            CallState::Joining | CallState::Failed(_) => HashSet::new(),
+        };
+        self.previews
+            .update(cx, |previews, cx| previews.sync(streams, cx));
+        if self.live_share().is_none() {
+            self.self_view.update(cx, |view, cx| view.stop(cx));
+        }
     }
 }
 
-/// The server lists our stream only while it is live.
+/// The server lists our stream, and keeps its preview, only while it is live.
 fn set_sharing(voice: &mut VoiceSession, live: &mut Live, sharing: Sharing) {
     let was_live = live.sharing == Sharing::Live;
     live.sharing = sharing;
+    if sharing != Sharing::Live {
+        live.preview = None;
+    }
     if was_live != (sharing == Sharing::Live) {
         voice.stream(!was_live);
     }

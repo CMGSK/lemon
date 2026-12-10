@@ -6,11 +6,13 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use tokio::sync::{mpsc, watch};
 
 use super::CaptureEvent;
+use super::preview_frames::PreviewTap;
 use crate::voice::share_settings::{Resolution, ShareSettings};
 
 pub struct Publisher {
     events: mpsc::UnboundedSender<CaptureEvent>,
     settings: watch::Receiver<ShareSettings>,
+    preview: PreviewTap,
     source: Option<(Resolution, NativeVideoSource)>,
     ended: bool,
 }
@@ -19,10 +21,12 @@ impl Publisher {
     pub fn new(
         events: mpsc::UnboundedSender<CaptureEvent>,
         settings: watch::Receiver<ShareSettings>,
+        preview: PreviewTap,
     ) -> Self {
         Self {
             events,
             settings,
+            preview,
             source: None,
             ended: false,
         }
@@ -58,6 +62,7 @@ impl Publisher {
                 &self.source.insert((resolution, source)).1
             }
         };
+        self.preview.answer(buffer.as_ref());
         source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
     }
 

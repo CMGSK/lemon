@@ -23,6 +23,7 @@ use crate::components::stream_surface::stream_surface;
 use crate::components::stream_volume::StreamVolume;
 use crate::components::voice_member_card::{self, VoiceMemberCard};
 use crate::components::voice_members::VoiceMembers;
+use crate::components::window_focus::WindowFocus;
 #[cfg(target_os = "linux")]
 use crate::video_surface::StreamSurface;
 use crate::voice::{
@@ -58,7 +59,9 @@ pub struct VoiceView {
     /// Kept while switching streams.
     show_stats: bool,
     video: Option<Entity<StreamVideo>>,
-    _subscriptions: [Subscription; 2],
+    /// Our tile pauses a moment after the window goes to the background.
+    focus: Entity<WindowFocus>,
+    _subscriptions: [Subscription; 5],
 }
 
 impl VoiceView {
@@ -68,9 +71,15 @@ impl VoiceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let previews = call.read(cx).previews().clone();
+        let self_view = call.read(cx).self_view().clone();
+        let focus = cx.new(|cx| WindowFocus::new(window, cx));
         let subscriptions = [
             cx.observe(&call, |_, _, cx| cx.notify()),
             cx.observe(&voice, |_, _, cx| cx.notify()),
+            cx.observe(&previews, |_, _, cx| cx.notify()),
+            cx.observe(&self_view, |_, _, cx| cx.notify()),
+            cx.observe(&focus, |_, _, cx| cx.notify()),
         ];
         Self {
             stream_volume: cx.new(|cx| StreamVolume::new(call.clone(), window, cx)),
@@ -78,6 +87,7 @@ impl VoiceView {
             voice,
             show_stats: false,
             video: None,
+            focus,
             _subscriptions: subscriptions,
         }
     }
@@ -102,19 +112,31 @@ impl VoiceView {
     fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
         let call = self.call.read(cx);
         let members = self.voice.read(cx).in_channel(call.channel_id());
+        let previews = call.previews().read(cx);
+        let self_view = call.self_view().read(cx);
         let cards = members
             .into_iter()
             .map(|member| {
-                let speaking = call.speaking().contains(member.connection_id.as_ref());
+                let connection_id = member.connection_id.clone();
+                let speaking = call.speaking().contains(connection_id.as_ref());
+                let card = VoiceMemberCard::new(member, speaking);
+                if call.live_share() == Some(connection_id.as_ref()) {
+                    let paused = !self.focus.read(cx).is_focused();
+                    if !paused {
+                        self_view.want_next();
+                    }
+                    return card.own_stream(paused).preview(self_view.image());
+                }
                 let stream = streams
                     .iter()
-                    .find(|stream| *stream.connection_id == *member.connection_id);
-                VoiceMemberCard::new(member, speaking).when_some(stream, |card, stream| {
+                    .find(|stream| *stream.connection_id == *connection_id);
+                card.when_some(stream, |card, stream| {
                     let streamer = stream.streamer.clone();
-                    card.on_watch(cx.listener(move |this, _, _, cx| {
-                        let streamer = Some(streamer.clone());
-                        this.call.update(cx, |call, cx| call.watch(streamer, cx));
-                    }))
+                    card.preview(previews.preview(&stream.connection_id))
+                        .on_watch(cx.listener(move |this, _, _, cx| {
+                            let streamer = Some(streamer.clone());
+                            this.call.update(cx, |call, cx| call.watch(streamer, cx));
+                        }))
                 })
             })
             .collect::<Vec<_>>();

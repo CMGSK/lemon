@@ -1,0 +1,165 @@
+//! The latest preview of each share in the call, shown to those not watching
+//! it.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::{Context, RenderImage, Task};
+use image::ImageFormat;
+
+use super::preview_schedule::Schedule;
+use crate::api::{self, ChannelId, GuildId, Session, StreamKey};
+use crate::runtime::RUNTIME;
+
+const REFRESH: Duration = Duration::from_secs(60);
+
+pub struct StreamPreviews {
+    session: Session,
+    guild: GuildId,
+    channel: ChannelId,
+    /// By the streamer's voice connection.
+    previews: HashMap<String, Preview>,
+}
+
+struct Preview {
+    image: Option<Arc<RenderImage>>,
+    _poll: Task<()>,
+}
+
+impl StreamPreviews {
+    pub fn new(
+        session: Session,
+        guild: GuildId,
+        channel: ChannelId,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.on_release(|this, cx| {
+            for image in this
+                .previews
+                .drain()
+                .filter_map(|(_, preview)| preview.image)
+            {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
+        Self {
+            session,
+            guild,
+            channel,
+            previews: HashMap::new(),
+        }
+    }
+
+    pub fn preview(&self, connection_id: &str) -> Option<Arc<RenderImage>> {
+        self.previews.get(connection_id)?.image.clone()
+    }
+
+    /// Polls the previews of the streams of `connection_ids`, and lets go of
+    /// the rest.
+    pub fn sync(&mut self, mut connection_ids: HashSet<String>, cx: &mut Context<Self>) {
+        self.previews.retain(|connection_id, preview| {
+            let kept = connection_ids.remove(connection_id);
+            if !kept && let Some(image) = preview.image.take() {
+                cx.drop_image(image, None);
+                cx.notify();
+            }
+            kept
+        });
+        for connection_id in connection_ids {
+            let stream = StreamKey::new(&self.guild, &self.channel, &connection_id);
+            let preview = Preview {
+                image: None,
+                _poll: self.poll(connection_id.clone(), stream, cx),
+            };
+            self.previews.insert(connection_id, preview);
+        }
+    }
+
+    fn poll(&self, connection_id: String, stream: StreamKey, cx: &mut Context<Self>) -> Task<()> {
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let mut schedule = Schedule::new(REFRESH, Duration::ZERO);
+            loop {
+                let fetched = RUNTIME
+                    .spawn(fetch(session.clone(), stream.clone()))
+                    .await
+                    .unwrap_or_else(|error| Err(error.into()));
+                // A failed fetch keeps the preview shown.
+                let found = match fetched {
+                    Ok(image) => {
+                        let found = image.is_some();
+                        this.update(cx, |this, cx| this.show(&connection_id, image, cx))
+                            .ok();
+                        found
+                    }
+                    Err(error) => {
+                        eprintln!("voice: couldn't fetch a stream preview: {error}");
+                        false
+                    }
+                };
+                cx.background_executor()
+                    .timer(schedule.next_delay(found))
+                    .await;
+            }
+        })
+    }
+
+    fn show(&mut self, connection_id: &str, image: Option<RenderImage>, cx: &mut Context<Self>) {
+        let Some(preview) = self.previews.get_mut(connection_id) else {
+            return;
+        };
+        if image.is_none() && preview.image.is_none() {
+            return;
+        }
+        if let Some(previous) = std::mem::replace(&mut preview.image, image.map(Arc::new)) {
+            cx.drop_image(previous, None);
+        }
+        cx.notify();
+    }
+}
+
+/// `None` while the streamer has yet to upload one.
+async fn fetch(session: Session, stream: StreamKey) -> api::Result<Option<RenderImage>> {
+    let Some(jpeg) = session.stream_preview(&stream).await? else {
+        return Ok(None);
+    };
+    let image = RUNTIME.spawn_blocking(move || decode(&jpeg)).await?;
+    if image.is_none() {
+        eprintln!("voice: couldn't decode a stream preview");
+    }
+    Ok(image)
+}
+
+fn decode(jpeg: &[u8]) -> Option<RenderImage> {
+    let mut pixels = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg)
+        .ok()?
+        .into_rgba8();
+    // GPUI render images use BGRA.
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(RenderImage::new([image::Frame::new(pixels)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voice::{frame_pixels, preview_image};
+
+    #[test]
+    fn decodes_an_uploaded_preview_as_bgra() {
+        let mut frame = frame_pixels::tests::frame(320, 200, [220, 30, 30]);
+        let jpeg = preview_image::encode(&mut frame).expect("jpeg");
+        let image = decode(&jpeg).expect("decodes");
+        let size = image.size(0);
+        assert_eq!((size.width.0, size.height.0), (320, 200));
+        let bytes = image.as_bytes(0).expect("one frame");
+        let center = (100 * 320 + 160) * 4;
+        let [b, g, r, _] = bytes[center..center + 4] else {
+            unreachable!()
+        };
+        assert!(r > 180 && g < 70 && b < 70, "{r} {g} {b}");
+    }
+}

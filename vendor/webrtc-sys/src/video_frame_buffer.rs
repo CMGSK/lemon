@@ -177,6 +177,21 @@ pub mod ffi {
         /// is not DMA-BUF backed.
         fn native_buffer_to_dmabuf_fd(buffer: &UniquePtr<VideoFrameBuffer>) -> i32;
 
+        /// Copies the VA-API surface behind `dmabuf_fd` as I420. `false` when
+        /// no surface has that fd, its readback failed, or it is not
+        /// `width` x `height` or does not fit the planes.
+        fn read_dmabuf_i420(
+            dmabuf_fd: i32,
+            width: i32,
+            height: i32,
+            dst_y: &mut [u8],
+            dst_stride_y: i32,
+            dst_u: &mut [u8],
+            dst_stride_u: i32,
+            dst_v: &mut [u8],
+            dst_stride_v: i32,
+        ) -> bool;
+
         unsafe fn yuv_to_vfb(yuv: *const PlanarYuvBuffer) -> *const VideoFrameBuffer;
         unsafe fn biyuv_to_vfb(yuv: *const BiplanarYuvBuffer) -> *const VideoFrameBuffer;
         unsafe fn yuv8_to_yuv(yuv8: *const PlanarYuv8Buffer) -> *const PlanarYuvBuffer;

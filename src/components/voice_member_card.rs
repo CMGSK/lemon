@@ -2,11 +2,15 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
+use std::sync::Arc;
+
 use gpui_kit::*;
 
 use crate::components::ClickHandler;
+use crate::components::chat::Author;
 use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::UserAvatar;
 use crate::components::voice_members::VoiceMember;
@@ -15,6 +19,19 @@ use crate::components::voice_members::VoiceMember;
 pub const ASPECT_RATIO: f32 = 16. / 9.;
 const AVATAR: f32 = 80.;
 const OUTLINE: f32 = 3.;
+/// Darkens a live preview under the button and the name.
+const SCRIM: f32 = 0.35;
+/// Darkens our frozen share under the message that it is paused.
+const PAUSED_SCRIM: f32 = 0.6;
+const PAUSE_ICON: f32 = 40.;
+
+enum Stream {
+    Theirs(ClickHandler),
+    /// Paused while the window is in the background.
+    Ours {
+        paused: bool,
+    },
+}
 
 /// Someone in the call, as a tile in the call view.
 #[derive(IntoElement)]
@@ -22,7 +39,9 @@ pub struct VoiceMemberCard {
     member: VoiceMember,
     speaking: bool,
     /// Set while they share their screen.
-    on_watch: Option<ClickHandler>,
+    stream: Option<Stream>,
+    /// Their stream's latest still, drawn behind the button.
+    preview: Option<Arc<RenderImage>>,
 }
 
 impl VoiceMemberCard {
@@ -30,7 +49,8 @@ impl VoiceMemberCard {
         Self {
             member,
             speaking,
-            on_watch: None,
+            stream: None,
+            preview: None,
         }
     }
 
@@ -39,7 +59,19 @@ impl VoiceMemberCard {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_watch = Some(Box::new(handler));
+        self.stream = Some(Stream::Theirs(Box::new(handler)));
+        self
+    }
+
+    /// Shows us as live, our share moving as the preview unless `paused`.
+    pub fn own_stream(mut self, paused: bool) -> Self {
+        self.stream = Some(Stream::Ours { paused });
+        self
+    }
+
+    /// Shown only while they are live.
+    pub fn preview(mut self, preview: Option<Arc<RenderImage>>) -> Self {
+        self.preview = preview;
         self
     }
 }
@@ -88,50 +120,126 @@ impl RenderOnce for VoiceMemberCard {
             .justify_center()
             .rounded_lg()
             .bg(theme.secondary);
-        let card = match self.on_watch {
+        let card = match self.stream {
             // Fluxer shows the button where the avatar was.
-            Some(on_watch) => card
-                .child(
-                    div()
-                        .absolute()
-                        .top_2()
-                        .right_2()
-                        .px_1p5()
-                        .rounded_sm()
-                        .bg(theme.danger)
-                        .text_color(theme.danger_foreground)
-                        .text_xs()
-                        .font_bold()
-                        .whitespace_nowrap()
-                        .child("LIVE"),
-                )
-                .child(
-                    Button::new("watch-stream")
-                        .primary()
-                        .small()
-                        .icon(IconName::ScreenShare)
-                        .label("Watch stream")
-                        .on_click(on_watch),
-                ),
-            None => card.child(
-                div()
-                    .relative()
-                    .size(px(AVATAR))
-                    .child(UserAvatar::new(author.name, author.avatar).size(px(AVATAR)))
-                    .when(self.speaking, |avatar| {
-                        avatar.child(
-                            div()
-                                .absolute()
-                                .top(px(-OUTLINE))
-                                .left(px(-OUTLINE))
-                                .size(px(AVATAR + 2. * OUTLINE))
-                                .rounded_full()
-                                .border(px(OUTLINE))
-                                .border_color(theme.success),
-                        )
-                    }),
-            ),
+            Some(stream) => {
+                // Over a preview the text is white, else it follows the theme.
+                let ink = if self.preview.is_some() {
+                    white()
+                } else {
+                    theme.foreground
+                };
+                card.when_some(self.preview, |card, preview| {
+                    card.children(backdrop(preview, stream.scrim()))
+                })
+                .child(live_badge(cx))
+                .child(stream.action(ink))
+            }
+            None => card.child(avatar(author, self.speaking, cx)),
         };
         card.child(label)
     }
+}
+
+impl Stream {
+    /// How much to darken the preview behind this stream's overlay.
+    fn scrim(&self) -> f32 {
+        match self {
+            Stream::Theirs(_) => SCRIM,
+            Stream::Ours { paused: false } => 0.,
+            Stream::Ours { paused: true } => PAUSED_SCRIM,
+        }
+    }
+
+    /// What sits in the middle of the tile.
+    fn action(self, ink: Hsla) -> AnyElement {
+        match self {
+            Stream::Theirs(on_watch) => Button::new("watch-stream")
+                .primary()
+                .small()
+                .icon(IconName::ScreenShare)
+                .label("Watch stream")
+                .on_click(on_watch)
+                .into_any_element(),
+            Stream::Ours { paused: false } => Empty.into_any_element(),
+            Stream::Ours { paused: true } => paused_notice(ink).into_any_element(),
+        }
+    }
+}
+
+/// The preview filling the tile, darkened by `scrim`.
+fn backdrop(preview: Arc<RenderImage>, scrim: f32) -> [AnyElement; 2] {
+    [
+        img(preview)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .rounded_lg()
+            .into_any_element(),
+        div()
+            .absolute()
+            .inset_0()
+            .rounded_lg()
+            .bg(black().opacity(scrim))
+            .into_any_element(),
+    ]
+}
+
+fn live_badge(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .absolute()
+        .top_2()
+        .right_2()
+        .px_1p5()
+        .rounded_sm()
+        .bg(theme.danger)
+        .text_color(theme.danger_foreground)
+        .text_xs()
+        .font_bold()
+        .whitespace_nowrap()
+        .child("LIVE")
+}
+
+fn paused_notice(ink: Hsla) -> Div {
+    v_flex()
+        .relative()
+        .items_center()
+        .gap_1()
+        .text_color(ink)
+        .child(Icon::new(IconName::Pause).size(px(PAUSE_ICON)))
+        .child(
+            div()
+                .mt_2()
+                .text_lg()
+                .font_bold()
+                .child("Preview paused to save resources"),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(ink.opacity(0.8))
+                .child("Your stream is still live"),
+        )
+}
+
+/// Their avatar, ringed while they speak.
+fn avatar(author: Author, speaking: bool, cx: &App) -> Div {
+    div()
+        .relative()
+        .size(px(AVATAR))
+        .child(UserAvatar::new(author.name, author.avatar).size(px(AVATAR)))
+        .when(speaking, |avatar| {
+            avatar.child(
+                div()
+                    .absolute()
+                    .top(px(-OUTLINE))
+                    .left(px(-OUTLINE))
+                    .size(px(AVATAR + 2. * OUTLINE))
+                    .rounded_full()
+                    .border(px(OUTLINE))
+                    .border_color(cx.theme().success),
+            )
+        })
 }
