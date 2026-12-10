@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,8 +15,9 @@ use tokio::io::AsyncReadExt as _;
 use super::captcha;
 use super::limits::LimitConfig;
 use super::models::{
-    AttachmentUpload, ChannelId, ChannelTree, Guild, GuildId, LoginRequest, LoginResponse, Message,
-    MessageId, SendMessageRequest, StreamKey, TokenResponse, TotpRequest, User, UserId, WellKnown,
+    AttachmentFileMetadata, AttachmentSource, AttachmentUpload, ChannelId, ChannelTree, Guild,
+    GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
+    TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
 use super::{ApiError, Error, GuildRole, Profile, ProfileBanner, Result};
 
@@ -440,22 +442,45 @@ impl Session {
 }
 
 impl AttachmentUpload {
-    pub(crate) async fn open_for_upload(&self) -> Result<File> {
-        let file = File::open(&self.path)
+    pub(crate) async fn validate_for_upload(&self) -> Result<()> {
+        if let AttachmentSource::File(path, metadata) = &self.source {
+            self.open_for_upload(path, metadata).await?;
+        }
+        Ok(())
+    }
+
+    async fn open_for_upload(
+        &self,
+        path: &Path,
+        metadata: &AttachmentFileMetadata,
+    ) -> Result<File> {
+        let file = File::open(path)
             .await
             .map_err(|error| self.read_error(error))?;
-        self.verify_file(&file).await?;
+        self.verify_file(&file, metadata).await?;
         Ok(file)
     }
 
     async fn multipart_part(&self) -> Result<Part> {
-        let file = self.open_for_upload().await?;
+        let part = match &self.source {
+            AttachmentSource::File(path, metadata) => {
+                let file = self.open_for_upload(path, metadata).await?;
+                self.file_part(file, metadata.clone())
+            }
+            AttachmentSource::Bytes(bytes) => Part::stream(bytes.clone()),
+        };
+        Ok(part
+            .file_name(self.filename.clone())
+            .mime_str(self.content_type)?)
+    }
+
+    fn file_part(&self, file: File, metadata: AttachmentFileMetadata) -> Part {
         let chunks = stream::try_unfold(
-            (file, self.clone(), self.size()),
-            |(mut file, upload, remaining)| async move {
+            (file, self.clone(), metadata, self.size()),
+            |(mut file, upload, metadata, remaining)| async move {
                 if remaining == 0 {
                     // Recheck before reqwest writes the closing multipart boundary.
-                    upload.verify_file(&file).await?;
+                    upload.verify_file(&file, &metadata).await?;
                     return Ok::<_, Error>(None);
                 }
                 let chunk_size = remaining.min(UPLOAD_CHUNK_BYTES);
@@ -463,22 +488,21 @@ impl AttachmentUpload {
                 file.read_exact(&mut chunk)
                     .await
                     .map_err(|error| upload.read_error(error))?;
-                Ok(Some((chunk, (file, upload, remaining - chunk_size))))
+                Ok(Some((
+                    chunk,
+                    (file, upload, metadata, remaining - chunk_size),
+                )))
             },
         );
-        Ok(
-            Part::stream_with_length(Body::wrap_stream(chunks), self.size())
-                .file_name(self.filename.clone())
-                .mime_str(self.content_type)?,
-        )
+        Part::stream_with_length(Body::wrap_stream(chunks), self.size())
     }
 
-    async fn verify_file(&self, file: &File) -> Result<()> {
+    async fn verify_file(&self, file: &File, expected: &AttachmentFileMetadata) -> Result<()> {
         let metadata = file
             .metadata()
             .await
             .map_err(|error| self.read_error(error))?;
-        if !self.matches_file(&metadata) {
+        if *expected != AttachmentFileMetadata::from(&metadata) {
             return Err(Error::AttachmentChanged {
                 filename: self.filename.clone(),
             });
@@ -594,6 +618,29 @@ mod tests {
             error.to_string(),
             "Attachment notes.txt changed since it was selected. Remove and attach it again."
         );
+    }
+
+    #[tokio::test]
+    async fn multipart_upload_reuses_clipboard_bytes_on_retry() {
+        let bytes = b"\x89PNG\r\n\x1a\n";
+        let upload =
+            AttachmentUpload::from_bytes("clipboard.png".into(), "image/png", bytes.to_vec());
+        upload.validate_for_upload().await.unwrap();
+        for _ in 0..2 {
+            let part = upload.multipart_part().await.unwrap();
+            let body = Form::new()
+                .part("files[0]", part)
+                .into_stream()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap()
+                .concat();
+            assert!(body.windows(bytes.len()).any(|part| part == bytes));
+            assert!(
+                body.windows(b"image/png".len())
+                    .any(|part| part == b"image/png")
+            );
+        }
     }
 
     #[test]

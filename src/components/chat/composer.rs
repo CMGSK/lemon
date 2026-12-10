@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
-    InputGroupButton, MoveDown, MoveUp, Textarea, TextareaState,
+    InputGroupButton, MoveDown, MoveUp, Paste, Textarea, TextareaState,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
@@ -15,6 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::clipboard;
 use super::mention_completion::MentionCompletion;
 use super::mention_picker::MentionPicker;
 use super::mention_query::{Query, active_query};
@@ -29,7 +30,7 @@ pub struct Composer {
     attachments: Vec<DraftAttachment>,
     limits: AttachmentLimits,
     next_attachment_id: usize,
-    picker: Option<Task<()>>,
+    adding_attachments: Option<Task<()>>,
     checking_attachments: Option<Task<()>>,
     attachment_error: Option<SharedString>,
     mentions: Option<Mentions>,
@@ -60,6 +61,20 @@ struct DraftAttachment {
 enum AttachmentPicker {
     Media,
     Files,
+}
+
+enum AttachmentSelection {
+    Picker(AttachmentPicker),
+    ClipboardFiles(Vec<PathBuf>),
+    ClipboardImages(Vec<Image>),
+}
+
+enum AttachmentBatch {
+    Files {
+        paths: Vec<PathBuf>,
+        media_only: bool,
+    },
+    Images(Vec<Image>),
 }
 
 #[derive(Clone)]
@@ -112,7 +127,7 @@ impl Composer {
             attachments: Vec::new(),
             limits,
             next_attachment_id: 0,
-            picker: None,
+            adding_attachments: None,
             checking_attachments: None,
             attachment_error: None,
             mentions: None,
@@ -209,7 +224,7 @@ impl Composer {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker.is_some() || self.checking_attachments.is_some() {
+        if self.attachment_task_pending() {
             return;
         }
         if self.attachments.is_empty() {
@@ -232,7 +247,7 @@ impl Composer {
                 Ok(futures::future::join_all(
                     uploads
                         .iter()
-                        .map(|upload| async move { upload.open_for_upload().await.err() }),
+                        .map(|upload| async move { upload.validate_for_upload().await.err() }),
                 )
                 .await)
             },
@@ -279,13 +294,49 @@ impl Composer {
         cx.notify();
     }
 
-    fn pick_files(
+    fn attachment_task_pending(&self) -> bool {
+        self.adding_attachments.is_some() || self.checking_attachments.is_some()
+    }
+
+    fn paste_attachments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.input.read(cx).focus_handle(cx).is_focused(window)
+            || self.checking_attachments.is_some()
+        {
+            return;
+        }
+
+        if let Some(paths) = clipboard::copied_paths() {
+            cx.stop_propagation();
+            if !paths.is_empty() {
+                self.add_attachments(AttachmentSelection::ClipboardFiles(paths), window, cx);
+            }
+            return;
+        }
+
+        let Some(clipboard) = cx.read_from_clipboard() else {
+            return;
+        };
+        let images: Vec<_> = clipboard
+            .entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                ClipboardEntry::Image(image) => Some(image),
+                _ => None,
+            })
+            .collect();
+        if !images.is_empty() {
+            cx.stop_propagation();
+            self.add_attachments(AttachmentSelection::ClipboardImages(images), window, cx);
+        }
+    }
+
+    fn add_attachments(
         &mut self,
-        picker: AttachmentPicker,
+        selection: AttachmentSelection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.picker.is_some() || self.checking_attachments.is_some() {
+        if self.attachment_task_pending() {
             return;
         }
         let staged = self.attachments.len();
@@ -293,38 +344,17 @@ impl Composer {
         let executor = cx.background_executor().clone();
         let first_id = self.next_attachment_id;
         self.attachment_error = None;
-        self.picker = Some(cx.spawn_in(window, async move |view, cx| {
-            let result = async {
-                let paths = picker.select(staged, limits.max_count).await?;
+        let restore_focus = matches!(selection, AttachmentSelection::Picker(_));
+        self.adding_attachments = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = async move {
+                let batch = selection.read(staged, limits.max_count).await?;
                 executor
-                    .spawn(async move {
-                        paths
-                            .iter()
-                            .enumerate()
-                            .map(|(index, path)| {
-                                let file = DraftAttachment::load(
-                                    first_id + index,
-                                    path,
-                                    limits.max_file_size,
-                                )?;
-                                // Picker filters are advisory.
-                                anyhow::ensure!(
-                                    !matches!(picker, AttachmentPicker::Media)
-                                        || file.thumbnail.is_some()
-                                        || file.upload.content_type.starts_with("image/")
-                                        || file.upload.content_type.starts_with("video/"),
-                                    "{} is not media",
-                                    file.upload.filename
-                                );
-                                Ok(file)
-                            })
-                            .collect::<anyhow::Result<Vec<_>>>()
-                    })
+                    .spawn(async move { batch.load(first_id, limits.max_file_size) })
                     .await
             }
             .await;
             view.update_in(cx, |this, window, cx| {
-                this.picker = None;
+                this.adding_attachments = None;
                 match result {
                     Ok(attachments) => {
                         this.next_attachment_id += attachments.len();
@@ -332,7 +362,9 @@ impl Composer {
                     }
                     Err(error) => this.attachment_error = Some(format!("{error:#}").into()),
                 }
-                this.focus(window, cx);
+                if restore_focus {
+                    this.focus(window, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -427,11 +459,13 @@ impl Render for Composer {
                                 .icon(icon)
                                 .accessibility_label(picker.label())
                                 .tooltip(picker.label())
-                                .disabled(
-                                    self.picker.is_some() || self.checking_attachments.is_some(),
-                                )
+                                .disabled(self.attachment_task_pending())
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.pick_files(picker, window, cx);
+                                    this.add_attachments(
+                                        AttachmentSelection::Picker(picker),
+                                        window,
+                                        cx,
+                                    );
                                 }))
                         }),
                     ),
@@ -454,6 +488,9 @@ impl Render for Composer {
         });
         let input = div()
             .relative()
+            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                this.paste_attachments(window, cx);
+            }))
             .capture_action(
                 cx.listener(|this, _: &MoveUp, _, cx| this.move_mention_selection(-1, cx)),
             )
@@ -521,8 +558,8 @@ impl AttachmentPicker {
     async fn select(self, staged: usize, max_count: usize) -> anyhow::Result<Vec<PathBuf>> {
         use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
 
-        let limit_error = || format!("You can attach up to {max_count} files per message.");
-        anyhow::ensure!(staged < max_count, limit_error());
+        let remaining = max_count.saturating_sub(staged);
+        check_attachment_count(1, remaining, max_count)?;
 
         let mut request = OpenFileRequest::default()
             .title("Open File")
@@ -551,9 +588,71 @@ impl AttachmentPicker {
             .iter()
             .filter_map(|uri| reqwest::Url::parse(uri.as_str()).ok()?.to_file_path().ok())
             .collect();
-        anyhow::ensure!(paths.len() <= max_count - staged, limit_error());
+        check_attachment_count(paths.len(), remaining, max_count)?;
         Ok(paths)
     }
+}
+
+impl AttachmentSelection {
+    async fn read(self, staged: usize, max_count: usize) -> anyhow::Result<AttachmentBatch> {
+        let remaining = max_count.saturating_sub(staged);
+        match self {
+            Self::Picker(picker) => Ok(AttachmentBatch::Files {
+                paths: picker.select(staged, max_count).await?,
+                media_only: matches!(picker, AttachmentPicker::Media),
+            }),
+            Self::ClipboardFiles(paths) => {
+                check_attachment_count(paths.len(), remaining, max_count)?;
+                Ok(AttachmentBatch::Files {
+                    paths,
+                    media_only: false,
+                })
+            }
+            Self::ClipboardImages(images) => {
+                check_attachment_count(images.len(), remaining, max_count)?;
+                Ok(AttachmentBatch::Images(images))
+            }
+        }
+    }
+}
+
+impl AttachmentBatch {
+    fn load(self, first_id: usize, max_file_size: u64) -> anyhow::Result<Vec<DraftAttachment>> {
+        match self {
+            Self::Files { paths, media_only } => paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| {
+                    let file = DraftAttachment::load(first_id + index, path, max_file_size)?;
+                    // Picker filters are advisory.
+                    anyhow::ensure!(
+                        !media_only
+                            || file.thumbnail.is_some()
+                            || file.upload.content_type.starts_with("image/")
+                            || file.upload.content_type.starts_with("video/"),
+                        "{} is not media",
+                        file.upload.filename
+                    );
+                    Ok(file)
+                })
+                .collect(),
+            Self::Images(images) => images
+                .into_iter()
+                .enumerate()
+                .map(|(index, image)| {
+                    DraftAttachment::from_image(first_id + index, image, max_file_size)
+                })
+                .collect(),
+        }
+    }
+}
+
+fn check_attachment_count(count: usize, remaining: usize, max_count: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        count <= remaining,
+        "You can attach up to {max_count} files per message."
+    );
+    Ok(())
 }
 
 impl DraftAttachment {
@@ -563,19 +662,16 @@ impl DraftAttachment {
             .context("The selected file has no filename")?
             .to_string_lossy()
             .into_owned();
+        // Check before opening so a copied named pipe cannot block staging.
+        let metadata =
+            std::fs::metadata(path).with_context(|| format!("Couldn't open {filename}"))?;
+        anyhow::ensure!(metadata.is_file(), "{filename} is not a regular file");
         let file = File::open(path).with_context(|| format!("Couldn't open {filename}"))?;
         let metadata = file
             .metadata()
             .with_context(|| format!("Couldn't check the size of {filename}"))?;
         anyhow::ensure!(metadata.is_file(), "{filename} is not a regular file");
-        if metadata.len() > max_file_size {
-            let limit = if max_file_size.is_multiple_of(BYTES_PER_MB) {
-                format!("{} Mb", max_file_size / BYTES_PER_MB)
-            } else {
-                format!("{max_file_size} bytes")
-            };
-            anyhow::bail!("{filename} exceeds the {limit} per-file limit.");
-        }
+        Self::check_size(&filename, metadata.len(), max_file_size)?;
 
         let reader = image::ImageReader::new(BufReader::new(file))
             .with_guessed_format()
@@ -594,7 +690,36 @@ impl DraftAttachment {
         })
     }
 
-    fn image_thumbnail(reader: image::ImageReader<BufReader<File>>) -> Option<Arc<RenderImage>> {
+    fn from_image(id: usize, image: Image, max_file_size: u64) -> anyhow::Result<Self> {
+        let filename = format!("clipboard.{}", image.format.extension());
+        Self::check_size(&filename, image.bytes.len() as u64, max_file_size)?;
+        let thumbnail = image::ImageReader::new(Cursor::new(&image.bytes))
+            .with_guessed_format()
+            .ok()
+            .and_then(Self::image_thumbnail);
+        Ok(Self {
+            id,
+            upload: AttachmentUpload::from_bytes(filename, image.format.mime_type(), image.bytes),
+            thumbnail,
+            error: None,
+        })
+    }
+
+    fn check_size(filename: &str, size: u64, max_file_size: u64) -> anyhow::Result<()> {
+        if size > max_file_size {
+            let limit = if max_file_size.is_multiple_of(BYTES_PER_MB) {
+                format!("{} Mb", max_file_size / BYTES_PER_MB)
+            } else {
+                format!("{max_file_size} bytes")
+            };
+            anyhow::bail!("{filename} exceeds the {limit} per-file limit.");
+        }
+        Ok(())
+    }
+
+    fn image_thumbnail(
+        reader: image::ImageReader<impl BufRead + Seek>,
+    ) -> Option<Arc<RenderImage>> {
         let mut pixels = reader
             .decode()
             .ok()?
@@ -630,8 +755,11 @@ impl DraftAttachment {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{Image, ImageFormat};
+
     use super::{
-        AttachmentLimits, AttachmentPicker, Composer, Context, DraftAttachment, Path, Window,
+        AttachmentLimits, AttachmentPicker, AttachmentSelection, Composer, Context,
+        DraftAttachment, Path, Window,
     };
 
     impl Composer {
@@ -685,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn stages_non_image_files_without_decoding_them() {
+    fn stages_copied_non_image_files_without_decoding_them() {
         let directory = tempfile::tempdir().unwrap();
         let files: [(&str, &[u8], &str); 4] = [
             ("notes.txt", b"some notes", "text/plain"),
@@ -693,16 +821,51 @@ mod tests {
             ("payload.bin", b"\x00\xff", "application/octet-stream"),
             ("README", b"no extension", "application/octet-stream"),
         ];
-        for (id, (name, bytes, content_type)) in files.into_iter().enumerate() {
-            let path = directory.path().join(name);
-            std::fs::write(&path, bytes).unwrap();
-            let attachment =
-                DraftAttachment::load(id, &path, AttachmentLimits::default().max_file_size)
-                    .unwrap();
+        let paths: Vec<_> = files
+            .iter()
+            .map(|(name, bytes, _)| {
+                let path = directory.path().join(name);
+                std::fs::write(&path, bytes).unwrap();
+                path
+            })
+            .collect();
+        let too_many = AttachmentSelection::ClipboardFiles(paths.clone());
+        assert!(futures::executor::block_on(too_many.read(1, paths.len())).is_err());
+        let selection = AttachmentSelection::ClipboardFiles(paths);
+        let batch = futures::executor::block_on(selection.read(0, files.len())).unwrap();
+        let attachments = batch
+            .load(0, AttachmentLimits::default().max_file_size)
+            .unwrap();
+        assert_eq!(attachments.len(), files.len());
+        for (attachment, (name, bytes, content_type)) in attachments.iter().zip(files) {
             assert!(attachment.thumbnail.is_none());
             assert_eq!(attachment.upload.filename, name);
             assert_eq!(attachment.upload.content_type, content_type);
             assert_eq!(attachment.upload.size(), bytes.len() as u64);
         }
+    }
+
+    #[test]
+    fn stages_a_fileless_clipboard_image_with_a_thumbnail_and_upload_metadata() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = png.into_inner();
+        let size = bytes.len() as u64;
+        let image = Image {
+            format: ImageFormat::Png,
+            bytes,
+            id: 0,
+        };
+        assert!(DraftAttachment::from_image(0, image.clone(), size - 1).is_err());
+        let selection = AttachmentSelection::ClipboardImages(vec![image]);
+        let batch = futures::executor::block_on(selection.read(1, 2)).unwrap();
+        let attachments = batch.load(0, size).unwrap();
+        let attachment = &attachments[0];
+        assert!(attachment.thumbnail.is_some());
+        assert_eq!(attachment.upload.filename, "clipboard.png");
+        assert_eq!(attachment.upload.content_type, "image/png");
+        assert_eq!(attachment.upload.size(), size);
     }
 }
