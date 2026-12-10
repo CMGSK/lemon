@@ -1,29 +1,30 @@
-//! The LiveKit room behind a voice call. It publishes the microphone, plays
-//! everyone else's, and hands screen share events to [`Screenshare`].
+//! The LiveKit room behind a voice call (`str0m`, PipeWire, and GStreamer).
+//! Publishes our microphone, decodes & plays everyone else's audio, and hands
+//! screen share events to [`Screenshare`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
-use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::{AudioEncoding, TrackPublishOptions};
-use livekit::prelude::*;
-use tokio::sync::watch;
+use str0m::media::{Frequency, MediaTime};
+use tokio::sync::{mpsc as tokio_mpsc, watch};
 
+use super::audio_io::AudioEngine;
 use super::forward::Frame;
-use super::input_volume::InputVolume;
-use super::playback::StreamAudio;
+use super::opus::{OpusDecoder, OpusEncoder};
+use super::playback::{self, StreamAudio};
+use super::rtc::room::{LiveKitRoom, PublishedTrack, RemotePublication, RoomEvent};
 use super::screen_capture::PreviewFrames;
 use super::screenshare::{LiveStream, Screenshare, parse_identity};
 use super::share::{Share, ShareId};
 use super::share_settings::ShareSettings;
 use super::speaking::Speaking;
 use super::stats::StreamStats;
+use super::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource};
 use super::viewers::{StreamViewer, Viewers};
-use super::{devices, playback};
 use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
 use crate::settings::AudioSettings;
@@ -64,14 +65,8 @@ pub struct VoiceConnection {
 
 enum Request {
     Watch(Option<ParticipantIdentity>),
-    /// Whether any view shows the watched stream, which pauses its video
-    /// while none does.
     ShowStream(bool),
-    /// Deafened silences everyone else.
-    Mute {
-        muted: bool,
-        deafened: bool,
-    },
+    Mute { muted: bool, deafened: bool },
     StartShare(ShareId, ShareSettings),
     ConfigureShare(ShareSettings),
     StopSharing,
@@ -93,40 +88,62 @@ impl VoiceConnection {
         let (sender, requests) = mpsc::unbounded();
         let (events, received) = mpsc::unbounded();
         let (frames, latest) = watch::channel(None);
-        let options = room_options(server);
-        let (endpoint, token) = (server.endpoint.clone(), server.token.clone());
+        let endpoint = server.endpoint.clone();
+        let token = server.token.clone();
+        let e2ee_key = server.e2ee_key.clone();
         let me = server.connection_id.clone();
+
         super::denoise::enable();
+
         RUNTIME.spawn(async move {
-            // Plays subscribed audio tracks, and records once the mic track is
-            // published.
-            let audio = PlatformAudio::new()
-                .inspect_err(|error| eprintln!("voice: no audio device: {error}"))
-                .ok();
-            if let Some(audio) = &audio {
-                devices::choose_input(audio, settings.input.device.as_deref());
-                devices::choose_output(audio, settings.output.device.as_deref());
-            }
-            let input_volume = InputVolume::start(settings.input.volume);
-            match Room::connect(&endpoint, &token, options).await {
+            let capture_mic = matches!(microphone, Microphone::Publish { .. });
+            let (audio, mic_pcm_rx) = match AudioEngine::start(
+                capture_mic,
+                settings.input.device.clone(),
+                settings.output.device.clone(),
+                settings.input.volume,
+            ) {
+                Ok((engine, rx)) => (Some(Arc::new(engine)), Some(rx)),
+                Err(error) => {
+                    eprintln!("voice: no PipeWire audio device: {error}");
+                    (None, None)
+                }
+            };
+
+            match LiveKitRoom::connect(&endpoint, &token, false, e2ee_key.as_deref()).await {
                 Ok((room, room_events)) => {
-                    let mic = match (audio.as_ref(), microphone) {
-                        (Some(audio), Microphone::Publish { bitrate }) => {
-                            publish_microphone(&room, audio, bitrate).await
-                        }
-                        _ => None,
+                    let mic_bitrate = Arc::new(AtomicU64::new(match microphone {
+                        Microphone::Publish { bitrate } => bitrate,
+                        #[cfg(test)]
+                        Microphone::Off => 64_000,
+                    }));
+                    let mic_muted = Arc::new(AtomicBool::new(false));
+                    let mic_stop = Arc::new(AtomicBool::new(false));
+
+                    let mic_track = if capture_mic {
+                        publish_microphone(&room, mic_pcm_rx, &mic_bitrate, &mic_stop).await
+                    } else {
+                        None
                     };
+
+                    let screenshare = Screenshare::new(events.clone(), frames);
                     let live = Live {
                         room,
-                        mic: mic.map(|mic| (mic, me)),
+                        events,
+                        screenshare,
+                        mic: mic_track.map(|track| MicState {
+                            track,
+                            connection_id: me,
+                            bitrate: mic_bitrate,
+                            muted: mic_muted,
+                            stop: mic_stop,
+                        }),
+                        remote_audio: HashMap::new(),
                         speaking: Speaking::default(),
                         deafened: false,
                         share: None,
                         stream_audio: StreamAudio::default(),
-                        screenshare: Screenshare::new(events.clone(), frames),
-                        events,
                         audio,
-                        input_volume,
                         settings,
                     };
                     live.run(room_events, requests).await;
@@ -138,12 +155,14 @@ impl VoiceConnection {
                 }
             }
         });
+
         let viewers = Viewers::new({
             let requests = sender.clone();
             move |shown| {
                 requests.unbounded_send(Request::ShowStream(shown)).ok();
             }
         });
+
         (
             Self {
                 requests: sender,
@@ -154,31 +173,26 @@ impl VoiceConnection {
         )
     }
 
-    /// Subscribes to one streamer's screen share and its audio, dropping the
-    /// one watched before.
     pub fn watch(&self, streamer: Option<ParticipantIdentity>) {
         self.requests.unbounded_send(Request::Watch(streamer)).ok();
     }
 
-    /// The watched stream's video only comes in while a viewer is open.
     pub fn view_stream(&self) -> StreamViewer {
         self.viewers.open()
     }
 
     pub fn mute(&self, muted: bool, deafened: bool) {
-        let request = Request::Mute { muted, deafened };
-        self.requests.unbounded_send(request).ok();
+        self.requests
+            .unbounded_send(Request::Mute { muted, deafened })
+            .ok();
     }
 
-    /// Asks which screen to share, in place of any running share. Its events
-    /// carry `id`.
     pub fn share(&self, id: ShareId, settings: ShareSettings) {
         self.requests
             .unbounded_send(Request::StartShare(id, settings))
             .ok();
     }
 
-    /// Changes the running share, if there is one.
     pub fn configure_share(&self, settings: ShareSettings) {
         self.requests
             .unbounded_send(Request::ConfigureShare(settings))
@@ -189,19 +203,16 @@ impl VoiceConnection {
         self.requests.unbounded_send(Request::StopSharing).ok();
     }
 
-    /// Changes the published mic's bitrate in place.
     pub fn set_mic_bitrate(&self, bitrate: u64) {
         self.requests
             .unbounded_send(Request::MicBitrate(bitrate))
             .ok();
     }
 
-    /// Moves the call to other devices, or changes how loud they are.
     pub fn set_audio(&self, settings: AudioSettings) {
         self.requests.unbounded_send(Request::Audio(settings)).ok();
     }
 
-    /// How the watched stream's audio plays.
     pub(super) fn set_stream_audio(&self, audio: StreamAudio) {
         self.requests
             .unbounded_send(Request::StreamAudio(audio))
@@ -209,85 +220,117 @@ impl VoiceConnection {
     }
 }
 
-/// Screen shares are only downloaded while watched, so nothing subscribes on
-/// its own.
-fn room_options(server: &VoiceServer) -> RoomOptions {
-    let mut options = RoomOptions::default();
-    options.auto_subscribe = false;
-    options.encryption = server.e2ee_key.as_ref().map(|key| E2eeOptions {
-        encryption_type: EncryptionType::Gcm,
-        key_provider: KeyProvider::with_shared_key(
-            KeyProviderOptions::default(),
-            key.as_bytes().to_vec(),
-        ),
-    });
-    options
+struct MicState {
+    track: PublishedTrack,
+    connection_id: String,
+    bitrate: Arc<AtomicU64>,
+    muted: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for MicState {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+struct RemoteAudioDecoder {
+    packet_tx: tokio_mpsc::UnboundedSender<(Arc<[u8]>, u64)>,
+    connection_id: Option<String>,
 }
 
 async fn publish_microphone(
-    room: &Room,
-    audio: &PlatformAudio,
-    bitrate: u64,
-) -> Option<LocalAudioTrack> {
-    let track = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
-    let options = TrackPublishOptions {
-        source: TrackSource::Microphone,
-        audio_encoding: Some(AudioEncoding {
-            max_bitrate: bitrate,
-        }),
-        ..Default::default()
-    };
-    // Without SPEAK the grant can't publish, and the member still listens.
-    if let Err(error) = room
-        .local_participant()
-        .publish_track(LocalTrack::Audio(track.clone()), options)
+    room: &LiveKitRoom,
+    mic_pcm_rx: Option<tokio_mpsc::Receiver<Vec<i16>>>,
+    bitrate: &Arc<AtomicU64>,
+    stop: &Arc<AtomicBool>,
+) -> Option<PublishedTrack> {
+    let mut pcm_rx = mic_pcm_rx?;
+    let track = match room
+        .publish_audio_track("microphone", TrackSource::Microphone, true, "microphone")
         .await
     {
-        eprintln!("voice: listening only: {error}");
-        return None;
-    }
+        Ok(track) => track,
+        Err(error) => {
+            eprintln!("voice: listening only: {error}");
+            return None;
+        }
+    };
+
+    let enc_room = room.clone();
+    let enc_track = track;
+    let enc_bitrate = bitrate.clone();
+    let enc_stop = stop.clone();
+
+    std::thread::Builder::new()
+        .name("lemon-mic-opus".into())
+        .spawn(move || {
+            let mut applied_br = enc_bitrate.load(Ordering::Relaxed);
+            let encoder = match OpusEncoder::new(1, applied_br, true) {
+                Ok(e) => e,
+                Err(e) => {
+                    eprintln!("voice: mic opus encoder failed: {e}");
+                    return;
+                }
+            };
+            while !enc_stop.load(Ordering::Relaxed) {
+                let Some(pcm) = pcm_rx.blocking_recv() else {
+                    break;
+                };
+                let want_br = enc_bitrate.load(Ordering::Relaxed);
+                if want_br != applied_br {
+                    encoder.set_bitrate(want_br);
+                    applied_br = want_br;
+                }
+                if let Ok((pkt, ts)) = encoder.encode_20ms(&pcm) {
+                    enc_room.write_frame(
+                        &enc_track,
+                        MediaTime::new(ts, Frequency::FORTY_EIGHT_KHZ),
+                        pkt,
+                    );
+                }
+            }
+        })
+        .ok();
+
     Some(track)
 }
 
-/// Everyone's microphone plays for as long as they publish it.
-fn subscribe_microphone(publication: &RemoteTrackPublication) {
-    if publication.source() == TrackSource::Microphone {
-        publication.set_subscribed(true);
+async fn subscribe_microphone(room: &LiveKitRoom, publication: &RemotePublication) {
+    if publication.source == TrackSource::Microphone {
+        room.set_subscribed(&publication.participant_sid, &publication.sid, true)
+            .await;
     }
 }
 
-/// The connected room, run on the tokio runtime until the call is dropped or
-/// the room disconnects.
 struct Live {
-    room: Room,
+    room: LiveKitRoom,
     events: UnboundedSender<VoiceEvent>,
     screenshare: Screenshare,
-    /// Our published mic and our connection id.
-    mic: Option<(LocalAudioTrack, String)>,
+    mic: Option<MicState>,
+    remote_audio: HashMap<TrackSid, RemoteAudioDecoder>,
     speaking: Speaking,
     deafened: bool,
     share: Option<Share>,
     stream_audio: StreamAudio,
-    audio: Option<PlatformAudio>,
-    input_volume: InputVolume,
+    audio: Option<Arc<AudioEngine>>,
     settings: AudioSettings,
 }
 
 impl Live {
     async fn run(
         mut self,
-        mut room_events: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
+        mut room_events: tokio_mpsc::UnboundedReceiver<RoomEvent>,
         mut requests: UnboundedReceiver<Request>,
     ) {
         let mut tick = tokio::time::interval(Duration::from_millis(100));
         loop {
             tokio::select! {
-                // A call muted before the room connected must mute right away.
                 biased;
                 request = requests.next() => match request {
-                    Some(Request::Watch(streamer)) => self.screenshare.watch(&self.room, streamer),
-                    Some(Request::ShowStream(shown)) => self.screenshare.show(&self.room, shown),
-                    Some(Request::Mute { muted, deafened }) => self.mute(muted, deafened),
+                    Some(Request::Watch(streamer)) => self.screenshare.watch(&self.room, streamer).await,
+                    Some(Request::ShowStream(shown)) => self.screenshare.show(&self.room, shown).await,
+                    Some(Request::Mute { muted, deafened }) => self.mute(muted, deafened).await,
                     Some(Request::StartShare(id, settings)) => self.share(id, settings),
                     Some(Request::ConfigureShare(settings)) => {
                         if let Some(share) = &self.share {
@@ -297,83 +340,99 @@ impl Live {
                     Some(Request::StopSharing) => self.share = None,
                     Some(Request::StreamAudio(audio)) => {
                         self.stream_audio = audio;
-                        self.update_playback();
+                        self.update_playback().await;
                     }
-                    Some(Request::Audio(settings)) => self.set_audio(settings),
+                    Some(Request::Audio(settings)) => self.set_audio(settings).await,
                     Some(Request::MicBitrate(bitrate)) => {
-                        if let Some((mic, _)) = &self.mic {
-                            webrtc_sys::set_sender_max_bitrate(&mic.rtc_track().id(), Some(bitrate));
+                        if let Some(mic) = &self.mic {
+                            mic.bitrate.store(bitrate, Ordering::Relaxed);
                         }
                     }
                     None => break,
                 },
-                _ = tick.tick() => self.update_speaking().await,
+                _ = tick.tick() => self.update_speaking(),
                 event = room_events.recv() => match event {
                     Some(event) => {
-                        if !self.handle(event) {
+                        if !self.handle(event).await {
                             break;
                         }
                     }
                     None => break,
                 },
-                () = sleep_until(self.screenshare.gives_up()) => self.screenshare.give_up(),
+                () = sleep_until(self.screenshare.gives_up()) => {
+                    self.screenshare.give_up(&self.room).await;
+                }
             }
         }
         self.share = None;
         self.screenshare.stop();
-        self.room.close().await.ok();
+        self.remote_audio.clear();
+        self.room.close().await;
     }
 
-    /// Replaces any running share, which unpublishes as it stops.
     fn share(&mut self, id: ShareId, settings: ShareSettings) {
-        let local = self.room.local_participant();
-        self.share = Some(Share::start(id, settings, local, self.events.clone()));
+        self.share = Some(Share::start(
+            id,
+            settings,
+            self.room.clone(),
+            self.events.clone(),
+        ));
     }
 
-    fn set_audio(&mut self, settings: AudioSettings) {
+    async fn set_audio(&mut self, settings: AudioSettings) {
         if let Some(audio) = &self.audio {
-            let (input, output) = (&settings.input.device, &settings.output.device);
-            if *input != self.settings.input.device {
-                devices::choose_input(audio, input.as_deref());
+            if settings.input.device != self.settings.input.device {
+                audio.set_input_device(settings.input.device.clone());
             }
-            if *output != self.settings.output.device {
-                devices::choose_output(audio, output.as_deref());
+            if settings.output.device != self.settings.output.device {
+                audio.set_output_device(settings.output.device.clone());
             }
+            audio.set_input_volume(settings.input.volume);
         }
-        self.input_volume.set(settings.input.volume);
         self.settings = settings;
-        self.update_playback();
+        self.update_playback().await;
     }
 
-    fn update_playback(&self) {
-        for participant in self.room.remote_participants().into_values() {
-            for publication in participant.track_publications().into_values() {
-                self.play(&publication);
+    async fn update_playback(&self) {
+        for participant in self.room.remote_participants().await.values() {
+            for publication in participant.publications.values() {
+                if publication.kind == TrackKind::Audio {
+                    self.play(publication).await;
+                }
             }
         }
     }
 
-    fn play(&self, publication: &RemoteTrackPublication) {
-        let output_volume = self.settings.output.volume;
-        playback::apply(publication, self.deafened, output_volume, self.stream_audio);
+    async fn play(&self, publication: &RemotePublication) {
+        playback::apply(
+            &self.room,
+            self.audio.as_deref(),
+            publication,
+            self.deafened,
+            self.settings.output.volume,
+            self.stream_audio,
+        )
+        .await;
     }
 
-    fn mute(&mut self, muted: bool, deafened: bool) {
-        if let Some((mic, _)) = &self.mic {
-            match muted {
-                true => mic.mute(),
-                false => mic.unmute(),
-            }
+    async fn mute(&mut self, muted: bool, deafened: bool) {
+        if let Some(audio) = &self.audio {
+            audio.set_mic_muted(muted);
+        }
+        if let Some(mic) = &self.mic {
+            mic.muted.store(muted, Ordering::Relaxed);
+            self.room.set_track_muted(mic.track, muted).await;
         }
         self.deafened = deafened;
-        self.update_playback();
+        self.update_playback().await;
     }
 
-    async fn update_speaking(&mut self) {
-        if let Some((mic, me)) = &self.mic
-            && !mic.is_muted()
+    fn update_speaking(&mut self) {
+        if let (Some(mic), Some(audio)) = (&self.mic, &self.audio)
+            && !mic.muted.load(Ordering::Relaxed)
         {
-            self.speaking.sample_mic(me, mic).await;
+            self.speaking
+                .note_local_rms(&mic.connection_id, audio.mic_rms());
         }
         if let Some(speaking) = self.speaking.changed() {
             self.events
@@ -382,54 +441,118 @@ impl Live {
         }
     }
 
-    /// Returns false once the room is gone.
-    fn handle(&mut self, event: RoomEvent) -> bool {
-        if let RoomEvent::TrackSubscribed { publication, .. } = &event {
-            self.play(publication);
-        }
+    fn spawn_remote_audio(&mut self, publication: &RemotePublication) {
+        let sid = publication.sid.clone();
+        let connection_id = if publication.source == TrackSource::Microphone {
+            parse_identity(publication.participant_identity.as_str()).map(|(_, conn)| conn)
+        } else {
+            None
+        };
+        let (tx, mut rx) = tokio_mpsc::unbounded_channel::<(Arc<[u8]>, u64)>();
+        let audio = self.audio.clone();
+        let speaking = self.speaking.clone();
+        let conn_for_thread = connection_id.clone();
+        let sid_for_thread = sid.clone();
+
+        std::thread::Builder::new()
+            .name("lemon-opus-decode".into())
+            .spawn(move || {
+                let decoder = match OpusDecoder::new() {
+                    Ok(d) => d,
+                    Err(e) => {
+                        eprintln!("voice: failed to open opus decoder: {e}");
+                        return;
+                    }
+                };
+                while let Some((pkt, pts_ns)) = rx.blocking_recv() {
+                    if let Ok(Some(pcm)) = decoder.decode(&pkt, pts_ns) {
+                        if let Some(conn) = &conn_for_thread {
+                            speaking.note_remote(conn, &pcm);
+                        }
+                        if let Some(audio) = &audio {
+                            audio.push_remote_pcm(&sid_for_thread, &pcm);
+                        }
+                    }
+                }
+            })
+            .ok();
+
+        self.remote_audio.insert(
+            sid,
+            RemoteAudioDecoder {
+                packet_tx: tx,
+                connection_id,
+            },
+        );
+    }
+
+    async fn handle(&mut self, event: RoomEvent) -> bool {
         match &event {
-            RoomEvent::Connected {
-                participants_with_tracks,
-            } => participants_with_tracks
-                .iter()
-                .flat_map(|(_, publications)| publications)
-                .for_each(subscribe_microphone),
-            RoomEvent::TrackPublished { publication, .. } => subscribe_microphone(publication),
-            RoomEvent::TrackSubscribed {
-                track: RemoteTrack::Audio(track),
-                publication,
-                participant,
-            } if publication.source() == TrackSource::Microphone => {
-                if let Some((_, connection_id)) = parse_identity(participant.identity().as_str()) {
-                    self.speaking.tap(connection_id, track);
+            RoomEvent::Connected { participants } => {
+                for p in participants {
+                    for publication in p.publications.values() {
+                        subscribe_microphone(&self.room, publication).await;
+                    }
                 }
             }
-            RoomEvent::TrackUnsubscribed {
-                publication,
-                participant,
-                ..
-            } if publication.source() == TrackSource::Microphone => {
-                if let Some((_, connection_id)) = parse_identity(participant.identity().as_str()) {
-                    self.speaking.untap(&connection_id);
+            RoomEvent::TrackPublished { publication, .. } => {
+                subscribe_microphone(&self.room, publication).await;
+            }
+            RoomEvent::TrackSubscribed { publication, .. } => {
+                if publication.kind == TrackKind::Audio {
+                    self.spawn_remote_audio(publication);
+                    self.play(publication).await;
                 }
             }
-            RoomEvent::TrackSubscriptionFailed {
-                track_sid, error, ..
-            } => eprintln!("voice: could not subscribe to {track_sid}: {error}"),
-            RoomEvent::Disconnected { reason } => {
+            RoomEvent::TrackUnsubscribed { publication, .. } => {
+                if let Some(removed) = self.remote_audio.remove(&publication.sid) {
+                    if let Some(conn) = removed.connection_id {
+                        self.speaking.forget(&conn);
+                    }
+                    if let Some(audio) = &self.audio {
+                        audio.remove_remote_track(&publication.sid);
+                    }
+                }
+            }
+            RoomEvent::KeyframeRequested(track) => {
+                if let Some(share) = &self.share {
+                    share.request_keyframe(*track);
+                }
+            }
+            RoomEvent::SubscriberIngressStats { track_sid, stats } => {
+                self.screenshare.update_ingress_stats(track_sid, stats);
+            }
+            RoomEvent::SubscriberPeerStats(stats) => {
+                self.screenshare.update_peer_stats(stats);
+            }
+            RoomEvent::Disconnected(reason) => {
                 self.events
-                    .unbounded_send(VoiceEvent::Disconnected(format!("{reason:?}")))
+                    .unbounded_send(VoiceEvent::Disconnected(reason.clone()))
                     .ok();
                 return false;
             }
             _ => {}
         }
-        self.screenshare.handle(&self.room, event);
+
+        // Route owned MediaData without cloning payload buffers.
+        if let RoomEvent::MediaData {
+            track_sid, data, ..
+        } = event
+        {
+            if let Some(dec) = self.remote_audio.get(&track_sid) {
+                let pts_ns = ((u128::from(data.time.numer()) * 1_000_000_000) / 48_000) as u64;
+                let _ = dec.packet_tx.send((data.data, pts_ns));
+            } else {
+                self.screenshare.push_video_media(&track_sid, data);
+            }
+            return true;
+        }
+
+        self.screenshare.handle(&self.room, &event).await;
         true
     }
 }
 
-/// Waits until `deadline`, or forever without one.
 async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline.into()).await,

@@ -1,13 +1,7 @@
 //! Noise suppression on our microphone with DPDFNet
-//! (<https://huggingface.co/Ceva-IP/DPDFNet>), in place of WebRTC's own,
-//! after its echo cancellation and gain control. The mic passes through
-//! untouched until the model has downloaded and loaded.
-//!
-//! - `fetch`: the model file, downloaded once into the cache.
-//! - `model`: running the model on one frame's spectrum.
-//! - `stft`: cutting the mic into frames and joining them back.
-//! - `gain`: bringing the denoised speech up to a steady level.
-//! - `denoiser`: all of these together, on the mic as WebRTC hands it over.
+//! (<https://huggingface.co/Ceva-IP/DPDFNet>), running directly on our
+//! PipeWire microphone PCM stream in 10 ms (480-sample) hops. The mic passes
+//! through untouched until the model has downloaded and loaded.
 
 mod denoiser;
 mod fetch;
@@ -15,17 +9,16 @@ mod gain;
 mod model;
 mod stft;
 
-use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, Once, OnceLock};
 
 use denoiser::Denoiser;
 use model::Dpdfnet;
 
 use crate::runtime::RUNTIME;
 
-/// Whether the mic goes through the denoiser. Off leaves it with no noise
-/// suppression at all, since WebRTC's own stays off for the track.
 static ACTIVE: AtomicBool = AtomicBool::new(true);
+static DENOISER: OnceLock<Mutex<Denoiser>> = OnceLock::new();
 
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
@@ -35,13 +28,11 @@ pub fn set_active(active: bool) {
     ACTIVE.store(active, Ordering::Relaxed);
 }
 
-/// Starts suppressing noise on the microphone, once the model is ready.
-/// Calling it again does nothing.
+/// Starts downloading/loading the DPDFNet model asynchronously. Calling it
+/// again does nothing.
 pub fn enable() {
     static ENABLED: Once = Once::new();
     ENABLED.call_once(|| {
-        // Two suppressors in a row leave the voice dull.
-        webrtc_sys::capture_post_processing::set_builtin_noise_suppression(false);
         RUNTIME.spawn(async {
             if let Err(error) = install().await {
                 eprintln!("voice: no noise suppression: {error:#}");
@@ -50,16 +41,22 @@ pub fn enable() {
     });
 }
 
+/// Processes one 10 ms hop (`480` float samples scaled to `[-32768, 32768]`)
+/// in place if the model is loaded and noise suppression is active.
+pub fn process_mic_frame(samples: &mut [f32], sample_rate: u32) {
+    if !active() {
+        return;
+    }
+    if let Some(denoiser) = DENOISER.get()
+        && let Ok(mut guard) = denoiser.lock()
+    {
+        guard.process(samples, sample_rate);
+    }
+}
+
 async fn install() -> anyhow::Result<()> {
     let path = fetch::model().await?;
     let model = tokio::task::spawn_blocking(move || Dpdfnet::load(&path)).await??;
-    let mut denoiser = Denoiser::new(model);
-    webrtc_sys::capture_post_processing::set_capture_post_processor(Some(Box::new(
-        move |samples, sample_rate| {
-            if active() {
-                denoiser.process(samples, sample_rate);
-            }
-        },
-    )));
+    let _ = DENOISER.set(Mutex::new(Denoiser::new(model)));
     Ok(())
 }

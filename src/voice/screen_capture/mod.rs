@@ -1,5 +1,5 @@
 //! Capture for the local screen share. Wayland offers compositor buffers
-//! through the desktop portal. Other desktops use WebRTC's capturer.
+//! through the desktop portal and PipeWire.
 
 mod cpu;
 mod desktop;
@@ -14,18 +14,20 @@ mod publisher;
 #[cfg(target_os = "linux")]
 mod stream;
 
-use livekit::webrtc::video_source::native::NativeVideoSource;
 use tokio::sync::{mpsc, watch};
+
+pub use cpu::{CapturedFrame, FrameData};
+pub use publisher::LocalVideoSource;
 
 use crate::runtime::RUNTIME;
 use crate::voice::share_settings::{Resolution, ShareSettings};
 use publisher::Publisher;
 
-pub use preview_frames::PreviewFrames;
+pub use preview_frames::{PreviewFrame, PreviewFrames};
 
 #[derive(Debug)]
 pub enum CaptureEvent {
-    Started(Resolution, NativeVideoSource),
+    Started(Resolution, LocalVideoSource),
     Ended,
 }
 
@@ -61,15 +63,11 @@ impl ScreenCapture {
         #[cfg(target_os = "linux")]
         let sender = control.clone();
         let (preview, tap) = preview_frames::channel();
-        let mut publisher = Publisher::new(events.clone(), settings, tap);
+        let publisher = Publisher::new(events.clone(), settings, tap);
         let spawned = std::thread::Builder::new()
             .name("screen-capture".into())
             .spawn(move || {
-                let _runtime = RUNTIME.enter();
                 #[cfg(target_os = "linux")]
-                if std::env::var_os("WAYLAND_DISPLAY").is_some()
-                    && gpu::available()
-                    && crate::voice::webrtc_pipewire::load().is_ok()
                 {
                     pipewire::init();
                     match open_cast(stopped.clone(), sender.clone()) {
@@ -77,17 +75,17 @@ impl ScreenCapture {
                             stream::run(cast.remote, cast.node, sender, commands, publisher);
                             return;
                         }
-                        Ok(None) => return publisher.end(),
-                        Err(error) => eprintln!("voice: desktop portal unavailable: {error}"),
+                        Ok(None) => return,
+                        Err(error) => {
+                            eprintln!("voice: portal unavailable ({error})");
+                        }
                     }
                 }
-                if !*stopped.borrow() {
-                    desktop::run(&stopped, publisher);
-                }
+                desktop::run(stopped, publisher);
             });
         if let Err(error) = spawned {
             eprintln!("voice: could not start screen capture: {error}");
-            events.send(CaptureEvent::Ended).ok();
+            let _ = events.send(CaptureEvent::Ended);
         }
         (
             Self {
@@ -107,8 +105,8 @@ impl ScreenCapture {
 
 impl Drop for ScreenCapture {
     fn drop(&mut self) {
-        self.stop.send_replace(true);
+        let _ = self.stop.send(true);
         #[cfg(target_os = "linux")]
-        self.control.send(stream::Control::Stop).ok();
+        let _ = self.control.send(stream::Control::Stop);
     }
 }

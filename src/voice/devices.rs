@@ -1,91 +1,105 @@
-//! The audio devices a call records from and plays on.
+//! Audio input/output device enumeration directly via PipeWire.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
-use livekit::prelude::*;
-use tokio::task::block_in_place;
+use pipewire as pw;
+use pw::types::ObjectType;
 
-/// WebRTC lists the system's default device first, then every device by name.
-const DEFAULT: usize = 0;
-
-/// The names of the devices that can be chosen.
-#[derive(Default)]
+/// The names of the devices that can be chosen in Voice Settings.
+#[derive(Default, Clone, Debug)]
 pub struct AudioDevices {
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
 }
 
 impl AudioDevices {
-    /// Blocks until the sound server answers.
-    pub fn list() -> AudioResult<Self> {
-        let audio = PlatformAudio::new()?;
+    /// Queries PipeWire for all `Audio/Source` and `Audio/Sink` nodes.
+    pub fn list() -> Result<Self, String> {
+        pw::init();
+        let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
+        let context = pw::context::ContextRc::new(&mainloop, None).map_err(|e| e.to_string())?;
+        let core = context.connect_rc(None).map_err(|e| e.to_string())?;
+        let registry = core.get_registry_rc().map_err(|e| e.to_string())?;
+
+        let inputs: Rc<RefCell<Vec<String>>> = Rc::default();
+        let outputs: Rc<RefCell<Vec<String>>> = Rc::default();
+
+        let _reg_listener = registry
+            .add_listener_local()
+            .global({
+                let (inputs, outputs) = (inputs.clone(), outputs.clone());
+                move |global| {
+                    if global.type_ != ObjectType::Node {
+                        return;
+                    }
+                    let Some(props) = global.props else {
+                        return;
+                    };
+                    let class = props.get("media.class").unwrap_or_default();
+                    let label = props
+                        .get("node.description")
+                        .or_else(|| props.get("node.nick"))
+                        .or_else(|| props.get("node.name"))
+                        .unwrap_or_default();
+                    if label.is_empty() {
+                        return;
+                    }
+                    match class {
+                        "Audio/Source" | "Audio/Source/Virtual" => {
+                            inputs.borrow_mut().push(label.to_owned());
+                        }
+                        "Audio/Sink" | "Audio/Sink/Virtual" => {
+                            outputs.borrow_mut().push(label.to_owned());
+                        }
+                        _ => {}
+                    }
+                }
+            })
+            .register();
+
+        let sync_seq = core.sync(0).map_err(|e| e.to_string())?;
+        let _core_listener = core
+            .add_listener_local()
+            .done({
+                let mainloop = mainloop.clone();
+                move |id, seq| {
+                    if id == pw::core::PW_ID_CORE && seq == sync_seq {
+                        mainloop.quit();
+                    }
+                }
+            })
+            .register();
+
+        mainloop.run();
+
+        let raw_inputs = inputs.borrow().clone();
+        let raw_outputs = outputs.borrow().clone();
         Ok(Self {
-            inputs: named(audio.recording_devices().map(|device| device.name)),
-            outputs: named(audio.playout_devices().map(|device| device.name)),
+            inputs: dedup(raw_inputs),
+            outputs: dedup(raw_outputs),
         })
     }
 }
 
-/// Devices of the same name can't be told apart, so only the first is listed.
-fn named(devices: impl Iterator<Item = String>) -> Vec<String> {
+fn dedup(devices: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen = HashSet::new();
     devices
-        .skip(DEFAULT + 1)
+        .into_iter()
         .filter(|name| seen.insert(name.clone()))
         .collect()
-}
-
-/// Records from the chosen input, or the default one while it is missing.
-pub(super) fn choose_input(audio: &PlatformAudio, chosen: Option<&str>) {
-    // Waits for the sound server, so tokio moves other tasks off this thread.
-    let switched = block_in_place(|| {
-        let devices = audio.recording_devices().map(|device| device.name);
-        audio.switch_recording_device_by_index(position(devices, chosen))
-    });
-    if let Err(error) = switched {
-        eprintln!("voice: couldn't use the input device: {error}");
-    }
-}
-
-/// Plays on the chosen output, or the default one while it is missing.
-pub(super) fn choose_output(audio: &PlatformAudio, chosen: Option<&str>) {
-    // Waits for the sound server, so tokio moves other tasks off this thread.
-    let switched = block_in_place(|| {
-        let devices = audio.playout_devices().map(|device| device.name);
-        audio.switch_playout_device_by_index(position(devices, chosen))
-    });
-    if let Err(error) = switched {
-        eprintln!("voice: couldn't use the output device: {error}");
-    }
-}
-
-fn position(devices: impl Iterator<Item = String>, chosen: Option<&str>) -> usize {
-    devices
-        .enumerate()
-        .skip(DEFAULT + 1)
-        .find(|(_, name)| chosen == Some(name))
-        .map_or(DEFAULT, |(index, _)| index)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn devices() -> impl Iterator<Item = String> {
-        ["default: Speakers", "Speakers", "Headset", "Headset"]
+    #[test]
+    fn lists_each_device_once() {
+        let devices = ["Speakers", "Headset", "Headset"]
             .into_iter()
-            .map(str::to_owned)
-    }
-
-    #[test]
-    fn lists_each_device_once_without_the_default() {
-        assert_eq!(named(devices()), ["Speakers", "Headset"]);
-    }
-
-    #[test]
-    fn a_missing_device_falls_back_to_the_default() {
-        assert_eq!(position(devices(), Some("Headset")), 2);
-        assert_eq!(position(devices(), Some("Unplugged")), DEFAULT);
-        assert_eq!(position(devices(), None), DEFAULT);
+            .map(str::to_owned);
+        assert_eq!(dedup(devices), ["Speakers", "Headset"]);
     }
 }

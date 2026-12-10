@@ -63,12 +63,12 @@ async fn upload(
     channel: &ChannelId,
     frames: &PreviewFrames,
 ) -> bool {
-    let Some(mut frame) = frames.next().await else {
+    let Some(frame) = frames.next().await else {
         eprintln!("voice: no frame for the stream preview");
         return false;
     };
     let Ok(Some(jpeg)) = RUNTIME
-        .spawn_blocking(move || preview_image::encode(&mut frame))
+        .spawn_blocking(move || preview_image::encode(&frame))
         .await
     else {
         eprintln!("voice: couldn't encode the stream preview");

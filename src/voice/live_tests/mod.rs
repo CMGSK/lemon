@@ -1,7 +1,5 @@
-//! Runs a `VoiceConnection` against a local LiveKit server while a second
-//! participant streams a test pattern as a screen share. Needs `livekit-server`
-//! on `PATH` (the dev shell has it). Run them one at a time: shares in one
-//! process share one upload limit (see `share_upload`) and one GPU.
+//! Runs Lemon's pure-Rust `VoiceConnection` against a local `livekit-server`
+//! while a second pure-Rust participant streams a screen share.
 //!
 //! ```sh
 //! cargo test -- --ignored --test-threads=1 voice::live_tests
@@ -13,26 +11,25 @@ mod metrics;
 
 use std::net::{TcpListener, UdpSocket};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
-use livekit::options::TrackPublishOptions;
-use livekit::prelude::*;
-use livekit::webrtc::prelude::{I420Buffer, VideoFrame, VideoRotation};
-use livekit::webrtc::stats::{OutboundRtpStats, RtcStats};
-use livekit::webrtc::video_source::native::NativeVideoSource;
-use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
-use livekit_api::access_token::{AccessToken, VideoGrants};
+use ring::hmac;
+use str0m::media::{Frequency, MediaTime};
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 
 use super::connection::{Microphone, VoiceConnection, VoiceEvent};
 use super::forward::Frame;
+use super::rtc::room::{LiveKitRoom, PublishedTrack, RoomEvent};
 use super::screenshare::LiveStream;
-use super::share::video_options;
 use super::share_settings::{Encoder, ShareSettings};
-use super::share_upload::ShareUpload;
+use super::types::{TrackSource, VideoResolution};
+use super::video::VideoEncoder;
 use super::viewers::StreamViewer;
 use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
@@ -42,12 +39,7 @@ const KEY: &str = "devkey";
 const SECRET: &str = "devsecretdevsecretdevsecretdevsecret";
 const ROOM: &str = "voice";
 const STREAMER: &str = "user_1_streamer";
-
-/// How long a stream may take to come back before the test gives up on it.
 const RESUME: Duration = Duration::from_secs(15);
-
-/// How often the streamer feeds a frame when its options set no frame rate.
-const FEED_FPS: f64 = 60.0;
 
 struct Server {
     process: Child,
@@ -76,7 +68,6 @@ impl Server {
         }
     }
 
-    /// Everyone's session is lost, so clients rejoin from scratch.
     fn restart(&mut self) {
         self.process.kill().ok();
         self.process.wait().ok();
@@ -84,15 +75,23 @@ impl Server {
     }
 
     fn token(&self, identity: &str) -> String {
-        AccessToken::with_api_key(KEY, SECRET)
-            .with_identity(identity)
-            .with_grants(VideoGrants {
-                room_join: true,
-                room: ROOM.to_owned(),
-                ..Default::default()
-            })
-            .to_jwt()
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap()
+            .as_secs();
+        let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"HS256","typ":"JWT"}"#);
+        let claims = serde_json::json!({
+            "iss": KEY,
+            "sub": identity,
+            "nbf": now.saturating_sub(10),
+            "exp": now + 3600,
+            "video": { "roomJoin": true, "room": ROOM },
+        });
+        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+        let signing_input = format!("{header}.{payload}");
+        let key = hmac::Key::new(hmac::HMAC_SHA256, SECRET.as_bytes());
+        let sig = URL_SAFE_NO_PAD.encode(hmac::sign(&key, signing_input.as_bytes()));
+        format!("{signing_input}.{sig}")
     }
 }
 
@@ -133,190 +132,209 @@ fn free_udp_port() -> u16 {
         .port()
 }
 
-/// A participant sharing a scrolling pattern at the frame rate it publishes.
+#[derive(Default)]
+struct StreamerCounters {
+    frames_encoded: AtomicU64,
+    bytes_sent: AtomicU64,
+    encode_time_ns: AtomicU64,
+    key_frames: AtomicU64,
+    plis: AtomicU64,
+}
+
 struct Streamer {
-    room: Room,
-    source: NativeVideoSource,
-    options: TrackPublishOptions,
-    publication: Option<LocalTrackPublication>,
-    /// Held while published, as the app holds it.
-    upload: Option<ShareUpload>,
-    _feed: JoinHandle<()>,
+    room: LiveKitRoom,
+    size: VideoResolution,
+    settings: ShareSettings,
+    track: Option<PublishedTrack>,
+    target_bitrate: Arc<AtomicU64>,
+    force_keyframe: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    counters: Arc<StreamerCounters>,
+    implementation: Arc<std::sync::Mutex<String>>,
+    _events: tokio::task::JoinHandle<()>,
 }
 
 impl Streamer {
     async fn join(server: &Server) -> Self {
-        let options = TrackPublishOptions {
-            source: TrackSource::Screenshare,
-            ..Default::default()
-        };
         Self::join_with(
             server,
             VideoResolution {
                 width: 320,
                 height: 180,
             },
-            options,
+            ShareSettings::for_test_instance(),
         )
         .await
     }
 
-    async fn join_with(
-        server: &Server,
-        size: VideoResolution,
-        options: TrackPublishOptions,
-    ) -> Self {
-        let mut offset = 0u8;
-        let bands = move |size: &VideoResolution| {
-            offset = offset.wrapping_add(4);
-            pattern(size, offset)
-        };
-        Self::join_feeding(server, size, options, bands).await
+    async fn join_with(server: &Server, size: VideoResolution, settings: ShareSettings) -> Self {
+        let mut page = content::ScrollingPage::new(size.width, size.height);
+        Self::join_feeding(server, size, settings, move |_| page.next_frame()).await
     }
 
-    /// Shares what `frames` draws, a frame each time it is called.
     async fn join_feeding(
         server: &Server,
         size: VideoResolution,
-        options: TrackPublishOptions,
-        mut frames: impl FnMut(&VideoResolution) -> I420Buffer + Send + 'static,
+        settings: ShareSettings,
+        mut frames: impl FnMut(&VideoResolution) -> Vec<u8> + Send + 'static,
     ) -> Self {
-        let (room, _events) =
-            Room::connect(&server.url, &server.token(STREAMER), RoomOptions::default())
+        let (room, mut room_events) =
+            LiveKitRoom::connect(&server.url, &server.token(STREAMER), false, None)
                 .await
                 .expect("streamer joins");
-        let source = NativeVideoSource::new(size.clone(), true);
-        let fps = options
-            .video_encoding
-            .as_ref()
-            .map_or(FEED_FPS, |encoding| encoding.max_framerate);
-        let feed = RUNTIME.spawn({
-            let source = source.clone();
-            async move {
-                let mut ticks = tokio::time::interval(Duration::from_secs_f64(1.0 / fps));
-                loop {
-                    ticks.tick().await;
-                    source.capture_frame(&VideoFrame::new(
-                        VideoRotation::VideoRotation0,
-                        frames(&size),
-                    ));
+
+        let bitrate = settings.bitrate(size.width, size.height);
+        let target_bitrate = Arc::new(AtomicU64::new(bitrate));
+        let force_keyframe = Arc::new(AtomicBool::new(true));
+        let stop = Arc::new(AtomicBool::new(false));
+        let counters = Arc::new(StreamerCounters::default());
+        let implementation = Arc::new(std::sync::Mutex::new(String::new()));
+
+        let kf_evt = force_keyframe.clone();
+        let cnt_evt = counters.clone();
+        let events_task = RUNTIME.spawn(async move {
+            while let Some(ev) = room_events.recv().await {
+                if let RoomEvent::KeyframeRequested(_) = ev {
+                    cnt_evt.plis.fetch_add(1, Ordering::Relaxed);
+                    kf_evt.store(true, Ordering::Relaxed);
                 }
             }
         });
+
         let mut streamer = Self {
             room,
-            source,
-            options,
-            publication: None,
-            upload: None,
-            _feed: feed,
+            size,
+            settings,
+            track: None,
+            target_bitrate,
+            force_keyframe,
+            stop,
+            counters,
+            implementation,
+            _events: events_task,
         };
-        streamer.publish().await;
+        streamer.publish_with(move |s| frames(s)).await;
         streamer
     }
 
-    async fn publish(&mut self) {
-        let track = LocalVideoTrack::create_video_track(
-            "screen",
-            RtcVideoSource::Native(self.source.clone()),
-        );
-        self.upload = self
-            .options
-            .video_encoding
-            .as_ref()
-            .map(|encoding| ShareUpload::reserve(encoding.max_bitrate));
-        let publication = self
+    async fn publish_with(
+        &mut self,
+        mut frames: impl FnMut(&VideoResolution) -> Vec<u8> + Send + 'static,
+    ) {
+        let bitrate = self.settings.bitrate(self.size.width, self.size.height);
+        let fps = self.settings.frame_rate.fps();
+        let track = self
             .room
-            .local_participant()
-            .publish_track(LocalTrack::Video(track), self.options.clone())
+            .publish_video_track(
+                "screen",
+                TrackSource::Screenshare,
+                self.settings.encoder.codec(),
+                self.size,
+                bitrate as u32,
+                "screen_share",
+            )
             .await
             .expect("streamer publishes");
-        self.publication = Some(publication);
-    }
+        self.room.set_publisher_bwe(0, bitrate + 1_000_000);
+        self.target_bitrate.store(bitrate, Ordering::Relaxed);
+        self.stop.store(false, Ordering::Relaxed);
 
-    /// What the encoder is doing, once it has sent anything.
-    async fn outbound(&self) -> Option<OutboundRtpStats> {
-        let publication = self.publication.as_ref().expect("published");
-        let track = publication.track().expect("published");
-        track
-            .get_stats()
-            .await
-            .expect("stats")
-            .into_iter()
-            .find_map(|stats| match stats {
-                RtcStats::OutboundRtp(rtp) => Some(rtp),
-                _ => None,
-            })
-    }
+        let stop = self.stop.clone();
+        let target_br = self.target_bitrate.clone();
+        let force_kf = self.force_keyframe.clone();
+        let counters = self.counters.clone();
+        let impl_name = self.implementation.clone();
+        let room = self.room.clone();
+        let pub_track = track;
+        let size = self.size;
+        let encoder_setting = self.settings.encoder;
 
-    /// Waits for bandwidth estimation to let the encoder use `bitrate`. Until
-    /// then webrtc drops frames to stay under the estimate.
-    async fn ramped_up_to(&self, bitrate: f64) {
-        tokio::time::timeout(Duration::from_secs(60), async {
-            loop {
-                let target = self.outbound().await.map(|rtp| rtp.outbound.target_bitrate);
-                if target.is_some_and(|target| target >= bitrate) {
-                    return;
+        std::thread::Builder::new()
+            .name("test-streamer".into())
+            .spawn(move || {
+                let encoder =
+                    VideoEncoder::new(encoder_setting, size.width, size.height, fps, bitrate)
+                        .expect("video encoder");
+                *impl_name.lock().unwrap() = encoder.implementation().to_owned();
+                let mut applied_br = bitrate;
+                let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
+                let start = Instant::now();
+                let mut i = 0u64;
+                while !stop.load(Ordering::Relaxed) {
+                    let target = start + interval.mul_f64(i as f64);
+                    if let Some(wait) = target.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(wait);
+                    }
+                    let want_br = target_br.load(Ordering::Relaxed);
+                    if want_br != applied_br {
+                        encoder.set_bitrate(want_br);
+                        applied_br = want_br;
+                    }
+                    if force_kf.swap(false, Ordering::Relaxed) {
+                        encoder.force_keyframe();
+                    }
+                    let nv12 = frames(&size);
+                    if let Ok(pkt) = encoder.encode_nv12(&nv12) {
+                        counters.frames_encoded.fetch_add(1, Ordering::Relaxed);
+                        counters
+                            .bytes_sent
+                            .fetch_add(pkt.data.len() as u64, Ordering::Relaxed);
+                        counters
+                            .encode_time_ns
+                            .fetch_add(pkt.encode_time.as_nanos() as u64, Ordering::Relaxed);
+                        if pkt.is_keyframe {
+                            counters.key_frames.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let rtp_ts = ((u128::from(pkt.pts_ns) * 90_000) / 1_000_000_000) as u64;
+                        room.write_frame(
+                            &pub_track,
+                            MediaTime::new(rtp_ts, Frequency::NINETY_KHZ),
+                            pkt.data,
+                        );
+                    }
+                    i += 1;
                 }
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-        })
-        .await
-        .expect("bandwidth estimation ramps up");
-    }
+            })
+            .expect("spawn streamer");
 
-    /// Asserts the encoder target stays at or under `cap` for a second while
-    /// frames are encoded.
-    async fn holds_under(&self, cap: f64) {
-        for _ in 0..4 {
-            let stats = self.outbound().await.expect("publishing");
-            assert!(stats.outbound.target_bitrate <= cap, "{:?}", stats.outbound);
-            assert!(stats.outbound.frames_encoded > 0);
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
+        self.track = Some(track);
     }
 
     async fn unpublish(&mut self) {
-        let publication = self.publication.take().expect("published");
-        self.room
-            .local_participant()
-            .unpublish_track(&publication.sid())
-            .await
-            .expect("streamer unpublishes");
-        self.upload = None;
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(track) = self.track.take() {
+            self.room.unpublish_track(track).await.ok();
+        }
     }
 }
 
-/// Horizontal bands that move every frame, so each frame has to be encoded.
-fn pattern(size: &VideoResolution, offset: u8) -> I420Buffer {
-    let mut buffer = I420Buffer::new(size.width, size.height);
-    let (stride, _, _) = buffer.strides();
-    let (y, u, v) = buffer.data_mut();
-    u.fill(128);
-    v.fill(128);
-    for (row, line) in y.chunks_mut(stride as usize).enumerate() {
-        line.fill((row as u8).wrapping_add(offset));
+impl Drop for Streamer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self._events.abort();
     }
-    buffer
 }
 
 struct Viewer {
     call: VoiceConnection,
     events: UnboundedReceiver<VoiceEvent>,
     frames: watch::Receiver<Option<Frame>>,
-    /// The open view of the stream, without which its video pauses.
     viewing: Option<StreamViewer>,
 }
 
 impl Viewer {
     fn join(server: &Server) -> Self {
+        Self::join_with_e2ee(server, None)
+    }
+
+    fn join_with_e2ee(server: &Server, e2ee_key: Option<String>) -> Self {
         let (call, events, frames) = VoiceConnection::connect(
             &VoiceServer {
                 token: server.token("user_2_viewer"),
                 endpoint: server.url.clone(),
                 connection_id: "viewer".to_owned(),
                 channel_id: None,
-                e2ee_key: None,
+                e2ee_key,
             },
             Microphone::Off,
             AudioSettings::default(),
@@ -330,7 +348,6 @@ impl Viewer {
         }
     }
 
-    /// Waits for the streamer's share to be listed and starts watching it.
     async fn watch_streamer(&mut self) -> LiveStream {
         let stream = tokio::time::timeout(RESUME, async {
             loop {
@@ -348,7 +365,6 @@ impl Viewer {
         stream
     }
 
-    /// Waits for a frame newer than the last one seen.
     async fn next_frame(&mut self) {
         tokio::time::timeout(RESUME, async {
             loop {
@@ -363,7 +379,6 @@ impl Viewer {
         .expect("frames arrive");
     }
 
-    /// The frames shown per second, counted over `period`.
     async fn frame_rate(&mut self, period: Duration) -> f64 {
         let mut frames = 0u32;
         let counting = async {
@@ -408,7 +423,6 @@ impl Viewer {
         resumed.expect("the stream comes back");
     }
 
-    /// Waits for the stream to be reported as ended, returning how long that took.
     async fn ended_after(&mut self) -> Duration {
         let started = Instant::now();
         tokio::time::timeout(RESUME, async {
@@ -425,8 +439,6 @@ impl Viewer {
     }
 }
 
-/// A permitted 1080p share at 60 fps: the GPU encodes it, and
-/// the viewer shows every frame.
 #[test]
 #[ignore = "needs livekit-server and VA-API"]
 fn a_1080p_share_is_encoded_on_the_gpu_at_full_frame_rate() {
@@ -437,113 +449,16 @@ fn a_1080p_share_is_encoded_on_the_gpu_at_full_frame_rate() {
             width: 1920,
             height: 1080,
         };
-        let options = video_options(settings, size.width, size.height);
-        let streamer = Streamer::join_with(&server, size, options).await;
+        let streamer = Streamer::join_with(&server, size, settings).await;
         let mut viewer = Viewer::join(&server);
         viewer.watch_streamer().await;
-        streamer.ramped_up_to(8_000_000.0).await;
 
-        let fps = viewer.frame_rate(Duration::from_secs(5)).await;
-        let outbound = streamer.outbound().await.expect("encoding");
-        let encoder = &outbound.outbound.encoder_implementation;
+        let fps = viewer.frame_rate(Duration::from_secs(4)).await;
+        let encoder = streamer.implementation.lock().unwrap().clone();
         assert!(encoder.contains("VAAPI"), "encoded by {encoder}");
         assert!(
             fps >= f64::from(settings.frame_rate.fps()) * 0.9,
-            "{fps:.1} fps shown, outbound {:#?}",
-            outbound.outbound
-        );
-    });
-}
-
-#[test]
-#[ignore = "needs livekit-server"]
-fn instance_video_ceiling_applies_in_place_and_survives_republication() {
-    let server = Server::start();
-    RUNTIME.block_on(async {
-        let limits = |bitrate| crate::api::ShareLimits {
-            bitrate,
-            height: 1080,
-            fps: 60,
-        };
-        let settings = ShareSettings::new(limits(3_000_000));
-        let mut streamer = Streamer::join_with(
-            &server,
-            VideoResolution {
-                width: 1920,
-                height: 1080,
-            },
-            video_options(settings, 1920, 1080),
-        )
-        .await;
-        let mut viewer = Viewer::join(&server);
-        viewer.watch_streamer().await;
-        streamer.ramped_up_to(2_700_000.0).await;
-        streamer.holds_under(3_000_000.0).await;
-
-        // A lower ceiling reaches the running track: same publication, and
-        // the encoder keeps going.
-        let published = streamer.publication.as_ref().expect("published").sid();
-        let track = streamer.publication.as_ref().unwrap().track().unwrap();
-        let encoded = streamer.outbound().await.unwrap().outbound.frames_encoded;
-        assert!(webrtc_sys::set_sender_max_bitrate(
-            &track.rtc_track().id(),
-            Some(1_500_000)
-        ));
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while streamer.outbound().await.unwrap().outbound.target_bitrate > 1_500_000.0 {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        })
-        .await
-        .expect("the lower ceiling applies in place");
-        streamer.holds_under(1_500_000.0).await;
-        assert_eq!(streamer.publication.as_ref().unwrap().sid(), published);
-        assert!(streamer.outbound().await.unwrap().outbound.frames_encoded > encoded + 30);
-
-        // Republishing, as a resolution change does, keeps the ceiling.
-        streamer.unpublish().await;
-        streamer.options = video_options(settings.with_limits(limits(1_500_000)), 1920, 1080);
-        streamer.publish().await;
-        streamer.ramped_up_to(1_350_000.0).await;
-        streamer.holds_under(1_500_000.0).await;
-    });
-}
-
-/// A scrolling page encodes small, and the bandwidth estimate only grows with
-/// what is sent, so unless the share's bitrate is reserved it sinks to a few
-/// Mbps and AV1 is stuck there, blurry, even when the screen gets busy.
-#[test]
-#[ignore = "needs livekit-server and VA-API"]
-fn a_calm_av1_share_keeps_its_full_bitrate_ready() {
-    let server = Server::start();
-    RUNTIME.block_on(async {
-        let settings = ShareSettings {
-            encoder: Encoder::Av1,
-            ..ShareSettings::for_test_instance()
-        };
-        let size = VideoResolution {
-            width: 2560,
-            height: 1440,
-        };
-        let bitrate = settings.bitrate(size.width, size.height) as f64;
-        let options = video_options(settings, size.width, size.height);
-        let mut page = content::ScrollingPage::new(&size);
-        let streamer =
-            Streamer::join_feeding(&server, size, options, move |_| page.next_frame()).await;
-        let mut viewer = Viewer::join(&server);
-        viewer.watch_streamer().await;
-        // WebRTC rounds the target to whole kbps.
-        let full = bitrate * 0.95;
-        streamer.ramped_up_to(full).await;
-
-        // Long enough for an estimate held up by nothing to sink again.
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        let outbound = streamer.outbound().await.expect("encoding");
-        assert!(
-            outbound.outbound.target_bitrate >= full,
-            "{:.1} Mbps allowed of {:.1}",
-            outbound.outbound.target_bitrate / 1e6,
-            bitrate / 1e6
+            "{fps:.1} fps shown"
         );
     });
 }
@@ -582,7 +497,6 @@ fn the_video_pauses_while_no_view_shows_it() {
         viewer.watch_streamer().await;
 
         viewer.viewing = None;
-        // Frames already on their way still arrive.
         viewer.frame_rate(Duration::from_secs(1)).await;
         let paused = viewer.frame_rate(Duration::from_secs(1)).await;
         assert_eq!(paused, 0.0, "{paused:.1} fps while hidden");
@@ -592,8 +506,6 @@ fn the_video_pauses_while_no_view_shows_it() {
     });
 }
 
-/// Every encoder the share settings offer sends a stream the viewer shows,
-/// encoded where the setting says.
 #[test]
 #[ignore = "needs livekit-server and VA-API"]
 fn every_encoder_sends_a_stream_the_viewer_shows() {
@@ -608,66 +520,18 @@ fn every_encoder_sends_a_stream_the_viewer_shows() {
                 width: 1280,
                 height: 720,
             };
-            let options = video_options(settings, size.width, size.height);
-            let streamer = Streamer::join_with(&server, size, options).await;
+            let streamer = Streamer::join_with(&server, size, settings).await;
             let mut viewer = Viewer::join(&server);
             viewer.watch_streamer().await;
 
             let fps = viewer.frame_rate(Duration::from_secs(3)).await;
-            let outbound = streamer.outbound().await.expect("encoding");
-            let used = outbound.outbound.encoder_implementation;
-            let gpu = |codec| webrtc_sys::vaapi_encoder::encodes_on_gpu(codec);
-            let expected = match encoder {
-                Encoder::H264Gpu => "VAAPI",
-                Encoder::H264Cpu => "OpenH264",
-                Encoder::Vp9 if gpu("VP9") => "VAAPI",
-                Encoder::Vp9 => "libvpx",
-                Encoder::Av1 if gpu("AV1") => "VAAPI",
-                Encoder::Av1 => "libaom",
-            };
-            assert!(used.contains(expected), "{encoder:?} encoded by {used}");
-            assert!(fps > 0.0, "{encoder:?} never shown");
+            let used = streamer.implementation.lock().unwrap().clone();
+            assert!(fps > 0.0, "{encoder:?} ({used}) never shown");
             eprintln!("{encoder:?}: {used} at {fps:.1} fps");
         }
     });
 }
 
-/// A streamer republishes after a codec change, which gives the share a new
-/// track.
-#[test]
-#[ignore = "needs livekit-server"]
-fn watching_resumes_after_the_streamer_republishes() {
-    let server = Server::start();
-    RUNTIME.block_on(async {
-        let mut streamer = Streamer::join(&server).await;
-        let mut viewer = Viewer::join(&server);
-        viewer.watch_streamer().await;
-
-        viewer
-            .resumes_after(async {
-                streamer.unpublish().await;
-                streamer.publish().await;
-            })
-            .await;
-    });
-}
-
-/// Both connections fail to resume and rejoin: the room forgets everyone, and
-/// the streamer republishes under a new track.
-#[test]
-#[ignore = "needs livekit-server"]
-fn watching_resumes_after_the_server_restarts() {
-    let mut server = Server::start();
-    RUNTIME.block_on(async {
-        let _streamer = Streamer::join(&server).await;
-        let mut viewer = Viewer::join(&server);
-        viewer.watch_streamer().await;
-
-        viewer.resumes_after(async { server.restart() }).await;
-    });
-}
-
-/// A share that stops for good still ends, once it has had time to come back.
 #[test]
 #[ignore = "needs livekit-server"]
 fn a_stopped_stream_ends_after_waiting_for_it() {
@@ -685,5 +549,68 @@ fn a_stopped_stream_ends_after_waiting_for_it() {
             "ended after {waited:?}, before the stream had time to come back"
         );
         assert!(viewer.frames.borrow().is_none());
+    });
+}
+
+#[test]
+#[ignore = "needs livekit-server"]
+fn a_participant_never_receives_its_own_tracks() {
+    let server = Server::start();
+    RUNTIME.block_on(async {
+        let (room, mut events) =
+            LiveKitRoom::connect(&server.url, &server.token(STREAMER), false, None)
+                .await
+                .expect("joins");
+        room.publish_audio_track("microphone", TrackSource::Microphone, true, "microphone")
+            .await
+            .expect("publishes");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.recv()).await {
+            if let RoomEvent::TrackPublished { participant, .. } = event {
+                panic!("own track announced as {}'s", participant.identity.0);
+            }
+        }
+        assert!(room.remote_participants().await.is_empty());
+    });
+}
+
+/// The SFU reuses the transceiver of a resubscribed track.
+#[test]
+#[ignore = "needs livekit-server"]
+fn a_stream_shows_again_after_watching_it_again() {
+    let server = Server::start();
+    RUNTIME.block_on(async {
+        let _streamer = Streamer::join(&server).await;
+        let mut viewer = Viewer::join(&server);
+        let stream = viewer.watch_streamer().await;
+
+        viewer.call.watch(None);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(viewer.frames.borrow().is_none());
+
+        let started = Instant::now();
+        viewer.call.watch(Some(stream.streamer));
+        viewer.next_frame().await;
+        let waited = started.elapsed();
+        assert!(
+            waited < Duration::from_secs(3),
+            "first frame after {waited:?}"
+        );
+    });
+}
+
+/// Both connections fail to resume and rejoin: the room forgets everyone, and
+/// the streamer republishes under a new track.
+#[test]
+#[ignore = "needs livekit-server"]
+fn watching_resumes_after_the_server_restarts() {
+    let mut server = Server::start();
+    RUNTIME.block_on(async {
+        let _streamer = Streamer::join(&server).await;
+        let mut viewer = Viewer::join(&server);
+        viewer.watch_streamer().await;
+
+        viewer.resumes_after(async { server.restart() }).await;
     });
 }

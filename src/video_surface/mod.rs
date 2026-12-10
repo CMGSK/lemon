@@ -5,14 +5,14 @@ mod dmabuf;
 mod presenter;
 mod renderer;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
+use crate::voice::ParticipantIdentity;
 use anyhow::{Context as _, Result, anyhow};
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, DevicePixels, DispatchEventResult, Window,
     WindowCompositionSurface,
 };
-use livekit::prelude::ParticipantIdentity;
 use raw_window_handle::{HasDisplayHandle as _, RawWindowHandle};
 use tokio::sync::watch;
 
@@ -25,6 +25,8 @@ pub struct StreamSurface {
     presenter: RefCell<Option<Presenter>>,
     surface: WindowCompositionSurface,
     window: AnyWindowHandle,
+    last_bounds: Cell<Option<Bounds<DevicePixels>>>,
+    visible: Cell<bool>,
 }
 
 impl StreamSurface {
@@ -59,25 +61,46 @@ impl StreamSurface {
             presenter: RefCell::new(Some(Presenter::spawn(target, frames, streamer))),
             surface,
             window: window.window_handle(),
+            last_bounds: Cell::new(None),
+            visible: Cell::new(false),
         })
     }
 
     /// Shows the stream at `bounds`, in window device pixels. Call while
     /// prepainting, so GPUI stacks the surface with its element.
     pub fn place(&self, bounds: Bounds<DevicePixels>) {
-        let placed = self.surface.platform_surface().and_then(|surface| {
-            surface.set_bounds(bounds)?;
-            surface.set_visible(true)
-        });
-        if let Err(error) = placed {
-            eprintln!("stream surface: not placed: {error:#}");
+        let bounds_changed = self.last_bounds.get() != Some(bounds);
+        let showing = !self.visible.get();
+        if !bounds_changed && !showing {
+            return;
         }
-        if let Some(presenter) = &*self.presenter.borrow() {
-            presenter.resize((bounds.size.width.0 as u32, bounds.size.height.0 as u32));
+        let placed = self.surface.platform_surface().and_then(|surface| {
+            if bounds_changed {
+                surface.set_bounds(bounds)?;
+            }
+            if showing {
+                surface.set_visible(true)?;
+            }
+            Ok(())
+        });
+        match placed {
+            Ok(()) => {
+                let prev_size = self.last_bounds.replace(Some(bounds)).map(|b| b.size);
+                self.visible.set(true);
+                if prev_size != Some(bounds.size)
+                    && let Some(presenter) = &*self.presenter.borrow()
+                {
+                    presenter.resize((bounds.size.width.0 as u32, bounds.size.height.0 as u32));
+                }
+            }
+            Err(error) => eprintln!("stream surface: not placed: {error:#}"),
         }
     }
 
     pub fn hide(&self) {
+        if !self.visible.replace(false) {
+            return;
+        }
         if let Ok(surface) = self.surface.platform_surface() {
             surface.set_visible(false).ok();
         }

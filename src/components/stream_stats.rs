@@ -245,7 +245,7 @@ pub fn panel(stats: Option<&StreamStats>, streamer: &str, cx: &App) -> impl Into
 
 #[cfg(test)]
 mod tests {
-    use livekit::prelude::TrackSid;
+    use crate::voice::types::TrackSid;
 
     use super::{Group, badge_details, decoder_kind, groups};
     use crate::voice::stats::{AudioStats, StreamStats, VideoStats};
@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn panel_rows_format_known_values() {
         let stats = StreamStats {
-            track_sid: TrackSid::try_from("TR_video".to_owned()).unwrap(),
+            track_sid: TrackSid::from("TR_video"),
             video: Some(video()),
             audio: Some(AudioStats {
                 codec: Some("opus".into()),

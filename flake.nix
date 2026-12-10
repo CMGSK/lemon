@@ -33,18 +33,12 @@
         libx11
         fontconfig
         freetype
-        # webrtc dlopens these for audio playout.
-        libpulseaudio
-        alsa-lib
-        # The VA-API decoder dlopens libavcodec and libavutil.
-        ffmpeg
-        # The VA-API encoder dlopens libva directly; without it, screen shares
-        # fall back to the software OpenH264 encoder.
-        libva
+        # str0m DTLS/SRTP crypto backend.
+        openssl
       ]
       ++ gstPackages;
-      # Plays videos and gifv embeds inline: souphttpsrc, isomp4 and pulsesink
-      # are in good, the decoders in libav.
+      # Plays videos and gifv embeds inline, and encodes/decodes voice Opus
+      # and VA-API screen shares.
       gstPackages = with pkgs.gst_all_1; [
         gstreamer
         gst-plugins-base
@@ -58,23 +52,16 @@
         nativeBuildInputs = [
           rust
           pkgs.pkg-config
-          # webrtc-sys links a prebuilt libwebrtc that needs clang >= 21.
-          pkgs.llvmPackages_21.clang
-          # The ffmpeg CLI generates streams for the VA-API decoder check.
+          # Generates test fixtures in src/media_player/tests.rs.
           pkgs.ffmpeg
           # A local server for the tests in src/voice/live_tests.rs.
           pkgs.livekit
           # Sets LIBCLANG_PATH for the pipewire crate's bindings.
           pkgs.rustPlatform.bindgenHook
         ];
-        CC = "clang";
-        CXX = "clang++";
         buildInputs = runtimeLibs ++ [
           pkgs.vulkan-headers
           pkgs.glib
-          # Headers for webrtc-sys' VA-API decoder. It dlopens libavcodec and
-          # libavutil at runtime instead of linking them.
-          pkgs.ffmpeg.dev
           pkgs.pipewire
         ];
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;

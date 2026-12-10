@@ -5,13 +5,14 @@
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
-use livekit::prelude::*;
-use livekit::track::VideoQuality;
+use str0m::media::{MediaData, Mid};
+use str0m::stats::{MediaIngressStats, PeerStats};
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 
 use super::connection::VoiceEvent;
-use super::forward::{self, Frame};
+use super::forward::{Frame, VideoForwarder};
+use super::rtc::room::{LiveKitRoom, RemoteParticipant, RemotePublication, RoomEvent};
+use super::types::{ParticipantIdentity, TrackSid, TrackSource};
 use crate::api::UserId;
 
 /// How long a watched share may be missing while its streamer is still in the
@@ -36,7 +37,7 @@ pub(super) struct Screenshare {
     events: UnboundedSender<VoiceEvent>,
     frames: watch::Sender<Option<Frame>>,
     watched: Option<Watched>,
-    forwarder: Option<JoinHandle<()>>,
+    forwarder: Option<(TrackSid, VideoForwarder)>,
     /// Whether a view shows the watched video. While none does, the server
     /// stops sending it, so nothing decodes it.
     shown: bool,
@@ -46,15 +47,12 @@ struct Watched {
     streamer: ParticipantIdentity,
     video: Video,
     /// Subscribed, so it plays until it is unsubscribed or unpublished.
-    audio: Option<RemoteTrackPublication>,
+    audio: Option<RemotePublication>,
 }
 
 #[derive(PartialEq)]
 enum Video {
-    /// Subscribed to this share.
     Live(TrackSid),
-    /// The streamer has no share, and the watch ends at `gives_up` unless one
-    /// comes back. It does not end while the room is reconnecting.
     Missing { gives_up: Option<Instant> },
 }
 
@@ -72,7 +70,6 @@ impl Screenshare {
         }
     }
 
-    /// When a missing watched share stops being waited for.
     pub(super) fn gives_up(&self) -> Option<Instant> {
         match &self.watched {
             Some(Watched {
@@ -83,50 +80,50 @@ impl Screenshare {
         }
     }
 
-    pub(super) fn handle(&mut self, room: &Room, event: RoomEvent) {
+    pub(super) async fn handle(&mut self, room: &LiveKitRoom, event: &RoomEvent) {
         match event {
-            RoomEvent::Connected {
-                participants_with_tracks,
-            } => {
-                for (participant, publications) in participants_with_tracks {
-                    for publication in publications {
-                        self.published(room, &participant, &publication);
+            RoomEvent::Connected { participants } => {
+                for participant in participants {
+                    for publication in participant.publications.values() {
+                        self.published(room, participant, publication).await;
                     }
                 }
             }
             RoomEvent::TrackPublished {
-                publication,
                 participant,
-            } => self.published(room, &participant, &publication),
+                publication,
+            } => self.published(room, participant, publication).await,
             RoomEvent::TrackUnpublished {
-                publication,
                 participant,
+                publication,
             } => {
                 if matches!(
-                    publication.source(),
+                    publication.source,
                     TrackSource::Screenshare | TrackSource::ScreenshareAudio
                 ) {
-                    self.sync(room, &participant.identity());
+                    self.sync(room, &participant.identity).await;
                 }
             }
-            // Its tracks were unpublished just before, but a watched share
-            // now has longer to come back.
-            RoomEvent::ParticipantDisconnected(participant) => {
-                if self.is_watching(&participant.identity()) {
-                    self.sync(room, &participant.identity());
+            RoomEvent::ParticipantDisconnected(identity) => {
+                if self.is_watching(identity) {
+                    self.sync(room, identity).await;
                 }
             }
             RoomEvent::TrackSubscribed {
-                track: RemoteTrack::Video(track),
-                publication,
-                participant,
+                mid, publication, ..
             } => {
-                if self.is_watched(&publication.sid()) {
-                    self.forward(track, publication.sid(), participant);
+                if self.is_watched(&publication.sid) {
+                    self.start_forward(
+                        room,
+                        *mid,
+                        publication.sid.clone(),
+                        publication.participant_identity.clone(),
+                    )
+                    .await;
                 }
             }
             RoomEvent::TrackUnsubscribed { publication, .. } => {
-                if self.is_watched(&publication.sid()) {
+                if self.is_watched(&publication.sid) {
                     self.stop();
                 }
             }
@@ -136,19 +133,51 @@ impl Screenshare {
         }
     }
 
-    fn published(
+    /// Routes an incoming video `MediaData` packet to the active forwarder if it
+    /// belongs to the watched screen share.
+    pub(super) fn push_video_media(&self, track_sid: &TrackSid, data: Box<MediaData>) {
+        if let Some((sid, fwd)) = &self.forwarder
+            && sid == track_sid
+        {
+            fwd.push_media(data);
+        }
+    }
+
+    pub(super) fn update_ingress_stats(&self, track_sid: &TrackSid, stats: &MediaIngressStats) {
+        let Some((video_sid, fwd)) = &self.forwarder else {
+            return;
+        };
+        if video_sid == track_sid {
+            fwd.update_video_ingress(stats);
+        } else if self
+            .watched
+            .as_ref()
+            .and_then(|w| w.audio.as_ref())
+            .is_some_and(|a| a.sid == *track_sid)
+        {
+            fwd.update_audio_ingress(stats);
+        }
+    }
+
+    pub(super) fn update_peer_stats(&self, stats: &PeerStats) {
+        if let Some((_, fwd)) = &self.forwarder {
+            fwd.update_peer_stats(stats);
+        }
+    }
+
+    async fn published(
         &mut self,
-        room: &Room,
+        room: &LiveKitRoom,
         participant: &RemoteParticipant,
-        publication: &RemoteTrackPublication,
+        publication: &RemotePublication,
     ) {
-        match publication.source() {
+        match publication.source {
             TrackSource::Screenshare => {
-                let identity = participant.identity();
+                let identity = &participant.identity;
                 match parse_identity(identity.as_str()) {
                     Some((user_id, connection_id)) => {
                         let stream = LiveStream {
-                            streamer: identity,
+                            streamer: identity.clone(),
                             user_id,
                             connection_id,
                         };
@@ -164,18 +193,17 @@ impl Screenshare {
             TrackSource::ScreenshareAudio => {}
             _ => return,
         }
-        self.sync(room, &participant.identity());
+        self.sync(room, &participant.identity).await;
     }
 
-    /// Brings the watch up to date with what a streamer publishes now, or ends
-    /// their stream if they publish none and it is not watched. Events arrive
-    /// after the room has changed, so this reads the room rather than them.
-    fn sync(&mut self, room: &Room, streamer: &ParticipantIdentity) {
-        let participant = room.remote_participants().remove(streamer);
+    async fn sync(&mut self, room: &LiveKitRoom, streamer: &ParticipantIdentity) {
+        let mut participants = room.remote_participants().await;
+        let participant = participants.remove(streamer);
         let publications = participant
             .as_ref()
-            .map(|participant| participant.track_publications())
+            .map(|p| p.publications.clone())
             .unwrap_or_default();
+
         let Some(watched) = self
             .watched
             .as_mut()
@@ -183,7 +211,7 @@ impl Screenshare {
         else {
             if !publications
                 .values()
-                .any(|publication| publication.source() == TrackSource::Screenshare)
+                .any(|p| p.source == TrackSource::Screenshare)
             {
                 self.events
                     .unbounded_send(VoiceEvent::StreamEnded(streamer.clone()))
@@ -195,19 +223,17 @@ impl Screenshare {
         if watched
             .audio
             .as_ref()
-            .is_some_and(|audio| !publications.contains_key(&audio.sid()))
+            .is_some_and(|audio| !publications.contains_key(&audio.sid))
         {
             watched.audio = None;
         }
         if watched.audio.is_none() {
-            watched.audio = screenshare_audio(
-                publications
-                    .values()
-                    .map(|publication| (publication.sid(), publication.source(), publication)),
-            )
-            .cloned();
+            watched.audio =
+                screenshare_audio(publications.values().map(|p| (p.sid.clone(), p.source, p)))
+                    .cloned();
             if let Some(audio) = &watched.audio {
-                audio.set_subscribed(true);
+                room.set_subscribed(&audio.participant_sid, &audio.sid, true)
+                    .await;
             }
         }
 
@@ -218,16 +244,13 @@ impl Screenshare {
         }
         let share = publications
             .into_values()
-            .find(|publication| publication.source() == TrackSource::Screenshare);
+            .find(|p| p.source == TrackSource::Screenshare);
         match (share, participant) {
-            (Some(share), Some(participant)) => {
-                share.set_subscribed(true);
-                share.set_video_quality(VideoQuality::High);
-                watched.video = Video::Live(share.sid());
-                // Already subscribed, so no TrackSubscribed event will follow.
-                if let Some(RemoteTrack::Video(video)) = share.track() {
-                    self.forward(video, share.sid(), participant);
-                }
+            (Some(share), Some(_)) => {
+                room.set_subscribed(&share.participant_sid, &share.sid, true)
+                    .await;
+                room.set_track_enabled(&share.sid, self.shown).await;
+                watched.video = Video::Live(share.sid);
             }
             (_, participant) => {
                 let grace = if participant.is_some() {
@@ -250,8 +273,6 @@ impl Screenshare {
         }
     }
 
-    /// Reconnecting pauses the wait for a missing share, as only the room can
-    /// bring it back.
     fn set_gives_up(&mut self, at: Option<Instant>) {
         if let Some(Watched {
             video: Video::Missing { gives_up },
@@ -262,13 +283,13 @@ impl Screenshare {
         }
     }
 
-    pub(super) fn give_up(&mut self) {
+    pub(super) async fn give_up(&mut self, room: &LiveKitRoom) {
         let Some(watched) = self.watched.take() else {
             return;
         };
-        // The audio can outlive its video when only the video is stopped.
         if let Some(audio) = watched.audio {
-            audio.set_subscribed(false);
+            room.set_subscribed(&audio.participant_sid, &audio.sid, false)
+                .await;
         }
         self.events
             .unbounded_send(VoiceEvent::StreamEnded(watched.streamer))
@@ -287,19 +308,25 @@ impl Screenshare {
             .is_some_and(|watched| watched.video == Video::Live(track.clone()))
     }
 
-    pub(super) fn watch(&mut self, room: &Room, streamer: Option<ParticipantIdentity>) {
-        if self.watched.as_ref().map(|watched| &watched.streamer) == streamer.as_ref() {
+    pub(super) async fn watch(
+        &mut self,
+        room: &LiveKitRoom,
+        streamer: Option<ParticipantIdentity>,
+    ) {
+        if self.watched.as_ref().map(|w| &w.streamer) == streamer.as_ref() {
             return;
         }
         if let Some(previous) = self.watched.take() {
-            if let Video::Live(video) = &previous.video
-                && let Some(participant) = room.remote_participants().get(&previous.streamer)
-                && let Some(video) = participant.track_publications().get(video)
+            if let Video::Live(video_sid) = &previous.video
+                && let Some(participant) = room.remote_participants().await.get(&previous.streamer)
+                && let Some(pub_info) = participant.publications.get(video_sid)
             {
-                video.set_subscribed(false);
+                room.set_subscribed(&pub_info.participant_sid, &pub_info.sid, false)
+                    .await;
             }
             if let Some(audio) = previous.audio {
-                audio.set_subscribed(false);
+                room.set_subscribed(&audio.participant_sid, &audio.sid, false)
+                    .await;
             }
         }
         self.stop();
@@ -313,48 +340,42 @@ impl Screenshare {
             },
             audio: None,
         });
-        self.sync(room, &streamer);
+        self.sync(room, &streamer).await;
     }
 
-    /// Forwards the watched stream's frames and polls its stats.
-    fn forward(
+    async fn start_forward(
         &mut self,
-        track: RemoteVideoTrack,
+        room: &LiveKitRoom,
+        mid: Mid,
         track_sid: TrackSid,
-        streamer: RemoteParticipant,
+        streamer: ParticipantIdentity,
     ) {
         self.stop();
-        if let Some(publication) = streamer.track_publications().get(&track_sid) {
-            publication.set_enabled(self.shown);
-        }
-        self.forwarder = Some(forward::spawn(
-            track,
-            track_sid,
+        room.set_track_enabled(&track_sid, self.shown).await;
+        let fwd = VideoForwarder::spawn(
+            room.clone(),
+            mid,
+            track_sid.clone(),
             streamer,
             self.frames.clone(),
             self.events.clone(),
-        ));
+        );
+        self.forwarder = Some((track_sid, fwd));
     }
 
-    pub(super) fn show(&mut self, room: &Room, shown: bool) {
+    pub(super) async fn show(&mut self, room: &LiveKitRoom, shown: bool) {
         self.shown = shown;
         if let Some(Watched {
-            streamer,
-            video: Video::Live(video),
+            video: Video::Live(video_sid),
             ..
         }) = &self.watched
-            && let Some(participant) = room.remote_participants().get(streamer)
-            && let Some(publication) = participant.track_publications().get(video)
         {
-            publication.set_enabled(shown);
+            room.set_track_enabled(video_sid, shown).await;
         }
     }
 
-    /// Stops forwarding frames, and tells the UI the share is gone for now.
     pub(super) fn stop(&mut self) {
-        if let Some(forwarder) = self.forwarder.take() {
-            forwarder.abort();
-        }
+        self.forwarder = None;
         self.frames.send_replace(None);
     }
 }
@@ -408,7 +429,7 @@ mod tests {
     }
 
     fn sid(sid: &str) -> TrackSid {
-        TrackSid::try_from(sid.to_owned()).unwrap()
+        TrackSid::from(sid)
     }
 
     #[test]

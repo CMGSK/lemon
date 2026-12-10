@@ -1,9 +1,17 @@
-// Samples an NV12 frame and converts it to RGB with BT.601 limited range, the
-// matrix libyuv's NV12ToARGB uses, so the surface matches the CPU path.
+// Samples an NV12 frame and converts it to RGB using the frame's colorimetry
+// matrix (BT.601 or BT.709) and range (limited or full).
+
+struct ColorParams {
+    // x = y_offset, y = y_scale, z = rv, w = gu
+    a: vec4<f32>,
+    // x = gv, y = bu, z/w = padding
+    b: vec4<f32>,
+}
 
 @group(0) @binding(0) var luma: texture_2d<f32>;
 @group(0) @binding(1) var chroma: texture_2d<f32>;
 @group(0) @binding(2) var linear: sampler;
+@group(0) @binding(3) var<uniform> color: ColorParams;
 
 struct Varyings {
     @builtin(position) position: vec4<f32>,
@@ -22,12 +30,12 @@ fn vs_main(@builtin(vertex_index) index: u32) -> Varyings {
 
 @fragment
 fn fs_main(in: Varyings) -> @location(0) vec4<f32> {
-    let y = (textureSample(luma, linear, in.uv).r - 16.0 / 255.0) * 1.164383;
+    let y = (textureSample(luma, linear, in.uv).r - color.a.x) * color.a.y;
     let c = textureSample(chroma, linear, in.uv).rg - vec2<f32>(0.5);
     let rgb = vec3<f32>(
-        y + 1.596027 * c.y,
-        y - 0.391762 * c.x - 0.812968 * c.y,
-        y + 2.017232 * c.x,
+        y + color.a.z * c.y,
+        y - color.a.w * c.x - color.b.x * c.y,
+        y + color.b.y * c.x,
     );
     return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

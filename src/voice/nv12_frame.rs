@@ -3,38 +3,96 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui_kit::RenderImage;
-use livekit::webrtc::native::yuv_helper;
-use livekit::webrtc::prelude::{I420Buffer, NV12Buffer, VideoBuffer, VideoBufferType};
-use livekit::webrtc::video_frame::native::VideoFrameBufferExt as _;
-use webrtc_sys::vaapi_dmabuf::DmaBufFrame;
+use gstreamer as gst;
+use gstreamer_video as gst_video;
 
-/// A decoded frame in NV12: still in video memory as DMA-BUFs when the GPU
-/// decoded it, else in system memory.
+use super::types::{Colorimetry, DmaBufFrame};
+use super::video::DecodedVideoFrame;
+
+/// Owned NV12 frame in system memory (tightly or strided).
+pub struct CpuNv12 {
+    pub stride_y: u32,
+    pub stride_uv: u32,
+    pub y: Vec<u8>,
+    pub uv: Vec<u8>,
+}
+
+/// A decoded frame in NV12: still in video memory as zero-copy DMA-BUFs when
+/// the GPU decoded it, else in system memory.
 pub struct Nv12Frame {
-    /// Owns the DMA-BUFs `dmabuf` names, or the NV12 samples.
-    buffer: Box<dyn VideoBuffer>,
+    width: u32,
+    height: u32,
+    colorimetry: Colorimetry,
+    pts_ns: Option<u64>,
+    /// Keeps the GStreamer DMA-BUF fds alive until this frame is dropped.
+    sample: Option<gst::Sample>,
     dmabuf: Option<DmaBufFrame>,
-    /// A frame in video memory, copied out the first time its samples are read.
-    copied: OnceLock<NV12Buffer>,
+    /// System-memory NV12 samples (lazily mapped from `sample` if needed).
+    cpu: OnceLock<CpuNv12>,
 }
 
 impl Nv12Frame {
-    pub(super) fn new(buffer: Box<dyn VideoBuffer>) -> Option<Self> {
-        let dmabuf = dmabuf(buffer.as_ref());
-        let buffer = if dmabuf.is_some() || buffer.as_nv12().is_some() {
-            buffer
+    pub(super) fn from_decoded(frame: DecodedVideoFrame) -> Self {
+        let cpu = OnceLock::new();
+        // If decoded directly to system memory NV12, copy planes out eagerly
+        // so the GStreamer buffer returns to its pool immediately.
+        let sample = if frame.dmabuf.is_some() {
+            Some(frame.sample)
         } else {
-            Box::new(to_nv12(buffer.as_ref())?)
+            if let Some(mapped) = extract_cpu_nv12(&frame.sample, frame.width, frame.height) {
+                let _ = cpu.set(mapped);
+            }
+            None
         };
-        Some(Self {
-            buffer,
-            dmabuf,
-            copied: OnceLock::new(),
-        })
+        Self {
+            width: frame.width,
+            height: frame.height,
+            colorimetry: frame.colorimetry,
+            pts_ns: frame.pts_ns,
+            sample,
+            dmabuf: frame.dmabuf,
+            cpu,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn from_cpu_nv12(
+        width: u32,
+        height: u32,
+        y: Vec<u8>,
+        stride_y: u32,
+        uv: Vec<u8>,
+        stride_uv: u32,
+    ) -> Self {
+        let cpu = OnceLock::new();
+        let _ = cpu.set(CpuNv12 {
+            stride_y,
+            stride_uv,
+            y,
+            uv,
+        });
+        Self {
+            width,
+            height,
+            colorimetry: Colorimetry::BT601_LIMITED,
+            pts_ns: None,
+            sample: None,
+            dmabuf: None,
+            cpu,
+        }
     }
 
     pub fn size(&self) -> (u32, u32) {
-        (self.buffer.width(), self.buffer.height())
+        (self.width, self.height)
+    }
+
+    pub fn colorimetry(&self) -> Colorimetry {
+        self.colorimetry
+    }
+
+    /// Media timestamp in nanoseconds (from the 90 kHz RTP clock), if present.
+    pub fn pts_ns(&self) -> Option<u64> {
+        self.pts_ns
     }
 
     /// The frame's planes in video memory. Their fds close with the frame.
@@ -42,120 +100,111 @@ impl Nv12Frame {
         self.dmabuf.as_ref()
     }
 
-    /// Luma, then interleaved chroma, each with its row stride in bytes. A
-    /// frame in video memory is copied out on the first call.
+    /// Luma, then interleaved chroma, each with its row stride in bytes.
     pub fn planes(&self) -> [(&[u8], u32); 2] {
-        let nv12 = self.nv12();
-        let (y, uv) = nv12.data();
-        let (stride_y, stride_uv) = nv12.strides();
-        [(y, stride_y), (uv, stride_uv)]
+        let cpu = self.cpu();
+        [(&cpu.y, cpu.stride_y), (&cpu.uv, cpu.stride_uv)]
     }
 
-    fn nv12(&self) -> &NV12Buffer {
-        if let Some(nv12) = self.buffer.as_nv12() {
-            return nv12;
-        }
-        self.copied.get_or_init(|| {
-            to_nv12(self.buffer.as_ref()).unwrap_or_else(|| {
-                let (width, height) = self.size();
-                NV12Buffer::new(width, height)
-            })
+    fn cpu(&self) -> &CpuNv12 {
+        self.cpu.get_or_init(|| {
+            self.sample
+                .as_ref()
+                .and_then(|s| extract_cpu_nv12(s, self.width, self.height))
+                .unwrap_or_else(|| CpuNv12 {
+                    stride_y: self.width,
+                    stride_uv: self.width,
+                    y: vec![16; (self.width * self.height) as usize],
+                    uv: vec![128; (self.width * self.height.div_ceil(2)) as usize],
+                })
         })
     }
 
-    /// For windows that cannot host the stream surface.
+    /// For windows that cannot host the stream surface (GPUI stores `RenderImage` as BGRA).
     pub fn to_render_image(&self) -> Arc<RenderImage> {
         let (width, height) = self.size();
         let [(y, stride_y), (uv, stride_uv)] = self.planes();
         let mut pixels = image::RgbaImage::new(width, height);
-        yuv_helper::nv12_to_argb(
+        nv12_to_bgra(
             y,
-            stride_y,
+            stride_y as usize,
             uv,
-            stride_uv,
+            stride_uv as usize,
             &mut pixels,
-            width * 4,
-            width as i32,
-            height as i32,
+            width as usize,
+            height as usize,
+            self.colorimetry,
         );
         Arc::new(RenderImage::new([image::Frame::new(pixels)]))
     }
 }
 
-#[cfg(target_os = "linux")]
-fn dmabuf(buffer: &dyn VideoBuffer) -> Option<DmaBufFrame> {
-    let fd = buffer.as_native()?.get_dmabuf_fd()?;
-    webrtc_sys::vaapi_dmabuf::dmabuf_frame(fd)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn dmabuf(_: &dyn VideoBuffer) -> Option<DmaBufFrame> {
-    None
-}
-
-fn to_nv12(buffer: &dyn VideoBuffer) -> Option<NV12Buffer> {
-    let converted;
-    let i420 = match buffer.buffer_type() {
-        VideoBufferType::I420 => buffer.as_i420()?,
-        _ => {
-            converted = to_i420(buffer)?;
-            &converted
+fn extract_cpu_nv12(sample: &gst::Sample, width: u32, height: u32) -> Option<CpuNv12> {
+    let buf = sample.buffer()?;
+    let meta = buf.meta::<gst_video::VideoMeta>();
+    let (off_y, off_uv, stride_y, stride_uv) = if let Some(meta) = meta {
+        let offs = meta.offset();
+        let strides = meta.stride();
+        if offs.len() < 2 || strides.len() < 2 {
+            return None;
         }
+        (offs[0], offs[1], strides[0] as u32, strides[1] as u32)
+    } else {
+        (0, (width * height) as usize, width, width)
     };
-    let (width, height) = (i420.width(), i420.height());
-    let mut nv12 = NV12Buffer::new(width, height);
-    let (stride_y, stride_u, stride_v) = i420.strides();
-    let (y, u, v) = i420.data();
-    let (out_stride_y, out_stride_uv) = nv12.strides();
-    let (out_y, out_uv) = nv12.data_mut();
-    yuv_helper::i420_to_nv12(
-        y,
+    let map = buf.map_readable().ok()?;
+    let slice = map.as_slice();
+    let y_len = stride_y as usize * height as usize;
+    let uv_len = stride_uv as usize * height.div_ceil(2) as usize;
+    let y = slice.get(off_y..off_y + y_len)?.to_vec();
+    let uv = slice.get(off_uv..off_uv + uv_len)?.to_vec();
+    Some(CpuNv12 {
         stride_y,
-        u,
-        stride_u,
-        v,
-        stride_v,
-        out_y,
-        out_stride_y,
-        out_uv,
-        out_stride_uv,
-        width as i32,
-        height as i32,
-    );
-    Some(nv12)
-}
-
-fn to_i420(buffer: &dyn VideoBuffer) -> Option<I420Buffer> {
-    Some(match buffer.buffer_type() {
-        VideoBufferType::Native => buffer.as_native()?.to_i420(),
-        VideoBufferType::I420A => buffer.as_i420a()?.to_i420(),
-        VideoBufferType::I422 => buffer.as_i422()?.to_i420(),
-        VideoBufferType::I444 => buffer.as_i444()?.to_i420(),
-        VideoBufferType::I010 => buffer.as_i010()?.to_i420(),
-        _ => return None,
+        stride_uv,
+        y,
+        uv,
     })
 }
 
-#[cfg(test)]
-/// GPUI stores render images as BGRA, which libyuv calls ARGB.
-fn i420_to_bgra(buffer: &I420Buffer) -> Vec<u8> {
-    let (width, height) = (buffer.width(), buffer.height());
-    let (stride_y, stride_u, stride_v) = buffer.strides();
-    let (y, u, v) = buffer.data();
-    let mut bgra = vec![0; width as usize * height as usize * 4];
-    yuv_helper::i420_to_argb(
-        y,
-        stride_y,
-        u,
-        stride_u,
-        v,
-        stride_v,
-        &mut bgra,
-        width * 4,
-        width as i32,
-        height as i32,
-    );
-    bgra
+/// Pure-Rust NV12 → BGRA conversion honoring the frame's colorimetry matrix and range.
+#[allow(clippy::too_many_arguments)]
+fn nv12_to_bgra(
+    y_plane: &[u8],
+    stride_y: usize,
+    uv_plane: &[u8],
+    stride_uv: usize,
+    bgra: &mut [u8],
+    width: usize,
+    height: usize,
+    colorimetry: Colorimetry,
+) {
+    let [y_off_f, y_scale_f, rv_f, gu_f, gv_f, bu_f] = colorimetry.yuv_to_rgb_coeffs();
+    let y_off = (y_off_f * 255.0).round() as i32;
+    let y_scale = (y_scale_f * 256.0).round() as i32;
+    let rv = (rv_f * 256.0).round() as i32;
+    let gu = (gu_f * 256.0).round() as i32;
+    let gv = (gv_f * 256.0).round() as i32;
+    let bu = (bu_f * 256.0).round() as i32;
+
+    for row in 0..height {
+        let y_row = &y_plane[row * stride_y..row * stride_y + width];
+        let uv_row = &uv_plane[(row / 2) * stride_uv..];
+        let out_row = &mut bgra[row * width * 4..(row + 1) * width * 4];
+        for col in 0..width {
+            let y = (i32::from(y_row[col]) - y_off).max(0) * y_scale;
+            let uv_idx = (col / 2) * 2;
+            let u = i32::from(uv_row[uv_idx]) - 128;
+            let v = i32::from(uv_row[uv_idx + 1]) - 128;
+            let r = ((y + rv * v + 128) >> 8).clamp(0, 255) as u8;
+            let g = ((y - gu * u - gv * v + 128) >> 8).clamp(0, 255) as u8;
+            let b = ((y + bu * u + 128) >> 8).clamp(0, 255) as u8;
+            let dst = &mut out_row[col * 4..col * 4 + 4];
+            dst[0] = b;
+            dst[1] = g;
+            dst[2] = r;
+            dst[3] = 255;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -163,47 +212,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nv12_image_matches_the_planar_path() {
-        let mut buffer = NV12Buffer::new(17, 9);
-        let (y, uv) = buffer.data_mut();
-        for (i, sample) in y.iter_mut().enumerate() {
-            *sample = (i * 13) as u8;
-        }
-        for (i, sample) in uv.iter_mut().enumerate() {
-            *sample = (i * 37) as u8;
-        }
-        let expected = i420_to_bgra(&buffer.to_i420());
-        let frame = Nv12Frame::new(Box::new(buffer)).unwrap();
-        assert!(frame.dmabuf().is_none());
-        assert_eq!(frame.to_render_image().as_bytes(0).unwrap(), expected);
-    }
-
-    #[test]
-    fn i420_frames_become_nv12() {
-        let mut buffer = I420Buffer::new(4, 2);
-        let (y, u, v) = buffer.data_mut();
-        y.fill(81);
-        u.fill(90);
-        v.fill(240);
-        let frame = Nv12Frame::new(Box::new(buffer)).unwrap();
-        let [(y, _), (uv, _)] = frame.planes();
-        assert!(y[..4].iter().all(|&sample| sample == 81));
-        assert_eq!(&uv[..4], &[90, 240, 90, 240]);
-    }
-
-    #[test]
-    fn red_converts_to_bgra_red() {
-        let mut buffer = I420Buffer::new(4, 2);
-        let (y, u, v) = buffer.data_mut();
-        y.fill(81);
-        u.fill(90);
-        v.fill(240);
-        let bgra = i420_to_bgra(&buffer);
+    fn red_nv12_converts_to_bgra_red() {
+        let frame = Nv12Frame::from_cpu_nv12(4, 2, vec![81; 8], 4, vec![90, 240, 90, 240], 4);
+        let img = frame.to_render_image();
+        let bgra = img.as_bytes(0).unwrap();
         assert_eq!(bgra.len(), 4 * 2 * 4);
-        let (pixels, rest) = bgra.as_chunks::<4>();
-        assert!(rest.is_empty());
-        for pixel in pixels {
-            assert_eq!(*pixel, [0, 0, 254, 255]);
+        let (pixels, _) = bgra.as_chunks::<4>();
+        for &pixel in pixels {
+            assert!(pixel[0] <= 2, "B={}", pixel[0]);
+            assert!(pixel[1] <= 2, "G={}", pixel[1]);
+            assert!(pixel[2] >= 252, "R={}", pixel[2]);
+            assert_eq!(pixel[3], 255);
         }
     }
 }

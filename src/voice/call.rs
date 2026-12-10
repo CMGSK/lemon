@@ -6,7 +6,6 @@ use std::collections::HashSet;
 
 use futures::StreamExt as _;
 use gpui_kit::*;
-use livekit::prelude::ParticipantIdentity;
 use tokio::sync::watch;
 
 use super::audio::StreamVolumes;
@@ -20,6 +19,7 @@ use super::share::ShareId;
 use super::share_settings::ShareSettings;
 use super::stats::StreamStats;
 use super::stream_previews::StreamPreviews;
+use super::types::ParticipantIdentity;
 use super::viewers::StreamViewer;
 use crate::api::{
     CallLimits, ChannelId, Gateway, GuildId, Session, StreamKey, VoiceServer, VoiceSession,

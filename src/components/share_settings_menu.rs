@@ -18,7 +18,7 @@ pub fn button(call: &Entity<VoiceCall>) -> impl IntoElement {
         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
             let ceiling = call.read(cx).share_settings().limits.bitrate;
             menu.label(format!(
-                "Video limit · {} Mbps",
+                "Server limit · {} Mbps",
                 ceiling as f64 / 1_000_000.0
             ))
             .submenu(

@@ -3,8 +3,8 @@
 
 use std::os::fd::BorrowedFd;
 
+use crate::voice::{DmaBufFrame, DmaBufPlane};
 use anyhow::{Context as _, Result, anyhow};
-use webrtc_sys::vaapi_dmabuf::{DmaBufFrame, DmaBufPlane};
 use wgpu::hal::api::Vulkan;
 
 /// The device feature imports need, when the adapter has it.
