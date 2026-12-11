@@ -16,12 +16,18 @@ use spa::utils::{Choice, ChoiceEnum, ChoiceFlags, Fraction, Id, Rectangle, SpaTy
 
 use super::cpu::PixelFormat;
 
-/// The pixel formats we read, most wanted first.
-const PIXELS: [(PixelFormat, VideoFormat); 4] = [
+/// The pixel formats we read, most wanted first (8-bit, then 10-bit for HDR/wide-gamut displays).
+const PIXELS: [(PixelFormat, VideoFormat); 10] = [
     (PixelFormat::Bgrx, VideoFormat::BGRx),
     (PixelFormat::Bgra, VideoFormat::BGRA),
     (PixelFormat::Rgbx, VideoFormat::RGBx),
     (PixelFormat::Rgba, VideoFormat::RGBA),
+    (PixelFormat::Xrgb, VideoFormat::xRGB),
+    (PixelFormat::Argb, VideoFormat::ARGB),
+    (PixelFormat::Xrgb210Le, VideoFormat::xRGB_210LE),
+    (PixelFormat::Argb210Le, VideoFormat::ARGB_210LE),
+    (PixelFormat::Xbgr210Le, VideoFormat::xBGR_210LE),
+    (PixelFormat::Abgr210Le, VideoFormat::ABGR_210LE),
 ];
 
 /// The format both sides settled on.
@@ -123,7 +129,9 @@ fn video_format(fps: u32, formats: &[VideoFormat]) -> Option<Object> {
                 height: 8192
             }
         ),
-        // Frames come when the screen changes, up to the maximum.
+        // Frames come when the screen changes. Keep `max` wide (1000 fps) so
+        // fixed-refresh high-Hz portals (144/165/240 Hz) still negotiate when
+        // the user picks 30/60 fps; `default = fps` still caps portals that honor it.
         property!(
             FormatProperties::VideoFramerate,
             Choice,
@@ -131,7 +139,10 @@ fn video_format(fps: u32, formats: &[VideoFormat]) -> Option<Object> {
             Fraction,
             Fraction { num: 0, denom: 1 },
             Fraction { num: 0, denom: 1 },
-            Fraction { num: fps, denom: 1 }
+            Fraction {
+                num: 1000,
+                denom: 1
+            }
         ),
         property!(
             FormatProperties::VideoMaxFramerate,
@@ -140,7 +151,10 @@ fn video_format(fps: u32, formats: &[VideoFormat]) -> Option<Object> {
             Fraction,
             Fraction { num: fps, denom: 1 },
             Fraction { num: 1, denom: 1 },
-            Fraction { num: fps, denom: 1 }
+            Fraction {
+                num: 1000,
+                denom: 1
+            }
         ),
     );
     object.properties.push(Property::new(

@@ -139,7 +139,11 @@ impl Capture {
                             return;
                         }
                         StreamState::Error(error) => {
-                            eprintln!("voice: the screen cast failed: {error}");
+                            eprintln!(
+                                "voice: the screen cast failed: {error} (gpu={}, fps={})",
+                                state.gpu.is_some(),
+                                state.fps
+                            );
                         }
                         StreamState::Unconnected if !state.reconnecting => {}
                         StreamState::Unconnected => return,

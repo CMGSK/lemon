@@ -116,7 +116,7 @@ impl GpuConverter {
         if !available() {
             return None;
         }
-        let layouts: Vec<_> = PixelFormat::ALL
+        let layouts: Vec<_> = PixelFormat::GPU_ALL
             .into_iter()
             .map(|format| (format, modifiers(format)))
             .filter(|(_, modifiers)| !modifiers.is_empty())
@@ -403,6 +403,7 @@ fn drm_fourcc(format: PixelFormat) -> &'static str {
         PixelFormat::Bgra => "AR24",
         PixelFormat::Rgbx => "XB24",
         PixelFormat::Rgba => "AB24",
+        _ => "",
     }
 }
 
@@ -412,6 +413,7 @@ fn gst_video_format(format: PixelFormat) -> gst_video::VideoFormat {
         PixelFormat::Bgra => gst_video::VideoFormat::Bgra,
         PixelFormat::Rgbx => gst_video::VideoFormat::Rgbx,
         PixelFormat::Rgba => gst_video::VideoFormat::Rgba,
+        _ => gst_video::VideoFormat::Bgrx,
     }
 }
 

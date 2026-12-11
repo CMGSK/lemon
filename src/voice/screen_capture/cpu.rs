@@ -5,20 +5,61 @@ use gstreamer as gst;
 
 use crate::voice::share_settings::Resolution;
 
-/// 32-bit RGB, named by its bytes in memory.
+/// 32-bit RGB pixel formats supported by the screen capturer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PixelFormat {
     Bgrx,
     Bgra,
     Rgbx,
     Rgba,
+    Xrgb,
+    Argb,
+    Xrgb210Le,
+    Argb210Le,
+    Xbgr210Le,
+    Abgr210Le,
 }
 
 impl PixelFormat {
-    pub const ALL: [Self; 4] = [Self::Bgrx, Self::Bgra, Self::Rgbx, Self::Rgba];
+    /// 8-bit formats queried against VA-API `vapostproc` DMA-BUF import.
+    pub const GPU_ALL: [Self; 4] = [Self::Bgrx, Self::Bgra, Self::Rgbx, Self::Rgba];
 
-    fn blue_first(self) -> bool {
-        matches!(self, Self::Bgrx | Self::Bgra)
+    #[inline(always)]
+    fn sample(self, row: &[u8], sx: usize) -> (i32, i32, i32) {
+        let p = sx * 4;
+        match self {
+            Self::Bgrx | Self::Bgra => (
+                i32::from(row[p + 2]),
+                i32::from(row[p + 1]),
+                i32::from(row[p]),
+            ),
+            Self::Rgbx | Self::Rgba => (
+                i32::from(row[p]),
+                i32::from(row[p + 1]),
+                i32::from(row[p + 2]),
+            ),
+            Self::Xrgb | Self::Argb => (
+                i32::from(row[p + 1]),
+                i32::from(row[p + 2]),
+                i32::from(row[p + 3]),
+            ),
+            Self::Xrgb210Le | Self::Argb210Le => {
+                let w = u32::from_le_bytes([row[p], row[p + 1], row[p + 2], row[p + 3]]);
+                (
+                    (((w >> 20) & 0x3ff) >> 2) as i32,
+                    (((w >> 10) & 0x3ff) >> 2) as i32,
+                    ((w & 0x3ff) >> 2) as i32,
+                )
+            }
+            Self::Xbgr210Le | Self::Abgr210Le => {
+                let w = u32::from_le_bytes([row[p], row[p + 1], row[p + 2], row[p + 3]]);
+                (
+                    ((w & 0x3ff) >> 2) as i32,
+                    (((w >> 10) & 0x3ff) >> 2) as i32,
+                    (((w >> 20) & 0x3ff) >> 2) as i32,
+                )
+            }
+        }
     }
 }
 
@@ -101,29 +142,13 @@ impl CpuConverter {
         let (out_w_us, out_h_us) = (out_w as usize, out_h as usize);
         let (in_w_us, in_h_us) = (width as usize, height as usize);
         let stride_us = stride as usize;
-        let blue_first = format.blue_first();
 
         let y_len = out_w_us * out_h_us;
         let uv_len = out_w_us * (out_h_us / 2);
         let mut nv12 = vec![0u8; y_len + uv_len];
         let (y_dst, uv_dst) = nv12.split_at_mut(y_len);
 
-        let sample_rgb = |row_slice: &[u8], sx: usize| -> (i32, i32, i32) {
-            let p = sx * 4;
-            if blue_first {
-                (
-                    i32::from(row_slice[p + 2]),
-                    i32::from(row_slice[p + 1]),
-                    i32::from(row_slice[p]),
-                )
-            } else {
-                (
-                    i32::from(row_slice[p]),
-                    i32::from(row_slice[p + 1]),
-                    i32::from(row_slice[p + 2]),
-                )
-            }
-        };
+        let sample_rgb = |row_slice: &[u8], sx: usize| format.sample(row_slice, sx);
 
         if out_w_us == in_w_us && out_h_us == in_h_us {
             // Unscaled 1:1 fast path: skip X/Y index table lookups.
@@ -268,5 +293,50 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn converts_xrgb_and_10bit_formats_to_matching_nv12() {
+        let mut cpu = CpuConverter::default();
+        let bgra = [0, 0, 255, 255].repeat(4);
+        let expected = cpu
+            .convert(
+                &RgbImage {
+                    pixels: &bgra,
+                    stride: 8,
+                    width: 2,
+                    height: 2,
+                    format: PixelFormat::Bgra,
+                },
+                Resolution::Source,
+            )
+            .unwrap();
+
+        // xRGB pure red: [X, R=255, G=0, B=0]
+        let xrgb = [0, 255, 0, 0].repeat(4);
+        // xRGB_210LE pure red: R=1023 at bits 20..30
+        let xrgb10 = (0x3ffu32 << 20).to_le_bytes().repeat(4);
+        // xBGR_210LE pure red: R=1023 at bits 0..10
+        let xbgr10 = 0x3ffu32.to_le_bytes().repeat(4);
+
+        for (format, pixels) in [
+            (PixelFormat::Xrgb, xrgb),
+            (PixelFormat::Xrgb210Le, xrgb10),
+            (PixelFormat::Xbgr210Le, xbgr10),
+        ] {
+            let got = cpu
+                .convert(
+                    &RgbImage {
+                        pixels: &pixels,
+                        stride: 8,
+                        width: 2,
+                        height: 2,
+                        format,
+                    },
+                    Resolution::Source,
+                )
+                .unwrap();
+            assert_eq!(got.cpu_nv12(), expected.cpu_nv12(), "format {format:?}");
+        }
     }
 }
