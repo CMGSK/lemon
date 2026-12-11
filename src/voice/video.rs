@@ -19,30 +19,41 @@ use super::screen_capture::{CapturedFrame, FrameData};
 use super::share_settings::Encoder;
 use super::types::{ColorMatrix, Colorimetry, DmaBufFrame, DmaBufPlane};
 
-/// Whether the local GPU can hardware-encode `codec` via GStreamer VA-API.
-pub fn encodes_on_gpu(codec: Codec) -> bool {
-    if std::env::var_os("LK_DISABLE_VAAPI_ENCODER").is_some() {
-        return false;
-    }
-    if gst::init().is_err() {
-        return false;
+fn va_encoder_factory(codec: Codec) -> Option<&'static str> {
+    if std::env::var_os("LK_DISABLE_VAAPI_ENCODER").is_some() || gst::init().is_err() {
+        return None;
     }
     let factory = match codec {
         Codec::H264 => "vah264enc",
         Codec::Av1 => "vaav1enc",
         Codec::Vp9 => "vavp9enc",
-        _ => return false,
+        _ => return None,
     };
-    gst::ElementFactory::find(factory).is_some()
+    gst::ElementFactory::find(factory).map(|_| factory)
+}
+
+fn nv_encoder_factory(codec: Codec) -> Option<&'static str> {
+    if std::env::var_os("LK_DISABLE_NVENC").is_some() || gst::init().is_err() {
+        return None;
+    }
+    let candidates: &[&str] = match codec {
+        Codec::H264 => &["nvh264enc", "nvautogpuh264enc"],
+        Codec::Av1 => &["nvav1enc", "nvautogpuav1enc"],
+        _ => return None,
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|name| gst::ElementFactory::find(name).is_some())
 }
 
 /// Whether `setting` will run on a VA-API hardware encoder (and can therefore
 /// ingest zero-copy NV12 `memory:VAMemory` frames straight from `vapostproc`).
 pub fn will_encode_on_gpu(setting: Encoder) -> bool {
     match setting {
-        Encoder::H264Gpu => encodes_on_gpu(Codec::H264),
-        Encoder::Vp9 => encodes_on_gpu(Codec::Vp9),
-        Encoder::Av1 => encodes_on_gpu(Codec::Av1),
+        Encoder::H264Gpu => va_encoder_factory(Codec::H264).is_some(),
+        Encoder::Vp9 => va_encoder_factory(Codec::Vp9).is_some(),
+        Encoder::Av1 => va_encoder_factory(Codec::Av1).is_some(),
         Encoder::H264Cpu => false,
     }
 }
@@ -86,9 +97,54 @@ enum Backend {
     VaH264,
     VaAv1,
     VaVp9,
+    NvH264(&'static str),
+    NvAv1(&'static str),
     OpenH264,
     Vp9Sw,
     Av1Sw,
+}
+
+impl Backend {
+    fn is_vaapi(self) -> bool {
+        matches!(self, Self::VaH264 | Self::VaAv1 | Self::VaVp9)
+    }
+
+    fn is_software(self) -> bool {
+        matches!(self, Self::OpenH264 | Self::Vp9Sw | Self::Av1Sw)
+    }
+}
+
+fn make_nv_encoder(factory: &str, bitrate_kbps: u32, gop: u32) -> Result<gst::Element> {
+    let enc = gst::ElementFactory::make(factory)
+        .name("vid_enc")
+        .build()
+        .with_context(|| format!("create {factory}"))?;
+    enc.set_property("bitrate", bitrate_kbps);
+    if enc.has_property("rc-mode") {
+        enc.set_property_from_str("rc-mode", "cbr");
+    }
+    if enc.has_property("preset") {
+        enc.set_property_from_str("preset", "p4");
+    }
+    if enc.has_property("tune") {
+        enc.set_property_from_str("tune", "ultra-low-latency");
+    }
+    if enc.has_property("zerolatency") {
+        enc.set_property_from_str("zerolatency", "true");
+    }
+    if enc.has_property("b-frames") {
+        enc.set_property_from_str("b-frames", "0");
+    }
+    if enc.has_property("gop-size") {
+        enc.set_property_from_str("gop-size", &gop.to_string());
+    }
+    if enc.has_property("vbv-buffer-size") {
+        enc.set_property("vbv-buffer-size", cpb_kbits(bitrate_kbps));
+    }
+    if enc.has_property("repeat-sequence-header") {
+        enc.set_property_from_str("repeat-sequence-header", "true");
+    }
+    Ok(enc)
 }
 
 /// Hardware/software GStreamer video encoder taking zero-copy NV12 DMA-BUF
@@ -135,12 +191,27 @@ impl VideoEncoder {
         gst::init()?;
 
         let backend = match setting {
-            Encoder::H264Gpu if encodes_on_gpu(Codec::H264) => Backend::VaH264,
-            Encoder::H264Gpu | Encoder::H264Cpu => Backend::OpenH264,
-            Encoder::Vp9 if encodes_on_gpu(Codec::Vp9) => Backend::VaVp9,
+            Encoder::H264Gpu => {
+                if va_encoder_factory(Codec::H264).is_some() {
+                    Backend::VaH264
+                } else if let Some(nv) = nv_encoder_factory(Codec::H264) {
+                    Backend::NvH264(nv)
+                } else {
+                    Backend::OpenH264
+                }
+            }
+            Encoder::H264Cpu => Backend::OpenH264,
+            Encoder::Vp9 if va_encoder_factory(Codec::Vp9).is_some() => Backend::VaVp9,
             Encoder::Vp9 => Backend::Vp9Sw,
-            Encoder::Av1 if encodes_on_gpu(Codec::Av1) => Backend::VaAv1,
-            Encoder::Av1 => Backend::Av1Sw,
+            Encoder::Av1 => {
+                if va_encoder_factory(Codec::Av1).is_some() {
+                    Backend::VaAv1
+                } else if let Some(nv) = nv_encoder_factory(Codec::Av1) {
+                    Backend::NvAv1(nv)
+                } else {
+                    Backend::Av1Sw
+                }
+            }
         };
 
         let pipeline = gst::Pipeline::new();
@@ -158,7 +229,7 @@ impl VideoEncoder {
 
         let bitrate_kbps = (bitrate_bps / 1000).max(100) as u32;
 
-        let (encoder, implementation, hardware) = match backend {
+        let (encoder, implementation) = match backend {
             Backend::VaH264 => {
                 let enc = gst::ElementFactory::make("vah264enc")
                     .name("vid_enc")
@@ -171,7 +242,7 @@ impl VideoEncoder {
                     .property_from_str("rate-control", "cbr")
                     .build()
                     .context("create vah264enc")?;
-                (enc, "VAAPI H264 (GStreamer)".to_owned(), true)
+                (enc, "VAAPI H264 (GStreamer)".to_owned())
             }
             // CBR: in VBR, AMD's encoder ignores the buffer size for keyframes and
             // sends 500-800 KB at 1440p whatever the bitrate, which stalls the
@@ -188,7 +259,7 @@ impl VideoEncoder {
                     .property_from_str("rate-control", "cbr")
                     .build()
                     .context("create vaav1enc")?;
-                (enc, "VAAPI AV1 (GStreamer)".to_owned(), true)
+                (enc, "VAAPI AV1 (GStreamer)".to_owned())
             }
             Backend::VaVp9 => {
                 let enc = gst::ElementFactory::make("vavp9enc")
@@ -198,8 +269,16 @@ impl VideoEncoder {
                     .property("target-usage", 7u32)
                     .build()
                     .context("create vavp9enc")?;
-                (enc, "VAAPI VP9 (GStreamer)".to_owned(), true)
+                (enc, "VAAPI VP9 (GStreamer)".to_owned())
             }
+            Backend::NvH264(factory) => (
+                make_nv_encoder(factory, bitrate_kbps, fps * 10)?,
+                format!("NVENC H264 ({factory})"),
+            ),
+            Backend::NvAv1(factory) => (
+                make_nv_encoder(factory, bitrate_kbps, AV1_KEY_INT_MAX)?,
+                format!("NVENC AV1 ({factory})"),
+            ),
             Backend::OpenH264 => {
                 let enc = gst::ElementFactory::make("openh264enc")
                     .name("vid_enc")
@@ -209,7 +288,7 @@ impl VideoEncoder {
                     .property_from_str("rate-control", "bitrate")
                     .build()
                     .context("create openh264enc")?;
-                (enc, "OpenH264 (GStreamer)".to_owned(), false)
+                (enc, "OpenH264 (GStreamer)".to_owned())
             }
             Backend::Vp9Sw => {
                 let enc = gst::ElementFactory::make("vp9enc")
@@ -223,7 +302,7 @@ impl VideoEncoder {
                     .property_from_str("end-usage", "cbr")
                     .build()
                     .context("create vp9enc")?;
-                (enc, "libvpx VP9 (GStreamer)".to_owned(), false)
+                (enc, "libvpx VP9 (GStreamer)".to_owned())
             }
             Backend::Av1Sw => {
                 let enc = gst::ElementFactory::make("av1enc")
@@ -234,7 +313,7 @@ impl VideoEncoder {
                     .property_from_str("usage-profile", "realtime")
                     .build()
                     .context("create av1enc")?;
-                (enc, "libaom AV1 (GStreamer)".to_owned(), false)
+                (enc, "libaom AV1 (GStreamer)".to_owned())
             }
         };
 
@@ -245,13 +324,13 @@ impl VideoEncoder {
             .build();
 
         let mut chain: Vec<gst::Element> = vec![appsrc.clone().upcast()];
-        if !hardware {
+        if backend.is_software() {
             chain.push(gst::ElementFactory::make("videoconvert").build()?);
         }
         chain.push(encoder.clone());
 
         match backend {
-            Backend::VaH264 => {
+            Backend::VaH264 | Backend::NvH264(_) => {
                 chain.push(
                     gst::ElementFactory::make("capsfilter")
                         .property(
@@ -288,7 +367,7 @@ impl VideoEncoder {
                         .build()?,
                 );
             }
-            Backend::VaAv1 | Backend::Av1Sw => {
+            Backend::VaAv1 | Backend::NvAv1(_) | Backend::Av1Sw => {
                 chain.push(
                     gst::ElementFactory::make("capsfilter")
                         .property(
@@ -308,7 +387,11 @@ impl VideoEncoder {
         let refs: Vec<&gst::Element> = chain.iter().collect();
         pipeline.add_many(&refs)?;
         gst::Element::link_many(&refs)?;
-        let bound_va = if hardware { va_context.cloned() } else { None };
+        let bound_va = if backend.is_vaapi() {
+            va_context.cloned()
+        } else {
+            None
+        };
         if let Some(ctx) = &bound_va {
             pipeline.set_context(ctx);
         }
@@ -324,7 +407,7 @@ impl VideoEncoder {
             encoder,
             va_context: bound_va,
             backend,
-            hardware,
+            hardware: backend.is_vaapi(),
             cpu_caps: src_caps,
             active_caps: Mutex::new(None),
             implementation,
@@ -348,6 +431,14 @@ impl VideoEncoder {
                 let kbps = (bitrate_bps / 1000).max(100) as u32;
                 self.encoder.set_property("bitrate", kbps);
                 self.encoder.set_property("cpb-size", cpb_kbits(kbps));
+            }
+            Backend::NvH264(_) | Backend::NvAv1(_) => {
+                let kbps = (bitrate_bps / 1000).max(100) as u32;
+                self.encoder.set_property("bitrate", kbps);
+                if self.encoder.has_property("vbv-buffer-size") {
+                    self.encoder
+                        .set_property("vbv-buffer-size", cpb_kbits(kbps));
+                }
             }
             Backend::Av1Sw => {
                 let kbps = (bitrate_bps / 1000).max(100) as u32;
@@ -527,16 +618,18 @@ impl VideoDecoder {
     ) -> Result<Self> {
         gst::init()?;
 
+        let disable_nvdec = std::env::var_os("LK_DISABLE_NVDEC").is_some();
         let disable_vaapi = std::env::var_os("LK_DISABLE_VAAPI_DECODER").is_some();
         let disable_dmabuf = std::env::var_os("LK_VAAPI_NO_DMABUF").is_some();
 
-        let (src_caps, parser_name, va_dec, sw_dec) = match codec {
+        let (src_caps, parser_name, nv_dec, va_dec, sw_dec) = match codec {
             Codec::H264 => (
                 gst::Caps::builder("video/x-h264")
                     .field("stream-format", "byte-stream")
                     .field("alignment", "au")
                     .build(),
                 Some("h264parse"),
+                "nvh264dec",
                 "vah264dec",
                 "avdec_h264",
             ),
@@ -546,27 +639,46 @@ impl VideoDecoder {
                     .field("alignment", "tu")
                     .build(),
                 Some("av1parse"),
+                "nvav1dec",
                 "vaav1dec",
                 "av1dec",
             ),
             Codec::Vp9 => (
                 gst::Caps::builder("video/x-vp9").build(),
                 Some("vp9parse"),
+                "nvvp9dec",
                 "vavp9dec",
                 "vp9dec",
             ),
             Codec::Vp8 => (
                 gst::Caps::builder("video/x-vp8").build(),
                 None,
+                "nvvp8dec",
                 "vavp8dec",
                 "vp8dec",
             ),
             other => return Err(anyhow!("unsupported decode codec: {other:?}")),
         };
 
-        let use_va = !disable_vaapi && gst::ElementFactory::find(va_dec).is_some();
-        let dec_name = if use_va { va_dec } else { sw_dec };
-        let zero_copy_dmabuf = use_va && !disable_dmabuf;
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum DecBackend {
+            Nvdec,
+            Vaapi,
+            Software,
+        }
+
+        // Prefer native NVDEC over VA-API so NVIDIA machines with
+        // `nvidia-vaapi-driver` installed use NVDEC directly.
+        let (dec_backend, dec_name) =
+            if !disable_nvdec && gst::ElementFactory::find(nv_dec).is_some() {
+                (DecBackend::Nvdec, nv_dec)
+            } else if !disable_vaapi && gst::ElementFactory::find(va_dec).is_some() {
+                (DecBackend::Vaapi, va_dec)
+            } else {
+                (DecBackend::Software, sw_dec)
+            };
+        let hardware = dec_backend != DecBackend::Software;
+        let zero_copy_dmabuf = dec_backend == DecBackend::Vaapi && !disable_dmabuf;
 
         let pipeline = gst::Pipeline::new();
         let appsrc = gst_app::AppSrc::builder()
@@ -590,15 +702,20 @@ impl VideoDecoder {
             decoder.set_property_from_str("compliance", "flexible");
         }
 
+        let nv12_caps = gst::Caps::builder("video/x-raw")
+            .field("format", "NV12")
+            .build();
         let sink_caps = if zero_copy_dmabuf {
-            gst::Caps::builder("video/x-raw")
+            // Prefer zero-copy DMA-BUF on VA-API, falling back to NV12 if a
+            // VA-API driver cannot export `DMA_DRM`.
+            let mut caps = gst::Caps::builder("video/x-raw")
                 .features([gst_alloc::CAPS_FEATURE_MEMORY_DMABUF])
                 .field("format", "DMA_DRM")
-                .build()
+                .build();
+            caps.merge(nv12_caps);
+            caps
         } else {
-            gst::Caps::builder("video/x-raw")
-                .field("format", "NV12")
-                .build()
+            nv12_caps
         };
 
         let appsink = gst_app::AppSink::builder()
@@ -651,7 +768,7 @@ impl VideoDecoder {
             );
         }
         chain.push(decoder);
-        if !use_va {
+        if !hardware {
             // Software decoders may output I420; convert to NV12 so downstream is uniform.
             chain.push(gst::ElementFactory::make("videoconvert").build()?);
         }
@@ -665,17 +782,17 @@ impl VideoDecoder {
             .set_state(gst::State::Playing)
             .context("start video decoder pipeline")?;
 
-        let implementation = if use_va {
-            format!("VA-API ({dec_name})")
-        } else {
-            format!("{dec_name} (SW)")
+        let implementation = match dec_backend {
+            DecBackend::Nvdec => format!("NVDEC ({dec_name})"),
+            DecBackend::Vaapi => format!("VA-API ({dec_name})"),
+            DecBackend::Software => format!("{dec_name} (SW)"),
         };
 
         Ok(Self {
             pipeline,
             appsrc,
             implementation,
-            hardware: use_va,
+            hardware,
             in_flight,
             awaiting_keyframe: codec == Codec::Vp9,
         })
@@ -1015,5 +1132,124 @@ mod tests {
         // VP8 bit 0 == 0 is keyframe.
         assert!(is_keyframe(Codec::Vp8, &[0x10, 0x00]));
         assert!(!is_keyframe(Codec::Vp8, &[0x11, 0x00]));
+    }
+
+    /// Run on an NVIDIA Linux machine to verify NVENC + NVDEC end-to-end:
+    /// ```
+    /// cargo test -- --ignored --nocapture voice::video::tests::nvcodec
+    /// ```
+    #[test]
+    #[ignore = "needs NVIDIA NVENC/NVDEC"]
+    fn nvcodec_encodes_and_decodes_on_nvidia() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use super::{VideoDecoder, VideoEncoder, nv_encoder_factory};
+        use crate::voice::Nv12Frame;
+        use crate::voice::share_settings::Encoder;
+
+        gstreamer::init().unwrap();
+        assert!(
+            nv_encoder_factory(Codec::H264).is_some(),
+            "nvh264enc not found — check that NVIDIA driver + libcuda.so.1 are visible to GStreamer"
+        );
+        assert!(
+            gstreamer::ElementFactory::find("nvh264dec").is_some(),
+            "nvh264dec not found — check gst-plugins-bad nvcodec + libcuda.so.1"
+        );
+
+        let (width, height, fps) = (1280u32, 720u32, 60u32);
+        let y_len = (width * height) as usize;
+        let uv_len = (width * height / 2) as usize;
+        let mut nv12 = vec![200u8; y_len + uv_len];
+        for pair in nv12[y_len..].as_chunks_mut::<2>().0 {
+            pair[0] = 90;
+            pair[1] = 180;
+        }
+
+        let mut cases = vec![(Encoder::H264Gpu, Codec::H264)];
+        if nv_encoder_factory(Codec::Av1).is_some()
+            && gstreamer::ElementFactory::find("nvav1dec").is_some()
+        {
+            cases.push((Encoder::Av1, Codec::Av1));
+        } else {
+            eprintln!("nvcodec: skipping AV1 (nvav1enc/nvav1dec require RTX 40/50 series)");
+        }
+
+        for (setting, codec) in cases {
+            let enc = VideoEncoder::new(setting, width, height, fps, 4_000_000)
+                .expect("start NVENC encoder");
+            assert!(
+                enc.implementation().starts_with("NVENC "),
+                "expected NVENC, got {}",
+                enc.implementation()
+            );
+
+            let (tx, rx) = mpsc::channel();
+            let mut dec = VideoDecoder::new(codec, move |frame| {
+                let _ = tx.send(frame);
+            })
+            .expect("start NVDEC decoder");
+            assert!(dec.hardware(), "expected hardware NVDEC decoder");
+            assert!(
+                dec.implementation().starts_with("NVDEC "),
+                "expected NVDEC, got {}",
+                dec.implementation()
+            );
+
+            let mut encode_total = Duration::ZERO;
+            let mut decode_total = Duration::ZERO;
+            let mut decoded_count = 0usize;
+            for i in 0..20u64 {
+                if i == 5 {
+                    enc.set_bitrate(1_500_000);
+                }
+                if i == 10 {
+                    enc.force_keyframe();
+                }
+                if i == 15 {
+                    enc.set_bitrate(4_000_000);
+                }
+                let pkt = enc.encode_nv12(&nv12).expect("NVENC encode frame");
+                assert!(!pkt.data.is_empty(), "{codec:?} empty packet at frame {i}");
+                if i == 0 || i == 10 {
+                    assert!(
+                        is_keyframe(codec, &pkt.data),
+                        "{codec:?} frame {i} was not a keyframe"
+                    );
+                }
+                encode_total += pkt.encode_time;
+                dec.push(pkt.data, pkt.pts_ns).expect("NVDEC push packet");
+            }
+
+            for _ in 0..20 {
+                match rx.recv_timeout(Duration::from_secs(2)) {
+                    Ok(frame) => {
+                        assert_eq!((frame.width, frame.height), (width, height));
+                        decode_total += frame.decode_time;
+                        let nv = Nv12Frame::from_decoded(frame);
+                        let [(y, stride_y), _] = nv.planes();
+                        let center_y = y[(height / 2 * stride_y + width / 2) as usize];
+                        assert!(
+                            (180..=220).contains(&center_y),
+                            "{codec:?} unexpected decoded luma {center_y} (expected ~200)"
+                        );
+                        decoded_count += 1;
+                    }
+                    Err(_) => break,
+                }
+            }
+            assert!(
+                decoded_count >= 18,
+                "{codec:?}: only decoded {decoded_count}/20 frames"
+            );
+            eprintln!(
+                "{} -> {}: {decoded_count}/20 frames, avg encode {:.2} ms, avg decode {:.2} ms",
+                enc.implementation(),
+                dec.implementation(),
+                encode_total.as_secs_f64() * 1000.0 / 20.0,
+                decode_total.as_secs_f64() * 1000.0 / decoded_count as f64,
+            );
+        }
     }
 }
