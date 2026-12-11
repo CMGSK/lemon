@@ -17,6 +17,8 @@ mod stream;
 use tokio::sync::{mpsc, watch};
 
 pub use cpu::{CapturedFrame, FrameData};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use gpu::debug_probe as gpu_debug_probe;
 pub use publisher::LocalVideoSource;
 
 use crate::runtime::RUNTIME;

@@ -97,7 +97,7 @@ pub fn buffers(format: &Format) -> Option<Vec<u8>> {
                 ChoiceFlags::empty(),
                 ChoiceEnum::Flags {
                     default: data_types,
-                    flags: Vec::new(),
+                    flags: vec![data_types],
                 },
             ))),
         )],

@@ -1252,4 +1252,86 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    #[ignore = "prints local GStreamer/GPU/DMA-BUF/decoder-teardown diagnostics"]
+    fn nvidia_diagnostics() {
+        use super::*;
+        use std::sync::mpsc;
+
+        gst::init().unwrap();
+        let (maj, min, mic, nano) = gst::version();
+        eprintln!("GStreamer: {maj}.{min}.{mic}.{nano}");
+
+        let elements = [
+            "nvh264enc",
+            "nvautogpuh264enc",
+            "nvav1enc",
+            "nvautogpuav1enc",
+            "nvh264dec",
+            "nvav1dec",
+            "nvvp9dec",
+            "nvvp8dec",
+            "vapostproc",
+            "vah264enc",
+            "vaav1enc",
+            "vah264dec",
+            "glupload",
+            "glcolorscale",
+            "glcolorconvert",
+            "gldownload",
+            "videocrop",
+            "videoscale",
+        ];
+        let present: Vec<&str> = elements
+            .into_iter()
+            .filter(|name| gst::ElementFactory::find(name).is_some())
+            .collect();
+        eprintln!("GStreamer elements present: {present:?}");
+        eprintln!(
+            "will_encode_on_gpu: H264Gpu={}, Av1={}",
+            will_encode_on_gpu(Encoder::H264Gpu),
+            will_encode_on_gpu(Encoder::Av1),
+        );
+
+        #[cfg(target_os = "linux")]
+        eprint!(
+            "GPU capture probe:\n{}",
+            crate::voice::screen_capture::gpu_debug_probe()
+        );
+
+        // Exercise rapid open -> decode -> drop cycles on H.264 to check for
+        // teardown crashes in NVDEC/VA-API `set_state(Null)`.
+        let (w, h) = (640u32, 360u32);
+        let mut nv12 = vec![180u8; (w * h) as usize];
+        nv12.resize((w * h * 3 / 2) as usize, 128);
+        let enc =
+            VideoEncoder::new(Encoder::H264Gpu, w, h, 30, 2_000_000).expect("open H.264 encoder");
+        eprintln!("H.264 encoder: {}", enc.implementation());
+        for cycle in 0..3 {
+            let (tx, rx) = mpsc::channel();
+            let mut dec = VideoDecoder::new(Codec::H264, move |frame| {
+                let _ = tx.send(frame);
+            })
+            .expect("open H.264 decoder");
+            if cycle == 0 {
+                eprintln!(
+                    "H.264 decoder: {} (hw={})",
+                    dec.implementation(),
+                    dec.hardware()
+                );
+            }
+            enc.force_keyframe();
+            for _ in 0..10 {
+                let pkt = enc.encode_nv12(&nv12).expect("encode");
+                dec.push(pkt.data, pkt.pts_ns).expect("push");
+            }
+            let first = rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("decoded at least one frame");
+            let _ = crate::voice::Nv12Frame::from_decoded(first);
+            drop(dec);
+        }
+        eprintln!("3x H.264 decoder open/decode/drop cycles succeeded");
+    }
 }

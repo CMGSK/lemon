@@ -1,5 +1,5 @@
 //! Captured DMA-BUFs converted to NV12 and scaled on the GPU via GStreamer
-//! `vapostproc`.
+//! `vapostproc` (AMD/Intel) or OpenGL/EGL `glupload` (NVIDIA / fallback).
 
 use std::os::fd::{BorrowedFd, IntoRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,27 +37,39 @@ pub struct Region {
     pub height: u32,
 }
 
-/// Whether the GPU converts captured DMA-BUF frames via GStreamer `vapostproc`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GpuBackend {
+    Vaapi,
+    OpenGl,
+}
+
+/// Whether the GPU converts captured DMA-BUF frames via GStreamer `vapostproc`
+/// or OpenGL/EGL (`glupload`).
 pub fn available() -> bool {
     if std::env::var_os("LK_DISABLE_VAAPI_CAPTURE").is_some() {
         return false;
     }
-    gst::init().is_ok() && gst::ElementFactory::find("vapostproc").is_some()
+    if gst::init().is_err() {
+        return false;
+    }
+    vaapi_available() || opengl_available()
 }
 
-/// The DMA-BUF layouts the GPU reads `format` in. Often not linear: AMD's
-/// VA-API driver imports only its own tiled layout.
-pub fn modifiers(format: PixelFormat) -> Vec<u64> {
-    let Some(sink) = gst::ElementFactory::make("vapostproc")
-        .build()
-        .ok()
-        .and_then(|vpp| vpp.static_pad("sink"))
-    else {
-        return Vec::new();
-    };
+fn vaapi_available() -> bool {
+    gst::ElementFactory::find("vapostproc").is_some()
+}
+
+fn opengl_available() -> bool {
+    ["glupload", "glcolorscale", "glcolorconvert", "gldownload"]
+        .into_iter()
+        .all(|name| gst::ElementFactory::find(name).is_some())
+}
+
+/// Extracts DRM modifiers for `format` from `video/x-raw(memory:DMABuf)` caps.
+fn parse_drm_modifiers(caps: &gst::Caps, format: PixelFormat) -> Vec<u64> {
     let fourcc = drm_fourcc(format);
-    let caps = sink.pad_template_caps();
-    caps.iter_with_features()
+    let mut mods: Vec<u64> = caps
+        .iter_with_features()
         .filter(|(_, features)| features.contains(gst_alloc::CAPS_FEATURE_MEMORY_DMABUF))
         .filter_map(|(structure, _)| structure.value("drm-format").ok())
         .flat_map(|value| match value.get::<gst::List>() {
@@ -71,15 +83,79 @@ pub fn modifiers(format: PixelFormat) -> Vec<u64> {
             None if drm_format == fourcc => Some(0),
             _ => None,
         })
-        .collect()
+        .collect();
+    mods.sort_unstable();
+    mods.dedup();
+    mods
+}
+
+/// The DMA-BUF layouts VA-API `vapostproc` reads `format` in.
+pub fn modifiers(format: PixelFormat) -> Vec<u64> {
+    let Some(sink) = gst::ElementFactory::make("vapostproc")
+        .build()
+        .ok()
+        .and_then(|vpp| vpp.static_pad("sink"))
+    else {
+        return Vec::new();
+    };
+    parse_drm_modifiers(&sink.pad_template_caps(), format)
+}
+
+/// Queries the EGL/OpenGL DMA-BUF formats and modifiers supported by `glupload`.
+fn opengl_layouts() -> Vec<(PixelFormat, Vec<u64>)> {
+    let pipeline = gst::Pipeline::new();
+    let (Ok(upload), Ok(convert), Ok(download), Ok(sink)) = (
+        gst::ElementFactory::make("glupload").build(),
+        gst::ElementFactory::make("glcolorconvert").build(),
+        gst::ElementFactory::make("gldownload").build(),
+        gst::ElementFactory::make("fakesink")
+            .property("async", false)
+            .build(),
+    ) else {
+        return Vec::new();
+    };
+    if pipeline
+        .add_many([&upload, &convert, &download, &sink])
+        .is_err()
+        || gst::Element::link_many([&upload, &convert, &download, &sink]).is_err()
+    {
+        return Vec::new();
+    }
+    let filter = gst::Caps::builder("video/x-raw")
+        .features([gst_alloc::CAPS_FEATURE_MEMORY_DMABUF])
+        .field("format", "DMA_DRM")
+        .build();
+    let layouts = if pipeline.set_state(gst::State::Paused).is_ok()
+        && pipeline.state(gst::ClockTime::from_seconds(2)).0.is_ok()
+    {
+        upload
+            .static_pad("sink")
+            .map(|pad| {
+                let caps = pad.query_caps(Some(&filter));
+                PixelFormat::GPU_ALL
+                    .into_iter()
+                    .map(|format| (format, parse_drm_modifiers(&caps, format)))
+                    .filter(|(_, mods)| !mods.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let _ = pipeline.set_state(gst::State::Null);
+    layouts
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PipelineKey {
+    backend: GpuBackend,
     in_w: u32,
     in_h: u32,
     out_w: u32,
     out_h: u32,
+    /// Non-`None` only for OpenGL when `visible` is a strict sub-region
+    /// (`glcolorscale` ignores `VideoCropMeta`, whereas `vapostproc` honors it).
+    gl_crop: Option<Region>,
     resolution: Resolution,
     format: PixelFormat,
     modifier: u64,
@@ -103,6 +179,7 @@ impl Drop for ActivePipeline {
 type FrameDeliver = Arc<dyn Fn(Resolution, CapturedFrame) + Send + Sync>;
 
 pub struct GpuConverter {
+    backend: GpuBackend,
     active: Option<ActivePipeline>,
     layouts: Vec<(PixelFormat, Vec<u64>)>,
     deliver: FrameDeliver,
@@ -116,16 +193,34 @@ impl GpuConverter {
         if !available() {
             return None;
         }
-        let layouts: Vec<_> = PixelFormat::GPU_ALL
-            .into_iter()
-            .map(|format| (format, modifiers(format)))
-            .filter(|(_, modifiers)| !modifiers.is_empty())
-            .collect();
-        (!layouts.is_empty()).then(|| Self {
-            active: None,
-            layouts,
-            deliver: Arc::new(deliver),
-        })
+        let deliver: FrameDeliver = Arc::new(deliver);
+        if vaapi_available() {
+            let layouts: Vec<_> = PixelFormat::GPU_ALL
+                .into_iter()
+                .map(|format| (format, modifiers(format)))
+                .filter(|(_, modifiers)| !modifiers.is_empty())
+                .collect();
+            if !layouts.is_empty() {
+                return Some(Self {
+                    backend: GpuBackend::Vaapi,
+                    active: None,
+                    layouts,
+                    deliver,
+                });
+            }
+        }
+        if opengl_available() {
+            let layouts = opengl_layouts();
+            if !layouts.is_empty() {
+                return Some(Self {
+                    backend: GpuBackend::OpenGl,
+                    active: None,
+                    layouts,
+                    deliver,
+                });
+            }
+        }
+        None
     }
 
     /// Each pixel format with the DMA-BUF layouts the GPU reads it in.
@@ -133,7 +228,7 @@ impl GpuConverter {
         &self.layouts
     }
 
-    /// Submits `image` to `vapostproc` without blocking PipeWire's capture
+    /// Submits `image` to the GPU converter without blocking PipeWire's capture
     /// callback; converted frames flow out of `appsink`'s `new_sample` callback.
     /// Returns `false` if the GPU pipeline failed so the caller falls back to CPU.
     pub fn push(&mut self, image: &DmaBufImage, resolution: Resolution, want_gpu: bool) -> bool {
@@ -147,15 +242,22 @@ impl GpuConverter {
         }
         let visible = image.visible;
         let (out_w, out_h) = resolution.fit(visible.width, visible.height);
+        let cropped = visible.x != 0
+            || visible.y != 0
+            || visible.width != image.width
+            || visible.height != image.height;
         let key = PipelineKey {
+            backend: self.backend,
             in_w: image.width,
             in_h: image.height,
             out_w,
             out_h,
+            gl_crop: (self.backend == GpuBackend::OpenGl && cropped).then_some(visible),
             resolution,
             format: image.format,
             modifier: image.modifier,
-            gpu_out: want_gpu,
+            // Only VA-API exports `memory:VAMemory` for zero-copy VA-API encode.
+            gpu_out: want_gpu && self.backend == GpuBackend::Vaapi,
         };
         if self.active.as_ref().is_none_or(|a| a.key != key) {
             self.active = None;
@@ -298,7 +400,6 @@ fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipel
     appsrc.set_caps(Some(&src_caps));
 
     let colorimetry = if key.out_h >= 720 { "bt709" } else { "bt601" };
-    let vpp = gst::ElementFactory::make("vapostproc").build().ok()?;
     let sink_caps = if key.gpu_out {
         gst::Caps::builder("video/x-raw")
             .features(["memory:VAMemory"])
@@ -345,7 +446,12 @@ fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipel
         let bus_va_ctx = va_context.clone();
         bus.set_sync_handler(move |_, msg| {
             match msg.view() {
-                gst::MessageView::Error(_) => {
+                gst::MessageView::Error(err) => {
+                    eprintln!(
+                        "voice: GPU capture pipeline error: {} ({:?})",
+                        err.error(),
+                        err.debug()
+                    );
                     failed.store(true, Ordering::Relaxed);
                 }
                 gst::MessageView::HaveContext(hc) => {
@@ -362,13 +468,60 @@ fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipel
         });
     }
 
-    pipeline
-        .add_many([appsrc.upcast_ref(), &vpp, appsink.upcast_ref()])
-        .ok()?;
-    gst::Element::link_many([appsrc.upcast_ref(), &vpp, appsink.upcast_ref()]).ok()?;
+    let mut va_element = None;
+    let chain: Vec<gst::Element> = match key.backend {
+        GpuBackend::Vaapi => {
+            let vpp = gst::ElementFactory::make("vapostproc").build().ok()?;
+            va_element = Some(vpp.clone());
+            vec![appsrc.clone().upcast(), vpp, appsink.upcast()]
+        }
+        GpuBackend::OpenGl => {
+            let upload = gst::ElementFactory::make("glupload").build().ok()?;
+            let convert = gst::ElementFactory::make("glcolorconvert").build().ok()?;
+            let download = gst::ElementFactory::make("gldownload").build().ok()?;
+            if let Some(crop) = key.gl_crop
+                && let (Ok(vcrop), Ok(vscale)) = (
+                    gst::ElementFactory::make("videocrop")
+                        .property("left", crop.x as i32)
+                        .property("top", crop.y as i32)
+                        .property("right", key.in_w.saturating_sub(crop.x + crop.width) as i32)
+                        .property(
+                            "bottom",
+                            key.in_h.saturating_sub(crop.y + crop.height) as i32,
+                        )
+                        .build(),
+                    gst::ElementFactory::make("videoscale").build(),
+                )
+            {
+                vec![
+                    appsrc.clone().upcast(),
+                    upload,
+                    convert,
+                    download,
+                    vcrop,
+                    vscale,
+                    appsink.upcast(),
+                ]
+            } else {
+                let scale = gst::ElementFactory::make("glcolorscale").build().ok()?;
+                vec![
+                    appsrc.clone().upcast(),
+                    upload,
+                    scale,
+                    convert,
+                    download,
+                    appsink.upcast(),
+                ]
+            }
+        }
+    };
+    let refs: Vec<&gst::Element> = chain.iter().collect();
+    pipeline.add_many(&refs).ok()?;
+    gst::Element::link_many(&refs).ok()?;
     pipeline.set_state(gst::State::Playing).ok()?;
     if key.gpu_out
         && va_context.lock().ok().is_some_and(|s| s.is_none())
+        && let Some(vpp) = va_element
         && let Some(ctx) = vpp.context("gst.va.display.handle")
         && let Ok(mut slot) = va_context.lock()
     {
@@ -415,6 +568,47 @@ fn gst_video_format(format: PixelFormat) -> gst_video::VideoFormat {
         PixelFormat::Rgba => gst_video::VideoFormat::Rgba,
         _ => gst_video::VideoFormat::Bgrx,
     }
+}
+
+/// Diagnostic dump of VA-API and OpenGL/EGL DMA-BUF capture layouts for tests.
+#[cfg(test)]
+pub(crate) fn debug_probe() -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = gst::init();
+    let va_avail = vaapi_available();
+    let gl_avail = opengl_available();
+    let _ = writeln!(
+        out,
+        "vaapi_available={va_avail}, opengl_available={gl_avail}"
+    );
+    if va_avail {
+        for fmt in PixelFormat::GPU_ALL {
+            let mods = modifiers(fmt);
+            let hex: Vec<String> = mods.iter().map(|m| format!("0x{m:016x}")).collect();
+            let _ = writeln!(out, "  vaapi {fmt:?}: {} mods {:?}", mods.len(), hex);
+        }
+    }
+    if gl_avail {
+        for (fmt, mods) in opengl_layouts() {
+            let hex: Vec<String> = mods.iter().map(|m| format!("0x{m:016x}")).collect();
+            let _ = writeln!(out, "  opengl {fmt:?}: {} mods {:?}", mods.len(), hex);
+        }
+    }
+    match GpuConverter::new(|_, _| {}) {
+        Some(gpu) => {
+            let _ = writeln!(
+                out,
+                "selected GpuConverter backend={:?}, formats={}",
+                gpu.backend,
+                gpu.layouts.len()
+            );
+        }
+        None => {
+            let _ = writeln!(out, "selected GpuConverter backend=None");
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -492,6 +686,68 @@ mod tests {
         assert!(gpu.push(image, resolution, want_gpu));
         rx.recv_timeout(std::time::Duration::from_secs(2))
             .expect("GPU emitted frame")
+    }
+
+    #[test]
+    #[ignore = "needs OpenGL/EGL DMA-BUF"]
+    fn opengl_dmabuf_converter_converts_tiled_and_cropped_frames() {
+        gst::init().unwrap();
+        let layouts = opengl_layouts();
+        assert!(
+            !layouts.is_empty(),
+            "glupload should advertise EGL DMA-BUF modifiers"
+        );
+        eprintln!(
+            "opengl dmabuf layouts: {:?}",
+            layouts
+                .iter()
+                .map(|(f, m)| (*f, m.len()))
+                .collect::<Vec<_>>()
+        );
+
+        let white = gpu_frame("white");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut gpu = GpuConverter {
+            backend: GpuBackend::OpenGl,
+            active: None,
+            layouts,
+            deliver: Arc::new(move |_, frame| {
+                let _ = tx.send(frame);
+            }),
+        };
+        assert!(gpu.push(&white.image, Resolution::Source, true));
+        let frame = rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("OpenGL GPU converter emitted frame");
+        assert_eq!((frame.width, frame.height), (WIDTH, HEIGHT));
+        let luma =
+            &frame.cpu_nv12().expect("CPU NV12 from gldownload")[..(WIDTH * HEIGHT) as usize];
+        assert!(
+            luma.iter().all(|&y| y >= 230),
+            "white came out as {}",
+            luma[0]
+        );
+
+        // Also test cropped visible region (e.g., window capture with padding).
+        let mut bars = gpu_frame("smpte");
+        bars.image.visible = Region {
+            x: 0,
+            y: 0,
+            width: 64,
+            height: 240,
+        };
+        assert!(gpu.push(&bars.image, Resolution::Source, false));
+        let cropped = rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("OpenGL GPU converter emitted cropped frame");
+        assert_eq!((cropped.width, cropped.height), (64, 240));
+        let crop_luma = &cropped.cpu_nv12().unwrap()[..64 * 240];
+        assert!(
+            crop_luma.iter().all(|&y| y >= 230),
+            "cropped white bar came out from {:?} to {:?}",
+            crop_luma.iter().min(),
+            crop_luma.iter().max()
+        );
     }
 
     #[test]
