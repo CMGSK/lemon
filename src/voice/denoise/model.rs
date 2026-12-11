@@ -2,7 +2,7 @@
 //! out, with the recurrent state carried between frames.
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use anyhow::Context as _;
 use ort::environment::Environment;
@@ -115,7 +115,7 @@ fn open_session(path: &Path) -> anyhow::Result<Session> {
     // with spinning off avoids waking/spinning helper threads on a mostly-idle
     // audio thread.
     let session = (|| -> ort::Result<Session> {
-        Session::builder(env)?
+        Session::builder(&env)?
             .with_auto_device(AutoDevicePolicy::PreferCPU)?
             .with_optimization_level(GraphOptimizationLevel::All)?
             .with_intra_threads(1)?
@@ -128,16 +128,18 @@ fn open_session(path: &Path) -> anyhow::Result<Session> {
     Ok(session)
 }
 
-fn ort_env() -> anyhow::Result<&'static Environment> {
-    static ENV: OnceLock<Environment> = OnceLock::new();
-    if let Some(env) = ENV.get() {
-        return Ok(env);
+fn ort_env() -> anyhow::Result<Environment> {
+    static ENV: Mutex<Option<Environment>> = Mutex::new(None);
+    let mut guard = ENV.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(env) = guard.as_ref() {
+        return Ok(env.clone());
     }
     let env = ort::init()
         .with_name("lemon")
         .with_telemetry(false)
         .build()?;
-    Ok(ENV.get_or_init(|| env))
+    *guard = Some(env.clone());
+    Ok(env)
 }
 
 /// The model's custom metadata, which says how to frame audio for it and how
