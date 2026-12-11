@@ -113,9 +113,12 @@ impl Nv12Frame {
                 .and_then(|s| extract_cpu_nv12(s, self.width, self.height))
                 .unwrap_or_else(|| CpuNv12 {
                     stride_y: self.width,
-                    stride_uv: self.width,
+                    stride_uv: self.width.next_multiple_of(2),
                     y: vec![16; (self.width * self.height) as usize],
-                    uv: vec![128; (self.width * self.height.div_ceil(2)) as usize],
+                    uv: vec![
+                        128;
+                        (self.width.next_multiple_of(2) * self.height.div_ceil(2)) as usize
+                    ],
                 })
         })
     }
@@ -148,16 +151,29 @@ fn extract_cpu_nv12(sample: &gst::Sample, width: u32, height: u32) -> Option<Cpu
         if offs.len() < 2 || strides.len() < 2 {
             return None;
         }
-        (offs[0], offs[1], strides[0] as u32, strides[1] as u32)
+        (
+            offs[0],
+            offs[1],
+            u32::try_from(strides[0]).ok()?,
+            u32::try_from(strides[1]).ok()?,
+        )
     } else {
-        (0, (width * height) as usize, width, width)
+        (
+            0,
+            width.checked_mul(height)? as usize,
+            width,
+            width.next_multiple_of(2),
+        )
     };
+    if stride_y < width || stride_uv < width.next_multiple_of(2) {
+        return None;
+    }
     let map = buf.map_readable().ok()?;
     let slice = map.as_slice();
     let y_len = stride_y as usize * height as usize;
     let uv_len = stride_uv as usize * height.div_ceil(2) as usize;
-    let y = slice.get(off_y..off_y + y_len)?.to_vec();
-    let uv = slice.get(off_uv..off_uv + uv_len)?.to_vec();
+    let y = slice.get(off_y..off_y.checked_add(y_len)?)?.to_vec();
+    let uv = slice.get(off_uv..off_uv.checked_add(uv_len)?)?.to_vec();
     Some(CpuNv12 {
         stride_y,
         stride_uv,

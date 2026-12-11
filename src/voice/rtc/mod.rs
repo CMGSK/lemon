@@ -4,6 +4,8 @@
 pub mod e2ee;
 pub mod peer;
 mod publications;
+mod relay;
 pub mod room;
+mod sdp;
 mod signal;
 pub mod stun;

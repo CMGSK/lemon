@@ -235,13 +235,14 @@ impl Drop for MicState {
 }
 
 struct RemoteAudioDecoder {
-    packet_tx: tokio_mpsc::UnboundedSender<(Arc<[u8]>, u64)>,
+    packet_tx: tokio_mpsc::Sender<(Arc<[u8]>, u64, Instant)>,
+    active: Arc<std::sync::Mutex<bool>>,
     connection_id: Option<String>,
 }
 
 async fn publish_microphone(
     room: &LiveKitRoom,
-    mic_pcm_rx: Option<tokio_mpsc::Receiver<Vec<i16>>>,
+    mic_pcm_rx: Option<tokio_mpsc::Receiver<super::audio_io::MicFrame>>,
     bitrate: &Arc<AtomicU64>,
     stop: &Arc<AtomicBool>,
 ) -> Option<PublishedTrack> {
@@ -262,7 +263,7 @@ async fn publish_microphone(
     let enc_bitrate = bitrate.clone();
     let enc_stop = stop.clone();
 
-    std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("lemon-mic-opus".into())
         .spawn(move || {
             let mut applied_br = enc_bitrate.load(Ordering::Relaxed);
@@ -270,19 +271,26 @@ async fn publish_microphone(
                 Ok(e) => e,
                 Err(e) => {
                     eprintln!("voice: mic opus encoder failed: {e}");
+                    RUNTIME.spawn(async move {
+                        let _ = enc_room.unpublish_track(enc_track).await;
+                    });
                     return;
                 }
             };
             while !enc_stop.load(Ordering::Relaxed) {
-                let Some(pcm) = pcm_rx.blocking_recv() else {
+                let Some(mut frame) = pcm_rx.blocking_recv() else {
                     break;
                 };
+                let Some(pcm) = frame.process() else { continue };
                 let want_br = enc_bitrate.load(Ordering::Relaxed);
                 if want_br != applied_br {
                     encoder.set_bitrate(want_br);
                     applied_br = want_br;
                 }
-                if let Ok((pkt, ts)) = encoder.encode_20ms(&pcm) {
+                if let Ok((pkt, ts)) = encoder.encode_20ms(&pcm)
+                    && frame.current()
+                    && !enc_stop.load(Ordering::Acquire)
+                {
                     enc_room.write_frame(
                         &enc_track,
                         MediaTime::new(ts, Frequency::FORTY_EIGHT_KHZ),
@@ -291,7 +299,11 @@ async fn publish_microphone(
                 }
             }
         })
-        .ok();
+    {
+        eprintln!("voice: starting microphone thread: {error}");
+        let _ = room.unpublish_track(track).await;
+        return None;
+    }
 
     Some(track)
 }
@@ -366,7 +378,7 @@ impl Live {
         }
         self.share = None;
         self.screenshare.stop();
-        self.remote_audio.clear();
+        self.stop_remote_audio();
         self.room.close().await;
     }
 
@@ -396,7 +408,9 @@ impl Live {
     async fn update_playback(&self) {
         for participant in self.room.remote_participants().await.values() {
             for publication in participant.publications.values() {
-                if publication.kind == TrackKind::Audio {
+                if publication.kind == TrackKind::Audio
+                    && self.remote_audio.contains_key(&publication.sid)
+                {
                     self.play(publication).await;
                 }
             }
@@ -441,6 +455,22 @@ impl Live {
         }
     }
 
+    fn stop_remote_audio(&mut self) {
+        for (sid, worker) in std::mem::take(&mut self.remote_audio) {
+            self.retire_audio(&sid, worker);
+        }
+    }
+
+    fn retire_audio(&self, sid: &TrackSid, worker: RemoteAudioDecoder) {
+        *worker.active.lock().unwrap() = false;
+        if let Some(conn) = worker.connection_id {
+            self.speaking.forget(&conn);
+        }
+        if let Some(audio) = &self.audio {
+            audio.remove_remote_track(sid);
+        }
+    }
+
     fn spawn_remote_audio(&mut self, publication: &RemotePublication) {
         let sid = publication.sid.clone();
         let connection_id = if publication.source == TrackSource::Microphone {
@@ -448,13 +478,18 @@ impl Live {
         } else {
             None
         };
-        let (tx, mut rx) = tokio_mpsc::unbounded_channel::<(Arc<[u8]>, u64)>();
+        if let Some(old) = self.remote_audio.remove(&sid) {
+            self.retire_audio(&sid, old);
+        }
+        let (tx, mut rx) = tokio_mpsc::channel::<(Arc<[u8]>, u64, Instant)>(5);
+        let active = Arc::new(std::sync::Mutex::new(true));
+        let running = active.clone();
         let audio = self.audio.clone();
         let speaking = self.speaking.clone();
         let conn_for_thread = connection_id.clone();
         let sid_for_thread = sid.clone();
 
-        std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("lemon-opus-decode".into())
             .spawn(move || {
                 let decoder = match OpusDecoder::new() {
@@ -464,8 +499,15 @@ impl Live {
                         return;
                     }
                 };
-                while let Some((pkt, pts_ns)) = rx.blocking_recv() {
+                while let Some((pkt, pts_ns, received)) = rx.blocking_recv() {
+                    if received.elapsed() > Duration::from_millis(100) {
+                        continue;
+                    }
                     if let Ok(Some(pcm)) = decoder.decode(&pkt, pts_ns) {
+                        let guard = running.lock().unwrap();
+                        if !*guard {
+                            break;
+                        }
                         if let Some(conn) = &conn_for_thread {
                             speaking.note_remote(conn, &pcm);
                         }
@@ -475,12 +517,16 @@ impl Live {
                     }
                 }
             })
-            .ok();
+        {
+            eprintln!("voice: failed to start audio decoder: {error}");
+            return;
+        }
 
         self.remote_audio.insert(
             sid,
             RemoteAudioDecoder {
                 packet_tx: tx,
+                active,
                 connection_id,
             },
         );
@@ -506,14 +552,10 @@ impl Live {
             }
             RoomEvent::TrackUnsubscribed { publication, .. } => {
                 if let Some(removed) = self.remote_audio.remove(&publication.sid) {
-                    if let Some(conn) = removed.connection_id {
-                        self.speaking.forget(&conn);
-                    }
-                    if let Some(audio) = &self.audio {
-                        audio.remove_remote_track(&publication.sid);
-                    }
+                    self.retire_audio(&publication.sid, removed);
                 }
             }
+            RoomEvent::Reconnecting => self.stop_remote_audio(),
             RoomEvent::KeyframeRequested(track) => {
                 if let Some(share) = &self.share {
                     share.request_keyframe(*track);
@@ -536,14 +578,16 @@ impl Live {
 
         // Route owned MediaData without cloning payload buffers.
         if let RoomEvent::MediaData {
-            track_sid, data, ..
+            track_sid,
+            data,
+            lease,
         } = event
         {
             if let Some(dec) = self.remote_audio.get(&track_sid) {
                 let pts_ns = ((u128::from(data.time.numer()) * 1_000_000_000) / 48_000) as u64;
-                let _ = dec.packet_tx.send((data.data, pts_ns));
+                let _ = dec.packet_tx.try_send((data.data, pts_ns, lease.received));
             } else {
-                self.screenshare.push_video_media(&track_sid, data);
+                self.screenshare.push_video_media(&track_sid, data, lease);
             }
             return true;
         }

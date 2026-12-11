@@ -1,8 +1,11 @@
 //! GStreamer hardware (VA-API) and software video encoder/decoder pipelines
 //! with zero-copy `VAMemory` encode and DMA-BUF decode export.
 
-use std::collections::VecDeque;
-use std::str::FromStr as _;
+mod decoder;
+mod keyframe;
+
+pub use decoder::{DecodedVideoFrame, VideoDecoder};
+pub use keyframe::is_keyframe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,14 +13,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use gstreamer as gst;
 use gstreamer::prelude::*;
-use gstreamer_allocators as gst_alloc;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use str0m::format::Codec;
 
 use super::screen_capture::{CapturedFrame, FrameData};
 use super::share_settings::Encoder;
-use super::types::{ColorMatrix, Colorimetry, DmaBufFrame, DmaBufPlane};
 
 fn va_encoder_factory(codec: Codec) -> Option<&'static str> {
     if std::env::var_os("LK_DISABLE_VAAPI_ENCODER").is_some() || gst::init().is_err() {
@@ -157,7 +158,6 @@ pub struct VideoEncoder {
     encoder: gst::Element,
     va_context: Option<gst::Context>,
     backend: Backend,
-    hardware: bool,
     cpu_caps: gst::Caps,
     active_caps: Mutex<Option<gst::Caps>>,
     implementation: String,
@@ -214,6 +214,37 @@ impl VideoEncoder {
             }
         };
 
+        Self::open(backend, width, height, fps, bitrate_bps, va_context)
+    }
+
+    pub fn software(
+        setting: Encoder,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: u64,
+    ) -> Result<Self> {
+        gst::init()?;
+        let backend = match setting {
+            Encoder::H264Gpu | Encoder::H264Cpu => Backend::OpenH264,
+            Encoder::Av1 => Backend::Av1Sw,
+            Encoder::Vp9 => Backend::Vp9Sw,
+        };
+        Self::open(backend, width, height, fps, bitrate_bps, None)
+    }
+
+    pub fn software_only(&self) -> bool {
+        self.backend.is_software()
+    }
+
+    fn open(
+        backend: Backend,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: u64,
+        va_context: Option<&gst::Context>,
+    ) -> Result<Self> {
         let pipeline = gst::Pipeline::new();
         let appsrc = gst_app::AppSrc::builder()
             .name("vid_src")
@@ -308,7 +339,7 @@ impl VideoEncoder {
                 let enc = gst::ElementFactory::make("av1enc")
                     .name("vid_enc")
                     .property("target-bitrate", bitrate_kbps)
-                    .property("cpu-used", 8u32)
+                    .property("cpu-used", 8i32)
                     .property("lag-in-frames", 0u32)
                     .property_from_str("usage-profile", "realtime")
                     .build()
@@ -398,6 +429,9 @@ impl VideoEncoder {
 
         pipeline
             .set_state(gst::State::Playing)
+            .inspect_err(|_| {
+                let _ = pipeline.set_state(gst::State::Null);
+            })
             .context("start video encoder pipeline")?;
 
         Ok(Self {
@@ -407,7 +441,6 @@ impl VideoEncoder {
             encoder,
             va_context: bound_va,
             backend,
-            hardware: backend.is_vaapi(),
             cpu_caps: src_caps,
             active_caps: Mutex::new(None),
             implementation,
@@ -477,9 +510,10 @@ impl VideoEncoder {
     pub fn encode_frame(&mut self, frame: &CapturedFrame) -> Result<Option<EncodedVideoPacket>> {
         match &frame.data {
             FrameData::Gpu { sample, va_context } => {
-                if !self.hardware {
-                    // Brief transition frame while capture switches from GPU to CPU output.
-                    return Ok(None);
+                if !self.backend.is_vaapi() {
+                    let bytes = crate::voice::frame_pixels::packed_nv12(frame)
+                        .context("could not map VA frame for software encoding")?;
+                    return self.encode_nv12(&bytes).map(Some);
                 }
                 if !same_va_display(self.va_context.as_ref(), Some(va_context)) {
                     return Err(anyhow!("VA-API display context changed"));
@@ -577,532 +611,6 @@ impl Drop for VideoEncoder {
     fn drop(&mut self) {
         let _ = self.pipeline.set_state(gst::State::Null);
     }
-}
-
-/// A decoded frame held directly in GPU video memory as zero-copy NV12 DMA-BUF
-/// planes (with its `gst::Sample` keeping the fds alive), or in system memory NV12.
-pub struct DecodedVideoFrame {
-    pub sample: gst::Sample,
-    pub width: u32,
-    pub height: u32,
-    pub colorimetry: Colorimetry,
-    /// Media timestamp in nanoseconds (from the RTP 90 kHz clock), used by the
-    /// stream surface presenter to smooth jitter bursts.
-    pub pts_ns: Option<u64>,
-    pub dmabuf: Option<DmaBufFrame>,
-    pub decode_time: Duration,
-}
-
-/// GStreamer VA-API (with automatic software fallback) video decoder.
-///
-/// Decoded frames are pushed directly from `appsink`'s `new_sample` callback so
-/// non-emitting packets (parameter sets, AV1 hidden frames, DPB reorder) never
-/// stall the decode thread on a polling timeout.
-pub struct VideoDecoder {
-    pipeline: gst::Pipeline,
-    appsrc: gst_app::AppSrc,
-    implementation: String,
-    hardware: bool,
-    /// Maps pushed frame PTS (ns) -> push wallclock for accurate decode latency.
-    in_flight: Arc<Mutex<VecDeque<(u64, Instant)>>>,
-    /// `vp9parse` reads the frame size only from a keyframe. Fed a delta
-    /// first, it announces caps without a size, `vavp9dec` refuses them, and
-    /// the pipeline stops for good. So VP9 waits for its first keyframe.
-    awaiting_keyframe: bool,
-}
-
-impl VideoDecoder {
-    pub fn new(
-        codec: Codec,
-        on_frame: impl Fn(DecodedVideoFrame) + Send + Sync + 'static,
-    ) -> Result<Self> {
-        gst::init()?;
-
-        let disable_nvdec = std::env::var_os("LK_DISABLE_NVDEC").is_some();
-        let disable_vaapi = std::env::var_os("LK_DISABLE_VAAPI_DECODER").is_some();
-        let disable_dmabuf = std::env::var_os("LK_VAAPI_NO_DMABUF").is_some();
-
-        let (src_caps, parser_name, nv_dec, va_dec, sw_dec) = match codec {
-            Codec::H264 => (
-                gst::Caps::builder("video/x-h264")
-                    .field("stream-format", "byte-stream")
-                    .field("alignment", "au")
-                    .build(),
-                Some("h264parse"),
-                "nvh264dec",
-                "vah264dec",
-                "avdec_h264",
-            ),
-            Codec::Av1 => (
-                gst::Caps::builder("video/x-av1")
-                    .field("stream-format", "obu-stream")
-                    .field("alignment", "tu")
-                    .build(),
-                Some("av1parse"),
-                "nvav1dec",
-                "vaav1dec",
-                "av1dec",
-            ),
-            Codec::Vp9 => (
-                gst::Caps::builder("video/x-vp9").build(),
-                Some("vp9parse"),
-                "nvvp9dec",
-                "vavp9dec",
-                "vp9dec",
-            ),
-            Codec::Vp8 => (
-                gst::Caps::builder("video/x-vp8").build(),
-                None,
-                "nvvp8dec",
-                "vavp8dec",
-                "vp8dec",
-            ),
-            other => return Err(anyhow!("unsupported decode codec: {other:?}")),
-        };
-
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum DecBackend {
-            Nvdec,
-            Vaapi,
-            Software,
-        }
-
-        // Prefer native NVDEC over VA-API so NVIDIA machines with
-        // `nvidia-vaapi-driver` installed use NVDEC directly.
-        let (dec_backend, dec_name) =
-            if !disable_nvdec && gst::ElementFactory::find(nv_dec).is_some() {
-                (DecBackend::Nvdec, nv_dec)
-            } else if !disable_vaapi && gst::ElementFactory::find(va_dec).is_some() {
-                (DecBackend::Vaapi, va_dec)
-            } else {
-                (DecBackend::Software, sw_dec)
-            };
-        let hardware = dec_backend != DecBackend::Software;
-        let zero_copy_dmabuf = dec_backend == DecBackend::Vaapi && !disable_dmabuf;
-
-        let pipeline = gst::Pipeline::new();
-        let appsrc = gst_app::AppSrc::builder()
-            .name("dec_src")
-            .format(gst::Format::Time)
-            .is_live(true)
-            .do_timestamp(false)
-            .build();
-        appsrc.set_caps(Some(&src_caps));
-
-        let decoder = gst::ElementFactory::make(dec_name)
-            .name("vid_dec")
-            .build()
-            .with_context(|| format!("create {dec_name}"))?;
-        if decoder.has_property("discard-corrupted-frames") {
-            decoder.set_property("discard-corrupted-frames", true);
-        }
-        // Enable very-low-latency DPB bumping for Main/High profile WebRTC
-        // H.264 streams without B-frames (`auto` only does this for Baseline).
-        if decoder.has_property("compliance") {
-            decoder.set_property_from_str("compliance", "flexible");
-        }
-
-        let nv12_caps = gst::Caps::builder("video/x-raw")
-            .field("format", "NV12")
-            .build();
-        let sink_caps = if zero_copy_dmabuf {
-            // Prefer zero-copy DMA-BUF on VA-API, falling back to NV12 if a
-            // VA-API driver cannot export `DMA_DRM`.
-            let mut caps = gst::Caps::builder("video/x-raw")
-                .features([gst_alloc::CAPS_FEATURE_MEMORY_DMABUF])
-                .field("format", "DMA_DRM")
-                .build();
-            caps.merge(nv12_caps);
-            caps
-        } else {
-            nv12_caps
-        };
-
-        let appsink = gst_app::AppSink::builder()
-            .name("dec_sink")
-            .caps(&sink_caps)
-            .sync(false)
-            .drop(false)
-            .max_buffers(2)
-            .build();
-
-        if zero_copy_dmabuf && let Some(sink_pad) = appsink.static_pad("sink") {
-            sink_pad.add_probe(gst::PadProbeType::QUERY_DOWNSTREAM, |_pad, info| {
-                if let Some(gst::PadProbeData::Query(query)) = &mut info.data
-                    && let gst::QueryViewMut::Allocation(alloc) = query.view_mut()
-                {
-                    alloc.add_allocation_meta::<gst_video::VideoMeta>(None);
-                }
-                gst::PadProbeReturn::Ok
-            });
-        }
-
-        let in_flight: Arc<Mutex<VecDeque<(u64, Instant)>>> =
-            Arc::new(Mutex::new(VecDeque::with_capacity(16)));
-        let cb_in_flight = in_flight.clone();
-        let last_emitted_pts = Mutex::new(None::<u64>);
-        appsink.set_callbacks(
-            gst_app::AppSinkCallbacks::builder()
-                .new_sample(move |sink| {
-                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    let Some(decoded) = finish_decoded_sample(
-                        sample,
-                        zero_copy_dmabuf,
-                        &cb_in_flight,
-                        &last_emitted_pts,
-                    ) else {
-                        return Ok(gst::FlowSuccess::Ok);
-                    };
-                    on_frame(decoded);
-                    Ok(gst::FlowSuccess::Ok)
-                })
-                .build(),
-        );
-
-        let mut chain: Vec<gst::Element> = vec![appsrc.clone().upcast()];
-        if let Some(p_name) = parser_name {
-            chain.push(
-                gst::ElementFactory::make(p_name)
-                    .build()
-                    .with_context(|| format!("create {p_name}"))?,
-            );
-        }
-        chain.push(decoder);
-        if !hardware {
-            // Software decoders may output I420; convert to NV12 so downstream is uniform.
-            chain.push(gst::ElementFactory::make("videoconvert").build()?);
-        }
-        chain.push(appsink.upcast());
-
-        let refs: Vec<&gst::Element> = chain.iter().collect();
-        pipeline.add_many(&refs)?;
-        gst::Element::link_many(&refs)?;
-
-        pipeline
-            .set_state(gst::State::Playing)
-            .context("start video decoder pipeline")?;
-
-        let implementation = match dec_backend {
-            DecBackend::Nvdec => format!("NVDEC ({dec_name})"),
-            DecBackend::Vaapi => format!("VA-API ({dec_name})"),
-            DecBackend::Software => format!("{dec_name} (SW)"),
-        };
-
-        Ok(Self {
-            pipeline,
-            appsrc,
-            implementation,
-            hardware,
-            in_flight,
-            awaiting_keyframe: codec == Codec::Vp9,
-        })
-    }
-
-    pub fn implementation(&self) -> &str {
-        &self.implementation
-    }
-
-    pub fn hardware(&self) -> bool {
-        self.hardware
-    }
-
-    /// Feeds one encoded access unit into the decoder without blocking for output.
-    pub fn push(&mut self, data: Arc<[u8]>, pts_ns: u64) -> Result<()> {
-        if self.awaiting_keyframe {
-            if !is_vp9_keyframe(&data) {
-                return Ok(());
-            }
-            self.awaiting_keyframe = false;
-        }
-        // Wrap the Arc<[u8]> directly as read-only GstMemory (zero memcpy).
-        let mut buf = gst::Buffer::from_slice(data);
-        buf.get_mut()
-            .unwrap()
-            .set_pts(gst::ClockTime::from_nseconds(pts_ns));
-
-        if let Ok(mut queue) = self.in_flight.lock() {
-            if queue.len() >= 32 {
-                queue.pop_front();
-            }
-            queue.push_back((pts_ns, Instant::now()));
-        }
-
-        self.appsrc
-            .push_buffer(buf)
-            .map_err(|e| anyhow!("decoder appsrc push_buffer: {e:?}"))?;
-        Ok(())
-    }
-}
-
-/// Drop frames that step backwards by less than this (stale/reordered frames),
-/// while still allowing a full clock reset after a sender restart or wraparound.
-const ROLLBACK_WINDOW_NS: u64 = 2_000_000_000;
-
-fn finish_decoded_sample(
-    sample: gst::Sample,
-    zero_copy_dmabuf: bool,
-    in_flight: &Mutex<VecDeque<(u64, Instant)>>,
-    last_emitted_pts: &Mutex<Option<u64>>,
-) -> Option<DecodedVideoFrame> {
-    let sample_pts = sample
-        .buffer()
-        .and_then(|b| b.pts())
-        .map(gst::ClockTime::nseconds);
-    if let (Some(pts), Ok(mut prev)) = (sample_pts, last_emitted_pts.lock()) {
-        if let Some(last) = *prev
-            && pts < last
-            && last - pts < ROLLBACK_WINDOW_NS
-        {
-            return None;
-        }
-        *prev = Some(pts);
-    }
-    let decode_time = in_flight
-        .lock()
-        .ok()
-        .and_then(|mut queue| {
-            if let Some(pts) = sample_pts {
-                while let Some(&(queued_pts, pushed_at)) = queue.front() {
-                    queue.pop_front();
-                    if queued_pts == pts {
-                        return Some(pushed_at.elapsed());
-                    }
-                    if queued_pts > pts {
-                        // Out-of-order PTS; put back and fall back to zero.
-                        queue.push_front((queued_pts, pushed_at));
-                        break;
-                    }
-                }
-                None
-            } else {
-                queue.pop_front().map(|(_, pushed_at)| pushed_at.elapsed())
-            }
-        })
-        .unwrap_or_default();
-
-    let caps = sample.caps()?;
-    let structure = caps.structure(0)?;
-    let width = structure.get::<i32>("width").ok()? as u32;
-    let height = structure.get::<i32>("height").ok()? as u32;
-    let colorimetry = parse_colorimetry(structure, height);
-
-    let dmabuf = if zero_copy_dmabuf {
-        extract_dmabuf_frame(&sample, structure, width, height)
-    } else {
-        None
-    };
-
-    Some(DecodedVideoFrame {
-        sample,
-        width,
-        height,
-        colorimetry,
-        pts_ns: sample_pts,
-        dmabuf,
-        decode_time,
-    })
-}
-
-fn parse_colorimetry(structure: &gst::StructureRef, height: u32) -> Colorimetry {
-    let default = Colorimetry::default_for_height(height);
-    let Ok(raw) = structure.get::<&str>("colorimetry") else {
-        return default;
-    };
-    let Ok(parsed) = gst_video::VideoColorimetry::from_str(raw) else {
-        return default;
-    };
-    let matrix = match parsed.matrix() {
-        gst_video::VideoColorMatrix::Bt709 => ColorMatrix::Bt709,
-        gst_video::VideoColorMatrix::Bt601
-        | gst_video::VideoColorMatrix::Fcc
-        | gst_video::VideoColorMatrix::Smpte240m => ColorMatrix::Bt601,
-        _ => default.matrix,
-    };
-    let full_range = match parsed.range() {
-        gst_video::VideoColorRange::Range0_255 => true,
-        gst_video::VideoColorRange::Range16_235 => false,
-        _ => default.full_range,
-    };
-    Colorimetry { matrix, full_range }
-}
-
-impl Drop for VideoDecoder {
-    fn drop(&mut self) {
-        let _ = self.pipeline.set_state(gst::State::Null);
-    }
-}
-
-/// Whether an encoded access unit carries a random-access keyframe for `codec`.
-pub fn is_keyframe(codec: Codec, data: &[u8]) -> bool {
-    match codec {
-        Codec::H264 => is_h264_keyframe(data),
-        Codec::Av1 => is_av1_keyframe(data),
-        Codec::Vp9 => is_vp9_keyframe(data),
-        Codec::Vp8 => data.first().is_some_and(|&byte| byte & 0x01 == 0),
-        _ => false,
-    }
-}
-
-fn is_h264_keyframe(data: &[u8]) -> bool {
-    let mut i = 0;
-    while i + 3 < data.len() {
-        let start_len = if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
-            3
-        } else if i + 4 < data.len()
-            && data[i] == 0
-            && data[i + 1] == 0
-            && data[i + 2] == 0
-            && data[i + 3] == 1
-        {
-            4
-        } else {
-            i += 1;
-            continue;
-        };
-        let nal_idx = i + start_len;
-        if nal_idx < data.len() && (data[nal_idx] & 0x1F) == 5 {
-            return true;
-        }
-        i = nal_idx;
-    }
-    false
-}
-
-/// An AV1 random-access temporal unit opens with a Sequence Header OBU (type 1),
-/// optionally preceded by a Temporal Delimiter OBU (type 2).
-fn is_av1_keyframe(data: &[u8]) -> bool {
-    let mut i = 0;
-    while i < data.len() {
-        let header = data[i];
-        let obu_type = (header >> 3) & 0x0F;
-        if obu_type == 1 {
-            return true;
-        }
-        if obu_type == 6 || obu_type == 3 {
-            // Reached a frame without seeing a sequence header.
-            return false;
-        }
-        let has_extension = header & 0x04 != 0;
-        let has_size = header & 0x02 != 0;
-        let header_end = i + 1 + usize::from(has_extension);
-        if !has_size || header_end > data.len() {
-            return false;
-        }
-        let mut size = 0usize;
-        let mut leb_len = 0usize;
-        for (k, &byte) in data[header_end..].iter().take(5).enumerate() {
-            size |= usize::from(byte & 0x7F) << (7 * k);
-            leb_len = k + 1;
-            if byte & 0x80 == 0 {
-                break;
-            }
-        }
-        let Some(next) = header_end
-            .checked_add(leb_len)
-            .and_then(|p| p.checked_add(size))
-        else {
-            return false;
-        };
-        if next <= i || next > data.len() {
-            return false;
-        }
-        i = next;
-    }
-    false
-}
-
-/// Reads `frame_type` from a VP9 uncompressed header (VP9 spec 6.2), which
-/// starts with frame_marker(2), profile_low(1), profile_high(1), a reserved
-/// bit for profile 3, show_existing_frame(1), then frame_type(1), 0 for a key.
-fn is_vp9_keyframe(frame: &[u8]) -> bool {
-    let Some(&byte) = frame.first() else {
-        return false;
-    };
-    if byte >> 6 != 0b10 {
-        return false;
-    }
-    let profile = ((byte >> 5) & 1) | (((byte >> 4) & 1) << 1);
-    let show_existing_frame_bit = if profile == 3 { 2 } else { 3 };
-    let show_existing_frame = (byte >> show_existing_frame_bit) & 1;
-    let frame_type = (byte >> (show_existing_frame_bit - 1)) & 1;
-    show_existing_frame == 0 && frame_type == 0
-}
-
-fn extract_dmabuf_frame(
-    sample: &gst::Sample,
-    structure: &gst::StructureRef,
-    width: u32,
-    height: u32,
-) -> Option<DmaBufFrame> {
-    let buf = sample.buffer()?;
-    let n_mem = buf.n_memory();
-    if n_mem == 0 {
-        return None;
-    }
-
-    let modifier = structure
-        .get::<&str>("drm-format")
-        .ok()
-        .and_then(|fmt| {
-            let (_, mod_str) = fmt.split_once(':')?;
-            let hex = mod_str
-                .strip_prefix("0x")
-                .or_else(|| mod_str.strip_prefix("0X"))
-                .unwrap_or(mod_str);
-            u64::from_str_radix(hex, 16).ok()
-        })
-        .unwrap_or(0);
-
-    let meta = buf.meta::<gst_video::VideoMeta>();
-    let (off0, off1, stride0, stride1) = if let Some(meta) = meta {
-        let offsets = meta.offset();
-        let strides = meta.stride();
-        if offsets.len() < 2 || strides.len() < 2 {
-            return None;
-        }
-        (
-            offsets[0] as u32,
-            offsets[1] as u32,
-            strides[0] as u32,
-            strides[1] as u32,
-        )
-    } else {
-        (0, width * height, width, width)
-    };
-
-    let mem0 = buf.peek_memory(0);
-    let dmabuf0 = mem0.downcast_memory_ref::<gst_alloc::DmaBufMemory>()?;
-    let fd0 = dmabuf0.fd();
-    let base_off0 = mem0.offset() as u32;
-
-    let (fd1, base_off1, plane1_off) = if n_mem >= 2 {
-        let mem1 = buf.peek_memory(1);
-        let dmabuf1 = mem1.downcast_memory_ref::<gst_alloc::DmaBufMemory>()?;
-        let mem0_size = mem0.size() as u32;
-        let rel = off1.saturating_sub(mem0_size);
-        (dmabuf1.fd(), mem1.offset() as u32, rel)
-    } else {
-        (fd0, base_off0, off1)
-    };
-
-    Some(DmaBufFrame {
-        width: width as i32,
-        height: height as i32,
-        planes: [
-            DmaBufPlane {
-                fd: fd0,
-                offset: base_off0 + off0,
-                pitch: stride0,
-                modifier,
-            },
-            DmaBufPlane {
-                fd: fd1,
-                offset: base_off1 + plane1_off,
-                pitch: stride1,
-                modifier,
-            },
-        ],
-    })
 }
 
 #[cfg(test)]

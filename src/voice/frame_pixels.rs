@@ -238,6 +238,30 @@ struct Nv12View<'a> {
     colorimetry: Colorimetry,
 }
 
+/// Read back a VA frame only when the hardware encoder has failed.
+pub(super) fn packed_nv12(frame: &CapturedFrame) -> Option<Vec<u8>> {
+    with_cpu_nv12(frame, |view| {
+        let mut bytes = Vec::new();
+        for (plane, stride, width, rows) in [
+            (view.y, view.stride_y, view.width, view.height),
+            (
+                view.uv,
+                view.stride_uv,
+                view.width.next_multiple_of(2),
+                view.height.div_ceil(2),
+            ),
+        ] {
+            if stride < width || width == 0 {
+                return None;
+            }
+            for row in plane.chunks_exact(stride).take(rows) {
+                bytes.extend_from_slice(&row[..width]);
+            }
+        }
+        Some(bytes)
+    })
+}
+
 fn with_cpu_nv12<T>(
     captured: &CapturedFrame,
     f: impl FnOnce(Nv12View<'_>) -> Option<T>,

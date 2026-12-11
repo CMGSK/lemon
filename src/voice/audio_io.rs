@@ -6,11 +6,13 @@
 //!   share audio) with per-track volume/mute/deafen, and plays them via
 //!   PipeWire (`48 kHz` stereo F32LE).
 
+use arc_swap::ArcSwap;
+use crossbeam_queue::ArrayQueue;
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, atomic::AtomicBool};
 
 use pipewire as pw;
 use pw::properties::properties;
@@ -31,30 +33,88 @@ const MAX_TRACK_BUFFER_SAMPLES: usize = (SAMPLE_RATE as usize / 5) * 2;
 const JITTER_PREFILL_SAMPLES: usize = (SAMPLE_RATE as usize / 25) * 2;
 
 struct TrackPlayback {
-    queue: VecDeque<f32>,
-    primed: bool,
-    gain: f32,
-    enabled: bool,
+    queue: ArrayQueue<[i16; 2]>,
+    primed: AtomicBool,
+    gain_bits: AtomicU32,
 }
 
-impl Default for TrackPlayback {
-    fn default() -> Self {
+impl TrackPlayback {
+    fn new(gain: f32) -> Self {
         Self {
-            queue: VecDeque::with_capacity(MAX_TRACK_BUFFER_SAMPLES),
-            primed: false,
-            gain: 1.0,
-            enabled: true,
+            queue: ArrayQueue::new(MAX_TRACK_BUFFER_SAMPLES / 2),
+            primed: AtomicBool::new(false),
+            gain_bits: AtomicU32::new(gain.to_bits()),
+        }
+    }
+
+    fn push(&self, pcm: &[i16]) {
+        for &pair in pcm.as_chunks::<2>().0 {
+            self.queue.force_push(pair);
+        }
+    }
+
+    fn mix(&self, output: &mut [f32]) {
+        if !self.primed.load(Ordering::Relaxed) {
+            if self.queue.len() < JITTER_PREFILL_SAMPLES / 2 {
+                return;
+            }
+            self.primed.store(true, Ordering::Relaxed);
+        }
+        let gain = f32::from_bits(self.gain_bits.load(Ordering::Relaxed)) / 32768.0;
+        for pair in output.as_chunks_mut::<2>().0 {
+            let Some([l, r]) = self.queue.pop() else {
+                self.primed.store(false, Ordering::Relaxed);
+                break;
+            };
+            pair[0] += f32::from(l) * gain;
+            pair[1] += f32::from(r) * gain;
         }
     }
 }
 
 struct SharedAudioState {
-    tracks: Mutex<HashMap<TrackSid, TrackPlayback>>,
+    tracks: ArcSwap<HashMap<TrackSid, Arc<TrackPlayback>>>,
     /// Input gain (`1.0` = 100%). Stored as `f32::to_bits`.
     input_gain_bits: AtomicU32,
-    mic_muted: AtomicBool,
+    mic_epoch: AtomicU32,
     /// Latest local mic RMS (`f32::to_bits`), read by `Speaking`.
     mic_rms_bits: AtomicU32,
+}
+
+pub(super) struct MicFrame {
+    samples: [f32; FRAME_SAMPLES],
+    epoch: u32,
+    captured: std::time::Instant,
+    shared: Arc<SharedAudioState>,
+}
+
+impl MicFrame {
+    pub fn current(&self) -> bool {
+        self.epoch == self.shared.mic_epoch.load(Ordering::Acquire)
+            && self.captured.elapsed() < std::time::Duration::from_millis(100)
+    }
+
+    pub fn process(&mut self) -> Option<[i16; FRAME_SAMPLES]> {
+        if !self.current() {
+            return None;
+        }
+        for hop in self.samples.as_chunks_mut::<DENOISE_HOP>().0 {
+            denoise::process_mic_frame(hop, SAMPLE_RATE);
+        }
+        if !self.current() {
+            return None;
+        }
+        let power = self
+            .samples
+            .iter()
+            .map(|s| (s / 32768.0).powi(2))
+            .sum::<f32>();
+        self.shared.mic_rms_bits.store(
+            (power / FRAME_SAMPLES as f32).sqrt().to_bits(),
+            Ordering::Relaxed,
+        );
+        Some(self.samples.map(|s| s.clamp(-32768.0, 32767.0) as i16))
+    }
 }
 
 enum Control {
@@ -78,14 +138,14 @@ impl AudioEngine {
         input_device: Option<String>,
         output_device: Option<String>,
         input_volume_percent: u8,
-    ) -> Result<(Self, mpsc::Receiver<Vec<i16>>), String> {
+    ) -> Result<(Self, mpsc::Receiver<MicFrame>), String> {
         let shared = Arc::new(SharedAudioState {
-            tracks: Mutex::new(HashMap::new()),
+            tracks: ArcSwap::from_pointee(HashMap::new()),
             input_gain_bits: AtomicU32::new((f32::from(input_volume_percent) / 100.0).to_bits()),
-            mic_muted: AtomicBool::new(false),
+            mic_epoch: AtomicU32::new(0),
             mic_rms_bits: AtomicU32::new(0.0f32.to_bits()),
         });
-        let (mic_tx, mic_rx) = mpsc::channel(32);
+        let (mic_tx, mic_rx) = mpsc::channel(3);
         let (control, control_rx) = pw::channel::channel();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
 
@@ -120,7 +180,12 @@ impl AudioEngine {
     }
 
     pub fn set_mic_muted(&self, muted: bool) {
-        self.shared.mic_muted.store(muted, Ordering::Relaxed);
+        let _ = self
+            .shared
+            .mic_epoch
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+                (old % 2 != u32::from(muted)).then(|| old.wrapping_add(1))
+            });
         if muted {
             self.shared
                 .mic_rms_bits
@@ -135,6 +200,7 @@ impl AudioEngine {
     }
 
     pub fn set_input_device(&self, device: Option<String>) {
+        self.shared.mic_epoch.fetch_add(2, Ordering::AcqRel);
         let _ = self.control.send(Control::SetInputDevice(device));
     }
 
@@ -144,40 +210,36 @@ impl AudioEngine {
 
     /// Configures playback gain and mute state for a remote audio track.
     pub fn set_track_gain(&self, sid: &TrackSid, gain: f64, enabled: bool) {
-        if let Ok(mut tracks) = self.shared.tracks.lock() {
-            let entry = tracks.entry(sid.clone()).or_default();
-            entry.gain = gain as f32;
-            entry.enabled = enabled;
-            if !enabled {
-                entry.queue.clear();
-                entry.primed = false;
-            }
+        if !enabled || gain <= 0.0 {
+            self.remove_remote_track(sid);
+            return;
+        }
+        let tracks = self.shared.tracks.load();
+        if let Some(track) = tracks.get(sid) {
+            track
+                .gain_bits
+                .store((gain as f32).to_bits(), Ordering::Relaxed);
+        } else {
+            // Only the connection loop changes membership. Decoders can never
+            // recreate an unsubscribed or muted track by delivering late PCM.
+            let mut next = HashMap::clone(&tracks);
+            next.insert(sid.clone(), Arc::new(TrackPlayback::new(gain as f32)));
+            self.shared.tracks.store(Arc::new(next));
         }
     }
 
-    /// Enqueues decoded 48 kHz interleaved stereo S16LE PCM for a remote track.
-    pub fn push_remote_pcm(&self, sid: &TrackSid, pcm_i16: &[i16]) {
-        if let Ok(mut tracks) = self.shared.tracks.lock() {
-            let entry = tracks.entry(sid.clone()).or_default();
-            if !entry.enabled {
-                return;
-            }
-            for &s in pcm_i16 {
-                entry.queue.push_back(f32::from(s) / 32768.0);
-            }
-            if entry.queue.len() > MAX_TRACK_BUFFER_SAMPLES {
-                let excess = entry.queue.len() - MAX_TRACK_BUFFER_SAMPLES;
-                entry.queue.drain(..excess);
-            }
-            if !entry.primed && entry.queue.len() >= JITTER_PREFILL_SAMPLES {
-                entry.primed = true;
-            }
+    pub fn push_remote_pcm(&self, sid: &TrackSid, pcm: &[i16]) {
+        if let Some(track) = self.shared.tracks.load().get(sid) {
+            track.push(pcm);
         }
     }
 
     pub fn remove_remote_track(&self, sid: &TrackSid) {
-        if let Ok(mut tracks) = self.shared.tracks.lock() {
-            tracks.remove(sid);
+        let tracks = self.shared.tracks.load();
+        if tracks.contains_key(sid) {
+            let mut next = HashMap::clone(&tracks);
+            next.remove(sid);
+            self.shared.tracks.store(Arc::new(next));
         }
     }
 }
@@ -223,7 +285,7 @@ fn run_audio_thread(
     input_device: Option<String>,
     output_device: Option<String>,
     shared: Arc<SharedAudioState>,
-    mic_tx: mpsc::Sender<Vec<i16>>,
+    mic_tx: mpsc::Sender<MicFrame>,
     control_rx: pw::channel::Receiver<Control>,
     ready_tx: std::sync::mpsc::Sender<Result<(), String>>,
 ) {
@@ -352,7 +414,7 @@ fn open_mic_stream(
     core: &pw::core::CoreRc,
     target_object: Option<String>,
     shared: Arc<SharedAudioState>,
-    mic_tx: mpsc::Sender<Vec<i16>>,
+    mic_tx: mpsc::Sender<MicFrame>,
 ) -> Result<ActiveStream, pw::Error> {
     let mut props = properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
@@ -367,9 +429,9 @@ fn open_mic_stream(
 
     let stream = pw::stream::StreamRc::new(core.clone(), "lemon-microphone", props)?;
 
-    let mut hop_buf: Vec<f32> = Vec::with_capacity(DENOISE_HOP * 2);
-    let mut frame_i16: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES);
-
+    let mut samples = [0.0; FRAME_SAMPLES];
+    let mut filled = 0;
+    let mut epoch = 0;
     let listener = stream
         .add_local_listener::<()>()
         .process(move |stream, _| {
@@ -387,39 +449,25 @@ fn open_mic_stream(
             };
 
             let gain = f32::from_bits(shared.input_gain_bits.load(Ordering::Relaxed));
-            let muted = shared.mic_muted.load(Ordering::Relaxed);
-
-            let (chunks, _) = bytes.as_chunks::<4>();
-            for &sample_bytes in chunks {
-                let s = f32::from_le_bytes(sample_bytes);
-                // Scale to [-32768, 32768] which DPDFNet expects.
-                hop_buf.push((s * gain).clamp(-1.0, 1.0) * 32768.0);
+            let current = shared.mic_epoch.load(Ordering::Acquire);
+            if epoch != current {
+                epoch = current;
+                filled = 0;
             }
-
-            while hop_buf.len() >= DENOISE_HOP {
-                let mut hop: Vec<f32> = hop_buf.drain(..DENOISE_HOP).collect();
-                if muted {
-                    shared
-                        .mic_rms_bits
-                        .store(0.0f32.to_bits(), Ordering::Relaxed);
-                    frame_i16.clear();
-                    continue;
-                }
-
-                denoise::process_mic_frame(&mut hop, SAMPLE_RATE);
-
-                // Measure local speaking RMS (normalized to [0, 1]).
-                let sum_sq: f32 = hop.iter().map(|&s| (s / 32768.0).powi(2)).sum();
-                let rms = (sum_sq / DENOISE_HOP as f32).sqrt();
-                shared.mic_rms_bits.store(rms.to_bits(), Ordering::Relaxed);
-
-                for &s in &hop {
-                    frame_i16.push(s.clamp(-32768.0, 32767.0) as i16);
-                }
-
-                if frame_i16.len() >= FRAME_SAMPLES {
-                    let pkt: Vec<i16> = frame_i16.drain(..FRAME_SAMPLES).collect();
-                    let _ = mic_tx.try_send(pkt);
+            if epoch % 2 != 0 {
+                return;
+            }
+            for &bytes in bytes.as_chunks::<4>().0 {
+                samples[filled] = (f32::from_le_bytes(bytes) * gain).clamp(-1.0, 1.0) * 32768.0;
+                filled += 1;
+                if filled == FRAME_SAMPLES {
+                    filled = 0;
+                    let _ = mic_tx.try_send(MicFrame {
+                        samples,
+                        epoch,
+                        captured: std::time::Instant::now(),
+                        shared: shared.clone(),
+                    });
                 }
             }
         })
@@ -479,25 +527,10 @@ fn open_playout_stream(
             let n_samples = n_frames * 2;
             let out_bytes = &mut slice[..n_frames * stride];
 
-            // Mix all active remote tracks into temporary stack/heap buffer.
-            let mut mix = vec![0.0f32; n_samples];
-            if let Ok(mut tracks) = shared.tracks.lock() {
-                for track in tracks.values_mut() {
-                    if !track.enabled || !track.primed || track.gain <= 0.0 {
-                        continue;
-                    }
-                    let available = track.queue.len().min(n_samples);
-                    if available == 0 {
-                        track.primed = false;
-                        continue;
-                    }
-                    let gain = track.gain;
-                    for slot in mix.iter_mut().take(available) {
-                        if let Some(sample) = track.queue.pop_front() {
-                            *slot += sample * gain;
-                        }
-                    }
-                }
+            let mut scratch = [0.0; 480 * 2];
+            let mix = &mut scratch[..n_samples];
+            for track in shared.tracks.load().values() {
+                track.mix(mix);
             }
 
             let (out_chunks, _) = out_bytes.as_chunks_mut::<4>();
@@ -550,4 +583,22 @@ fn audio_format(channels: u32) -> Result<Vec<u8>, pw::Error> {
     spa::pod::serialize::PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &format)
         .map(|(bytes, _)| bytes.into_inner())
         .map_err(|_| pw::Error::CreationFailed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn playout_discards_oldest_stereo_pairs_and_reprimes_after_starvation() {
+        let track = TrackPlayback::new(1.0);
+        track.push(&[1, 2]);
+        let mut output = [0.; 2];
+        track.mix(&mut output);
+        assert_eq!(output, [0.; 2]);
+        track.push(&[16384, -16384].repeat(MAX_TRACK_BUFFER_SAMPLES / 2));
+        track.mix(&mut output);
+        assert_eq!(output, [0.5, -0.5]);
+        track.mix(&mut vec![0.; MAX_TRACK_BUFFER_SAMPLES]);
+        assert!(!track.primed.load(Ordering::Relaxed));
+    }
 }

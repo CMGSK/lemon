@@ -90,6 +90,7 @@ fn screen_share_pipeline() {
             "decode": {
                 "implementation": last.and_then(|s| s.decoder.clone()),
                 "hardware": last.and_then(|s| s.hardware),
+                "dmabuf": last.and_then(|s|s.dmabuf),
                 "codec": last.and_then(|s| s.codec.clone()),
                 "decode_ms": last.and_then(|s| s.decode_ms),
                 "samples": received.len(),

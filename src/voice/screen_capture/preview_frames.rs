@@ -27,23 +27,23 @@ type Request = oneshot::Sender<PreviewFrame>;
 
 /// Asks the capture for a handle to its next frame.
 #[derive(Debug, Clone)]
-pub struct PreviewFrames(mpsc::UnboundedSender<Request>);
+pub struct PreviewFrames(mpsc::Sender<Request>);
 
 impl PreviewFrames {
     /// `None` once the capture ended, or when the frame could not be read.
     pub async fn next(&self) -> Option<PreviewFrame> {
         let (request, frame) = oneshot::channel();
-        self.0.send(request).ok()?;
+        self.0.send(request).await.ok()?;
         frame.await.ok()
     }
 }
 
 /// Answers [`PreviewFrames`] with the frames passing through the capture.
 #[derive(Clone)]
-pub struct PreviewTap(Arc<Mutex<mpsc::UnboundedReceiver<Request>>>);
+pub struct PreviewTap(Arc<Mutex<mpsc::Receiver<Request>>>);
 
 pub fn channel() -> (PreviewFrames, PreviewTap) {
-    let (requests, received) = mpsc::unbounded_channel();
+    let (requests, received) = mpsc::channel(4);
     (
         PreviewFrames(requests),
         PreviewTap(Arc::new(Mutex::new(received))),

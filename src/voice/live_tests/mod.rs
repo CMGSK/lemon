@@ -369,7 +369,8 @@ impl Viewer {
         tokio::time::timeout(RESUME, async {
             loop {
                 self.frames.changed().await.expect("call is running");
-                if let Some(frame) = self.frames.borrow_and_update().as_ref() {
+                let frame = self.frames.borrow_and_update().clone();
+                if let Some(frame) = frame {
                     frame.request_next();
                     return;
                 }
@@ -384,7 +385,8 @@ impl Viewer {
         let counting = async {
             loop {
                 self.frames.changed().await.expect("call is running");
-                if let Some(frame) = self.frames.borrow_and_update().as_ref() {
+                let frame = self.frames.borrow_and_update().clone();
+                if let Some(frame) = frame {
                     frame.request_next();
                     frames += 1;
                 }
@@ -404,7 +406,8 @@ impl Viewer {
                 tokio::select! {
                     changed = frames.changed() => {
                         changed.expect("call is running");
-                        let showing = frames.borrow_and_update().as_ref().map(Frame::request_next).is_some();
+                        let frame = frames.borrow_and_update().clone();
+                        let showing = frame.as_ref().map(Frame::request_next).is_some();
                         if !showing {
                             dropped = true;
                         } else if dropped {

@@ -29,7 +29,7 @@ There are certain things we will not do:
 
 ## Run from source
 
-Install a recent Rust nightly, Clang and libclang 21 or newer, and `pkg-config`. Use your distribution's development packages for GLib, PipeWire, FFmpeg, and GStreamer (with its base, good, and libav plugins), plus the X11/Wayland, Vulkan, fontconfig, FreeType, PulseAudio, ALSA, and libva libraries. Package names vary by distribution.
+Install a recent Rust nightly, Clang and libclang 21 or newer, and `pkg-config`. Use your distribution's development packages for GLib, PipeWire, FFmpeg, and GStreamer 1.20 or newer (with its base, good, and libav plugins), plus the X11/Wayland, Vulkan, fontconfig, FreeType, PulseAudio, ALSA, and libva libraries. Package names vary by distribution.
 
 With `rustup`, run from the repository root:
 

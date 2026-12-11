@@ -21,6 +21,7 @@ use super::e2ee::FrameCryptor;
 use super::peer::{AddedMediaInfo, EncodedFrame, PeerEvent, PeerRole, RtcPeer};
 pub use super::publications::PublishedTrack;
 use super::publications::{self, Publications, Route, TrackRequest};
+use super::sdp::prioritize_video_codec_in_sdp;
 use super::signal::{SignalClient, SignalEvent, SignalEvents};
 use super::stun;
 use crate::voice::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource, VideoResolution};
@@ -64,6 +65,7 @@ pub enum RoomEvent {
     MediaData {
         track_sid: TrackSid,
         data: Box<MediaData>,
+        lease: super::peer::MediaLease,
     },
     KeyframeRequested(PublishedTrack),
     SubscriberIngressStats {
@@ -101,7 +103,7 @@ struct RoomShared {
     state: RwLock<RoomState>,
     participants: RwLock<HashMap<ParticipantIdentity, RemoteParticipant>>,
     /// Serializes publisher SDP offer/answer exchanges so two publishes never collide.
-    publish_lock: Mutex<()>,
+    publish_lock: Arc<Mutex<()>>,
     pending_tracks: Mutex<HashMap<String, oneshot::Sender<proto::TrackInfo>>>,
     pending_answer: Mutex<Option<oneshot::Sender<String>>>,
     publications: std::sync::Mutex<Publications>,
@@ -127,7 +129,9 @@ impl LiveKitRoom {
         auto_subscribe: bool,
         e2ee_key: Option<&str>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<RoomEvent>)> {
-        let e2ee = e2ee_key.map(|k| Arc::new(FrameCryptor::from_shared_key(k.as_bytes())));
+        let e2ee = e2ee_key
+            .map(|k| FrameCryptor::from_shared_key(k.as_bytes()).map(Arc::new))
+            .transpose()?;
         let (signal, join_response, signal_events) =
             connect_signal(url, token, auto_subscribe).await?;
 
@@ -158,7 +162,7 @@ impl LiveKitRoom {
                 subscriber,
             }),
             participants: RwLock::new(participants_map),
-            publish_lock: Mutex::new(()),
+            publish_lock: Arc::new(Mutex::new(())),
             pending_tracks: Mutex::new(HashMap::new()),
             pending_answer: Mutex::new(None),
             publications: Default::default(),
@@ -309,6 +313,10 @@ impl LiveKitRoom {
     /// Sends an encoded video/audio frame (applying LiveKit E2EE automatically if configured).
     /// Frames sent while a rejoin publishes the track again are dropped.
     pub fn write_frame(&self, track: &PublishedTrack, rtp_time: MediaTime, data: Arc<[u8]>) {
+        // Resolve the route and peer under the same session guard.
+        let Ok(st) = self.shared.state.try_read() else {
+            return;
+        };
         let Some((mid, pt, codec)) = self
             .shared
             .publications
@@ -326,15 +334,13 @@ impl LiveKitRoom {
             },
             None => data,
         };
-        if let Ok(st) = self.shared.state.try_read() {
-            st.publisher.write_frame(EncodedFrame {
-                mid,
-                pt,
-                wallclock: Instant::now(),
-                rtp_time,
-                data: payload,
-            });
-        }
+        st.publisher.write_frame(EncodedFrame {
+            mid,
+            pt,
+            wallclock: Instant::now(),
+            rtp_time,
+            data: payload,
+        });
     }
 
     pub fn request_keyframe(&self, mid: Mid) {
@@ -427,9 +433,7 @@ impl RoomShared {
     }
 
     /// The new session after a rejoin knows none of our tracks.
-    async fn republish(&self) {
-        let _guard = self.publish_lock.lock().await;
-        let tracks = self.publications.lock().unwrap().unroute_all();
+    async fn republish(&self, tracks: Vec<publications::Unrouted>) {
         for track in tracks {
             match self
                 .add_track(&track.cid(), &track.request, track.muted)
@@ -515,18 +519,12 @@ async fn spawn_peers(
     RtcPeer,
     mpsc::UnboundedReceiver<PeerEvent>,
 )> {
-    let bind_ip = stun::local_bind_ip(url);
-    let stun_urls: Vec<String> = join_response
-        .ice_servers
-        .iter()
-        .flat_map(|s| s.urls.iter().cloned())
-        .collect();
-
-    let (publisher, pub_events) =
-        RtcPeer::spawn(PeerRole::Publisher, bind_ip, &stun_urls, Some(4_000_000)).await?;
-    let (subscriber, sub_events) =
-        RtcPeer::spawn(PeerRole::Subscriber, bind_ip, &stun_urls, None).await?;
-
+    let bind_ip = stun::local_bind_ip(url).await?;
+    let servers = &join_response.ice_servers;
+    let ((publisher, pub_events), (subscriber, sub_events)) = tokio::try_join!(
+        RtcPeer::spawn(PeerRole::Publisher, bind_ip, servers, Some(4_000_000)),
+        RtcPeer::spawn(PeerRole::Subscriber, bind_ip, servers, None),
+    )?;
     Ok((publisher, pub_events, subscriber, sub_events))
 }
 
@@ -588,7 +586,6 @@ async fn run_room_driver(
     loop {
         let disconnect_reason: Option<String> = loop {
             tokio::select! {
-                biased;
                 _ = cancel.notified() => return,
                 ev = sub_events.recv() => match ev {
                     Some(PeerEvent::MediaAdded(info)) => {
@@ -604,7 +601,7 @@ async fn run_room_driver(
                             let _ = event_tx.send(RoomEvent::TrackUnsubscribed { publication });
                         }
                     }
-                    Some(PeerEvent::MediaData(mut data)) => {
+                    Some(PeerEvent::MediaData(mut data, lease)) => {
                         if let Some(pub_info) = mid_to_pub.get(&data.mid) {
                             if let Some(cryptor) = &shared.e2ee {
                                 let codec = data.params.spec().codec;
@@ -625,7 +622,7 @@ async fn run_room_driver(
                             }
                             let _ = event_tx.send(RoomEvent::MediaData {
                                 track_sid: pub_info.sid.clone(),
-                                data,
+                                data, lease,
                             });
                         }
                     }
@@ -685,6 +682,9 @@ async fn run_room_driver(
             st.signal.close().await;
         }
 
+        shared.pending_tracks.lock().await.clear();
+        shared.pending_answer.lock().await.take();
+        shared.egress_estimate.store(0, Ordering::Relaxed);
         let mut reconnected = None;
         for attempt in 0..8u32 {
             let backoff = Duration::from_millis(250 * (1u64 << attempt.min(4)));
@@ -692,12 +692,20 @@ async fn run_room_driver(
                 _ = cancel.notified() => return,
                 _ = tokio::time::sleep(backoff) => {}
             }
-            if let Ok((sig, join_resp, sig_ev)) =
-                connect_signal(&shared.url, &shared.token, shared.auto_subscribe).await
-                && let Ok((p, p_ev, s, s_ev)) = spawn_peers(&shared.url, &join_resp).await
-            {
-                reconnected = Some((sig, join_resp, sig_ev, p, p_ev, s, s_ev));
-                break;
+            let attempt = async {
+                let (sig, join_resp, sig_ev) =
+                    connect_signal(&shared.url, &shared.token, shared.auto_subscribe)
+                        .await
+                        .ok()?;
+                let (p, p_ev, s, s_ev) = spawn_peers(&shared.url, &join_resp).await.ok()?;
+                Some((sig, join_resp, sig_ev, p, p_ev, s, s_ev))
+            };
+            tokio::select! {
+                _ = cancel.notified() => return,
+                result = attempt => if result.is_some() {
+                    reconnected = result;
+                    break;
+                }
             }
         }
 
@@ -708,18 +716,25 @@ async fn run_room_driver(
             return;
         };
 
-        // Swap in the new session and refresh participant state.
-        {
+        // Serialize the entire swap with publication changes. The driver must
+        // keep polling signaling while the new SDP offers are outstanding.
+        let guard = tokio::select! {
+            _ = cancel.notified() => return,
+            lock = shared.publish_lock.clone().lock_owned() => lock,
+        };
+        let tracks = {
             let mut st = shared.state.write().await;
             st.signal = sig;
             st.publisher = new_pub;
             st.subscriber = new_sub;
-        }
-        // Until republished, the old session's mids mean nothing to the new one.
-        shared.publications.lock().unwrap().unroute_all();
+            shared.publications.lock().unwrap().unroute_all()
+        };
         tokio::spawn({
             let shared = shared.clone();
-            async move { shared.republish().await }
+            async move {
+                let _guard = guard;
+                shared.republish(tracks).await
+            }
         });
         mid_to_pub.clear();
         {
@@ -972,101 +987,4 @@ fn unsubscribe_track(
             publication: publication.clone(),
         });
     }
-}
-
-/// Moves the requested video codec's payload types (and their RTX `apt` pairs)
-/// to the front of the `m=video` line for `target_mid` so LiveKit SFU selects
-/// that exact codec even when multiple codecs are enabled on the publisher PC.
-fn prioritize_video_codec_in_sdp(sdp: &str, target_mid: &str, codec: Codec) -> String {
-    let want = match codec {
-        Codec::H264 => "H264",
-        Codec::Vp9 => "VP9",
-        Codec::Av1 => "AV1",
-        Codec::Vp8 => "VP8",
-        Codec::H265 => "H265",
-        _ => return sdp.to_owned(),
-    };
-    let eol = if sdp.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut sections: Vec<Vec<&str>> = vec![Vec::new()];
-    for line in sdp.split(eol) {
-        if line.starts_with("m=") {
-            sections.push(vec![line]);
-        } else {
-            sections.last_mut().unwrap().push(line);
-        }
-    }
-
-    let mid_line = format!("a=mid:{target_mid}");
-    let mut out = String::with_capacity(sdp.len());
-    let mut first = true;
-    for sec in sections {
-        let rewritten_m = if sec.first().is_some_and(|l| l.starts_with("m=video "))
-            && sec.iter().any(|&l| l == mid_line)
-        {
-            rewrite_video_m_line(&sec, want)
-        } else {
-            None
-        };
-        for (i, &line) in sec.iter().enumerate() {
-            if !first {
-                out.push_str(eol);
-            }
-            first = false;
-            match (i, &rewritten_m) {
-                (0, Some(m)) => out.push_str(m),
-                _ => out.push_str(line),
-            }
-        }
-    }
-    out
-}
-
-fn rewrite_video_m_line(sec: &[&str], want: &str) -> Option<String> {
-    let primary: Vec<&str> = sec
-        .iter()
-        .filter_map(|l| l.strip_prefix("a=rtpmap:")?.split_once(' '))
-        .filter(|(_, enc)| {
-            enc.split('/')
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case(want))
-        })
-        .map(|(pt, _)| pt)
-        .collect();
-    if primary.is_empty() {
-        return None;
-    }
-
-    let mut prioritized: Vec<&str> = Vec::with_capacity(primary.len() * 2);
-    for &pt in &primary {
-        prioritized.push(pt);
-        for l in sec {
-            if let Some((rtx_pt, params)) =
-                l.strip_prefix("a=fmtp:").and_then(|r| r.split_once(' '))
-                && params
-                    .split(';')
-                    .any(|kv| kv.trim().strip_prefix("apt=") == Some(pt))
-            {
-                prioritized.push(rtx_pt);
-            }
-        }
-    }
-
-    let parts: Vec<&str> = sec[0].split_whitespace().collect();
-    if parts.len() <= 3 {
-        return None;
-    }
-    let mut m = format!("{} {} {}", parts[0], parts[1], parts[2]);
-    for &pt in &prioritized {
-        if parts[3..].contains(&pt) {
-            m.push(' ');
-            m.push_str(pt);
-        }
-    }
-    for &pt in &parts[3..] {
-        if !prioritized.contains(&pt) {
-            m.push(' ');
-            m.push_str(pt);
-        }
-    }
-    Some(m)
 }

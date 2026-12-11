@@ -38,6 +38,7 @@ pub(super) struct Screenshare {
     frames: watch::Sender<Option<Frame>>,
     watched: Option<Watched>,
     forwarder: Option<(TrackSid, VideoForwarder)>,
+    subscribed: Option<(Mid, TrackSid, ParticipantIdentity)>,
     /// Whether a view shows the watched video. While none does, the server
     /// stops sending it, so nothing decodes it.
     shown: bool,
@@ -66,6 +67,7 @@ impl Screenshare {
             frames,
             watched: None,
             forwarder: None,
+            subscribed: None,
             shown: false,
         }
     }
@@ -127,7 +129,7 @@ impl Screenshare {
                     self.stop();
                 }
             }
-            RoomEvent::Reconnecting => self.set_gives_up(None),
+            RoomEvent::Reconnecting => self.invalidate_routes(),
             RoomEvent::Reconnected => self.set_gives_up(Some(Instant::now() + REJOIN_GRACE)),
             _ => {}
         }
@@ -135,11 +137,16 @@ impl Screenshare {
 
     /// Routes an incoming video `MediaData` packet to the active forwarder if it
     /// belongs to the watched screen share.
-    pub(super) fn push_video_media(&self, track_sid: &TrackSid, data: Box<MediaData>) {
+    pub(super) fn push_video_media(
+        &self,
+        track_sid: &TrackSid,
+        data: Box<MediaData>,
+        lease: super::rtc::peer::MediaLease,
+    ) {
         if let Some((sid, fwd)) = &self.forwarder
             && sid == track_sid
         {
-            fwd.push_media(data);
+            fwd.push_media(data, lease);
         }
     }
 
@@ -273,6 +280,14 @@ impl Screenshare {
         }
     }
 
+    fn invalidate_routes(&mut self) {
+        self.stop();
+        if let Some(watched) = &mut self.watched {
+            watched.video = Video::Missing { gives_up: None };
+            watched.audio = None;
+        }
+    }
+
     fn set_gives_up(&mut self, at: Option<Instant>) {
         if let Some(Watched {
             video: Video::Missing { gives_up },
@@ -350,33 +365,62 @@ impl Screenshare {
         track_sid: TrackSid,
         streamer: ParticipantIdentity,
     ) {
-        self.stop();
+        self.clear_video();
+        self.subscribed = Some((mid, track_sid.clone(), streamer.clone()));
         room.set_track_enabled(&track_sid, self.shown).await;
+        if !self.shown {
+            return;
+        }
+        room.request_keyframe(mid);
         let fwd = VideoForwarder::spawn(
             room.clone(),
             mid,
             track_sid.clone(),
-            streamer,
+            streamer.clone(),
             self.frames.clone(),
             self.events.clone(),
         );
-        self.forwarder = Some((track_sid, fwd));
-    }
-
-    pub(super) async fn show(&mut self, room: &LiveKitRoom, shown: bool) {
-        self.shown = shown;
-        if let Some(Watched {
-            video: Video::Live(video_sid),
-            ..
-        }) = &self.watched
-        {
-            room.set_track_enabled(video_sid, shown).await;
+        match fwd {
+            Ok(fwd) => self.forwarder = Some((track_sid, fwd)),
+            Err(error) => {
+                eprintln!("voice: starting video decoder thread: {error}");
+                self.watch(room, None).await;
+                let _ = self
+                    .events
+                    .unbounded_send(VoiceEvent::StreamEnded(streamer));
+            }
         }
     }
 
-    pub(super) fn stop(&mut self) {
+    pub(super) async fn show(&mut self, room: &LiveKitRoom, shown: bool) {
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        if !shown {
+            self.clear_video();
+        }
+        if let Some((mid, sid, streamer)) = self.subscribed.clone()
+            && shown
+        {
+            self.start_forward(room, mid, sid, streamer).await;
+        } else if let Some(Watched {
+            video: Video::Live(sid),
+            ..
+        }) = &self.watched
+        {
+            room.set_track_enabled(sid, shown).await;
+        }
+    }
+
+    fn clear_video(&mut self) {
         self.forwarder = None;
         self.frames.send_replace(None);
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.subscribed = None;
+        self.clear_video();
     }
 }
 
@@ -460,4 +504,23 @@ mod tests {
         ];
         assert_eq!(screenshare_audio(publications), Some("a"));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rejoining_forgets_routes_but_preserves_viewing_intent() {
+    let (events, _) = futures::channel::mpsc::unbounded();
+    let (frames, _) = watch::channel(None);
+    let mut share = Screenshare::new(events, frames);
+    share.shown = true;
+    share.watched = Some(Watched {
+        streamer: ParticipantIdentity::from("alice".to_owned()),
+        video: Video::Live(TrackSid::from("old".to_owned())),
+        audio: None,
+    });
+    share.invalidate_routes();
+    assert!(share.shown);
+    let watched = share.watched.unwrap();
+    assert_eq!(watched.streamer.as_str(), "alice");
+    assert!(matches!(watched.video, Video::Missing { gives_up: None }));
 }

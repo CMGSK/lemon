@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ring::aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::pbkdf2::{PBKDF2_HMAC_SHA256, derive};
+use ring::rand::{SecureRandom, SystemRandom};
 use str0m::format::Codec;
 
 const RATCHET_SALT: &[u8] = b"LKFrameEncryptionKey";
@@ -26,11 +27,12 @@ const TAG_LEN: usize = 16;
 
 pub struct FrameCryptor {
     key: LessSafeKey,
+    sender_id: [u8; 8],
     send_counter: AtomicU32,
 }
 
 impl FrameCryptor {
-    pub fn from_shared_key(shared_key: &[u8]) -> Self {
+    pub fn from_shared_key(shared_key: &[u8]) -> anyhow::Result<Self> {
         let mut derived = [0u8; 16];
         derive(
             PBKDF2_HMAC_SHA256,
@@ -41,18 +43,23 @@ impl FrameCryptor {
         );
         let key =
             LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &derived).expect("16-byte AES-128 key"));
-        Self {
+        let mut sender_id = [0; 8];
+        SystemRandom::new()
+            .fill(&mut sender_id)
+            .map_err(|_| anyhow::anyhow!("could not initialize media nonce"))?;
+        Ok(Self {
             key,
-            send_counter: AtomicU32::new(1),
-        }
+            sender_id,
+            send_counter: AtomicU32::new(0),
+        })
     }
 
-    pub fn encrypt(&self, codec: Codec, rtp_ts: u32, frame: &[u8]) -> Option<Vec<u8>> {
+    pub fn encrypt(&self, codec: Codec, _rtp_ts: u32, frame: &[u8]) -> Option<Vec<u8>> {
         if frame.is_empty() {
             return None;
         }
         if codec == Codec::Av1 {
-            return self.encrypt_av1(rtp_ts, frame);
+            return self.encrypt_av1(frame);
         }
         let unencrypted_len = unencrypted_prefix_len(codec, frame)?;
         if unencrypted_len >= frame.len() {
@@ -61,7 +68,7 @@ impl FrameCryptor {
         }
         let header = &frame[..unencrypted_len];
         let plaintext = &frame[unencrypted_len..];
-        let iv = self.next_iv(rtp_ts);
+        let iv = self.next_iv()?;
         let trailer_len = TAG_LEN + IV_LENGTH + 2;
 
         if codec != Codec::H264 {
@@ -147,10 +154,10 @@ impl FrameCryptor {
         Some(out)
     }
 
-    fn encrypt_av1(&self, rtp_ts: u32, frame: &[u8]) -> Option<Vec<u8>> {
+    fn encrypt_av1(&self, frame: &[u8]) -> Option<Vec<u8>> {
         let mut out = av1::normalize(frame)?;
         let layout = av1::Layout::of(&out)?;
-        let iv = self.next_iv(rtp_ts);
+        let iv = self.next_iv()?;
         let mut aad_stack = [0u8; 64];
         let aad = layout.aad_buf(&out, &mut aad_stack);
         let tag = match layout.single_protected() {
@@ -236,13 +243,17 @@ impl FrameCryptor {
         Some(out)
     }
 
-    fn next_iv(&self, rtp_ts: u32) -> [u8; IV_LENGTH] {
-        let mut iv = [0u8; IV_LENGTH];
-        let counter = self.send_counter.fetch_add(1, Ordering::Relaxed);
-        iv[0..4].copy_from_slice(&fastrand::u32(..).to_be_bytes());
-        iv[4..8].copy_from_slice(&rtp_ts.to_be_bytes());
-        iv[8..12].copy_from_slice(&counter.to_be_bytes());
-        iv
+    // LiveKit transmits the full IV. Scope the counter to a random sender session
+    // and fail closed at exhaustion, even across RTP clock resets and parallel tracks.
+    fn next_iv(&self) -> Option<[u8; IV_LENGTH]> {
+        let n = self
+            .send_counter
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .ok()?;
+        let mut iv = [0; IV_LENGTH];
+        iv[..8].copy_from_slice(&self.sender_id);
+        iv[8..].copy_from_slice(&n.to_be_bytes());
+        Some(iv)
     }
 }
 
@@ -281,7 +292,7 @@ fn unencrypted_prefix_len(codec: Codec, data: &[u8]) -> Option<usize> {
         }
         Codec::Vp8 => {
             // Bit 0 == 0 means keyframe (10-byte uncompressed header), else delta (3 bytes).
-            let is_keyframe = (data[0] & 0x01) == 0;
+            let is_keyframe = (data.first()? & 0x01) == 0;
             Some(if is_keyframe { 10 } else { 3 }.min(data.len()))
         }
         Codec::Vp9 | Codec::Av1 => Some(0),
@@ -335,6 +346,57 @@ fn remove_rbsp_into(src: &[u8], dst: &mut Vec<u8>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rejects_tampering_and_counter_wrap() {
+        let c = FrameCryptor::from_shared_key(b"test").unwrap();
+        let data = [0xfc, 2, 3];
+        let first = c.encrypt(Codec::Opus, 0, &data).unwrap();
+        assert_ne!(first, c.encrypt(Codec::Opus, 0, &data).unwrap());
+        for i in 0..first.len() {
+            let mut changed = first.clone();
+            changed[i] ^= 1;
+            assert!(c.decrypt(Codec::Opus, &changed).is_none());
+        }
+        c.send_counter.store(u32::MAX, Ordering::Relaxed);
+        assert!(c.encrypt(Codec::Opus, 1, &data).is_none());
+    }
+
+    // livekit-client 2.26.3 FrameCryptor, shared key with default PBKDF2
+    // options and makeIV fixed to 010203040506070800000000 for reproducibility.
+    #[test]
+    fn matches_livekit_client_in_both_directions() {
+        for (codec, plain, encrypted) in [
+            (
+                Codec::Opus,
+                "fc0102030405060708",
+                "fcd6cf058834b08648088829e9ff3eb731a26bf2f185d172530102030405060708000000000c00",
+            ),
+            (
+                Codec::Vp8,
+                "0002030405060708090a0b0c0d0e0f",
+                "0002030405060708090adcc10b823e6aabe77dc28a3a1038a4de0286626dfa0102030405060708000000000c00",
+            ),
+            (
+                Codec::Vp9,
+                "800102030405060708",
+                "57cc048f35b38747e999bb2c459c805a40934fb75ea5b5d58f0102030405060708000000000c00",
+            ),
+            (
+                Codec::H264,
+                "000000016742e01f0000000165888400123456789a",
+                "000000016742e01f00000001658853cd14b867ce1bc684b4721f56fa2f7f9bd84c252cf8c8010203040506070800000300000c00",
+            ),
+        ] {
+            let mut c = FrameCryptor::from_shared_key(b"super-secret-room-key").unwrap();
+            c.sender_id = [1, 2, 3, 4, 5, 6, 7, 8];
+            let plain = unhex(plain);
+            let encrypted = unhex(encrypted);
+            assert_eq!(c.decrypt(codec, &encrypted).unwrap(), plain, "{codec:?}");
+            assert_eq!(c.encrypt(codec, 0, &plain).unwrap(), encrypted, "{codec:?}");
+            assert!(c.decrypt(codec, &[]).is_none());
+        }
+    }
+
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len())
             .step_by(2)
@@ -346,7 +408,7 @@ mod tests {
     /// `av1Utils.ts` (Fluxer desktop), received without the delimiter the packetizer dropped.
     #[test]
     fn av1_decrypts_livekit_client_frames() {
-        let cryptor = FrameCryptor::from_shared_key(b"super-secret-room-key");
+        let cryptor = FrameCryptor::from_shared_key(b"super-secret-room-key").unwrap();
         let plain = unhex("12000a0b00000042abbfc371abe601320c1000112233445566778899aa");
         let received = unhex(
             "0a0be532cbe4ea36e090945895320c10b08c4829c7e925f927c7852a204c4b01000011223344556677\
@@ -357,7 +419,7 @@ mod tests {
 
     #[test]
     fn opus_h264_av1_encrypt_decrypt_roundtrip() {
-        let cryptor = FrameCryptor::from_shared_key(b"super-secret-room-key");
+        let cryptor = FrameCryptor::from_shared_key(b"super-secret-room-key").unwrap();
 
         // Opus: first TOC byte stays unencrypted.
         let opus = vec![0xFC, 1, 2, 3, 4, 5, 6, 7, 8];

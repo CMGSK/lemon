@@ -82,6 +82,13 @@ fn groups(stats: Option<&StreamStats>, streamer: &str) -> Vec<Group> {
             ("Codec", v(|v| v.codec.clone())),
             ("Decoder", v(|v| v.decoder.clone())),
             ("Hardware", v(|v| v.hardware.map(yes_no))),
+            (
+                "Decoder output",
+                v(|v| {
+                    v.dmabuf
+                        .map(|gpu| if gpu { "DMA-BUF" } else { "System memory" }.into())
+                }),
+            ),
             ("Resolution", v(|v| v.resolution.map(resolution))),
             (
                 "FPS recv / dec / out / shown",

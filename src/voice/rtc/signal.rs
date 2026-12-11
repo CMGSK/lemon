@@ -19,7 +19,7 @@ const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(10);
 const DEFAULT_PING_TIMEOUT: Duration = Duration::from_secs(20);
 const PROTOCOL_VERSION: u32 = 15;
 
-pub type SignalEvents = mpsc::UnboundedReceiver<SignalEvent>;
+pub type SignalEvents = mpsc::Receiver<SignalEvent>;
 
 pub enum SignalEvent {
     Message(Box<proto::signal_response::Message>),
@@ -32,7 +32,8 @@ enum Outgoing {
 }
 
 pub struct SignalClient {
-    tx: mpsc::UnboundedSender<Outgoing>,
+    tx: mpsc::Sender<Outgoing>,
+    driver: tokio::task::AbortHandle,
 }
 
 impl SignalClient {
@@ -70,22 +71,32 @@ impl SignalClient {
             DEFAULT_PING_TIMEOUT
         };
 
-        let (tx, rx) = mpsc::unbounded_channel();
-        let (events_tx, events_rx) = mpsc::unbounded_channel();
-        tokio::spawn(run_loop(ws, rx, events_tx, ping_interval, ping_timeout));
+        let (tx, rx) = mpsc::channel(128);
+        let (events_tx, events_rx) = mpsc::channel(128);
+        let driver =
+            tokio::spawn(run_loop(ws, rx, events_tx, ping_interval, ping_timeout)).abort_handle();
 
-        Ok((Arc::new(Self { tx }), join, events_rx))
+        Ok((Arc::new(Self { tx, driver }), join, events_rx))
     }
 
     pub async fn send(&self, msg: proto::signal_request::Message) {
-        let _ = self.tx.send(Outgoing::Signal(Box::new(msg)));
+        if tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            self.tx.send(Outgoing::Signal(Box::new(msg))),
+        )
+        .await
+        .is_err()
+        {
+            self.driver.abort();
+        }
     }
 
     pub async fn close(&self) {
         let (done_tx, done_rx) = oneshot::channel();
-        if self.tx.send(Outgoing::Close(done_tx)).is_ok() {
+        if self.tx.try_send(Outgoing::Close(done_tx)).is_ok() {
             let _ = tokio::time::timeout(Duration::from_secs(2), done_rx).await;
         }
+        self.driver.abort();
     }
 }
 
@@ -120,8 +131,8 @@ async fn read_join_response(ws: &mut WsStream) -> Result<proto::JoinResponse> {
 
 async fn run_loop(
     mut ws: WsStream,
-    mut rx: mpsc::UnboundedReceiver<Outgoing>,
-    events_tx: mpsc::UnboundedSender<SignalEvent>,
+    mut rx: mpsc::Receiver<Outgoing>,
+    events_tx: mpsc::Sender<SignalEvent>,
     ping_interval: Duration,
     ping_timeout: Duration,
 ) {
@@ -178,7 +189,7 @@ async fn run_loop(
                             }
                         }
                         Some(msg) => {
-                            if events_tx.send(SignalEvent::Message(Box::new(msg))).is_err() {
+                            if events_tx.try_send(SignalEvent::Message(Box::new(msg))).is_err() {
                                 return;
                             }
                         }
@@ -222,7 +233,7 @@ async fn run_loop(
         }
     };
 
-    let _ = events_tx.send(SignalEvent::Close(close_reason));
+    let _ = events_tx.try_send(SignalEvent::Close(close_reason));
 }
 
 async fn sleep_until(deadline: Option<Instant>) {

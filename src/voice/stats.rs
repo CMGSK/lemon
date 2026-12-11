@@ -46,6 +46,7 @@ pub struct VideoStats {
     pub decoder: Option<String>,
     /// `None` until the decoder is known.
     pub hardware: Option<bool>,
+    pub dmabuf: Option<bool>,
     pub resolution: Option<(u32, u32)>,
     /// Frames assembled from the network.
     pub received_fps: Option<f64>,
@@ -95,6 +96,7 @@ pub struct Snapshot {
     pub video_codec: Option<String>,
     pub decoder: Option<String>,
     pub hardware: Option<bool>,
+    pub dmabuf: Option<bool>,
     pub resolution: Option<(u32, u32)>,
     pub video_bytes: u64,
     pub video_frames_received: u64,
@@ -187,6 +189,7 @@ pub fn derive(
         codec: current.video_codec.clone(),
         decoder: current.decoder.clone(),
         hardware: current.hardware,
+        dmabuf: current.dmabuf,
         resolution: current.resolution,
         received_fps: per_sec(d_rx_frames),
         decoded_fps: per_sec(d_frames),

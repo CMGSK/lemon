@@ -28,6 +28,7 @@ pub struct RatePolicy {
     configured: u64,
     side: Side,
     since: Instant,
+    severe_since: Option<Instant>,
 }
 
 impl RatePolicy {
@@ -36,6 +37,7 @@ impl RatePolicy {
             configured,
             side: Side::Near,
             since: now,
+            severe_since: None,
         }
     }
 
@@ -47,6 +49,12 @@ impl RatePolicy {
             return None;
         }
         let ratio = target as f64 / self.configured as f64;
+        let severe = if ratio <= 0.55 {
+            now.duration_since(*self.severe_since.get_or_insert(now)) >= SEVERE_CONGESTED_FOR
+        } else {
+            self.severe_since = None;
+            false
+        };
         let change = if keyframe_due {
             (ratio - 1.0).abs() > 0.05
         } else {
@@ -61,15 +69,15 @@ impl RatePolicy {
                 self.side = side;
                 self.since = now;
             }
-            let hold = match side {
-                Side::Below if ratio <= 0.55 => SEVERE_CONGESTED_FOR,
-                Side::Below => CONGESTED_FOR,
-                Side::Above => RECOVERED_FOR,
-                Side::Near => return None,
-            };
-            now.duration_since(self.since) >= hold
+            let elapsed = now.duration_since(self.since);
+            match side {
+                Side::Below => severe || elapsed >= CONGESTED_FOR,
+                Side::Above => elapsed >= RECOVERED_FOR,
+                Side::Near => false,
+            }
         };
         change.then(|| {
+            self.severe_since = None;
             self.configured = target;
             self.side = Side::Near;
             target
@@ -82,6 +90,19 @@ mod tests {
     use super::*;
 
     const MBPS: u64 = 1_000_000;
+
+    #[test]
+    fn one_severe_sample_does_not_inherit_the_moderate_timer() {
+        let start = Instant::now();
+        let mut policy = RatePolicy::new(10 * MBPS, start);
+        assert_eq!(policy.retarget(8 * MBPS, start, false), None);
+        let dip = start + Duration::from_millis(300);
+        assert_eq!(policy.retarget(4 * MBPS, dip, false), None);
+        assert_eq!(
+            policy.retarget(4 * MBPS, dip + SEVERE_CONGESTED_FOR, false),
+            Some(4 * MBPS)
+        );
+    }
 
     #[test]
     fn small_swings_ignored_unless_keyframe_due() {

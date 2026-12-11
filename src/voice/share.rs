@@ -49,7 +49,7 @@ impl ShareId {
 /// Dropping it stops capturing at once and unpublishes the tracks.
 pub struct Share {
     settings: watch::Sender<ShareSettings>,
-    keyframe_tx: mpsc::UnboundedSender<PublishedTrack>,
+    keyframe_tx: watch::Sender<Option<PublishedTrack>>,
     _capture: ScreenCapture,
 }
 
@@ -61,7 +61,7 @@ impl Share {
         events: UnboundedSender<VoiceEvent>,
     ) -> Self {
         let (sender, settings_rx) = watch::channel(settings);
-        let (keyframe_tx, keyframe_rx) = mpsc::unbounded_channel();
+        let (keyframe_tx, keyframe_rx) = watch::channel(None);
         let (capture, captured) = ScreenCapture::start(settings_rx.clone());
         let publisher = Publisher {
             id,
@@ -92,7 +92,7 @@ impl Share {
     }
 
     pub fn request_keyframe(&self, track: PublishedTrack) {
-        let _ = self.keyframe_tx.send(track);
+        let _ = self.keyframe_tx.send(Some(track));
     }
 }
 
@@ -103,7 +103,7 @@ struct Publisher {
     settings: watch::Receiver<ShareSettings>,
     captured: mpsc::UnboundedReceiver<CaptureEvent>,
     preview: PreviewFrames,
-    keyframe_rx: mpsc::UnboundedReceiver<PublishedTrack>,
+    keyframe_rx: watch::Receiver<Option<PublishedTrack>>,
     source: Option<(Resolution, LocalVideoSource)>,
     video: Option<PublishedVideo>,
     audio: Option<PublishedAudio>,
@@ -174,8 +174,13 @@ impl Drop for PublishedAudio {
 impl Publisher {
     async fn run(mut self) {
         let mut announced = false;
+        let mut health = tokio::time::interval(Duration::from_secs(1));
         loop {
             let source_changed = tokio::select! {
+                _ = health.tick() => {
+                    if self.video.as_ref().and_then(|v|v.encode_thread.as_ref()).is_some_and(|t|t.is_finished()) {break;}
+                    continue;
+                }
                 event = self.captured.recv() => match event {
                     Some(CaptureEvent::Started(resolution, source)) => {
                         self.source = Some((resolution, source));
@@ -187,7 +192,8 @@ impl Publisher {
                     Ok(()) => false,
                     Err(_) => break,
                 },
-                Some(track) = self.keyframe_rx.recv() => {
+                Ok(()) = self.keyframe_rx.changed() => {
+                    let Some(track) = *self.keyframe_rx.borrow_and_update() else {continue};
                     if let Some(video) = &self.video && video.track == track {
                         video.force_keyframe.store(true, Ordering::Relaxed);
                         video.wake.notify_one();
@@ -288,8 +294,14 @@ impl Publisher {
                         va_ctx,
                     )
                 };
+                let software = |bps| {
+                    VideoEncoder::software(settings.encoder, size.width, size.height, fps, bps)
+                };
                 let initial_va = rx.borrow().as_ref().and_then(|f| f.va_context().cloned());
-                let mut encoder = match start(bitrate, initial_va.as_ref()) {
+                let mut encoder = match start(bitrate, initial_va.as_ref()).or_else(|error| {
+                    eprintln!("voice: encoder setup failed ({error}), trying software");
+                    software(bitrate)
+                }) {
                     Ok(enc) => {
                         eprintln!("voice: sharing with {}", enc.implementation());
                         enc
@@ -407,13 +419,22 @@ impl Publisher {
                         }
                         Ok(None) => {}
                         Err(e) => {
-                            if !std::mem::replace(&mut failing, true) {
-                                eprintln!("voice: video encode error: {e}");
+                            eprintln!("voice: video encode error: {e}");
+                            if failing && encoder.software_only() {
+                                break;
                             }
-                            // A failed pipeline stays failed. Its replacement opens
-                            // with a keyframe on the current frame's VA display.
-                            match start(applied_br, current.va_context()) {
-                                Ok(restarted) => encoder = restarted,
+                            let retry = if encoder.software_only() || failing {
+                                software(applied_br)
+                            } else {
+                                start(applied_br, current.va_context())
+                                    .or_else(|_| software(applied_br))
+                            };
+                            failing = true;
+                            match retry {
+                                Ok(restarted) => {
+                                    encoder = restarted;
+                                    enc_kf.store(true, Ordering::Relaxed);
+                                }
                                 Err(e) => {
                                     eprintln!("voice: could not restart the video encoder: {e}");
                                     break;

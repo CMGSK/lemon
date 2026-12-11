@@ -103,7 +103,8 @@ async fn present(
     let draw_sleep = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(draw_sleep);
 
-    let schedule_frame =
+    let mut source = None;
+    let mut schedule_frame =
         |frame: Option<Frame>,
          pacer: &mut PlayoutPacer,
          pending_draw: &mut Option<(Frame, Instant)>,
@@ -112,6 +113,9 @@ async fn present(
                 *pending_draw = None;
                 return;
             };
+            if source.replace(frame.source_id()) != Some(frame.source_id()) {
+                *pacer = PlayoutPacer::new();
+            }
             let due = pacer.schedule(frame.planes.pts_ns(), Instant::now());
             draw_sleep
                 .as_mut()
@@ -127,6 +131,9 @@ async fn present(
             && *due <= Instant::now()
         {
             let (frame, _) = pending_draw.take().unwrap();
+            if !frame.active() {
+                continue;
+            }
             let started = pacing.is_some().then(Instant::now);
             renderer.show(frame.planes.clone());
             let prepared = pacing.is_some().then(Instant::now);
@@ -209,6 +216,10 @@ impl PlayoutPacer {
         let Some(pts) = pts_ns else {
             return now;
         };
+
+        if self.last_shown.is_some_and(|(_, prev)| pts < prev) {
+            *self = Self::new();
+        }
 
         // Never play burst frames faster than ~1.18x real-time relative to the
         // previous shown frame's media timestamp. Normal/late arrivals have

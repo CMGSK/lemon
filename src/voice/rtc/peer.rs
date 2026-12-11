@@ -18,7 +18,7 @@ use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot};
 
-use super::stun;
+use super::{relay::Relay, stun};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerRole {
@@ -45,7 +45,7 @@ pub enum PeerEvent {
     MediaPaused {
         mid: Mid,
     },
-    MediaData(Box<MediaData>),
+    MediaData(Box<MediaData>, MediaLease),
     KeyframeRequest {
         mid: Mid,
     },
@@ -101,10 +101,61 @@ enum PeerCmd {
     Shutdown,
 }
 
+// The permit follows a frame through both event queues to the decoder.
+// Charging at least 64 KiB also caps the number of small packets at 256.
+#[derive(Debug)]
+pub struct MediaLease {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    pub received: Instant,
+}
+
+impl MediaLease {
+    fn acquire(budget: &Arc<tokio::sync::Semaphore>, len: usize) -> Option<Self> {
+        let bytes = u32::try_from(len).ok()?.max(64 * 1024);
+        Some(Self {
+            _permit: budget.clone().try_acquire_many_owned(bytes).ok()?,
+            received: Instant::now(),
+        })
+    }
+}
+
+#[test]
+fn media_budget_limits_bytes_and_small_packets_until_consumed() {
+    let budget = Arc::new(tokio::sync::Semaphore::new(128 * 1024));
+    assert!(MediaLease::acquire(&budget, 128 * 1024 + 1).is_none());
+    let first = MediaLease::acquire(&budget, 1).unwrap();
+    let second = MediaLease::acquire(&budget, 1).unwrap();
+    assert!(MediaLease::acquire(&budget, 1).is_none());
+    drop((first, second));
+    assert!(MediaLease::acquire(&budget, 128 * 1024).is_some());
+}
+
+struct PeerOutput {
+    relay: Option<Relay>,
+    events: mpsc::UnboundedSender<PeerEvent>,
+    budget: Arc<tokio::sync::Semaphore>,
+    lost: std::collections::HashSet<Mid>,
+}
+
+impl PeerOutput {
+    fn send(&self, event: PeerEvent) {
+        let _ = self.events.send(event);
+    }
+
+    fn media(&mut self, mut data: MediaData) {
+        let Some(lease) = MediaLease::acquire(&self.budget, data.data.len()) else {
+            self.lost.insert(data.mid);
+            return;
+        };
+        data.contiguous &= !self.lost.remove(&data.mid);
+        self.send(PeerEvent::MediaData(Box::new(data), lease));
+    }
+}
+
 /// Handle to a running `str0m::Rtc` peer task.
 #[derive(Clone)]
 pub struct RtcPeer {
-    cmd_tx: mpsc::UnboundedSender<PeerCmd>,
+    cmd_tx: mpsc::Sender<PeerCmd>,
     local_candidates_sdp: Vec<String>,
 }
 
@@ -113,7 +164,7 @@ impl RtcPeer {
     pub async fn spawn(
         role: PeerRole,
         bind_ip: IpAddr,
-        stun_urls: &[String],
+        servers: &[livekit_protocol::IceServer],
         initial_bwe_bps: Option<u64>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<PeerEvent>)> {
         let socket = UdpSocket::bind(SocketAddr::new(bind_ip, 0))
@@ -145,10 +196,21 @@ impl RtcPeer {
         local_candidates_sdp.push(host_candidate.to_sdp_string());
         rtc.add_local_candidate(host_candidate);
 
-        // For non-loopback rooms, gather a STUN server-reflexive candidate on the same socket.
-        if !bind_ip.is_loopback()
-            && !stun_urls.is_empty()
-            && let Some(public_addr) = stun::discover_srflx(&socket, stun_urls).await
+        let urls: Vec<_> = servers
+            .iter()
+            .flat_map(|s| s.urls.iter().cloned())
+            .collect();
+        let (relay, mapped) = tokio::join!(
+            Relay::gather(bind_ip, servers),
+            tokio::time::timeout(Duration::from_secs(1), stun::discover_srflx(&socket, &urls))
+        );
+        if let Some(relay) = &relay {
+            let candidate = Candidate::relayed(relay.address, local_addr, Protocol::Udp)
+                .map_err(|e| anyhow!("relay candidate: {e}"))?;
+            local_candidates_sdp.push(candidate.to_sdp_string());
+            rtc.add_local_candidate(candidate);
+        }
+        if let Ok(Some(public_addr)) = mapped
             && public_addr != local_addr
             && let Ok(srflx) = Candidate::server_reflexive(public_addr, local_addr, Protocol::Udp)
         {
@@ -156,8 +218,14 @@ impl RtcPeer {
             rtc.add_local_candidate(srflx);
         }
 
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
+        let (events, event_rx) = mpsc::unbounded_channel();
+        let event_tx = PeerOutput {
+            events,
+            relay,
+            budget: Arc::new(tokio::sync::Semaphore::new(16 * 1024 * 1024)),
+            lost: Default::default(),
+        };
 
         tokio::spawn(run_peer_loop(
             role, rtc, socket, local_addr, cmd_rx, event_tx,
@@ -185,22 +253,22 @@ impl RtcPeer {
     ) -> Result<(Mid, String)> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .send(PeerCmd::AddMediaAndOffer {
+            .try_send(PeerCmd::AddMediaAndOffer {
                 kind,
                 dir,
                 stream_id,
                 track_id,
                 reply: tx,
             })
-            .map_err(|_| anyhow!("peer task gone"))?;
+            .map_err(|_| anyhow!("peer command queue full or closed"))?;
         rx.await.context("peer task dropped before offer reply")?
     }
 
     pub async fn deactivate_media_and_offer(&self, mid: Mid) -> Result<String> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .send(PeerCmd::DeactivateMediaAndOffer { mid, reply: tx })
-            .map_err(|_| anyhow!("peer task gone"))?;
+            .try_send(PeerCmd::DeactivateMediaAndOffer { mid, reply: tx })
+            .map_err(|_| anyhow!("peer command queue full or closed"))?;
         rx.await
             .context("peer task dropped before deactivate offer reply")?
     }
@@ -208,42 +276,47 @@ impl RtcPeer {
     pub async fn accept_offer(&self, sdp: String) -> Result<String> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .send(PeerCmd::AcceptOffer { sdp, reply: tx })
-            .map_err(|_| anyhow!("peer task gone"))?;
+            .try_send(PeerCmd::AcceptOffer { sdp, reply: tx })
+            .map_err(|_| anyhow!("peer command queue full or closed"))?;
         rx.await.context("peer task dropped before answer reply")?
     }
 
     pub async fn accept_answer(&self, sdp: String) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .send(PeerCmd::AcceptAnswer { sdp, reply: tx })
-            .map_err(|_| anyhow!("peer task gone"))?;
+            .try_send(PeerCmd::AcceptAnswer { sdp, reply: tx })
+            .map_err(|_| anyhow!("peer command queue full or closed"))?;
         rx.await
             .context("peer task dropped before accept_answer reply")?
     }
 
     pub fn add_remote_candidate(&self, candidate: String) {
-        let _ = self.cmd_tx.send(PeerCmd::AddRemoteCandidate { candidate });
+        let _ = self
+            .cmd_tx
+            .try_send(PeerCmd::AddRemoteCandidate { candidate });
     }
 
     pub fn write_frame(&self, frame: EncodedFrame) {
-        let _ = self.cmd_tx.send(PeerCmd::WriteFrame(frame));
+        // Leave capacity for negotiation and shutdown when the encoder outruns ICE.
+        if self.cmd_tx.capacity() > 8 {
+            let _ = self.cmd_tx.try_send(PeerCmd::WriteFrame(frame));
+        }
     }
 
     pub fn request_keyframe(&self, mid: Mid) {
-        let _ = self.cmd_tx.send(PeerCmd::RequestKeyframe { mid });
+        let _ = self.cmd_tx.try_send(PeerCmd::RequestKeyframe { mid });
     }
 
     pub fn set_bwe_bitrates(&self, minimum: u64, desired: u64) {
         let _ = self
             .cmd_tx
-            .send(PeerCmd::SetBweBitrates { minimum, desired });
+            .try_send(PeerCmd::SetBweBitrates { minimum, desired });
     }
 
     pub async fn negotiated_pt(&self, mid: Mid, codec: Codec) -> Option<Pt> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .send(PeerCmd::NegotiatedPt {
+            .try_send(PeerCmd::NegotiatedPt {
                 mid,
                 codec,
                 reply: tx,
@@ -253,7 +326,7 @@ impl RtcPeer {
     }
 
     pub fn shutdown(&self) {
-        let _ = self.cmd_tx.send(PeerCmd::Shutdown);
+        let _ = self.cmd_tx.try_send(PeerCmd::Shutdown);
     }
 }
 
@@ -291,12 +364,18 @@ fn tune_udp_socket(_socket: &UdpSocket) {}
 async fn drain_outputs(
     rtc: &mut Rtc,
     socket: &UdpSocket,
-    event_tx: &mpsc::UnboundedSender<PeerEvent>,
+    event_tx: &mut PeerOutput,
 ) -> Result<Instant> {
     loop {
         match rtc.poll_output()? {
             Output::Timeout(t) => return Ok(t),
             Output::Transmit(tx) => {
+                if let Some(relay) = &event_tx.relay
+                    && tx.source == relay.address
+                {
+                    relay.send(&tx.contents, tx.destination);
+                    continue;
+                }
                 if let Err(err) = socket.try_send_to(&tx.contents, tx.destination)
                     && err.kind() == std::io::ErrorKind::WouldBlock
                 {
@@ -305,14 +384,14 @@ async fn drain_outputs(
             }
             Output::Event(ev) => match ev {
                 Event::Connected => {
-                    let _ = event_tx.send(PeerEvent::Connected);
+                    event_tx.send(PeerEvent::Connected);
                 }
                 Event::MediaAdded(added) => {
                     let (stream_id, track_id) = rtc
                         .media(added.mid)
                         .map(|media| (media.stream_id().to_owned(), media.track_id().to_owned()))
                         .unwrap_or_default();
-                    let _ = event_tx.send(PeerEvent::MediaAdded(AddedMediaInfo {
+                    event_tx.send(PeerEvent::MediaAdded(AddedMediaInfo {
                         mid: added.mid,
                         kind: added.kind,
                         stream_id,
@@ -329,25 +408,36 @@ async fn drain_outputs(
                                 track_id: media.track_id().to_owned(),
                             })
                         }
-                        _ => PeerEvent::MediaPaused { mid: changed.mid },
+                        _ => {
+                            // LiveKit can reuse the MID with a different SSRC. str0m's
+                            // MID-only PLI lookup otherwise may select the old receiver.
+                            let mut direct = rtc.direct_api();
+                            while let Some(stream) = direct.stream_rx_by_mid(changed.mid, None) {
+                                let ssrc = stream.ssrc();
+                                if !direct.remove_stream_rx(ssrc) {
+                                    break;
+                                }
+                            }
+                            PeerEvent::MediaPaused { mid: changed.mid }
+                        }
                     };
-                    let _ = event_tx.send(event);
+                    event_tx.send(event);
                 }
                 Event::MediaData(data) => {
-                    let _ = event_tx.send(PeerEvent::MediaData(Box::new(data)));
+                    event_tx.media(data);
                 }
                 Event::KeyframeRequest(req) => {
-                    let _ = event_tx.send(PeerEvent::KeyframeRequest { mid: req.mid });
+                    event_tx.send(PeerEvent::KeyframeRequest { mid: req.mid });
                 }
                 Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. })
                 | Event::EgressBitrateEstimate(BweKind::Remb { estimate, .. }) => {
-                    let _ = event_tx.send(PeerEvent::BweEstimate(estimate.as_u64()));
+                    event_tx.send(PeerEvent::BweEstimate(estimate.as_u64()));
                 }
                 Event::MediaIngressStats(s) => {
-                    let _ = event_tx.send(PeerEvent::IngressStats(s));
+                    event_tx.send(PeerEvent::IngressStats(s));
                 }
                 Event::PeerStats(s) => {
-                    let _ = event_tx.send(PeerEvent::PeerStats(s));
+                    event_tx.send(PeerEvent::PeerStats(s));
                 }
                 _ => {}
             },
@@ -427,7 +517,8 @@ fn handle_cmd(
             }
         }
         PeerCmd::WriteFrame(frame) => {
-            if let Some(writer) = rtc.writer(frame.mid)
+            if frame.wallclock.elapsed() < Duration::from_millis(150)
+                && let Some(writer) = rtc.writer(frame.mid)
                 && let Err(e) = writer.write(frame.pt, frame.wallclock, frame.rtp_time, frame.data)
             {
                 eprintln!("voice: str0m {role:?} write error: {e}");
@@ -435,7 +526,10 @@ fn handle_cmd(
         }
         PeerCmd::RequestKeyframe { mid } => {
             if let Some(mut writer) = rtc.writer(mid) {
-                let _ = writer.request_keyframe(None, KeyframeRequestKind::Pli);
+                let result = writer.request_keyframe(None, KeyframeRequestKind::Pli);
+                if let Err(e) = result {
+                    eprintln!("voice: request keyframe failed: {e}");
+                }
             }
         }
         PeerCmd::SetBweBitrates { minimum, desired } => {
@@ -459,7 +553,7 @@ async fn step_peer(
     role: PeerRole,
     rtc: &mut Rtc,
     socket: &UdpSocket,
-    event_tx: &mpsc::UnboundedSender<PeerEvent>,
+    event_tx: &mut PeerOutput,
 ) -> Option<Instant> {
     match drain_outputs(rtc, socket, event_tx).await {
         Ok(t) if rtc.is_alive() => Some(t),
@@ -476,13 +570,14 @@ async fn run_peer_loop(
     mut rtc: Rtc,
     socket: UdpSocket,
     local_addr: SocketAddr,
-    mut cmd_rx: mpsc::UnboundedReceiver<PeerCmd>,
-    event_tx: mpsc::UnboundedSender<PeerEvent>,
+    mut cmd_rx: mpsc::Receiver<PeerCmd>,
+    mut event_tx: PeerOutput,
 ) {
     let mut pending_offer: Option<SdpPendingOffer> = None;
     let mut buf = vec![0u8; 65_536];
+    let mut relay_buf = vec![0u8; 65_536];
 
-    let Some(mut next_timeout) = step_peer(role, &mut rtc, &socket, &event_tx).await else {
+    let Some(mut next_timeout) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
         return;
     };
 
@@ -499,7 +594,7 @@ async fn run_peer_loop(
                 eprintln!("voice: str0m {role:?} timeout error: {e}");
                 return;
             }
-            let Some(t) = step_peer(role, &mut rtc, &socket, &event_tx).await else {
+            let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
                 return;
             };
             next_timeout = t;
@@ -514,7 +609,17 @@ async fn run_peer_loop(
         }
 
         tokio::select! {
-            biased;
+            received = async {
+                let Some(relay) = &event_tx.relay else { return std::future::pending().await };
+                relay.receive(&mut relay_buf).await.map(|(n,from)|(n,from,relay.address))
+            } => {
+                let Ok((n,source,destination)) = received else {return};
+                if let Ok(receive) = Receive::new(Protocol::Udp,source,destination,&relay_buf[..n]) {
+                    let _ = rtc.handle_input(Input::Receive(Instant::now(), receive));
+                    let Some(t) = step_peer(role,&mut rtc,&socket,&mut event_tx).await else {return};
+                    next_timeout = t;
+                }
+            }
             recv = socket.recv_from(&mut buf) => {
                 let Ok((mut n, mut source)) = recv else {
                     if let Err(e) = recv {
@@ -542,7 +647,7 @@ async fn run_peer_loop(
                     {
                         eprintln!("voice: str0m {role:?} handle_input error: {e}");
                     }
-                    let Some(t) = step_peer(role, &mut rtc, &socket, &event_tx).await else {
+                    let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
                         return;
                     };
                     next_timeout = t;
@@ -556,7 +661,7 @@ async fn run_peer_loop(
                     if !handle_cmd(role, &mut rtc, &mut pending_offer, next) {
                         return;
                     }
-                    let Some(t) = step_peer(role, &mut rtc, &socket, &event_tx).await else {
+                    let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
                         return;
                     };
                     next_timeout = t;
@@ -571,7 +676,7 @@ async fn run_peer_loop(
                     eprintln!("voice: str0m {role:?} timeout error: {e}");
                     return;
                 }
-                let Some(t) = step_peer(role, &mut rtc, &socket, &event_tx).await else {
+                let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
                     return;
                 };
                 next_timeout = t;

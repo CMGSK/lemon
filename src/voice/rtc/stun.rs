@@ -13,43 +13,42 @@ const STUN_MAGIC_COOKIE: u32 = 0x2112_A442;
 const ATTR_MAPPED_ADDRESS: u16 = 0x0001;
 const ATTR_XOR_MAPPED_ADDRESS: u16 = 0x0020;
 
-/// Picks the best local IP to bind our WebRTC UDP socket to.
-/// Uses `127.0.0.1` for local servers (`127.0.0.1` / `localhost`) and the
-/// OS-routed LAN interface IP otherwise.
-pub fn local_bind_ip(signaling_url: &str) -> IpAddr {
-    if is_loopback_url(signaling_url) {
-        return IpAddr::V4(Ipv4Addr::LOCALHOST);
-    }
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|sock| {
-            sock.connect("1.1.1.1:53")?;
-            sock.local_addr()
-        })
-        .map(|addr| addr.ip())
-        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
-}
-
-pub fn is_loopback_url(url: &str) -> bool {
+/// Use the route to the signaling host, including VPNs and IPv6 loopback.
+pub async fn local_bind_ip(raw: &str) -> anyhow::Result<IpAddr> {
+    let url = reqwest::Url::parse(raw)?;
     let host = url
-        .split("://")
-        .nth(1)
-        .unwrap_or(url)
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .split(':')
-        .next()
-        .unwrap_or("");
-    matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("missing signaling host"))?
+        .trim_matches(['[', ']']);
+    if host == "localhost" {
+        return Ok(Ipv4Addr::LOCALHOST.into());
+    }
+    let addresses = tokio::time::timeout(
+        Duration::from_secs(3),
+        lookup_host((host, url.port_or_known_default().unwrap_or(443))),
+    )
+    .await??;
+    for addr in addresses {
+        let local = if addr.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        };
+        if let Ok(sock) = UdpSocket::bind(local).await
+            && sock.connect(addr).await.is_ok()
+        {
+            return Ok(sock.local_addr()?.ip());
+        }
+    }
+    anyhow::bail!("no route to signaling host")
 }
 
 /// Queries the first reachable STUN server in `urls` on `socket` and returns
 /// our public reflexive `SocketAddr`, if discovered within a short timeout.
 pub async fn discover_srflx(socket: &UdpSocket, urls: &[String]) -> Option<SocketAddr> {
     let mut txn_id = [0u8; 12];
-    for byte in &mut txn_id {
-        *byte = fastrand::u8(..);
-    }
+    use ring::rand::SecureRandom;
+    ring::rand::SystemRandom::new().fill(&mut txn_id).ok()?;
     let req = build_binding_request(txn_id);
 
     let mut targets = Vec::new();
@@ -78,10 +77,11 @@ pub async fn discover_srflx(socket: &UdpSocket, urls: &[String]) -> Option<Socke
 
     let mut buf = [0u8; 512];
     let deadline = tokio::time::Instant::now() + Duration::from_millis(600);
-    while let Ok(Ok((n, _src))) =
-        tokio::time::timeout_at(deadline, socket.recv_from(&mut buf)).await
+    while let Ok(Ok((n, src))) = tokio::time::timeout_at(deadline, socket.recv_from(&mut buf)).await
     {
-        if let Some(mapped) = parse_binding_response(&buf[..n], txn_id) {
+        if targets.contains(&src)
+            && let Some(mapped) = parse_binding_response(&buf[..n], txn_id)
+        {
             return Some(mapped);
         }
     }
@@ -92,15 +92,15 @@ fn parse_stun_url(url: &str) -> Option<String> {
     let rest = url
         .strip_prefix("stun:")
         .or_else(|| url.strip_prefix("turn:"))?;
-    let host_port = rest.split('?').next()?.trim();
-    if host_port.is_empty() {
+    let parsed = reqwest::Url::parse(&format!("stun://{rest}")).ok()?;
+    if !matches!(parsed.query(), None | Some("transport=udp")) {
         return None;
     }
-    if host_port.contains(':') {
-        Some(host_port.to_owned())
-    } else {
-        Some(format!("{host_port}:3478"))
-    }
+    Some(format!(
+        "{}:{}",
+        parsed.host_str()?,
+        parsed.port().unwrap_or(3478)
+    ))
 }
 
 pub fn build_binding_request(txn_id: [u8; 12]) -> [u8; 20] {

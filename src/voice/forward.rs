@@ -9,11 +9,12 @@ use futures::channel::mpsc::UnboundedSender;
 use str0m::format::Codec;
 use str0m::media::{MediaData, Mid};
 use str0m::stats::{MediaIngressStats, PeerStats};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::connection::VoiceEvent;
 use super::nv12_frame::Nv12Frame;
+use super::rtc::peer::MediaLease;
 use super::rtc::room::LiveKitRoom;
 use super::stats::{self, LocalCounters, Snapshot};
 use super::types::{ParticipantIdentity, TrackSid};
@@ -29,6 +30,13 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub fn active(&self) -> bool {
+        !self.gate.state.lock().unwrap().stopped
+    }
+    pub fn source_id(&self) -> u64 {
+        self.gate.id
+    }
+
     /// Call once the frame is on screen: it counts as shown, and the next
     /// one is handed over.
     pub fn request_next(&self) {
@@ -45,6 +53,7 @@ impl Frame {
 /// Demand-paced handoff directly from the decoder callback to the presenter's
 /// `watch` channel, with zero intermediate Tokio task hops.
 struct Gate {
+    id: u64,
     streamer: ParticipantIdentity,
     frames: watch::Sender<Option<Frame>>,
     counters: Arc<Counters>,
@@ -63,7 +72,9 @@ impl Gate {
         frames: watch::Sender<Option<Frame>>,
         counters: Arc<Counters>,
     ) -> Arc<Self> {
+        static NEXT_SOURCE: AtomicU64 = AtomicU64::new(0);
         Arc::new(Self {
+            id: NEXT_SOURCE.fetch_add(1, Ordering::Relaxed),
             streamer,
             frames,
             counters,
@@ -120,11 +131,17 @@ impl Gate {
     }
 
     fn publish(self: &Arc<Self>, planes: Arc<Nv12Frame>) {
-        self.frames.send_replace(Some(Frame {
-            streamer: self.streamer.clone(),
-            planes,
-            gate: self.clone(),
-        }));
+        self.frames.send_if_modified(|slot| {
+            if self.state.lock().unwrap().stopped {
+                return false;
+            }
+            *slot = Some(Frame {
+                streamer: self.streamer.clone(),
+                planes,
+                gate: self.clone(),
+            });
+            true
+        });
     }
 
     fn record_pacing(&self, freeze: Option<Duration>, jitter_buffer: Duration) {
@@ -241,7 +258,8 @@ const PLI_COOLDOWN: Duration = Duration::from_millis(500);
 
 /// Running video decoder + stats emitter for one watched stream.
 pub(super) struct VideoForwarder {
-    packet_tx: mpsc::UnboundedSender<Box<MediaData>>,
+    packet_tx: std::sync::mpsc::SyncSender<(Box<MediaData>, MediaLease)>,
+    dropped: AtomicBool,
     snapshot: Arc<Mutex<Snapshot>>,
     stop: Arc<AtomicBool>,
     gate: Arc<Gate>,
@@ -256,8 +274,12 @@ impl VideoForwarder {
         streamer: ParticipantIdentity,
         frames: watch::Sender<Option<Frame>>,
         events: UnboundedSender<VoiceEvent>,
-    ) -> Self {
-        let (packet_tx, mut packet_rx) = mpsc::unbounded_channel::<Box<MediaData>>();
+    ) -> std::io::Result<Self> {
+        // str0m may release a full reordering burst after a resubscribe. Hold
+        // 300 ms at 120 fps plus startup headroom while the decoder opens.
+        // The shared byte budget and 150 ms queue-age limit still apply.
+        let (packet_tx, packet_rx) =
+            std::sync::mpsc::sync_channel::<(Box<MediaData>, MediaLease)>(48);
         let counters = Arc::new(Counters::default());
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -277,14 +299,44 @@ impl VideoForwarder {
                 let mut decoder: Option<(Codec, VideoDecoder)> = None;
                 let decoded_any = Arc::new(AtomicBool::new(false));
                 let mut last_keyframe_request = Instant::now() - PLI_COOLDOWN;
+                let mut recovering = false;
+                let mut software = None;
+                let mut first_keyframe = None::<Instant>;
+                let mut retry_at = Instant::now();
                 while !dec_stop.load(Ordering::Relaxed) {
-                    let Some(md) = packet_rx.blocking_recv() else {
-                        break;
+                    if let Some((codec, dec)) = &decoder
+                        && (dec.failed()
+                            || (!decoded_any.load(Ordering::Acquire)
+                                && first_keyframe
+                                    .is_some_and(|t| t.elapsed() > Duration::from_secs(2))))
+                    {
+                        if dec.hardware() {
+                            software = Some(*codec);
+                        } else {
+                            retry_at = Instant::now() + Duration::from_secs(1);
+                        }
+                        drop(decoder.take());
+                        recovering = true;
+                    }
+                    let (md, lease) = match packet_rx.recv_timeout(Duration::from_millis(250)) {
+                        Ok(packet) => packet,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(_) => {
+                            if (recovering || !decoded_any.load(Ordering::Acquire))
+                                && last_keyframe_request.elapsed() >= KEYFRAME_RETRY
+                            {
+                                dec_room.request_keyframe(mid);
+                                last_keyframe_request = Instant::now();
+                            }
+                            continue;
+                        }
                     };
                     // Until a frame decodes, keep asking: one request may reach the
                     // sender before the SFU forwards it, and screen shares send keyframes rarely.
                     let since_pli = last_keyframe_request.elapsed();
-                    let gap = !md.contiguous && since_pli >= PLI_COOLDOWN;
+                    let expired = lease.received.elapsed() > Duration::from_millis(150);
+                    recovering |= expired || !md.contiguous;
+                    let gap = recovering && since_pli >= PLI_COOLDOWN;
                     let waiting =
                         !decoded_any.load(Ordering::Relaxed) && since_pli >= KEYFRAME_RETRY;
                     if gap || waiting {
@@ -293,39 +345,55 @@ impl VideoForwarder {
                     }
                     dec_counters.received_frames.fetch_add(1, Ordering::Relaxed);
                     let codec = md.params.spec().codec;
+                    if Instant::now() < retry_at
+                        || expired
+                        || (recovering && !video::is_keyframe(codec, &md.data))
+                    {
+                        dec_counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    recovering = false;
                     let needs_new = decoder.as_ref().is_none_or(|(c, _)| *c != codec);
                     if needs_new {
                         // Drop the previous pipeline before opening a replacement.
                         drop(decoder.take());
+                        first_keyframe = None;
+                        decoded_any.store(false, Ordering::Release);
                         let cb_counters = dec_counters.clone();
                         let cb_snapshot = dec_snapshot.clone();
                         let cb_gate = dec_gate.clone();
                         let cb_decoded_any = decoded_any.clone();
-                        let last_size = Mutex::new(None::<(u32, u32)>);
-                        decoder = match VideoDecoder::new(codec, move |decoded| {
-                            cb_decoded_any.store(true, Ordering::Relaxed);
-                            let decode_ns = decoded.decode_time.as_nanos() as u64;
-                            let size = (decoded.width, decoded.height);
-                            let wrap_started = Instant::now();
-                            let frame = Arc::new(Nv12Frame::from_decoded(decoded));
-                            let wrap_ns = wrap_started.elapsed().as_nanos() as u64;
-                            cb_counters.frames.fetch_add(1, Ordering::Relaxed);
-                            cb_counters
-                                .decode_nanos
-                                .fetch_add(decode_ns, Ordering::Relaxed);
-                            cb_counters
-                                .convert_nanos
-                                .fetch_add(wrap_ns, Ordering::Relaxed);
-                            if let Ok(mut cached) = last_size.lock()
-                                && *cached != Some(size)
-                            {
-                                *cached = Some(size);
-                                if let Ok(mut snap) = cb_snapshot.lock() {
-                                    snap.resolution = Some(size);
+                        let last_size = Mutex::new(None);
+                        decoder = match VideoDecoder::open(
+                            codec,
+                            software == Some(codec),
+                            move |decoded| {
+                                cb_decoded_any.store(true, Ordering::Relaxed);
+                                let decode_ns = decoded.decode_time.as_nanos() as u64;
+                                let size = (decoded.width, decoded.height);
+                                let dmabuf = decoded.dmabuf.is_some();
+                                let wrap_started = Instant::now();
+                                let frame = Arc::new(Nv12Frame::from_decoded(decoded));
+                                let wrap_ns = wrap_started.elapsed().as_nanos() as u64;
+                                cb_counters.frames.fetch_add(1, Ordering::Relaxed);
+                                cb_counters
+                                    .decode_nanos
+                                    .fetch_add(decode_ns, Ordering::Relaxed);
+                                cb_counters
+                                    .convert_nanos
+                                    .fetch_add(wrap_ns, Ordering::Relaxed);
+                                if let Ok(mut cached) = last_size.lock()
+                                    && *cached != Some((size, dmabuf))
+                                {
+                                    *cached = Some((size, dmabuf));
+                                    if let Ok(mut snap) = cb_snapshot.lock() {
+                                        snap.resolution = Some(size);
+                                        snap.dmabuf = Some(dmabuf);
+                                    }
                                 }
-                            }
-                            cb_gate.deliver(frame);
-                        }) {
+                                cb_gate.deliver(frame);
+                            },
+                        ) {
                             Ok(dec) => {
                                 if let Ok(mut snap) = dec_snapshot.lock() {
                                     snap.video_codec = Some(stats::codec_label(
@@ -338,6 +406,8 @@ impl VideoForwarder {
                                 Some((codec, dec))
                             }
                             Err(e) => {
+                                retry_at = Instant::now() + Duration::from_secs(1);
+                                recovering = true;
                                 eprintln!("voice: failed to open video decoder for {codec:?}: {e}");
                                 None
                             }
@@ -347,17 +417,22 @@ impl VideoForwarder {
                         continue;
                     };
                     if video::is_keyframe(codec, &md.data) {
+                        first_keyframe.get_or_insert_with(Instant::now);
                         dec_counters.key_frames.fetch_add(1, Ordering::Relaxed);
                     }
                     let pts_ns = ((u128::from(md.time.numer()) * 1_000_000_000) / 90_000) as u64;
                     if let Err(e) = dec.push(md.data, pts_ns) {
+                        if dec.hardware() {
+                            software = Some(codec);
+                        }
+                        drop(decoder.take());
+                        recovering = true;
                         eprintln!("voice: video decode error: {e}");
                         dec_room.request_keyframe(mid);
                         last_keyframe_request = Instant::now();
                     }
                 }
-            })
-            .ok();
+            })?;
 
         // 1 Hz stats emitter.
         let stats_stop = stop.clone();
@@ -392,17 +467,25 @@ impl VideoForwarder {
             }
         });
 
-        Self {
+        Ok(Self {
             packet_tx,
+            dropped: AtomicBool::new(false),
             snapshot,
             stop,
             gate,
             stats_task,
-        }
+        })
     }
 
-    pub fn push_media(&self, data: Box<MediaData>) {
-        let _ = self.packet_tx.send(data);
+    pub fn push_media(&self, mut data: Box<MediaData>, lease: MediaLease) {
+        data.contiguous &= !self.dropped.swap(false, Ordering::Relaxed);
+        if self.packet_tx.try_send((data, lease)).is_err() {
+            self.dropped.store(true, Ordering::Relaxed);
+            self.gate
+                .counters
+                .frames_dropped
+                .fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub fn update_video_ingress(&self, stats: &MediaIngressStats) {
@@ -430,4 +513,18 @@ impl Drop for VideoForwarder {
         self.gate.stop();
         self.stats_task.abort();
     }
+}
+
+#[test]
+fn late_decoder_callback_cannot_replace_a_new_stream() {
+    let (tx, rx) = watch::channel(None);
+    let make_gate = || Gate::new(ParticipantIdentity::from("a"), tx.clone(), Arc::default());
+    let old = make_gate();
+    let current = make_gate();
+    let frame = Arc::new(Nv12Frame::from_cpu_nv12(2, 2, vec![0; 4], 2, vec![0; 2], 2));
+    old.stop();
+    current.deliver(frame.clone());
+    old.publish(frame);
+    assert_eq!(rx.borrow().as_ref().unwrap().gate.id, current.id);
+    tx.send_replace(None);
 }
