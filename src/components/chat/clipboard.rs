@@ -2,6 +2,7 @@ use std::cell::OnceCell;
 use std::path::PathBuf;
 
 use clipboard_rs::{Clipboard, ClipboardContext};
+use gpui_kit::ImageFormat;
 use reqwest::Url;
 
 // Some GNOME systems use a different format. This is not supported yet. Maybe not ever. Lol.
@@ -18,6 +19,22 @@ const URI_LIST: &str = "text/uri-list";
 // Ref. https://docs.rs/crate/clipboard-rs/0.3.6/source/src/platform/x11.rs#396 XD!!!!
 thread_local! {
     static CLIPBOARD: OnceCell<Option<ClipboardContext>> = const { OnceCell::new() };
+}
+
+/// GPUI's X11 writer only offers text to other apps, so publish the image MIME type directly.
+pub(in crate::components) fn write_image(
+    format: ImageFormat,
+    bytes: Vec<u8>,
+) -> anyhow::Result<()> {
+    CLIPBOARD.with(|context| {
+        let clipboard = context
+            .get_or_init(|| ClipboardContext::new().ok())
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Couldn't open the system clipboard."))?;
+        clipboard
+            .set_buffer(format.mime_type(), bytes)
+            .map_err(anyhow::Error::from_boxed)
+    })
 }
 
 /// GPUI reads text and images on Linux, but does not expose file-manager clipboard formats.

@@ -19,30 +19,25 @@ pub struct VoiceMemberRow {
     id: ElementId,
     author: Author,
     on_profile: ProfileHandler,
-    user_menu: UserMenu,
     muted: bool,
     deafened: bool,
     speaking: bool,
     /// This session's own connection.
     current: bool,
+    show_watch_stream: bool,
 }
 
 impl VoiceMemberRow {
-    pub fn new(
-        id: impl Into<ElementId>,
-        author: Author,
-        on_profile: ProfileHandler,
-        user_menu: UserMenu,
-    ) -> Self {
+    pub fn new(id: impl Into<ElementId>, author: Author, on_profile: ProfileHandler) -> Self {
         Self {
             id: id.into(),
             author,
             on_profile,
-            user_menu,
             muted: false,
             deafened: false,
             speaking: false,
             current: false,
+            show_watch_stream: false,
         }
     }
 
@@ -59,6 +54,11 @@ impl VoiceMemberRow {
 
     pub fn current(mut self, current: bool) -> Self {
         self.current = current;
+        self
+    }
+
+    pub fn show_watch_stream(mut self, show: bool) -> Self {
+        self.show_watch_stream = show;
         self
     }
 }
@@ -133,6 +133,6 @@ impl RenderOnce for VoiceMemberRow {
                         }),
                 )
             });
-        self.user_menu.attach(row, &self.author)
+        UserMenu::attach_with_stream(row, &self.author, self.show_watch_stream)
     }
 }

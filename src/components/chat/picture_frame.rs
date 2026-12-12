@@ -5,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::picture::Picture;
+use crate::components::context_menu::image_menu;
 
 pub type ImagePreviewHandler = Rc<dyn Fn(ImagePreview, &mut App)>;
 
@@ -21,6 +22,7 @@ pub struct PictureFrame {
     playing: bool,
     radius: Pixels,
     on_preview: Option<ImagePreviewHandler>,
+    message_text: Option<SharedString>,
 }
 
 impl PictureFrame {
@@ -31,6 +33,7 @@ impl PictureFrame {
             playing: false,
             radius: px(6.),
             on_preview: None,
+            message_text: None,
         }
     }
 
@@ -46,6 +49,11 @@ impl PictureFrame {
 
     pub fn on_preview(mut self, handler: Option<ImagePreviewHandler>) -> Self {
         self.on_preview = handler;
+        self
+    }
+
+    pub fn with_message_menu(mut self, message_text: SharedString) -> Self {
+        self.message_text = Some(message_text);
         self
     }
 }
@@ -65,7 +73,13 @@ impl RenderOnce for PictureFrame {
             (true, Some(animated)) => animated,
             _ => still.clone(),
         };
-        div()
+        let preview = still.clone();
+        let original = full
+            .clone()
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| preview.clone());
+        let image_name = name.clone();
+        let frame = div()
             .id(self.id)
             .w(size.width)
             .h(size.height)
@@ -101,6 +115,10 @@ impl RenderOnce for PictureFrame {
                                 .into_any_element()
                         }),
                 )
-            })
+            });
+        match self.message_text {
+            Some(text) => image_menu(frame, text, image_name, original, preview).into_any_element(),
+            None => frame.into_any_element(),
+        }
     }
 }

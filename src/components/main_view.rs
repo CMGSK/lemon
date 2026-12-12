@@ -13,7 +13,6 @@ use crate::api::{
 };
 use crate::components::channel_list::{ChannelList, ChannelSelected, SettingsRequested};
 use crate::components::chat::{Author, ChannelView, ImagePreview, SendQueue, Stage, Theater};
-use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
@@ -105,16 +104,8 @@ impl MainView {
         let me = Author::new(&auth.user, auth.session.media());
         let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), window, cx));
         let voice = cx.new(|_| VoiceMembers::default());
-        let user_menu = UserMenu(cx.weak_entity());
-        let channels = cx.new(|cx| {
-            ChannelList::new(
-                auth.session.clone(),
-                me.clone(),
-                voice.clone(),
-                user_menu,
-                cx,
-            )
-        });
+        let channels =
+            cx.new(|cx| ChannelList::new(auth.session.clone(), me.clone(), voice.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(
                 &servers,
@@ -185,7 +176,6 @@ impl MainView {
     }
 
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
-        let user_menu = UserMenu(cx.weak_entity());
         if channel.kind != ChannelKind::Voice {
             let (sends, me, images) = (self.sends.clone(), self.me.clone(), self.images.clone());
             let limits = self
@@ -197,8 +187,7 @@ impl MainView {
                 .zip(self.roles.clone())
                 .map(|(guild, roles)| (roles, self.gateway.member_search(guild.id.clone())));
             let view = cx.new(|cx| {
-                let view =
-                    ChannelView::new(sends, me, channel, images, limits, user_menu, window, cx);
+                let view = ChannelView::new(sends, me, channel, images, limits, window, cx);
                 match guild {
                     Some((roles, search)) => view.in_guild(roles, search, cx),
                     None => view,
@@ -238,7 +227,7 @@ impl MainView {
             let call =
                 cx.new(|cx| VoiceCall::new(gateway, session, guild.clone(), id, name, limits, cx));
             let voice = self.voice.clone();
-            let view = cx.new(|cx| VoiceView::new(call.clone(), voice, user_menu, window, cx));
+            let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
             let events = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
@@ -433,9 +422,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> GuildMembers {
         let (session, images) = (self.session.clone(), self.images.clone());
-        let user_menu = UserMenu(cx.weak_entity());
-        let view =
-            cx.new(|cx| MemberListView::new(session, guild.clone(), roles, images, user_menu, cx));
+        let view = cx.new(|cx| MemberListView::new(session, guild.clone(), roles, images, cx));
         let ranges = cx.subscribe(&view, |this, _, event: &MemberRangesChanged, cx| {
             if this.members_open
                 && let Some(Pane::Chat { view: chat, .. }) = &this.pane
@@ -689,7 +676,7 @@ impl Render for MainView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChannelSelected, Context, MainView};
+    use super::{ChannelSelected, ChannelView, Context, Entity, MainView, Pane};
 
     impl MainView {
         pub(in crate::components) fn select_channel_for_test(
@@ -698,6 +685,13 @@ mod tests {
             cx: &mut Context<Self>,
         ) {
             self.channels.update(cx, |_, cx| cx.emit(channel));
+        }
+
+        pub(in crate::components) fn active_chat_for_test(&self) -> Option<&Entity<ChannelView>> {
+            match &self.pane {
+                Some(Pane::Chat { view, .. }) => Some(view),
+                _ => None,
+            }
         }
     }
 }

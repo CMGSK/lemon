@@ -1,14 +1,13 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Seek};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    Enter, Escape, IndentInline, InlineToken, InputEvent, InputGroup, InputGroupAddon,
-    InputGroupAddonAlignment, InputGroupButton, MoveDown, MoveUp, Paste, Textarea, TextareaState,
+    Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
+    InputGroupButton, MoveDown, MoveUp, Paste, Textarea, TextareaState,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
@@ -530,30 +529,21 @@ fn insert_mention(
     cx: &mut Context<TextareaState>,
 ) {
     match target.inline_token() {
-        Some(token) => insert_token(input, query.range, token, window, cx),
+        Some(token) => {
+            let end = query.range.start + token.text().len();
+            if input
+                .replace_range_with_token(query.range, token, window, cx)
+                .is_err()
+            {
+                return;
+            }
+            input.set_selected_range(end..end, cx);
+        }
         None => {
             input.set_selected_range(query.range, cx);
             input.replace(target.wire(), window, cx);
-            input.insert(" ", window, cx);
         }
     }
-}
-
-fn insert_token(
-    input: &mut TextareaState,
-    range: Range<usize>,
-    token: InlineToken,
-    window: &mut Window,
-    cx: &mut Context<TextareaState>,
-) {
-    let end = range.start + token.text().len();
-    if input
-        .replace_range_with_token(range, token, window, cx)
-        .is_err()
-    {
-        return;
-    }
-    input.set_selected_range(end..end, cx);
     input.insert(" ", window, cx);
 }
 

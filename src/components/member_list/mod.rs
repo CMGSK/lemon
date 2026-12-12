@@ -32,7 +32,6 @@ pub struct MemberListView {
     guild: GuildId,
     images: Entity<ImageLru>,
     roles: Entity<GuildRoles>,
-    user_menu: UserMenu,
     channel: Option<ChannelMemberList>,
     _roles_loaded: Subscription,
 }
@@ -57,14 +56,12 @@ impl MemberListView {
         guild: GuildId,
         roles: Entity<GuildRoles>,
         images: Entity<ImageLru>,
-        user_menu: UserMenu,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             session,
             guild,
             images,
-            user_menu,
             _roles_loaded: cx.observe(&roles, |_, _, cx| cx.notify()),
             roles,
             channel: None,
@@ -281,7 +278,7 @@ impl MemberListView {
                     .h(px(ROW_HEIGHT))
                     .w_full()
                     .justify_center()
-                    .child(self.user_menu.attach(row, &member.user)),
+                    .child(UserMenu::attach(row, &member.user)),
             )
             .into_any_element()
     }

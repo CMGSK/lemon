@@ -16,6 +16,7 @@ pub struct EmbedMedia {
     pub media: CardMedia,
     pub playing: bool,
     pub on_preview: Option<ImagePreviewHandler>,
+    pub message_text: SharedString,
     pub border: Hsla,
 }
 
@@ -26,6 +27,7 @@ impl RenderOnce for EmbedMedia {
                 .radius(px(0.))
                 .playing(self.playing)
                 .on_preview(self.on_preview.clone())
+                .with_message_menu(self.message_text.clone())
         };
         let content = match self.media {
             CardMedia::Picture(picture) => frame("media".into(), picture).into_any_element(),

@@ -40,7 +40,6 @@ pub struct MessageRow {
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
     on_profile: Option<ProfileHandler>,
-    user_menu: UserMenu,
 }
 
 enum Status {
@@ -50,7 +49,7 @@ enum Status {
 }
 
 impl MessageRow {
-    pub fn new(entry: &Entry, continues_group: bool, user_menu: UserMenu) -> Self {
+    pub fn new(entry: &Entry, continues_group: bool) -> Self {
         // A row's index can change when history is loaded or another message is removed.
         // Keep the open menu attached to the message that was right-clicked.
         let (kind, key, status) = match &entry.delivery {
@@ -78,7 +77,6 @@ impl MessageRow {
             on_hover: None,
             on_image_preview: None,
             on_profile: None,
-            user_menu,
         }
     }
 
@@ -133,19 +131,16 @@ impl RenderOnce for MessageRow {
                     .id("author-avatar")
                     .child(UserAvatar::new(name, avatar).playing(self.playing));
                 this.child(match self.on_profile.clone() {
-                    Some(on_profile) => self
-                        .user_menu
-                        .attach(
-                            opens_profile(avatar, self.author.clone(), on_profile),
-                            &self.author,
-                        )
-                        .into_any_element(),
+                    Some(on_profile) => UserMenu::attach(
+                        opens_profile(avatar, self.author.clone(), on_profile),
+                        &self.author,
+                    )
+                    .into_any_element(),
                     None => avatar.into_any_element(),
                 })
             });
 
-        let header =
-            AuthorLine::new(self.author, self.time, self.user_menu).on_profile(self.on_profile);
+        let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile);
 
         // Fluxer's `.messageText`: 1rem, with `.markup`'s 1.5 line height.
         let body_text = || div().text_base().line_height(relative(1.5)).pb(px(1.));
@@ -162,6 +157,7 @@ impl RenderOnce for MessageRow {
             PictureFrame::new(id, picture)
                 .playing(self.playing)
                 .on_preview(self.on_image_preview.clone())
+                .with_message_menu(self.source_text.clone())
                 .into_any_element()
         };
         let attachments = (!self.attachments.is_empty()).then(|| {
@@ -190,10 +186,12 @@ impl RenderOnce for MessageRow {
                         EmbedView::Clip(clip) => ClipFrame::new(("embed", index), clip)
                             .playing(self.playing)
                             .into_any_element(),
-                        EmbedView::Card(card) => EmbedCard::new(("embed", index), *card)
-                            .playing(self.playing)
-                            .on_preview(self.on_image_preview.clone())
-                            .into_any_element(),
+                        EmbedView::Card(card) => {
+                            EmbedCard::new(("embed", index), *card, self.source_text.clone())
+                                .playing(self.playing)
+                                .on_preview(self.on_image_preview.clone())
+                                .into_any_element()
+                        }
                     }),
             )
         });

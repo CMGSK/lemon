@@ -17,7 +17,6 @@ use crate::voice::VoiceCall;
 pub struct UserPanel {
     user: Author,
     call: Option<Entity<VoiceCall>>,
-    user_menu: UserMenu,
     on_settings: ClickHandler,
 }
 
@@ -25,13 +24,11 @@ impl UserPanel {
     pub fn new(
         user: Author,
         call: Option<Entity<VoiceCall>>,
-        user_menu: UserMenu,
         on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             user,
             call,
-            user_menu,
             on_settings: Box::new(on_settings),
         }
     }
@@ -64,7 +61,7 @@ impl RenderOnce for UserPanel {
             .gap_2()
             .border_t_1()
             .border_color(cx.theme().sidebar_border)
-            .child(self.user_menu.attach(user, &self.user))
+            .child(UserMenu::attach(user, &self.user))
             .children(self.call.is_some().then_some(NoiseSuppressionButton))
             .children(self.call.map(MuteButtons::new))
             .child(
