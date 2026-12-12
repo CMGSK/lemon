@@ -75,7 +75,7 @@ async fn publish_microphone(
                     encoder.set_bitrate(want_br);
                     applied_br = want_br;
                 }
-                if let Ok((pkt, ts)) = encoder.encode_20ms(&pcm)
+                if let Ok((pkt, ts)) = encoder.encode_20ms_float(&pcm)
                     && frame.current()
                     && !enc_stop.load(Ordering::Acquire)
                 {
@@ -385,8 +385,9 @@ impl SessionAudio {
         let active = Arc::new(std::sync::Mutex::new(true));
         let running = active.clone();
         let audio = self.audio.as_ref().map(|engine| engine.playback());
-        let speaking = self.speaking.clone();
-        let conn_for_thread = connection_id.clone();
+        let speaker = connection_id
+            .as_deref()
+            .map(|conn| self.speaking.register(conn));
         let sid_for_thread = sid.clone();
 
         let skip_when_deafened = connection_id.is_none();
@@ -397,8 +398,8 @@ impl SessionAudio {
                 if !*guard {
                     return;
                 }
-                if let Some(conn) = &conn_for_thread {
-                    speaking.note_remote(conn, pcm);
+                if let Some(speaker) = &speaker {
+                    speaker.note_remote(pcm);
                 }
                 if let Some(audio) = &audio {
                     audio.push_remote_pcm(&sid_for_thread, pcm);

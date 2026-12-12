@@ -11,8 +11,15 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 /// on the way in and again on the way out, which sums back to the input.
 pub struct Stft {
     window: Vec<f32>,
+    /// Pre-scaled synthesis window (`window[i] / n`) to avoid multiplying by
+    /// `1 / n` on every sample during overlap-add.
+    synth_window: Vec<f32>,
     forward: Arc<dyn RealToComplex<f32>>,
     inverse: Arc<dyn ComplexToReal<f32>>,
+    /// Pre-allocated FFT scratch buffers so `process` performs zero heap
+    /// allocations on the 100 Hz mic audio path.
+    forward_scratch: Vec<Complex32>,
+    inverse_scratch: Vec<Complex32>,
     /// The last `window` samples in.
     input: Vec<f32>,
     /// The overlapping frames out, not yet complete past the first hop.
@@ -27,10 +34,18 @@ impl Stft {
         let forward = planner.plan_fft_forward(window);
         let inverse = planner.plan_fft_inverse(window);
         let spectrum = forward.make_output_vec();
+        let forward_scratch = forward.make_scratch_vec();
+        let inverse_scratch = inverse.make_scratch_vec();
+        let win = vorbis(window);
+        let scale = 1.0 / window as f32;
+        let synth_window = win.iter().map(|&w| w * scale).collect();
         Self {
-            window: vorbis(window),
+            window: win,
+            synth_window,
             forward,
             inverse,
+            forward_scratch,
+            inverse_scratch,
             input: vec![0.0; window],
             output: vec![0.0; window],
             frame: vec![0.0; window],
@@ -49,11 +64,15 @@ impl Stft {
         debug_assert_eq!(hop.len(), n / 2);
         self.input.copy_within(hop.len().., 0);
         self.input[n - hop.len()..].copy_from_slice(hop);
-        for ((frame, input), window) in self.frame.iter_mut().zip(&self.input).zip(&self.window) {
+        for ((frame, &input), &window) in self.frame.iter_mut().zip(&self.input).zip(&self.window) {
             *frame = input * window;
         }
         self.forward
-            .process(&mut self.frame, &mut self.spectrum)
+            .process_with_scratch(
+                &mut self.frame,
+                &mut self.spectrum,
+                &mut self.forward_scratch,
+            )
             .expect("the buffers match the plan");
 
         change(&mut self.spectrum);
@@ -64,13 +83,21 @@ impl Stft {
             last.im = 0.0;
         }
         self.inverse
-            .process(&mut self.spectrum, &mut self.frame)
+            .process_with_scratch(
+                &mut self.spectrum,
+                &mut self.frame,
+                &mut self.inverse_scratch,
+            )
             .expect("the buffers match the plan");
         self.output.copy_within(hop.len().., 0);
         self.output[n - hop.len()..].fill(0.0);
-        let scale = 1.0 / n as f32;
-        for ((output, frame), window) in self.output.iter_mut().zip(&self.frame).zip(&self.window) {
-            *output += frame * window * scale;
+        for ((output, &frame), &window) in self
+            .output
+            .iter_mut()
+            .zip(&self.frame)
+            .zip(&self.synth_window)
+        {
+            *output += frame * window;
         }
         hop.copy_from_slice(&self.output[..hop.len()]);
     }

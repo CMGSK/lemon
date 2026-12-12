@@ -3,6 +3,8 @@
 //! PipeWire microphone PCM stream in 10 ms (480-sample) hops. The mic passes
 //! through untouched until the model has downloaded and loaded.
 
+#[cfg(test)]
+mod bench;
 mod denoiser;
 mod fetch;
 mod gain;
@@ -41,7 +43,7 @@ pub fn enable() {
     });
 }
 
-/// Processes one 10 ms hop (`480` float samples scaled to `[-32768, 32768]`)
+/// Processes one 10 ms hop (`480` normalized `f32` samples in `[-1.0, 1.0]`)
 /// in place if the model is loaded and noise suppression is active.
 pub fn process_mic_frame(samples: &mut [f32], sample_rate: u32) {
     if !active() {

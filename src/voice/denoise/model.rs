@@ -14,7 +14,6 @@ use realfft::num_complex::Complex32;
 
 pub struct Dpdfnet {
     session: Session,
-    input_name: String,
     input: Tensor<f32>,
     /// Alternates which of two pre-allocated state buffers is read and which
     /// is written, so the recurrent state stays in place between hops.
@@ -62,18 +61,19 @@ impl Dpdfnet {
         let mut state_b = Tensor::<f32>::new(&allocator, [initial_state.len()])?;
 
         let mut bind_ab = session.create_binding()?;
+        bind_ab.bind_input(&input_name, &input)?;
         bind_ab.bind_input(&state_in_name, &state_a)?;
         bind_ab.bind_output(&enhanced_name, &mut enhanced)?;
         bind_ab.bind_output(&state_out_name, &mut state_b)?;
 
         let mut bind_ba = session.create_binding()?;
+        bind_ba.bind_input(&input_name, &input)?;
         bind_ba.bind_input(&state_in_name, &state_b)?;
         bind_ba.bind_output(&enhanced_name, &mut enhanced)?;
         bind_ba.bind_output(&state_out_name, &mut state_a)?;
 
         Ok(Self {
             session,
-            input_name,
             input,
             bindings: [bind_ab, bind_ba],
             turn: 0,
@@ -97,7 +97,6 @@ impl Dpdfnet {
         }
 
         let binding = &mut self.bindings[self.turn];
-        binding.bind_input(&self.input_name, &self.input)?;
         let outputs = self.session.run_binding(binding)?;
         let (_, enhanced) = outputs[0].try_extract_tensor::<f32>()?;
         let (pairs, _) = enhanced.as_chunks::<2>();
@@ -111,21 +110,40 @@ impl Dpdfnet {
 
 fn open_session(path: &Path) -> anyhow::Result<Session> {
     let env = ort_env()?;
-    // Each hop is 10 ms on the capture callback thread: one intra-op thread
-    // with spinning off avoids waking/spinning helper threads on a mostly-idle
-    // audio thread.
-    let session = (|| -> ort::Result<Session> {
-        Session::builder(&env)?
-            .with_auto_device(AutoDevicePolicy::PreferCPU)?
-            .with_optimization_level(GraphOptimizationLevel::All)?
-            .with_intra_threads(1)?
-            .with_inter_threads(1)?
-            .with_memory_pattern(true)?
-            .with_config_entry("session.intra_op.allow_spinning", "0")?
-            .commit_from_file(path)
-    })()
-    .map_err(|error| anyhow::anyhow!("{error}"))?;
-    Ok(session)
+    let opt_path = path.with_extension("opt.onnx");
+    // Reuse a previously graph-optimized model when present so startup skips
+    // re-running ORT's full graph optimizer.
+    if opt_path.is_file()
+        && let Ok(session) = build_session(&env, &opt_path, GraphOptimizationLevel::Disable, None)
+    {
+        return Ok(session);
+    }
+    build_session(&env, path, GraphOptimizationLevel::All, Some(&opt_path))
+        .or_else(|_| build_session(&env, path, GraphOptimizationLevel::All, None))
+        .map_err(|error| anyhow::anyhow!("{error}"))
+}
+
+fn build_session(
+    env: &Environment,
+    path: &Path,
+    opt_level: GraphOptimizationLevel,
+    save_opt: Option<&Path>,
+) -> ort::Result<Session> {
+    // Each hop is 10 ms on the mic thread: one intra-op thread with spinning
+    // off avoids waking helper threads, and flush-denormals-to-zero prevents
+    // 10x-100x x86 subnormal stalls in GRU/RNN layers during silence.
+    let mut builder = Session::builder(env)?
+        .with_auto_device(AutoDevicePolicy::PreferCPU)?
+        .with_optimization_level(opt_level)?
+        .with_intra_threads(1)?
+        .with_inter_threads(1)?
+        .with_memory_pattern(true)?
+        .with_config_entry("session.intra_op.allow_spinning", "0")?
+        .with_config_entry("session.set_denormal_as_zero", "1")?;
+    if let Some(opt_path) = save_opt {
+        builder = builder.with_optimized_model_path(opt_path)?;
+    }
+    builder.commit_from_file(path)
 }
 
 fn ort_env() -> anyhow::Result<Environment> {

@@ -58,7 +58,7 @@ impl MicFrame {
             && self.captured.elapsed() < std::time::Duration::from_millis(100)
     }
 
-    pub fn process(&mut self) -> Option<[i16; FRAME_SAMPLES]> {
+    pub fn process(&mut self) -> Option<[f32; FRAME_SAMPLES]> {
         if !self.current() {
             return None;
         }
@@ -68,16 +68,12 @@ impl MicFrame {
         if !self.current() {
             return None;
         }
-        let power = self
-            .samples
-            .iter()
-            .map(|s| (s / 32768.0).powi(2))
-            .sum::<f32>();
+        let power: f32 = self.samples.iter().map(|&s| s * s).sum();
         self.shared.mic_rms_bits.store(
             (power / FRAME_SAMPLES as f32).sqrt().to_bits(),
             Ordering::Relaxed,
         );
-        Some(self.samples.map(|s| s.clamp(-32768.0, 32767.0) as i16))
+        Some(self.samples)
     }
 }
 pub(super) fn open_mic_stream(
@@ -132,7 +128,7 @@ pub(super) fn open_mic_stream(
                 return;
             }
             for &bytes in bytes.as_chunks::<4>().0 {
-                samples[filled] = (f32::from_le_bytes(bytes) * gain).clamp(-1.0, 1.0) * 32768.0;
+                samples[filled] = (f32::from_le_bytes(bytes) * gain).clamp(-1.0, 1.0);
                 filled += 1;
                 if filled == FRAME_SAMPLES {
                     filled = 0;

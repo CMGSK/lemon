@@ -40,8 +40,31 @@ impl MakeUpGain {
     /// Scales one block of samples in [-1, 1], ramping from the last block's
     /// gain to this one's so the change doesn't click.
     pub fn apply(&mut self, samples: &mut [f32]) {
-        let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
-        let peak = samples.iter().fold(0f32, |peak, s| peak.max(s.abs()));
+        if samples.is_empty() {
+            return;
+        }
+        // 4-lane unrolled accumulation breaks the serial FP add dependency
+        // chain and lets LLVM emit packed SIMD `mulps`/`addps`/`maxps`.
+        let mut sq = [0.0f32; 4];
+        let mut pk = [0.0f32; 4];
+        let (chunks, tail) = samples.as_chunks::<4>();
+        for &[s0, s1, s2, s3] in chunks {
+            sq[0] += s0 * s0;
+            sq[1] += s1 * s1;
+            sq[2] += s2 * s2;
+            sq[3] += s3 * s3;
+            pk[0] = pk[0].max(s0.abs());
+            pk[1] = pk[1].max(s1.abs());
+            pk[2] = pk[2].max(s2.abs());
+            pk[3] = pk[3].max(s3.abs());
+        }
+        let mut sum_sq = (sq[0] + sq[1]) + (sq[2] + sq[3]);
+        let mut peak = pk[0].max(pk[1]).max(pk[2].max(pk[3]));
+        for &s in tail {
+            sum_sq += s * s;
+            peak = peak.max(s.abs());
+        }
+        let rms = (sum_sq / samples.len() as f32).sqrt();
         if rms > SPEECH {
             let db = 20.0 * rms.log10();
             let step = if db > self.level {
@@ -60,9 +83,35 @@ impl MakeUpGain {
             gain = PEAK / peak;
             from = from.min(gain);
         }
-        let last = samples.len() as f32;
-        for (i, sample) in samples.iter_mut().enumerate() {
-            *sample *= from + (gain - from) * (i + 1) as f32 / last;
+        if (gain - from).abs() < 1e-6 {
+            for sample in samples.iter_mut() {
+                *sample *= gain;
+            }
+        } else {
+            let step = (gain - from) / samples.len() as f32;
+            let step4 = step * 4.0;
+            let mut g = [
+                from + step,
+                from + step * 2.0,
+                from + step * 3.0,
+                from + step * 4.0,
+            ];
+            let (chunks, tail) = samples.as_chunks_mut::<4>();
+            for chunk in chunks {
+                chunk[0] *= g[0];
+                chunk[1] *= g[1];
+                chunk[2] *= g[2];
+                chunk[3] *= g[3];
+                g[0] += step4;
+                g[1] += step4;
+                g[2] += step4;
+                g[3] += step4;
+            }
+            let mut cur = g[0] - step;
+            for sample in tail {
+                cur += step;
+                *sample *= cur;
+            }
         }
         self.gain = gain;
     }

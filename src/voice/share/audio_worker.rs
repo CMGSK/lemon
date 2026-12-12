@@ -60,7 +60,8 @@ impl AudioInput {
                     let captured = chunk.captured;
                     pcm.append(chunk, Instant::now());
                     while pcm.samples.len() >= frame_len && !cancel.is_cancelled() {
-                        let Ok((pkt, ts)) = encoder.encode_20ms(&pcm.samples[..frame_len]) else {
+                        let Ok((pkt, ts)) = encoder.encode_20ms_float(&pcm.samples[..frame_len])
+                        else {
                             eprintln!("voice: desktop Opus encoder failed");
                             return;
                         };
@@ -102,7 +103,7 @@ impl AudioWorker {
 struct PendingPcm {
     started: Instant,
     oldest: Instant,
-    samples: Vec<i16>,
+    samples: Vec<f32>,
 }
 impl PendingPcm {
     fn new(started: Instant) -> Self {
@@ -139,13 +140,13 @@ fn publication_and_stalls_discard_stale_desktop_pcm() {
         captured,
         samples: vec![n; 2],
     };
-    pcm.append(chunk(now - Duration::from_millis(5), 1), now);
+    pcm.append(chunk(now - Duration::from_millis(5), 1.0), now);
     assert!(pcm.samples.is_empty());
-    pcm.append(chunk(now, 2), now);
+    pcm.append(chunk(now, 2.0), now);
     let later = now + Duration::from_millis(150);
-    pcm.append(chunk(now, 3), later);
-    pcm.append(chunk(later, 4), later);
-    assert_eq!(pcm.samples, [4, 4]);
+    pcm.append(chunk(now, 3.0), later);
+    pcm.append(chunk(later, 4.0), later);
+    assert_eq!(pcm.samples, [4.0, 4.0]);
 }
 
 #[tokio::test]
