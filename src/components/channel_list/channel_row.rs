@@ -48,8 +48,6 @@ impl RenderOnce for ChannelRow {
         let (accent, foreground) = (theme.sidebar_accent, theme.foreground);
         let row = div()
             .id(self.id)
-            .mt(px(1.))
-            .mx_2()
             .px_2()
             .h_8()
             .flex()
@@ -78,6 +76,9 @@ impl RenderOnce for ChannelRow {
             .when_some(self.on_click, |row, handler| {
                 row.cursor_pointer().on_click(handler)
             });
-        channel_menu(row, self.kind)
+        // `list()` lays each row out as a root: a flex root shrinks to its
+        // content and drops its own margins, so a block wrapper carries the
+        // spacing and stretches the row to the sidebar's width.
+        div().pt(px(1.)).px_2().child(channel_menu(row, self.kind))
     }
 }

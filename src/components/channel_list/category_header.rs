@@ -37,24 +37,27 @@ impl RenderOnce for CategoryHeader {
         } else {
             IconName::ChevronDown
         };
-        div()
-            .id(self.id)
-            .mt_3()
-            .mx_2()
-            .px_2()
-            .py_1p5()
-            .gap_1()
-            .flex()
-            .items_center()
-            .justify_between()
-            .text_sm()
-            .line_height(px(20.))
-            .font_semibold()
-            .text_color(theme.muted_foreground)
-            .hover(|this| this.text_color(theme.foreground))
-            .cursor_pointer()
-            .child(div().truncate().child(EmojiText::new(self.name)))
-            .child(Icon::new(chevron).size_3().flex_none())
-            .on_click(self.on_toggle)
+        // Spacing above is padding on a wrapper, not a margin: `list()` measures
+        // each row as a layout root, which drops the root's own margin.
+        div().pt_3().child(
+            div()
+                .id(self.id)
+                .mx_2()
+                .px_2()
+                .py_1p5()
+                .gap_1()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_sm()
+                .line_height(px(20.))
+                .font_semibold()
+                .text_color(theme.muted_foreground)
+                .hover(|this| this.text_color(theme.foreground))
+                .cursor_pointer()
+                .child(div().truncate().child(EmojiText::new(self.name)))
+                .child(Icon::new(chevron).size_3().flex_none())
+                .on_click(self.on_toggle),
+        )
     }
 }

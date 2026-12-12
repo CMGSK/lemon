@@ -249,6 +249,24 @@ impl TotpChallenge {
 }
 
 impl Session {
+    #[cfg(test)]
+    pub fn for_test() -> Self {
+        let client = Client {
+            http: reqwest::Client::new(),
+            instance: "http://127.0.0.1:1".into(),
+            api: "http://127.0.0.1:1/api/v1".into(),
+            gateway: "ws://127.0.0.1:1/gateway".into(),
+            media: Media::new("https://media.example.test"),
+            static_cdn: None,
+            limits: Arc::new(LimitConfig::default()),
+            self_hosted: false,
+        };
+        Self {
+            client,
+            token: "test-token".into(),
+            authorization: HeaderValue::from_static("test-token"),
+        }
+    }
     pub fn discovered_limits(&self) -> Arc<LimitConfig> {
         self.client.limits.clone()
     }
