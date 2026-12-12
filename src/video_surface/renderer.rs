@@ -242,7 +242,8 @@ impl Renderer {
 
     /// Makes `frame` the one to draw: sampled where the GPU decoded it when
     /// possible, else copied into the plane textures.
-    pub fn show(&mut self, frame: Arc<Nv12Frame>) {
+    /// NV12 payload bytes uploaded, or zero when both planes were imported.
+    pub fn show(&mut self, frame: Arc<Nv12Frame>) -> u64 {
         let colorimetry = frame.colorimetry();
         if colorimetry != self.colorimetry {
             self.colorimetry = colorimetry;
@@ -256,7 +257,7 @@ impl Renderer {
                 Ok([luma, chroma]) => {
                     let planes = self.bind(frame.size(), luma, chroma, Some(frame));
                     self.replace(planes);
-                    return;
+                    return 0;
                 }
                 Err(error) => {
                     eprintln!("stream surface: copying frames, as importing one failed: {error:#}");
@@ -265,6 +266,8 @@ impl Renderer {
             }
         }
         self.upload(&frame);
+        let (w, h) = frame.size();
+        u64::from(w) * u64::from(h) + 2 * u64::from(w.div_ceil(2)) * u64::from(h.div_ceil(2))
     }
 
     /// Holds an imported frame until the GPU has drawn it for the last time.

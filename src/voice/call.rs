@@ -266,8 +266,9 @@ impl VoiceCall {
                 bitrate: self.mic_bitrate,
             },
             AppSettings::get(cx).audio.clone(),
+            self.muted(),
+            self.deafened(),
         );
-        connection.mute(self.muted(), self.deafened);
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |this, cx| this.apply(event, cx)).is_err() {

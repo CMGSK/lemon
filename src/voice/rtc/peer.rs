@@ -3,8 +3,12 @@
 //! Strictly upholds str0m's single-mutation invariant: every mutation of `Rtc`
 //! is immediately followed by draining `poll_output()` until `Output::Timeout`.
 
+use crate::voice::lifecycle::Transmission;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -37,6 +41,7 @@ pub struct AddedMediaInfo {
 #[derive(Debug)]
 pub enum PeerEvent {
     Connected,
+    LocalCandidate(String),
     MediaAdded(AddedMediaInfo),
     /// The remote side resumed sending on an existing m-line, as the SFU does
     /// when it reuses a transceiver for a resubscribed track.
@@ -51,10 +56,43 @@ pub enum PeerEvent {
     },
     BweEstimate(u64),
     IngressStats(MediaIngressStats),
-    PeerStats(PeerStats),
+    PeerStats(PeerStats, bool),
+}
+
+// A late keyframe from before a drop must not clear a newer recovery request.
+#[derive(Default)]
+struct Continuity(AtomicU64);
+impl Continuity {
+    fn epoch(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+    fn lost(&self) {
+        let _ = self.0.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            Some(n.wrapping_add(2) | 1)
+        });
+    }
+    fn synced(&self, epoch: u64) {
+        let _ = self
+            .0
+            .compare_exchange(epoch, epoch & !1, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+
+#[test]
+fn old_keyframe_cannot_acknowledge_newer_loss() {
+    let c = Continuity::default();
+    c.lost();
+    let first = c.epoch();
+    c.lost();
+    c.synced(first);
+    assert_eq!(c.epoch() & 1, 1);
+    c.synced(c.epoch());
+    assert_eq!(c.epoch() & 1, 0);
 }
 
 pub struct EncodedFrame {
+    pub permission: Transmission,
+    pub keyframe: Option<bool>,
     pub mid: Mid,
     pub pt: Pt,
     pub wallclock: Instant,
@@ -85,7 +123,12 @@ enum PeerCmd {
     AddRemoteCandidate {
         candidate: String,
     },
-    WriteFrame(EncodedFrame),
+    WriteFrame(
+        EncodedFrame,
+        tokio::sync::OwnedSemaphorePermit,
+        Arc<Continuity>,
+        u64,
+    ),
     RequestKeyframe {
         mid: Mid,
     },
@@ -130,7 +173,33 @@ fn media_budget_limits_bytes_and_small_packets_until_consumed() {
     assert!(MediaLease::acquire(&budget, 128 * 1024).is_some());
 }
 
+#[derive(Default)]
+struct IceHealth(Option<Instant>);
+impl IceHealth {
+    fn update(&mut self, state: str0m::IceConnectionState, now: Instant) {
+        if state.is_connected() {
+            self.0 = None;
+        } else if state.is_disconnected() {
+            self.0.get_or_insert(now + Duration::from_secs(5));
+        }
+    }
+}
+
+#[test]
+fn ice_grace_does_not_slide_and_recovery_clears_it() {
+    use str0m::IceConnectionState::*;
+    let mut ice = IceHealth::default();
+    let now = Instant::now();
+    ice.update(Disconnected, now);
+    ice.update(Disconnected, now + Duration::from_secs(4));
+    assert_eq!(ice.0, Some(now + Duration::from_secs(5)));
+    ice.update(Completed, now);
+    assert_eq!(ice.0, None);
+}
+
 struct PeerOutput {
+    ice: IceHealth,
+    candidates: Arc<std::sync::Mutex<Vec<String>>>,
     relay: Option<Relay>,
     events: mpsc::UnboundedSender<PeerEvent>,
     budget: Arc<tokio::sync::Semaphore>,
@@ -138,6 +207,12 @@ struct PeerOutput {
 }
 
 impl PeerOutput {
+    fn add_candidate(&self, rtc: &mut Rtc, candidate: Candidate) {
+        let sdp = candidate.to_sdp_string();
+        rtc.add_local_candidate(candidate);
+        self.candidates.lock().unwrap().push(sdp.clone());
+        self.send(PeerEvent::LocalCandidate(sdp));
+    }
     fn send(&self, event: PeerEvent) {
         let _ = self.events.send(event);
     }
@@ -156,11 +231,14 @@ impl PeerOutput {
 #[derive(Clone)]
 pub struct RtcPeer {
     cmd_tx: mpsc::Sender<PeerCmd>,
-    local_candidates_sdp: Vec<String>,
+    video: Arc<tokio::sync::Semaphore>,
+    audio: Arc<tokio::sync::Semaphore>,
+    continuity: Arc<Continuity>,
+    local_candidates_sdp: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl RtcPeer {
-    /// Spawns a new `str0m` peer bound to `bind_ip` (gathers host + optional STUN `srflx` candidates).
+    /// Start with a host candidate and trickle STUN and TURN results as they arrive.
     pub async fn spawn(
         role: PeerRole,
         bind_ip: IpAddr,
@@ -196,52 +274,42 @@ impl RtcPeer {
         local_candidates_sdp.push(host_candidate.to_sdp_string());
         rtc.add_local_candidate(host_candidate);
 
-        let urls: Vec<_> = servers
-            .iter()
-            .flat_map(|s| s.urls.iter().cloned())
-            .collect();
-        let (relay, mapped) = tokio::join!(
-            Relay::gather(bind_ip, servers),
-            tokio::time::timeout(Duration::from_secs(1), stun::discover_srflx(&socket, &urls))
-        );
-        if let Some(relay) = &relay {
-            let candidate = Candidate::relayed(relay.address, local_addr, Protocol::Udp)
-                .map_err(|e| anyhow!("relay candidate: {e}"))?;
-            local_candidates_sdp.push(candidate.to_sdp_string());
-            rtc.add_local_candidate(candidate);
-        }
-        if let Ok(Some(public_addr)) = mapped
-            && public_addr != local_addr
-            && let Ok(srflx) = Candidate::server_reflexive(public_addr, local_addr, Protocol::Udp)
-        {
-            local_candidates_sdp.push(srflx.to_sdp_string());
-            rtc.add_local_candidate(srflx);
-        }
-
+        let local_candidates_sdp = Arc::new(std::sync::Mutex::new(local_candidates_sdp));
         let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let (events, event_rx) = mpsc::unbounded_channel();
         let event_tx = PeerOutput {
             events,
-            relay,
+            relay: None,
+            ice: Default::default(),
+            candidates: local_candidates_sdp.clone(),
             budget: Arc::new(tokio::sync::Semaphore::new(16 * 1024 * 1024)),
             lost: Default::default(),
         };
 
         tokio::spawn(run_peer_loop(
-            role, rtc, socket, local_addr, cmd_rx, event_tx,
+            role,
+            rtc,
+            socket,
+            local_addr,
+            cmd_rx,
+            event_tx,
+            servers.to_vec(),
         ));
 
         Ok((
             Self {
                 cmd_tx,
+                video: Arc::new(tokio::sync::Semaphore::new(8)),
+                audio: Arc::new(tokio::sync::Semaphore::new(12)),
+                continuity: Default::default(),
                 local_candidates_sdp,
             },
             event_rx,
         ))
     }
 
-    pub fn local_candidates_sdp(&self) -> &[String] {
-        &self.local_candidates_sdp
+    pub fn local_candidates_sdp(&self) -> Vec<String> {
+        self.local_candidates_sdp.lock().unwrap().clone()
     }
 
     pub async fn add_media_and_offer(
@@ -296,10 +364,36 @@ impl RtcPeer {
             .try_send(PeerCmd::AddRemoteCandidate { candidate });
     }
 
+    pub fn video_ready(&self) -> bool {
+        self.video.available_permits() > 0 && self.cmd_tx.capacity() > 8
+    }
+    pub fn video_needs_sync(&self) -> bool {
+        self.continuity.epoch() & 1 != 0
+    }
+    pub fn video_lost(&self) {
+        self.continuity.lost();
+    }
+
     pub fn write_frame(&self, frame: EncodedFrame) {
-        // Leave capacity for negotiation and shutdown when the encoder outruns ICE.
-        if self.cmd_tx.capacity() > 8 {
-            let _ = self.cmd_tx.try_send(PeerCmd::WriteFrame(frame));
+        let video = frame.keyframe.is_some();
+        let budget = if video { &self.video } else { &self.audio };
+        let epoch = self.continuity.epoch();
+        if self.cmd_tx.capacity() > 8
+            && let Ok(permit) = budget.clone().try_acquire_owned()
+            && self
+                .cmd_tx
+                .try_send(PeerCmd::WriteFrame(
+                    frame,
+                    permit,
+                    self.continuity.clone(),
+                    epoch,
+                ))
+                .is_ok()
+        {
+            return;
+        }
+        if video {
+            self.video_lost();
         }
     }
 
@@ -373,7 +467,7 @@ async fn drain_outputs(
                 if let Some(relay) = &event_tx.relay
                     && tx.source == relay.address
                 {
-                    relay.send(&tx.contents, tx.destination);
+                    relay.send(tx.contents.into(), tx.destination);
                     continue;
                 }
                 if let Err(err) = socket.try_send_to(&tx.contents, tx.destination)
@@ -383,6 +477,9 @@ async fn drain_outputs(
                 }
             }
             Output::Event(ev) => match ev {
+                Event::IceConnectionStateChange(state) => {
+                    event_tx.ice.update(state, Instant::now())
+                }
                 Event::Connected => {
                     event_tx.send(PeerEvent::Connected);
                 }
@@ -437,7 +534,13 @@ async fn drain_outputs(
                     event_tx.send(PeerEvent::IngressStats(s));
                 }
                 Event::PeerStats(s) => {
-                    event_tx.send(PeerEvent::PeerStats(s));
+                    let relayed = s.selected_candidate_pair.as_ref().is_some_and(|pair| {
+                        event_tx
+                            .relay
+                            .as_ref()
+                            .is_some_and(|relay| relay.address == pair.local.addr)
+                    });
+                    event_tx.send(PeerEvent::PeerStats(s, relayed));
                 }
                 _ => {}
             },
@@ -446,12 +549,7 @@ async fn drain_outputs(
 }
 
 /// Returns `false` when the peer loop should shut down.
-fn handle_cmd(
-    role: PeerRole,
-    rtc: &mut Rtc,
-    pending_offer: &mut Option<SdpPendingOffer>,
-    cmd: PeerCmd,
-) -> bool {
+fn handle_cmd(rtc: &mut Rtc, pending_offer: &mut Option<SdpPendingOffer>, cmd: PeerCmd) -> bool {
     match cmd {
         PeerCmd::AddMediaAndOffer {
             kind,
@@ -516,12 +614,25 @@ fn handle_cmd(
                 rtc.add_remote_candidate(cand);
             }
         }
-        PeerCmd::WriteFrame(frame) => {
-            if frame.wallclock.elapsed() < Duration::from_millis(150)
-                && let Some(writer) = rtc.writer(frame.mid)
-                && let Err(e) = writer.write(frame.pt, frame.wallclock, frame.rtp_time, frame.data)
-            {
-                eprintln!("voice: str0m {role:?} write error: {e}");
+        PeerCmd::WriteFrame(frame, _permit, continuity, epoch) => {
+            if !frame.permission.allowed() {
+                return true;
+            }
+            if frame.keyframe == Some(false) && continuity.epoch() & 1 != 0 {
+                return true;
+            }
+            let sent = frame.wallclock.elapsed() < Duration::from_millis(150)
+                && rtc.writer(frame.mid).is_some_and(|writer| {
+                    writer
+                        .write(frame.pt, frame.wallclock, frame.rtp_time, frame.data)
+                        .is_ok()
+                });
+            if let Some(key) = frame.keyframe {
+                if !sent {
+                    continuity.lost();
+                } else if key {
+                    continuity.synced(epoch);
+                }
             }
         }
         PeerCmd::RequestKeyframe { mid } => {
@@ -572,7 +683,17 @@ async fn run_peer_loop(
     local_addr: SocketAddr,
     mut cmd_rx: mpsc::Receiver<PeerCmd>,
     mut event_tx: PeerOutput,
+    servers: Vec<livekit_protocol::IceServer>,
 ) {
+    let urls: Vec<_> = servers
+        .iter()
+        .flat_map(|s| s.urls.iter().cloned())
+        .collect();
+    let relay = Relay::gather(local_addr.ip(), &servers);
+    let probe = tokio::time::timeout(Duration::from_secs(1), stun::probe(&socket, &urls));
+    tokio::pin!(relay, probe);
+    let (mut gathering_relay, mut gathering_stun) = (true, true);
+    let mut response = None::<stun::Probe>;
     let mut pending_offer: Option<SdpPendingOffer> = None;
     let mut buf = vec![0u8; 65_536];
     let mut relay_buf = vec![0u8; 65_536];
@@ -608,15 +729,38 @@ async fn run_peer_loop(
             armed_timeout = next_timeout;
         }
 
+        let deadline = event_tx.ice.0;
         tokio::select! {
+            _ = async {
+                if let Some(t) = deadline {
+                    tokio::time::sleep_until(t.into()).await;
+                } else {
+                    std::future::pending().await
+                }
+            } => return,
+            result = &mut probe, if gathering_stun => {
+                gathering_stun = false;
+                response = result.ok().flatten();
+            }
+            result = &mut relay, if gathering_relay => {
+                gathering_relay = false;
+                if let Some(relay) = result
+                    && let Ok(candidate) = Candidate::relayed(relay.address, local_addr, Protocol::Udp)
+                {
+                    event_tx.relay = Some(relay);
+                    event_tx.add_candidate(&mut rtc, candidate);
+                    let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else { return };
+                    next_timeout = t;
+                }
+            }
             received = async {
                 let Some(relay) = &event_tx.relay else { return std::future::pending().await };
-                relay.receive(&mut relay_buf).await.map(|(n,from)|(n,from,relay.address))
+                relay.receive(&mut relay_buf).await.map(|(n, from)| (n, from, relay.address))
             } => {
-                let Ok((n,source,destination)) = received else {return};
-                if let Ok(receive) = Receive::new(Protocol::Udp,source,destination,&relay_buf[..n]) {
+                let Ok((n, source, destination)) = received else { return };
+                if let Ok(receive) = Receive::new(Protocol::Udp, source, destination, &relay_buf[..n]) {
                     let _ = rtc.handle_input(Input::Receive(Instant::now(), receive));
-                    let Some(t) = step_peer(role,&mut rtc,&socket,&mut event_tx).await else {return};
+                    let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else { return };
                     next_timeout = t;
                 }
             }
@@ -641,7 +785,14 @@ async fn run_peer_loop(
                         }
                     }
                     let now = Instant::now();
-                    if let Ok(receive) =
+                    if let Some(mapped) = response.as_ref().and_then(|probe| probe.response(source, &buf[..n])) {
+                        response = None;
+                        if mapped != local_addr
+                            && let Ok(candidate) = Candidate::server_reflexive(mapped, local_addr, Protocol::Udp)
+                        {
+                            event_tx.add_candidate(&mut rtc, candidate);
+                        }
+                    } else if let Ok(receive) =
                         Receive::new(Protocol::Udp, source, local_addr, &buf[..n])
                         && let Err(e) = rtc.handle_input(Input::Receive(now, receive))
                     {
@@ -654,21 +805,18 @@ async fn run_peer_loop(
                 }
             }
             cmd = cmd_rx.recv() => {
-                let Some(mut next) = cmd else {
-                    return;
-                };
-                for _ in 0..16 {
-                    if !handle_cmd(role, &mut rtc, &mut pending_offer, next) {
+                let Some(first) = cmd else { return };
+                // Limit the burst before dequeuing, so the seventeenth command
+                // remains available for the next turn.
+                let pending = std::iter::once(first).chain(std::iter::from_fn(|| cmd_rx.try_recv().ok()));
+                for next in pending.take(16) {
+                    if !handle_cmd(&mut rtc, &mut pending_offer, next) {
                         return;
                     }
                     let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
                         return;
                     };
                     next_timeout = t;
-                    match cmd_rx.try_recv() {
-                        Ok(more) => next = more,
-                        Err(_) => break,
-                    }
                 }
             }
             _ = &mut sleep => {
@@ -683,4 +831,50 @@ async fn run_peer_loop(
             }
         }
     }
+}
+
+#[test]
+fn saturated_video_reserves_audio_and_signals_recovery() {
+    let (cmd_tx, mut rx) = mpsc::channel(64);
+    let peer = RtcPeer {
+        cmd_tx,
+        audio: Arc::new(tokio::sync::Semaphore::new(1)),
+        video: Arc::new(tokio::sync::Semaphore::new(1)),
+        continuity: Default::default(),
+        local_candidates_sdp: Default::default(),
+    };
+    let token = tokio_util::sync::CancellationToken::new();
+    let frame = |keyframe| EncodedFrame {
+        permission: match keyframe {
+            Some(key) => Transmission::Video(token.clone(), key),
+            None => Transmission::Desktop(token.clone()),
+        },
+        keyframe,
+        mid: Mid::new(),
+        pt: Pt::from(96),
+        wallclock: Instant::now(),
+        rtp_time: MediaTime::new(0, str0m::media::Frequency::NINETY_KHZ),
+        data: Arc::from([1]),
+    };
+    peer.write_frame(frame(Some(true)));
+    assert!(!peer.video_ready());
+    peer.write_frame(frame(Some(false)));
+    assert!(peer.video_needs_sync());
+    peer.write_frame(frame(None));
+    let PeerCmd::WriteFrame(_, permit, continuity, epoch) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    drop(permit);
+    continuity.synced(epoch);
+    assert!(peer.video_needs_sync() && peer.video_ready());
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        PeerCmd::WriteFrame(EncodedFrame { keyframe: None, .. }, ..)
+    ));
+    peer.write_frame(frame(Some(true)));
+    let PeerCmd::WriteFrame(_, _, continuity, epoch) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    continuity.synced(epoch);
+    assert!(!peer.video_needs_sync());
 }

@@ -81,6 +81,33 @@ fn groups(stats: Option<&StreamStats>, streamer: &str) -> Vec<Group> {
         rows: vec![
             ("Codec", v(|v| v.codec.clone())),
             ("Decoder", v(|v| v.decoder.clone())),
+            (
+                "DMA-BUF imports",
+                v(|v| v.imports_per_sec.map(|n| format!("{n:.1} fps"))),
+            ),
+            (
+                "GPU uploads",
+                v(|v| {
+                    v.upload_bytes_per_sec
+                        .map(|n| format!("{:.1} MiB/s", n / 1048576.0))
+                }),
+            ),
+            (
+                "Last received",
+                v(|v| v.ages[0].map(|n| format!("{n} ms ago"))),
+            ),
+            (
+                "Last submitted",
+                v(|v| v.ages[1].map(|n| format!("{n} ms ago"))),
+            ),
+            (
+                "Last decoded",
+                v(|v| v.ages[2].map(|n| format!("{n} ms ago"))),
+            ),
+            (
+                "Last presented",
+                v(|v| v.ages[3].map(|n| format!("{n} ms ago"))),
+            ),
             ("Hardware", v(|v| v.hardware.map(yes_no))),
             (
                 "Decoder output",

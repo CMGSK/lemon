@@ -11,6 +11,7 @@ mod desktop_audio;
 mod devices;
 mod forward;
 mod frame_pixels;
+mod lifecycle;
 #[cfg(test)]
 mod live_tests;
 mod nv12_frame;

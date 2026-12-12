@@ -166,9 +166,9 @@ impl Screenshare {
         }
     }
 
-    pub(super) fn update_peer_stats(&self, stats: &PeerStats) {
+    pub(super) fn update_peer_stats(&self, stats: &PeerStats, relayed: bool) {
         if let Some((_, fwd)) = &self.forwarder {
-            fwd.update_peer_stats(stats);
+            fwd.update_peer_stats(stats, relayed);
         }
     }
 

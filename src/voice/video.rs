@@ -82,12 +82,11 @@ fn cpb_kbits(bitrate_kbps: u32) -> u32 {
     bitrate_kbps / 4
 }
 
-/// The fields past `data` feed the live benchmarks.
+/// The encoder reports whether the packet can restart a broken prediction chain.
 pub struct EncodedVideoPacket {
     pub data: Arc<[u8]>,
     #[cfg(test)]
     pub pts_ns: u64,
-    #[cfg(test)]
     pub is_keyframe: bool,
     #[cfg(test)]
     pub encode_time: Duration,
@@ -577,7 +576,6 @@ impl VideoEncoder {
             data: Arc::from(map.as_slice()),
             #[cfg(test)]
             pts_ns: out_buf.pts().map_or(pts_ns, gst::ClockTime::nseconds),
-            #[cfg(test)]
             is_keyframe: !out_buf.flags().contains(gst::BufferFlags::DELTA_UNIT),
             #[cfg(test)]
             encode_time,

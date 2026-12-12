@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use super::lifecycle::Transmission;
 use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
 use str0m::media::{Frequency, MediaTime};
 use tokio::sync::{Notify, mpsc, watch};
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::connection::VoiceEvent;
 use super::desktop_audio::DesktopAudio;
@@ -51,6 +53,7 @@ pub struct Share {
     settings: watch::Sender<ShareSettings>,
     keyframe_tx: watch::Sender<Option<PublishedTrack>>,
     _capture: ScreenCapture,
+    _stop: DropGuard,
 }
 
 impl Share {
@@ -59,6 +62,7 @@ impl Share {
         settings: ShareSettings,
         room: LiveKitRoom,
         events: UnboundedSender<VoiceEvent>,
+        cancel: CancellationToken,
     ) -> Self {
         let (sender, settings_rx) = watch::channel(settings);
         let (keyframe_tx, keyframe_rx) = watch::channel(None);
@@ -69,6 +73,7 @@ impl Share {
             events,
             settings: settings_rx,
             captured,
+            cancel: cancel.clone(),
             preview: capture.preview_frames(),
             keyframe_rx,
             source: None,
@@ -80,6 +85,7 @@ impl Share {
             settings: sender,
             keyframe_tx,
             _capture: capture,
+            _stop: cancel.drop_guard(),
         }
     }
 
@@ -97,6 +103,7 @@ impl Share {
 }
 
 struct Publisher {
+    cancel: CancellationToken,
     id: ShareId,
     room: LiveKitRoom,
     events: UnboundedSender<VoiceEvent>,
@@ -160,7 +167,7 @@ impl Drop for PublishedVideo {
 }
 
 struct PublishedAudio {
-    _capture: DesktopAudio,
+    _capture: DropGuard,
     track: PublishedTrack,
     stop: Arc<AtomicBool>,
 }
@@ -177,6 +184,7 @@ impl Publisher {
         let mut health = tokio::time::interval(Duration::from_secs(1));
         loop {
             let source_changed = tokio::select! {
+                _ = self.cancel.cancelled() => break,
                 _ = health.tick() => {
                     if self.video.as_ref().and_then(|v|v.encode_thread.as_ref()).is_some_and(|t|t.is_finished()) {break;}
                     continue;
@@ -205,6 +213,9 @@ impl Publisher {
                 eprintln!("voice: screen share failed: {error}");
                 break;
             }
+            if self.stopped() {
+                break;
+            }
             if !announced && self.video.is_some() {
                 self.events
                     .unbounded_send(VoiceEvent::ShareStarted(self.id, self.preview.clone()))
@@ -212,8 +223,10 @@ impl Publisher {
                 announced = true;
             }
         }
+        let notify = !self.stopped();
+        self.cancel.cancel();
         self.unpublish().await;
-        if !self.stopped() {
+        if notify {
             self.events
                 .unbounded_send(VoiceEvent::ShareEnded(self.id))
                 .ok();
@@ -221,7 +234,7 @@ impl Publisher {
     }
 
     fn stopped(&self) -> bool {
-        self.settings.has_changed().is_err()
+        self.cancel.is_cancelled() || self.settings.has_changed().is_err()
     }
 
     async fn configure(&mut self, source_changed: bool) -> Result<()> {
@@ -233,6 +246,9 @@ impl Publisher {
             return Ok(());
         }
         self.unpublish_video().await?;
+        if self.stopped() {
+            return Ok(());
+        }
         let Some((resolution, source)) = &self.source else {
             return Ok(());
         };
@@ -264,6 +280,10 @@ impl Publisher {
             )
             .await?;
 
+        if self.stopped() {
+            let _ = self.room.unpublish_track(track).await;
+            return Ok(());
+        }
         // Keep `minimum = 0` so str0m doesn't flood the uplink with dummy
         // padding packets on static screens; `desired` still drives probing.
         self.room.set_publisher_bwe(0, bitrate + AUDIO_HEADROOM);
@@ -274,6 +294,7 @@ impl Publisher {
         let wake = Arc::new(Notify::new());
 
         let enc_stop = stop.clone();
+        let cancel = self.cancel.clone();
         let enc_br = target_bitrate.clone();
         let enc_kf = force_keyframe.clone();
         let enc_wake = wake.clone();
@@ -281,7 +302,7 @@ impl Publisher {
         let enc_track = track;
         let mut rx = source.subscribe();
 
-        let encode_thread = std::thread::Builder::new()
+        let encode_thread = match std::thread::Builder::new()
             .name("lemon-video-encode".into())
             .spawn(move || {
                 let start = |bitrate, va_ctx: Option<&gstreamer::Context>| {
@@ -322,7 +343,7 @@ impl Publisher {
                 // Restarted encoders count from zero, and the viewer needs one clock.
                 let epoch = Instant::now();
 
-                while !enc_stop.load(Ordering::Relaxed) {
+                while !cancel.is_cancelled() && !enc_stop.load(Ordering::Relaxed) {
                     if let Some(wait) = next_at.checked_duration_since(Instant::now()) {
                         std::thread::sleep(wait);
                     }
@@ -336,6 +357,7 @@ impl Publisher {
                         // Wait for the first frame from PipeWire without busy polling.
                         RUNTIME.block_on(async {
                             tokio::select! {
+                                _ = cancel.cancelled() => {}
                                 _ = rx.changed() => {}
                                 _ = enc_wake.notified() => {}
                             }
@@ -360,6 +382,7 @@ impl Publisher {
                             let idle_until = now + IDLE_INTERVAL;
                             RUNTIME.block_on(async {
                                 tokio::select! {
+                                    _ = cancel.cancelled() => {}
                                     _ = rx.changed() => {}
                                     _ = enc_wake.notified() => {}
                                     _ = tokio::time::sleep_until(idle_until.into()) => {}
@@ -393,7 +416,14 @@ impl Publisher {
                         next_at + frame_interval
                     };
 
-                    let keyframe_due = enc_kf.swap(false, Ordering::Relaxed);
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    if !enc_room.video_ready(enc_track) {
+                        continue;
+                    }
+                    let keyframe_due =
+                        enc_kf.swap(false, Ordering::Relaxed) || enc_room.video_needs_sync();
                     // A new ceiling is the user's choice and applies at once.
                     let new_ceiling = enc_br.load(Ordering::Relaxed);
                     let settings_moved =
@@ -415,6 +445,7 @@ impl Publisher {
                                 &enc_track,
                                 MediaTime::new(rtp_ts, Frequency::NINETY_KHZ),
                                 pkt.data,
+                                Transmission::Video(cancel.clone(), pkt.is_keyframe),
                             );
                         }
                         Ok(None) => {}
@@ -443,7 +474,13 @@ impl Publisher {
                         }
                     }
                 }
-            })?;
+            }) {
+            Ok(worker) => worker,
+            Err(error) => {
+                let _ = self.room.unpublish_track(track).await;
+                return Err(error.into());
+            }
+        };
 
         self.video = Some(PublishedVideo {
             track,
@@ -486,9 +523,40 @@ impl Publisher {
                 return;
             }
         };
+        // Release PipeWire even if the outstanding SDP exchange takes seconds.
+        let capture_stop = self.cancel.child_token();
+        let capture_guard = capture_stop.clone().drop_guard();
+        RUNTIME.spawn(async move {
+            capture_stop.cancelled().await;
+            drop(capture);
+        });
+        if self.stopped() {
+            return;
+        }
+        let encoder =
+            match tokio::task::spawn_blocking(|| OpusEncoder::new(2, AUDIO_BITRATE, false)).await {
+                Ok(Ok(encoder)) => encoder,
+                Ok(Err(error)) => {
+                    eprintln!("voice: desktop Opus encoder failed: {error}");
+                    return;
+                }
+                Err(error) => {
+                    eprintln!("voice: opening desktop audio failed: {error}");
+                    return;
+                }
+            };
+        if self.stopped() {
+            return;
+        }
         let track = match self
             .room
-            .publish_audio_track("screen-audio", TrackSource::ScreenshareAudio, true, STREAM)
+            .publish_audio_track(
+                "screen-audio",
+                TrackSource::ScreenshareAudio,
+                true,
+                STREAM,
+                false,
+            )
             .await
         {
             Ok(track) => track,
@@ -499,43 +567,49 @@ impl Publisher {
         };
 
         let stop = Arc::new(AtomicBool::new(false));
+        if self.stopped() {
+            let _ = self.room.unpublish_track(track).await;
+            return;
+        }
+        let cancel = self.cancel.clone();
         let stop_enc = stop.clone();
         let room = self.room.clone();
         let pub_track = track;
 
-        std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("lemon-desktop-opus".into())
             .spawn(move || {
-                let encoder = match OpusEncoder::new(2, AUDIO_BITRATE, false) {
-                    Ok(e) => e,
-                    Err(e) => {
-                        eprintln!("voice: desktop opus encoder failed: {e}");
-                        return;
-                    }
-                };
                 let frame_len = FRAME_SAMPLES * 2; // 20 ms stereo
                 let mut acc: Vec<i16> = Vec::with_capacity(frame_len * 2);
-                while !stop_enc.load(Ordering::Relaxed) {
+                while !cancel.is_cancelled() && !stop_enc.load(Ordering::Relaxed) {
                     let Some(chunk) = pcm_rx.blocking_recv() else {
                         break;
                     };
                     acc.extend_from_slice(&chunk);
-                    while acc.len() >= frame_len {
+                    while acc.len() >= frame_len
+                        && !cancel.is_cancelled()
+                        && !stop_enc.load(Ordering::Acquire)
+                    {
                         if let Ok((pkt, ts)) = encoder.encode_20ms(&acc[..frame_len]) {
                             room.write_frame(
                                 &pub_track,
                                 MediaTime::new(ts, Frequency::FORTY_EIGHT_KHZ),
                                 pkt,
+                                Transmission::Desktop(cancel.clone()),
                             );
                         }
                         acc.drain(..frame_len);
                     }
                 }
             })
-            .ok();
+        {
+            eprintln!("voice: desktop audio worker failed: {error}");
+            let _ = self.room.unpublish_track(track).await;
+            return;
+        }
 
         self.audio = Some(PublishedAudio {
-            _capture: capture,
+            _capture: capture_guard,
             track,
             stop,
         });

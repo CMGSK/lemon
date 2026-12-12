@@ -1,0 +1,251 @@
+//! Exercise the real WebSocket driver and both peers without using audio devices.
+use super::*;
+use futures::{SinkExt, StreamExt};
+use prost::Message as _;
+use proto::{
+    leave_request::Action, signal_request::Message as Request, signal_response::Message as Response,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    time::timeout,
+};
+use tokio_tungstenite::{
+    WebSocketStream, accept_async, accept_hdr_async,
+    tungstenite::{Message, handshake::server::Request as Handshake},
+};
+
+type Server = WebSocketStream<TcpStream>;
+
+async fn send(ws: &mut Server, msg: Response) {
+    let bytes = proto::SignalResponse { message: Some(msg) }.encode_to_vec();
+    ws.send(Message::Binary(bytes.into())).await.unwrap();
+}
+async fn next(ws: &mut Server) -> Request {
+    loop {
+        let bytes = ws.next().await.unwrap().unwrap().into_data();
+        let msg = proto::SignalRequest::decode(bytes)
+            .unwrap()
+            .message
+            .unwrap();
+        if !matches!(msg, Request::Trickle(_)) {
+            return msg;
+        }
+    }
+}
+async fn join(listener: &TcpListener) -> Server {
+    let mut ws = accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    send(
+        &mut ws,
+        Response::Join(proto::JoinResponse {
+            participant: Some(proto::ParticipantInfo {
+                sid: "PA_local".into(),
+                identity: "local".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+    )
+    .await;
+    ws
+}
+fn leave(action: Action) -> Response {
+    Response::Leave(proto::LeaveRequest {
+        action: action as i32,
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+#[expect(
+    clippy::result_large_err,
+    reason = "tungstenite fixes the handshake callback error type"
+)]
+async fn resume_uses_rotated_credentials_and_disconnect_is_terminal() {
+    timeout(Duration::from_secs(5), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connected, mut ws) = tokio::join!(
+            LiveKitRoom::connect(&url, "old", false, None),
+            join(&listener)
+        );
+        let (room, mut events) = connected.unwrap();
+        assert!(matches!(
+            events.recv().await,
+            Some(RoomEvent::Connected { .. })
+        ));
+        room.set_subscribed("remote", &TrackSid("screen".into()), true)
+            .await;
+        assert!(matches!(next(&mut ws).await, Request::Subscription(_)));
+        send(&mut ws, Response::RefreshToken("rotated".into())).await;
+        send(&mut ws, leave(Action::Resume)).await;
+        let mut resumed = accept_hdr_async(
+            listener.accept().await.unwrap().0,
+            |req: &Handshake, res| {
+                assert_eq!(req.headers()["authorization"], "Bearer rotated");
+                let query = req.uri().query().unwrap();
+                assert!(query.contains("reconnect=1") && query.contains("sid=PA_local"));
+                Ok(res)
+            },
+        )
+        .await
+        .unwrap();
+        send(&mut resumed, Response::Reconnect(Default::default())).await;
+        let Request::SyncState(sync) = next(&mut resumed).await else {
+            panic!("expected SyncState")
+        };
+        assert_eq!(sync.subscription.unwrap().track_sids, ["screen"]);
+        send(&mut resumed, leave(Action::Disconnect)).await;
+        assert!(matches!(
+            events.recv().await,
+            Some(RoomEvent::Disconnected(_))
+        ));
+        room.close().await;
+    })
+    .await
+    .unwrap();
+}
+
+async fn answer_publication(ws: &mut Server, add: proto::AddTrackRequest, sid: &str) {
+    send(
+        ws,
+        Response::TrackPublished(proto::TrackPublishedResponse {
+            cid: add.cid,
+            track: Some(proto::TrackInfo {
+                sid: sid.into(),
+                muted: add.muted,
+                ..Default::default()
+            }),
+        }),
+    )
+    .await;
+    let Request::Offer(desc) = next(ws).await else {
+        panic!("expected offer")
+    };
+    let mut peer = str0m::Rtc::new(Instant::now());
+    let offer = str0m::change::SdpOffer::from_sdp_string(&desc.sdp).unwrap();
+    let answer = peer.sdp_api().accept_offer(offer).unwrap();
+    send(
+        ws,
+        Response::Answer(proto::SessionDescription {
+            r#type: "answer".into(),
+            sdp: answer.to_sdp_string(),
+            ..Default::default()
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn failed_republication_retries_and_mute_targets_the_replacement_sid() {
+    timeout(Duration::from_secs(8), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connected, mut ws) = tokio::join!(
+            LiveKitRoom::connect(&url, "token", false, None),
+            join(&listener)
+        );
+        let (room, mut events) = connected.unwrap();
+        let _ = events.recv().await;
+        let (track, ()) = tokio::join!(
+            room.publish_audio_track("microphone", TrackSource::Microphone, true, "mic", true),
+            async {
+                let Request::AddTrack(add) = next(&mut ws).await else {
+                    panic!("expected microphone")
+                };
+                assert!(add.muted);
+                answer_publication(&mut ws, add, "first").await;
+            }
+        );
+        let track = track.unwrap();
+        send(&mut ws, leave(Action::Reconnect)).await;
+        let mut failed = join(&listener).await;
+        let Request::AddTrack(add) = next(&mut failed).await else {
+            panic!("expected republish")
+        };
+        send(
+            &mut failed,
+            Response::TrackPublished(proto::TrackPublishedResponse {
+                cid: add.cid,
+                track: None,
+            }),
+        )
+        .await;
+        let mut retry = join(&listener).await;
+        let Request::AddTrack(add) = next(&mut retry).await else {
+            panic!("expected retry")
+        };
+        assert!(add.muted);
+        tokio::join!(
+            room.set_track_muted(track, false),
+            answer_publication(&mut retry, add, "replacement")
+        );
+        let Request::Mute(mute) = next(&mut retry).await else {
+            panic!("expected mute")
+        };
+        assert_eq!(mute.sid, "replacement");
+        assert!(!mute.muted);
+        for _ in 0..2 {
+            assert!(matches!(events.recv().await, Some(RoomEvent::Reconnecting)));
+        }
+        assert!(matches!(events.recv().await, Some(RoomEvent::Reconnected)));
+        room.close().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn closing_during_publication_wakes_the_waiter() {
+    timeout(Duration::from_secs(3), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connected, mut ws) = tokio::join!(
+            LiveKitRoom::connect(&url, "token", false, None),
+            join(&listener)
+        );
+        let (room, _events) = connected.unwrap();
+        let (result, ()) = tokio::join!(
+            room.publish_audio_track("microphone", TrackSource::Microphone, true, "mic", true),
+            async {
+                assert!(matches!(next(&mut ws).await, Request::AddTrack(_)));
+                room.close().await;
+            }
+        );
+        assert!(result.is_err());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn media_only_failure_rejoins_but_a_server_rejection_stops_retries() {
+    timeout(Duration::from_secs(5), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connected, _open_socket) = tokio::join!(
+            LiveKitRoom::connect(&url, "token", false, None),
+            join(&listener)
+        );
+        let (room, mut events) = connected.unwrap();
+        assert!(matches!(
+            events.recv().await,
+            Some(RoomEvent::Connected { .. })
+        ));
+        // Simulate the peer exiting after the ICE grace period. Signaling stays open.
+        room.shared.state.read().await.subscriber.shutdown();
+        assert!(matches!(events.recv().await, Some(RoomEvent::Reconnecting)));
+        let mut ws = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        send(&mut ws, leave(Action::Disconnect)).await;
+        assert!(matches!(
+            events.recv().await,
+            Some(RoomEvent::Disconnected(_))
+        ));
+        room.close().await;
+    })
+    .await
+    .unwrap();
+}

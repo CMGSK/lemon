@@ -22,7 +22,9 @@ use super::peer::{AddedMediaInfo, EncodedFrame, PeerEvent, PeerRole, RtcPeer};
 pub use super::publications::PublishedTrack;
 use super::publications::{self, Publications, Route, TrackRequest};
 use super::sdp::prioritize_video_codec_in_sdp;
-use super::signal::{SignalClient, SignalEvent, SignalEvents};
+use super::session::{Session, leave_action};
+use super::signal::{SignalClient, SignalEvent, SignalEvents, Terminated};
+mod driver;
 use super::stun;
 use crate::voice::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource, VideoResolution};
 
@@ -72,7 +74,7 @@ pub enum RoomEvent {
         track_sid: TrackSid,
         stats: MediaIngressStats,
     },
-    SubscriberPeerStats(PeerStats),
+    SubscriberPeerStats(PeerStats, bool),
     Reconnecting,
     Reconnected,
     Disconnected(String),
@@ -95,7 +97,7 @@ struct RoomState {
 
 struct RoomShared {
     url: String,
-    token: String,
+    session: std::sync::Mutex<Session>,
     /// Ours, which LiveKit also lists in participant updates.
     local_identity: String,
     auto_subscribe: bool,
@@ -148,7 +150,7 @@ impl LiveKitRoom {
 
         let shared = Arc::new(RoomShared {
             url: url.to_owned(),
-            token: token.to_owned(),
+            session: std::sync::Mutex::new(Session::joined(&join_response, token.to_owned())),
             local_identity: join_response
                 .participant
                 .as_ref()
@@ -176,7 +178,7 @@ impl LiveKitRoom {
         });
 
         let driver_cancel = Arc::new(tokio::sync::Notify::new());
-        tokio::spawn(run_room_driver(
+        tokio::spawn(driver::run(
             shared.clone(),
             signal_events,
             pub_events,
@@ -207,15 +209,18 @@ impl LiveKitRoom {
         max_bitrate: u32,
         stream: &str,
     ) -> Result<PublishedTrack> {
-        self.publish(TrackRequest::Video {
-            name: name.to_owned(),
-            source,
-            codec,
-            width: size.width,
-            height: size.height,
-            max_bitrate,
-            stream: stream.to_owned(),
-        })
+        self.publish(
+            TrackRequest::Video {
+                name: name.to_owned(),
+                source,
+                codec,
+                width: size.width,
+                height: size.height,
+                max_bitrate,
+                stream: stream.to_owned(),
+            },
+            false,
+        )
         .await
     }
 
@@ -225,28 +230,32 @@ impl LiveKitRoom {
         source: TrackSource,
         red: bool,
         stream: &str,
+        muted: bool,
     ) -> Result<PublishedTrack> {
-        self.publish(TrackRequest::Audio {
-            name: name.to_owned(),
-            source,
-            red,
-            stream: stream.to_owned(),
-        })
+        self.publish(
+            TrackRequest::Audio {
+                name: name.to_owned(),
+                source,
+                red,
+                stream: stream.to_owned(),
+            },
+            muted,
+        )
         .await
     }
 
-    async fn publish(&self, request: TrackRequest) -> Result<PublishedTrack> {
+    async fn publish(&self, request: TrackRequest, muted: bool) -> Result<PublishedTrack> {
         let _guard = self.shared.publish_lock.lock().await;
         let track = self.shared.publications.lock().unwrap().reserve();
         let route = self
             .shared
-            .add_track(&publications::cid(track, &request), &request, false)
+            .add_track(&publications::cid(track, &request), &request, muted)
             .await?;
         self.shared
             .publications
             .lock()
             .unwrap()
-            .insert(track, request, route);
+            .insert(track, request, route, muted);
         Ok(track)
     }
 
@@ -260,6 +269,9 @@ impl LiveKitRoom {
     }
 
     pub async fn set_track_muted(&self, track: PublishedTrack, muted: bool) {
+        // The capture gate has already switched. Serialize the server update
+        // with rerouting so it always uses the new SID after a rejoin.
+        let _guard = self.shared.publish_lock.lock().await;
         let sid = self
             .shared
             .publications
@@ -270,7 +282,7 @@ impl LiveKitRoom {
             return;
         };
         let signal = self.shared.state.read().await.signal.clone();
-        signal
+        let _ = signal
             .send(proto::signal_request::Message::Mute(
                 proto::MuteTrackRequest { sid: sid.0, muted },
             ))
@@ -284,6 +296,17 @@ impl LiveKitRoom {
         subscribe: bool,
     ) {
         let signal = self.shared.state.read().await.signal.clone();
+        {
+            let mut session = self.shared.session.lock().unwrap();
+            if subscribe != self.shared.auto_subscribe {
+                session.exceptions.insert(track_sid.0.clone());
+            } else {
+                session.exceptions.remove(&track_sid.0);
+            }
+            if !subscribe {
+                session.disabled.remove(&track_sid.0);
+            }
+        }
         let req = proto::UpdateSubscription {
             track_sids: vec![track_sid.0.clone()],
             subscribe,
@@ -292,27 +315,63 @@ impl LiveKitRoom {
                 track_sids: vec![track_sid.0.clone()],
             }],
         };
-        signal
+        let _ = signal
             .send(proto::signal_request::Message::Subscription(req))
             .await;
     }
 
     pub async fn set_track_enabled(&self, track_sid: &TrackSid, enabled: bool) {
         let signal = self.shared.state.read().await.signal.clone();
+        {
+            let mut session = self.shared.session.lock().unwrap();
+            if enabled {
+                session.disabled.remove(&track_sid.0);
+            } else {
+                session.disabled.insert(track_sid.0.clone());
+            }
+        }
         let req = proto::UpdateTrackSettings {
             track_sids: vec![track_sid.0.clone()],
             disabled: !enabled,
             quality: proto::VideoQuality::High as i32,
             ..Default::default()
         };
-        signal
+        let _ = signal
             .send(proto::signal_request::Message::TrackSetting(req))
             .await;
     }
 
+    pub fn video_ready(&self, track: PublishedTrack) -> bool {
+        self.shared.state.try_read().is_ok_and(|s| {
+            s.publisher.video_ready()
+                && self
+                    .shared
+                    .publications
+                    .lock()
+                    .unwrap()
+                    .route(track)
+                    .is_some()
+        })
+    }
+    pub fn video_needs_sync(&self) -> bool {
+        self.shared
+            .state
+            .try_read()
+            .is_ok_and(|s| s.publisher.video_needs_sync())
+    }
+
     /// Sends an encoded video/audio frame (applying LiveKit E2EE automatically if configured).
     /// Frames sent while a rejoin publishes the track again are dropped.
-    pub fn write_frame(&self, track: &PublishedTrack, rtp_time: MediaTime, data: Arc<[u8]>) {
+    pub fn write_frame(
+        &self,
+        track: &PublishedTrack,
+        rtp_time: MediaTime,
+        data: Arc<[u8]>,
+        permission: crate::voice::lifecycle::Transmission,
+    ) {
+        if !permission.allowed() {
+            return;
+        }
         // Resolve the route and peer under the same session guard.
         let Ok(st) = self.shared.state.try_read() else {
             return;
@@ -327,14 +386,25 @@ impl LiveKitRoom {
         else {
             return;
         };
+        let keyframe = match &permission {
+            crate::voice::lifecycle::Transmission::Video(_, key) => Some(*key),
+            _ => None,
+        };
         let payload = match &self.shared.e2ee {
             Some(cryptor) => match cryptor.encrypt(codec, rtp_time.numer() as u32, &data) {
                 Some(encrypted) => Arc::from(encrypted.into_boxed_slice()),
-                None => return,
+                None => {
+                    if keyframe.is_some() {
+                        st.publisher.video_lost();
+                    }
+                    return;
+                }
             },
             None => data,
         };
         st.publisher.write_frame(EncodedFrame {
+            permission,
+            keyframe,
             mid,
             pt,
             wallclock: Instant::now(),
@@ -363,6 +433,7 @@ impl LiveKitRoom {
 
     pub async fn close(&self) {
         self.driver_cancel.notify_one();
+        self.shared.cancel_negotiation().await;
         let st = self.shared.state.read().await;
         st.publisher.shutdown();
         st.subscriber.shutdown();
@@ -371,6 +442,11 @@ impl LiveKitRoom {
 }
 
 impl RoomShared {
+    async fn cancel_negotiation(&self) {
+        self.pending_tracks.lock().await.clear();
+        self.pending_answer.lock().await.take();
+    }
+
     async fn add_track(&self, cid: &str, request: &TrackRequest, muted: bool) -> Result<Route> {
         let (signal, publisher) = {
             let st = self.state.read().await;
@@ -402,9 +478,10 @@ impl RoomShared {
                 muted,
                 self.e2ee.is_some(),
             )))
-            .await;
+            .await?;
         let track_info = tokio::time::timeout(Duration::from_secs(10), track_rx)
             .await
+            .inspect_err(|_| signal.abort())
             .context("timed out waiting for TrackPublished")?
             .context("TrackPublished channel closed")?;
 
@@ -416,7 +493,8 @@ impl RoomShared {
             .await
             .ok_or_else(|| anyhow!("{codec} was not negotiated in the publisher's SDP answer"))?;
         Ok(Route {
-            sid: TrackSid(track_info.sid),
+            sid: TrackSid(track_info.sid.clone()),
+            info: track_info,
             mid,
             pt,
         })
@@ -433,13 +511,16 @@ impl RoomShared {
     }
 
     /// The new session after a rejoin knows none of our tracks.
-    async fn republish(&self, tracks: Vec<publications::Unrouted>) {
+    async fn republish(&self, tracks: Vec<publications::Unrouted>) -> Result<()> {
         for track in tracks {
             match self
                 .add_track(&track.cid(), &track.request, track.muted)
                 .await
             {
                 Ok(route) => {
+                    if track.request.kind() == MediaKind::Video {
+                        self.state.read().await.publisher.video_lost();
+                    }
                     let unpublished = self
                         .publications
                         .lock()
@@ -449,10 +530,9 @@ impl RoomShared {
                         self.remove_track(route.mid).await.ok();
                     }
                 }
-                Err(error) => eprintln!(
-                    "voice: could not publish {} again: {error:#}",
-                    track.request.name()
-                ),
+                Err(error) => {
+                    return Err(error.context(format!("republishing {}", track.request.name())));
+                }
             }
         }
         let bwe = *self.publisher_bwe.lock().unwrap();
@@ -463,6 +543,30 @@ impl RoomShared {
                 .publisher
                 .set_bwe_bitrates(minimum, desired);
         }
+        Ok(())
+    }
+
+    async fn resume(&self) -> Result<SignalEvents> {
+        let _guard = self
+            .publish_lock
+            .try_lock()
+            .context("publication in progress")?;
+        let (sid, token, sync) = {
+            let session = self.session.lock().unwrap();
+            let tracks = self.publications.lock().unwrap().snapshot();
+            (
+                session.sid.clone(),
+                session.token.clone(),
+                session.sync(self.auto_subscribe, tracks),
+            )
+        };
+        anyhow::ensure!(!sid.is_empty(), "no session to resume");
+        let (client, events) =
+            SignalClient::resume(&self.url, &token, self.auto_subscribe, &sid, sync).await?;
+        let mut st = self.state.write().await;
+        st.signal.abort();
+        st.signal = client;
+        Ok(events)
     }
 
     async fn negotiate_publisher_offer(
@@ -482,17 +586,18 @@ impl RoomShared {
                     ..Default::default()
                 },
             ))
-            .await;
+            .await?;
 
         send_trickles(
             signal,
-            publisher.local_candidates_sdp(),
+            &publisher.local_candidates_sdp(),
             proto::SignalTarget::Publisher,
         )
         .await;
 
         let answer_sdp = tokio::time::timeout(Duration::from_secs(10), ans_rx)
             .await
+            .inspect_err(|_| signal.abort())
             .context("timed out waiting for publisher SDP answer")?
             .context("publisher answer channel closed")?;
 
@@ -507,7 +612,7 @@ async fn connect_signal(
 ) -> Result<(Arc<SignalClient>, proto::JoinResponse, SignalEvents)> {
     SignalClient::connect(url, token, auto_subscribe)
         .await
-        .map_err(|e| anyhow!("livekit signal connect failed: {e}"))
+        .context("LiveKit signal connect failed")
 }
 
 async fn spawn_peers(
@@ -536,7 +641,7 @@ async fn send_trickles(signal: &SignalClient, candidates: &[String], target: pro
             sdp_mline_index: Some(0),
         };
         if let Ok(candidate_init) = serde_json::to_string(&init) {
-            signal
+            let _ = signal
                 .send(proto::signal_request::Message::Trickle(
                     proto::TrickleRequest {
                         candidate_init,
@@ -573,418 +678,5 @@ fn participant_from_proto(p: &proto::ParticipantInfo) -> RemoteParticipant {
     }
 }
 
-async fn run_room_driver(
-    shared: Arc<RoomShared>,
-    mut signal_events: SignalEvents,
-    mut pub_events: mpsc::UnboundedReceiver<PeerEvent>,
-    mut sub_events: mpsc::UnboundedReceiver<PeerEvent>,
-    event_tx: mpsc::UnboundedSender<RoomEvent>,
-    cancel: Arc<tokio::sync::Notify>,
-) {
-    let mut decrypt_failures = 0u64;
-    let mut mid_to_pub: HashMap<Mid, RemotePublication> = HashMap::new();
-    loop {
-        let disconnect_reason: Option<String> = loop {
-            tokio::select! {
-                _ = cancel.notified() => return,
-                ev = sub_events.recv() => match ev {
-                    Some(PeerEvent::MediaAdded(info)) => {
-                        handle_subscriber_media_added(&shared, &mut mid_to_pub, info, &event_tx).await;
-                    }
-                    Some(PeerEvent::MediaResumed(info)) => {
-                        if !mid_to_pub.contains_key(&info.mid) {
-                            handle_subscriber_media_added(&shared, &mut mid_to_pub, info, &event_tx).await;
-                        }
-                    }
-                    Some(PeerEvent::MediaPaused { mid }) => {
-                        if let Some(publication) = mid_to_pub.remove(&mid) {
-                            let _ = event_tx.send(RoomEvent::TrackUnsubscribed { publication });
-                        }
-                    }
-                    Some(PeerEvent::MediaData(mut data, lease)) => {
-                        if let Some(pub_info) = mid_to_pub.get(&data.mid) {
-                            if let Some(cryptor) = &shared.e2ee {
-                                let codec = data.params.spec().codec;
-                                match cryptor.decrypt(codec, &data.data) {
-                                    Some(plain) => data.data = Arc::from(plain.into_boxed_slice()),
-                                    None => {
-                                        decrypt_failures += 1;
-                                        if decrypt_failures.is_power_of_two() {
-                                            eprintln!(
-                                                "voice: {decrypt_failures} frames failed to decrypt (last: {codec:?}, {} bytes from {})",
-                                                data.data.len(),
-                                                pub_info.sid.0,
-                                            );
-                                        }
-                                        continue;
-                                    }
-                                }
-                            }
-                            let _ = event_tx.send(RoomEvent::MediaData {
-                                track_sid: pub_info.sid.clone(),
-                                data, lease,
-                            });
-                        }
-                    }
-                    Some(PeerEvent::IngressStats(stats)) => {
-                        if let Some(pub_info) = mid_to_pub.get(&stats.mid) {
-                            let _ = event_tx.send(RoomEvent::SubscriberIngressStats {
-                                track_sid: pub_info.sid.clone(),
-                                stats,
-                            });
-                        }
-                    }
-                    Some(PeerEvent::PeerStats(stats)) => {
-                        let _ = event_tx.send(RoomEvent::SubscriberPeerStats(stats));
-                    }
-                    Some(_) => {}
-                    None => break Some("subscriber peer closed".to_owned()),
-                },
-                ev = pub_events.recv() => match ev {
-                    Some(PeerEvent::KeyframeRequest { mid }) => {
-                        let track = shared.publications.lock().unwrap().by_mid(mid);
-                        if let Some(track) = track {
-                            let _ = event_tx.send(RoomEvent::KeyframeRequested(track));
-                        }
-                    }
-                    Some(PeerEvent::BweEstimate(bps)) => {
-                        shared.egress_estimate.store(bps, Ordering::Relaxed);
-                    }
-                    Some(_) => {}
-                    None => break Some("publisher peer closed".to_owned()),
-                },
-                sig = signal_events.recv() => match sig {
-                    Some(SignalEvent::Message(msg)) => {
-                        if let Some(reason) = handle_signal(*msg, &shared, &mut mid_to_pub, &event_tx).await {
-                            break Some(reason);
-                        }
-                    }
-                    Some(SignalEvent::Close(reason)) => {
-                        break Some(reason);
-                    }
-                    None => {
-                        break Some("signal stream closed".to_owned());
-                    }
-                },
-            }
-        };
-
-        let Some(reason) = disconnect_reason else {
-            return;
-        };
-
-        // Attempt full automatic rejoin (handles server restarts / transient drops).
-        let _ = event_tx.send(RoomEvent::Reconnecting);
-        {
-            let st = shared.state.read().await;
-            st.publisher.shutdown();
-            st.subscriber.shutdown();
-            st.signal.close().await;
-        }
-
-        shared.pending_tracks.lock().await.clear();
-        shared.pending_answer.lock().await.take();
-        shared.egress_estimate.store(0, Ordering::Relaxed);
-        let mut reconnected = None;
-        for attempt in 0..8u32 {
-            let backoff = Duration::from_millis(250 * (1u64 << attempt.min(4)));
-            tokio::select! {
-                _ = cancel.notified() => return,
-                _ = tokio::time::sleep(backoff) => {}
-            }
-            let attempt = async {
-                let (sig, join_resp, sig_ev) =
-                    connect_signal(&shared.url, &shared.token, shared.auto_subscribe)
-                        .await
-                        .ok()?;
-                let (p, p_ev, s, s_ev) = spawn_peers(&shared.url, &join_resp).await.ok()?;
-                Some((sig, join_resp, sig_ev, p, p_ev, s, s_ev))
-            };
-            tokio::select! {
-                _ = cancel.notified() => return,
-                result = attempt => if result.is_some() {
-                    reconnected = result;
-                    break;
-                }
-            }
-        }
-
-        let Some((sig, join_resp, new_sig_ev, new_pub, new_pub_ev, new_sub, new_sub_ev)) =
-            reconnected
-        else {
-            let _ = event_tx.send(RoomEvent::Disconnected(reason));
-            return;
-        };
-
-        // Serialize the entire swap with publication changes. The driver must
-        // keep polling signaling while the new SDP offers are outstanding.
-        let guard = tokio::select! {
-            _ = cancel.notified() => return,
-            lock = shared.publish_lock.clone().lock_owned() => lock,
-        };
-        let tracks = {
-            let mut st = shared.state.write().await;
-            st.signal = sig;
-            st.publisher = new_pub;
-            st.subscriber = new_sub;
-            shared.publications.lock().unwrap().unroute_all()
-        };
-        tokio::spawn({
-            let shared = shared.clone();
-            async move {
-                let _guard = guard;
-                shared.republish(tracks).await
-            }
-        });
-        mid_to_pub.clear();
-        {
-            let mut participants = shared.participants.write().await;
-            participants.clear();
-            for p in &join_resp.other_participants {
-                let rp = participant_from_proto(p);
-                participants.insert(rp.identity.clone(), rp);
-            }
-        }
-        signal_events = new_sig_ev;
-        pub_events = new_pub_ev;
-        sub_events = new_sub_ev;
-
-        let _ = event_tx.send(RoomEvent::Reconnected);
-        let refreshed: Vec<RemoteParticipant> =
-            shared.participants.read().await.values().cloned().collect();
-        for p in refreshed {
-            for pub_info in p.publications.values() {
-                let _ = event_tx.send(RoomEvent::TrackPublished {
-                    participant: p.clone(),
-                    publication: pub_info.clone(),
-                });
-            }
-        }
-    }
-}
-
-async fn handle_subscriber_media_added(
-    shared: &RoomShared,
-    mid_to_pub: &mut HashMap<Mid, RemotePublication>,
-    info: AddedMediaInfo,
-    event_tx: &mpsc::UnboundedSender<RoomEvent>,
-) {
-    // LiveKit formats subscriber msid as `<participant_sid>|<track_sid>` or `track_id == track_sid`.
-    let candidate_sids = [
-        info.track_id.clone(),
-        info.stream_id
-            .split('|')
-            .nth(1)
-            .unwrap_or_default()
-            .to_owned(),
-    ];
-
-    let found = {
-        let participants = shared.participants.read().await;
-        participants
-            .values()
-            .flat_map(|p| p.publications.values())
-            .find(|pub_info| {
-                candidate_sids
-                    .iter()
-                    .any(|sid| !sid.is_empty() && sid == pub_info.sid.as_str())
-            })
-            .cloned()
-    };
-
-    let publication = found.unwrap_or_else(|| RemotePublication {
-        participant_sid: info
-            .stream_id
-            .split('|')
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-        participant_identity: ParticipantIdentity(info.stream_id.clone()),
-        sid: TrackSid(if !info.track_id.is_empty() {
-            info.track_id.clone()
-        } else {
-            format!("mid-{}", info.mid)
-        }),
-        kind: match info.kind {
-            MediaKind::Video => TrackKind::Video,
-            MediaKind::Audio => TrackKind::Audio,
-        },
-        source: TrackSource::Unknown,
-    });
-
-    if info.kind == MediaKind::Video {
-        let sub = shared.state.read().await.subscriber.clone();
-        sub.request_keyframe(info.mid);
-    }
-
-    mid_to_pub.insert(info.mid, publication.clone());
-
-    let _ = event_tx.send(RoomEvent::TrackSubscribed {
-        mid: info.mid,
-        publication,
-    });
-}
-
-/// Returns `Some(reason)` if the room should disconnect / trigger reconnect.
-async fn handle_signal(
-    msg: proto::signal_response::Message,
-    shared: &RoomShared,
-    mid_to_pub: &mut HashMap<Mid, RemotePublication>,
-    event_tx: &mpsc::UnboundedSender<RoomEvent>,
-) -> Option<String> {
-    use proto::signal_response::Message;
-    match msg {
-        Message::Offer(desc) => {
-            let (signal, subscriber) = {
-                let st = shared.state.read().await;
-                (st.signal.clone(), st.subscriber.clone())
-            };
-            match subscriber.accept_offer(desc.sdp).await {
-                Ok(answer_sdp) => {
-                    signal
-                        .send(proto::signal_request::Message::Answer(
-                            proto::SessionDescription {
-                                r#type: "answer".to_owned(),
-                                sdp: answer_sdp,
-                                id: desc.id,
-                                ..Default::default()
-                            },
-                        ))
-                        .await;
-                    send_trickles(
-                        &signal,
-                        subscriber.local_candidates_sdp(),
-                        proto::SignalTarget::Subscriber,
-                    )
-                    .await;
-                }
-                Err(e) => eprintln!("voice: subscriber accept_offer failed: {e}"),
-            }
-        }
-        Message::Answer(desc) => {
-            if let Some(tx) = shared.pending_answer.lock().await.take() {
-                let _ = tx.send(desc.sdp);
-            }
-        }
-        Message::Trickle(trickle) => {
-            if let Ok(init) = serde_json::from_str::<TrickleCandidateInit>(&trickle.candidate_init)
-            {
-                let st = shared.state.read().await;
-                match proto::SignalTarget::try_from(trickle.target) {
-                    Ok(proto::SignalTarget::Publisher) => {
-                        st.publisher.add_remote_candidate(init.candidate);
-                    }
-                    Ok(proto::SignalTarget::Subscriber) => {
-                        st.subscriber.add_remote_candidate(init.candidate);
-                    }
-                    Err(_) => {}
-                }
-            }
-        }
-        Message::TrackPublished(resp) => {
-            if let Some(tx) = shared.pending_tracks.lock().await.remove(&resp.cid)
-                && let Some(track) = resp.track
-            {
-                let _ = tx.send(track);
-            }
-        }
-        Message::Update(update) => {
-            handle_participant_update(shared, mid_to_pub, update.participants, event_tx).await;
-        }
-        Message::Leave(leave) => {
-            let reason = proto::DisconnectReason::try_from(leave.reason)
-                .map(|r| format!("{r:?}"))
-                .unwrap_or_else(|_| "leave".to_owned());
-            return Some(reason);
-        }
-        _ => {}
-    }
-    None
-}
-
-async fn handle_participant_update(
-    shared: &RoomShared,
-    mid_to_pub: &mut HashMap<Mid, RemotePublication>,
-    updates: Vec<proto::ParticipantInfo>,
-    event_tx: &mpsc::UnboundedSender<RoomEvent>,
-) {
-    for p in updates {
-        if p.identity == shared.local_identity {
-            continue;
-        }
-        let identity = ParticipantIdentity(p.identity.clone());
-        let state = proto::participant_info::State::try_from(p.state)
-            .unwrap_or(proto::participant_info::State::Active);
-
-        if state == proto::participant_info::State::Disconnected {
-            if let Some(prev) = shared.participants.write().await.remove(&identity) {
-                for publication in prev.publications.values() {
-                    unsubscribe_track(mid_to_pub, publication, event_tx);
-                    let _ = event_tx.send(RoomEvent::TrackUnpublished {
-                        participant: prev.clone(),
-                        publication: publication.clone(),
-                    });
-                }
-                let _ = event_tx.send(RoomEvent::ParticipantDisconnected(identity));
-            }
-            continue;
-        }
-
-        let next = participant_from_proto(&p);
-        let prev = shared
-            .participants
-            .write()
-            .await
-            .insert(identity.clone(), next.clone());
-
-        let prev_sids: HashSet<TrackSid> = prev
-            .as_ref()
-            .map(|old| old.publications.keys().cloned().collect())
-            .unwrap_or_default();
-        let next_sids: HashSet<TrackSid> = next.publications.keys().cloned().collect();
-
-        // Newly published tracks.
-        for sid in next_sids.difference(&prev_sids) {
-            if let Some(publication) = next.publications.get(sid) {
-                let _ = event_tx.send(RoomEvent::TrackPublished {
-                    participant: next.clone(),
-                    publication: publication.clone(),
-                });
-            }
-        }
-
-        // Unpublished tracks.
-        if let Some(old) = prev {
-            for sid in prev_sids.difference(&next_sids) {
-                if let Some(publication) = old.publications.get(sid) {
-                    unsubscribe_track(mid_to_pub, publication, event_tx);
-                    let _ = event_tx.send(RoomEvent::TrackUnpublished {
-                        participant: next.clone(),
-                        publication: publication.clone(),
-                    });
-                }
-            }
-        }
-    }
-}
-
-fn unsubscribe_track(
-    mid_to_pub: &mut HashMap<Mid, RemotePublication>,
-    publication: &RemotePublication,
-    event_tx: &mpsc::UnboundedSender<RoomEvent>,
-) {
-    let mut removed = 0;
-    mid_to_pub.retain(|_, p| {
-        if p.sid == publication.sid {
-            removed += 1;
-            false
-        } else {
-            true
-        }
-    });
-    for _ in 0..removed {
-        let _ = event_tx.send(RoomEvent::TrackUnsubscribed {
-            publication: publication.clone(),
-        });
-    }
-}
+#[cfg(test)]
+mod tests;

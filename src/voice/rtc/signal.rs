@@ -21,6 +21,10 @@ const PROTOCOL_VERSION: u32 = 15;
 
 pub type SignalEvents = mpsc::Receiver<SignalEvent>;
 
+#[derive(Debug, thiserror::Error)]
+#[error("LiveKit ended the session ({0:?})")]
+pub(super) struct Terminated(proto::DisconnectReason);
+
 pub enum SignalEvent {
     Message(Box<proto::signal_response::Message>),
     Close(String),
@@ -42,31 +46,47 @@ impl SignalClient {
         token: &str,
         auto_subscribe: bool,
     ) -> Result<(Arc<Self>, proto::JoinResponse, SignalEvents)> {
-        let ws_url = build_rtc_url(url, auto_subscribe)?;
-        let mut request = ws_url
-            .into_client_request()
-            .context("build LiveKit WebSocket request")?;
-        let auth = HeaderValue::from_str(&format!("Bearer {token}"))
-            .context("invalid LiveKit token header")?;
-        request.headers_mut().insert(AUTHORIZATION, auth);
-
-        let (mut ws, _) =
-            tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request))
-                .await
-                .map_err(|_| anyhow!("LiveKit WebSocket connect timed out"))?
-                .context("LiveKit WebSocket connect failed")?;
-
-        let join = tokio::time::timeout(JOIN_TIMEOUT, read_join_response(&mut ws))
+        let mut ws = open(build_rtc_url(url, auto_subscribe)?, token).await?;
+        let join = tokio::time::timeout(JOIN_TIMEOUT, read_handshake(&mut ws, false))
             .await
-            .map_err(|_| anyhow!("LiveKit JoinResponse timed out"))??;
+            .context("LiveKit join timeout")??;
+        let (client, events) = Self::start(ws, join.ping_interval, join.ping_timeout);
+        Ok((client, join, events))
+    }
 
-        let ping_interval = if join.ping_interval > 0 {
-            Duration::from_secs(join.ping_interval as u64)
+    pub async fn resume(
+        url: &str,
+        token: &str,
+        auto_subscribe: bool,
+        sid: &str,
+        sync: proto::SyncState,
+    ) -> Result<(Arc<Self>, SignalEvents)> {
+        let mut url = reqwest::Url::parse(&build_rtc_url(url, auto_subscribe)?)?;
+        url.query_pairs_mut()
+            .append_pair("reconnect", "1")
+            .append_pair("sid", sid);
+        let mut ws = open(url.into(), token).await?;
+        tokio::time::timeout(JOIN_TIMEOUT, read_handshake(&mut ws, true))
+            .await
+            .context("LiveKit resume timeout")??;
+        let (client, events) = Self::start(ws, 0, 0);
+        client
+            .send(proto::signal_request::Message::SyncState(sync))
+            .await?;
+        Ok((client, events))
+    }
+
+    pub fn abort(&self) {
+        self.driver.abort();
+    }
+    fn start(ws: WsStream, interval: i32, timeout: i32) -> (Arc<Self>, SignalEvents) {
+        let ping_interval = if interval > 0 {
+            Duration::from_secs(interval as u64)
         } else {
             DEFAULT_PING_INTERVAL
         };
-        let ping_timeout = if join.ping_timeout > 0 {
-            Duration::from_secs(join.ping_timeout as u64)
+        let ping_timeout = if timeout > 0 {
+            Duration::from_secs(timeout as u64)
         } else {
             DEFAULT_PING_TIMEOUT
         };
@@ -76,18 +96,21 @@ impl SignalClient {
         let driver =
             tokio::spawn(run_loop(ws, rx, events_tx, ping_interval, ping_timeout)).abort_handle();
 
-        Ok((Arc::new(Self { tx, driver }), join, events_rx))
+        (Arc::new(Self { tx, driver }), events_rx)
     }
 
-    pub async fn send(&self, msg: proto::signal_request::Message) {
-        if tokio::time::timeout(
+    pub async fn send(&self, msg: proto::signal_request::Message) -> Result<()> {
+        match tokio::time::timeout(
             CONNECT_TIMEOUT,
             self.tx.send(Outgoing::Signal(Box::new(msg))),
         )
         .await
-        .is_err()
         {
-            self.driver.abort();
+            Ok(Ok(())) => Ok(()),
+            _ => {
+                self.abort();
+                bail!("LiveKit signaling queue stalled or closed")
+            }
         }
     }
 
@@ -103,22 +126,58 @@ impl SignalClient {
 type WsStream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn read_join_response(ws: &mut WsStream) -> Result<proto::JoinResponse> {
+async fn open(ws_url: String, token: &str) -> Result<WsStream> {
+    let mut request = ws_url
+        .into_client_request()
+        .context("build LiveKit WebSocket request")?;
+    let auth = HeaderValue::from_str(&format!("Bearer {token}"))
+        .context("invalid LiveKit token header")?;
+    request.headers_mut().insert(AUTHORIZATION, auth);
+
+    let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request))
+        .await
+        .map_err(|_| anyhow!("LiveKit WebSocket connect timed out"))?
+        .context("LiveKit WebSocket connect failed")?;
+
+    Ok(ws)
+}
+
+async fn write(ws: &mut WsStream, frame: WsMessage) -> Result<()> {
+    tokio::time::timeout(CONNECT_TIMEOUT, ws.send(frame))
+        .await
+        .context("LiveKit socket write timeout")??;
+    Ok(())
+}
+
+async fn read_handshake(ws: &mut WsStream, resuming: bool) -> Result<proto::JoinResponse> {
     while let Some(frame) = ws.next().await {
         match frame.context("LiveKit signal read failed")? {
             WsMessage::Binary(bytes) => {
                 let resp = proto::SignalResponse::decode(bytes.as_ref())
                     .context("decode LiveKit SignalResponse")?;
                 match resp.message {
-                    Some(proto::signal_response::Message::Join(join)) => return Ok(join),
+                    Some(proto::signal_response::Message::Join(join)) if !resuming => {
+                        return Ok(join);
+                    }
+                    Some(proto::signal_response::Message::Reconnect(_)) if resuming => {
+                        return Ok(Default::default());
+                    }
+                    Some(proto::signal_response::Message::Join(_)) => {
+                        bail!("server requires fresh session")
+                    }
                     Some(proto::signal_response::Message::Leave(leave)) => {
+                        if super::session::leave_action(&leave)
+                            == proto::leave_request::Action::Disconnect
+                        {
+                            return Err(Terminated(leave.reason()).into());
+                        }
                         bail!("server rejected join (reason={})", leave.reason);
                     }
                     _ => {}
                 }
             }
             WsMessage::Ping(payload) => {
-                let _ = ws.send(WsMessage::Pong(payload)).await;
+                write(ws, WsMessage::Pong(payload)).await?;
             }
             WsMessage::Close(frame) => {
                 bail!("LiveKit closed before JoinResponse: {frame:?}");
@@ -146,11 +205,10 @@ async fn run_loop(
 
     let close_reason = loop {
         tokio::select! {
-            biased;
             outgoing = rx.recv() => match outgoing {
                 Some(Outgoing::Signal(msg)) => {
                     let bytes = proto::SignalRequest { message: Some(*msg) }.encode_to_vec();
-                    if let Err(e) = ws.send(WsMessage::Binary(bytes.into())).await {
+                    if let Err(e) = write(&mut ws, WsMessage::Binary(bytes.into())).await {
                         break format!("signal write error: {e}");
                     }
                 }
@@ -166,8 +224,8 @@ async fn run_loop(
                         )),
                     }
                     .encode_to_vec();
-                    let _ = ws.send(WsMessage::Binary(leave.into())).await;
-                    let _ = ws.send(WsMessage::Close(None)).await;
+                    let _ = write(&mut ws, WsMessage::Binary(leave.into())).await;
+                    let _ = write(&mut ws, WsMessage::Close(None)).await;
                     let _ = done.send(());
                     return;
                 }
@@ -197,7 +255,7 @@ async fn run_loop(
                     }
                 }
                 Some(Ok(WsMessage::Ping(payload))) => {
-                    if let Err(e) = ws.send(WsMessage::Pong(payload)).await {
+                    if let Err(e) = write(&mut ws, WsMessage::Pong(payload)).await {
                         break format!("signal pong write error: {e}");
                     }
                 }
@@ -221,7 +279,7 @@ async fn run_loop(
                     })),
                 }
                 .encode_to_vec();
-                if let Err(e) = ws.send(WsMessage::Binary(ping.into())).await {
+                if let Err(e) = write(&mut ws, WsMessage::Binary(ping.into())).await {
                     break format!("signal ping error: {e}");
                 }
                 last_ping_sent = Some(Instant::now());

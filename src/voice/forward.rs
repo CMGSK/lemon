@@ -45,7 +45,14 @@ impl Frame {
 
     /// Reports display pacing diagnostics (unexpected freeze stall and current
     /// adaptive jitter cushion) for Stats for Nerds.
-    pub fn record_pacing(&self, freeze: Option<Duration>, jitter_buffer: Duration) {
+    pub fn record_pacing(&self, freeze: Option<Duration>, jitter_buffer: Duration, uploaded: u64) {
+        let c = &self.gate.counters;
+        c.presented_at.store(c.now(), Ordering::Relaxed);
+        if uploaded == 0 {
+            c.imports.fetch_add(1, Ordering::Relaxed);
+        } else {
+            c.uploads.fetch_add(uploaded, Ordering::Relaxed);
+        }
         self.gate.record_pacing(freeze, jitter_buffer);
     }
 }
@@ -204,6 +211,13 @@ pub(super) fn sizes(mut frames: watch::Receiver<Option<Frame>>) -> watch::Receiv
 const NO_JITTER_BUFFER: u64 = u64::MAX;
 
 struct Counters {
+    origin: Instant,
+    received_at: AtomicU64,
+    submitted_at: AtomicU64,
+    decoded_at: AtomicU64,
+    presented_at: AtomicU64,
+    imports: AtomicU64,
+    uploads: AtomicU64,
     frames: AtomicU64,
     received_frames: AtomicU64,
     decode_nanos: AtomicU64,
@@ -219,6 +233,13 @@ struct Counters {
 impl Default for Counters {
     fn default() -> Self {
         Self {
+            origin: Instant::now(),
+            received_at: Default::default(),
+            submitted_at: Default::default(),
+            decoded_at: Default::default(),
+            presented_at: Default::default(),
+            imports: Default::default(),
+            uploads: Default::default(),
             frames: AtomicU64::new(0),
             received_frames: AtomicU64::new(0),
             decode_nanos: AtomicU64::new(0),
@@ -234,9 +255,25 @@ impl Default for Counters {
 }
 
 impl Counters {
+    fn now(&self) -> u64 {
+        self.origin.elapsed().as_millis() as u64 + 1
+    }
+    fn age(&self, t: &AtomicU64) -> Option<u64> {
+        let stamp = t.load(Ordering::Relaxed);
+        (stamp != 0).then(|| self.now().saturating_sub(stamp))
+    }
     fn load(&self) -> LocalCounters {
         let jitter_ns = self.jitter_buffer_nanos.load(Ordering::Relaxed);
         LocalCounters {
+            imports: self.imports.load(Ordering::Relaxed),
+            uploads: self.uploads.load(Ordering::Relaxed),
+            ages: [
+                &self.received_at,
+                &self.submitted_at,
+                &self.decoded_at,
+                &self.presented_at,
+            ]
+            .map(|stamp| self.age(stamp)),
             frames: self.frames.load(Ordering::Relaxed),
             decode_time: Duration::from_nanos(self.decode_nanos.load(Ordering::Relaxed)),
             convert_time: Duration::from_nanos(self.convert_nanos.load(Ordering::Relaxed)),
@@ -264,6 +301,45 @@ pub(super) struct VideoForwarder {
     stop: Arc<AtomicBool>,
     gate: Arc<Gate>,
     stats_task: JoinHandle<()>,
+}
+
+// Silence, a hidden view or an idle publisher is not a decoder failure.
+// Only count a continuous run of submitted frames without a single output.
+#[derive(Default)]
+struct DecodeProgress {
+    last: Option<Instant>,
+    waiting: Option<Instant>,
+    frames: u64,
+}
+impl DecodeProgress {
+    fn stalled(&mut self, now: Instant, frames: u64) -> bool {
+        if self.frames != frames
+            || self
+                .last
+                .is_none_or(|last| now.duration_since(last) > Duration::from_secs(1))
+        {
+            self.frames = frames;
+            self.waiting = Some(now);
+        }
+        self.last = Some(now);
+        self.waiting
+            .is_some_and(|start| now.duration_since(start) >= Duration::from_secs(2))
+    }
+}
+#[test]
+fn decoder_stall_requires_continuing_input_without_new_output() {
+    let mut progress = DecodeProgress::default();
+    let t = Instant::now();
+    for (s, n, stalled) in [
+        (0, 0, false),
+        (1, 3, false),
+        (10, 3, false),
+        (11, 3, false),
+        (12, 3, true),
+        (13, 4, false),
+    ] {
+        assert_eq!(progress.stalled(t + Duration::from_secs(s), n), stalled);
+    }
 }
 
 impl VideoForwarder {
@@ -301,14 +377,12 @@ impl VideoForwarder {
                 let mut last_keyframe_request = Instant::now() - PLI_COOLDOWN;
                 let mut recovering = false;
                 let mut software = None;
-                let mut first_keyframe = None::<Instant>;
+                let mut progress = DecodeProgress::default();
+                let mut stalled = false;
                 let mut retry_at = Instant::now();
                 while !dec_stop.load(Ordering::Relaxed) {
                     if let Some((codec, dec)) = &decoder
-                        && (dec.failed()
-                            || (!decoded_any.load(Ordering::Acquire)
-                                && first_keyframe
-                                    .is_some_and(|t| t.elapsed() > Duration::from_secs(2))))
+                        && (dec.failed() || stalled)
                     {
                         if dec.hardware() {
                             software = Some(*codec);
@@ -357,7 +431,8 @@ impl VideoForwarder {
                     if needs_new {
                         // Drop the previous pipeline before opening a replacement.
                         drop(decoder.take());
-                        first_keyframe = None;
+                        progress = DecodeProgress::default();
+                        stalled = false;
                         decoded_any.store(false, Ordering::Release);
                         let cb_counters = dec_counters.clone();
                         let cb_snapshot = dec_snapshot.clone();
@@ -369,6 +444,9 @@ impl VideoForwarder {
                             software == Some(codec),
                             move |decoded| {
                                 cb_decoded_any.store(true, Ordering::Relaxed);
+                                cb_counters
+                                    .decoded_at
+                                    .store(cb_counters.now(), Ordering::Relaxed);
                                 let decode_ns = decoded.decode_time.as_nanos() as u64;
                                 let size = (decoded.width, decoded.height);
                                 let dmabuf = decoded.dmabuf.is_some();
@@ -417,11 +495,15 @@ impl VideoForwarder {
                         continue;
                     };
                     if video::is_keyframe(codec, &md.data) {
-                        first_keyframe.get_or_insert_with(Instant::now);
                         dec_counters.key_frames.fetch_add(1, Ordering::Relaxed);
                     }
                     let pts_ns = ((u128::from(md.time.numer()) * 1_000_000_000) / 90_000) as u64;
-                    if let Err(e) = dec.push(md.data, pts_ns) {
+                    dec_counters
+                        .submitted_at
+                        .store(dec_counters.now(), Ordering::Relaxed);
+                    stalled = progress
+                        .stalled(Instant::now(), dec_counters.frames.load(Ordering::Relaxed));
+                    if let Err(e) = dec.push_received(md.data, pts_ns, lease.received) {
                         if dec.hardware() {
                             software = Some(codec);
                         }
@@ -478,6 +560,10 @@ impl VideoForwarder {
     }
 
     pub fn push_media(&self, mut data: Box<MediaData>, lease: MediaLease) {
+        self.gate
+            .counters
+            .received_at
+            .store(self.gate.counters.now(), Ordering::Relaxed);
         data.contiguous &= !self.dropped.swap(false, Ordering::Relaxed);
         if self.packet_tx.try_send((data, lease)).is_err() {
             self.dropped.store(true, Ordering::Relaxed);
@@ -500,9 +586,9 @@ impl VideoForwarder {
         }
     }
 
-    pub fn update_peer_stats(&self, stats: &PeerStats) {
+    pub fn update_peer_stats(&self, stats: &PeerStats, relayed: bool) {
         if let Ok(mut snap) = self.snapshot.lock() {
-            snap.apply_peer_stats(stats);
+            snap.apply_peer_stats(stats, relayed);
         }
     }
 }

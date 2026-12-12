@@ -21,6 +21,7 @@ use pw::types::ObjectType;
 use tokio::sync::mpsc;
 
 use super::denoise;
+use super::lifecycle::{MicrophoneGate, Transmission};
 use super::opus::{FRAME_SAMPLES, SAMPLE_RATE};
 use crate::voice::types::TrackSid;
 
@@ -32,8 +33,16 @@ const MAX_TRACK_BUFFER_SAMPLES: usize = (SAMPLE_RATE as usize / 5) * 2;
 /// Pre-buffer target (~40 ms) on a freshly started remote track before playout.
 const JITTER_PREFILL_SAMPLES: usize = (SAMPLE_RATE as usize / 25) * 2;
 
+// 1 ms of stereo PCM per queue operation, including partial PipeWire buffers.
+const BLOCK: usize = 96;
+struct Block {
+    samples: [i16; BLOCK],
+    start: usize,
+    end: usize,
+}
 struct TrackPlayback {
-    queue: ArrayQueue<[i16; 2]>,
+    queue: ArrayQueue<Block>,
+    remainder: ArrayQueue<Block>,
     primed: AtomicBool,
     gain_bits: AtomicU32,
 }
@@ -41,33 +50,47 @@ struct TrackPlayback {
 impl TrackPlayback {
     fn new(gain: f32) -> Self {
         Self {
-            queue: ArrayQueue::new(MAX_TRACK_BUFFER_SAMPLES / 2),
+            queue: ArrayQueue::new(MAX_TRACK_BUFFER_SAMPLES / BLOCK),
+            remainder: ArrayQueue::new(1),
             primed: AtomicBool::new(false),
             gain_bits: AtomicU32::new(gain.to_bits()),
         }
     }
 
     fn push(&self, pcm: &[i16]) {
-        for &pair in pcm.as_chunks::<2>().0 {
-            self.queue.force_push(pair);
+        for samples in pcm[..pcm.len() & !1].chunks(BLOCK) {
+            let mut block = Block {
+                samples: [0; BLOCK],
+                start: 0,
+                end: samples.len(),
+            };
+            block.samples[..samples.len()].copy_from_slice(samples);
+            self.queue.force_push(block);
         }
     }
 
-    fn mix(&self, output: &mut [f32]) {
+    fn mix(&self, mut output: &mut [f32]) {
         if !self.primed.load(Ordering::Relaxed) {
-            if self.queue.len() < JITTER_PREFILL_SAMPLES / 2 {
+            if self.queue.len() < JITTER_PREFILL_SAMPLES / BLOCK {
                 return;
             }
             self.primed.store(true, Ordering::Relaxed);
         }
         let gain = f32::from_bits(self.gain_bits.load(Ordering::Relaxed)) / 32768.0;
-        for pair in output.as_chunks_mut::<2>().0 {
-            let Some([l, r]) = self.queue.pop() else {
+        while !output.is_empty() {
+            let Some(mut block) = self.remainder.pop().or_else(|| self.queue.pop()) else {
                 self.primed.store(false, Ordering::Relaxed);
                 break;
             };
-            pair[0] += f32::from(l) * gain;
-            pair[1] += f32::from(r) * gain;
+            let n = output.len().min(block.end - block.start);
+            for (dst, sample) in output[..n].iter_mut().zip(&block.samples[block.start..]) {
+                *dst += f32::from(*sample) * gain;
+            }
+            block.start += n;
+            if block.start < block.end {
+                self.remainder.force_push(block);
+            }
+            output = &mut output[n..];
         }
     }
 }
@@ -76,7 +99,7 @@ struct SharedAudioState {
     tracks: ArcSwap<HashMap<TrackSid, Arc<TrackPlayback>>>,
     /// Input gain (`1.0` = 100%). Stored as `f32::to_bits`.
     input_gain_bits: AtomicU32,
-    mic_epoch: AtomicU32,
+    gate: MicrophoneGate,
     /// Latest local mic RMS (`f32::to_bits`), read by `Speaking`.
     mic_rms_bits: AtomicU32,
 }
@@ -89,8 +112,12 @@ pub(super) struct MicFrame {
 }
 
 impl MicFrame {
+    pub fn permission(&self) -> Transmission {
+        Transmission::Mic(self.shared.gate.clone(), self.epoch)
+    }
     pub fn current(&self) -> bool {
-        self.epoch == self.shared.mic_epoch.load(Ordering::Acquire)
+        self.epoch == self.shared.gate.epoch()
+            && self.epoch.is_multiple_of(2)
             && self.captured.elapsed() < std::time::Duration::from_millis(100)
     }
 
@@ -138,11 +165,12 @@ impl AudioEngine {
         input_device: Option<String>,
         output_device: Option<String>,
         input_volume_percent: u8,
+        gate: MicrophoneGate,
     ) -> Result<(Self, mpsc::Receiver<MicFrame>), String> {
         let shared = Arc::new(SharedAudioState {
             tracks: ArcSwap::from_pointee(HashMap::new()),
             input_gain_bits: AtomicU32::new((f32::from(input_volume_percent) / 100.0).to_bits()),
-            mic_epoch: AtomicU32::new(0),
+            gate,
             mic_rms_bits: AtomicU32::new(0.0f32.to_bits()),
         });
         let (mic_tx, mic_rx) = mpsc::channel(3);
@@ -179,20 +207,6 @@ impl AudioEngine {
             .store(gain.to_bits(), Ordering::Relaxed);
     }
 
-    pub fn set_mic_muted(&self, muted: bool) {
-        let _ = self
-            .shared
-            .mic_epoch
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
-                (old % 2 != u32::from(muted)).then(|| old.wrapping_add(1))
-            });
-        if muted {
-            self.shared
-                .mic_rms_bits
-                .store(0.0f32.to_bits(), Ordering::Relaxed);
-        }
-    }
-
     pub fn mic_rms(&self) -> f64 {
         f64::from(f32::from_bits(
             self.shared.mic_rms_bits.load(Ordering::Relaxed),
@@ -200,7 +214,7 @@ impl AudioEngine {
     }
 
     pub fn set_input_device(&self, device: Option<String>) {
-        self.shared.mic_epoch.fetch_add(2, Ordering::AcqRel);
+        self.shared.gate.invalidate();
         let _ = self.control.send(Control::SetInputDevice(device));
     }
 
@@ -449,7 +463,7 @@ fn open_mic_stream(
             };
 
             let gain = f32::from_bits(shared.input_gain_bits.load(Ordering::Relaxed));
-            let current = shared.mic_epoch.load(Ordering::Acquire);
+            let current = shared.gate.epoch();
             if epoch != current {
                 epoch = current;
                 filled = 0;
@@ -588,6 +602,22 @@ fn audio_format(channels: u32) -> Result<Vec<u8>, pw::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playout_keeps_partial_blocks_across_pipewire_callbacks() {
+        let track = TrackPlayback::new(1.);
+        let pcm: Vec<_> = (0..JITTER_PREFILL_SAMPLES as i16).collect();
+        track.push(&pcm);
+        let mut output = vec![0.; pcm.len()];
+        for chunk in output.chunks_mut(254) {
+            track.mix(chunk);
+        }
+        assert!(
+            output
+                .iter()
+                .zip(pcm)
+                .all(|(a, b)| *a == f32::from(b) / 32768.)
+        );
+    }
     #[test]
     fn playout_discards_oldest_stereo_pairs_and_reprimes_after_starvation() {
         let track = TrackPlayback::new(1.0);

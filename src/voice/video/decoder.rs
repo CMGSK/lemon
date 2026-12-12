@@ -28,6 +28,13 @@ pub struct DecodedVideoFrame {
     pub decode_time: Duration,
 }
 
+#[derive(Clone, Copy)]
+struct Submission {
+    pts: u64,
+    pushed: Instant,
+    received: Instant,
+}
+
 /// GStreamer VA-API (with automatic software fallback) video decoder.
 ///
 /// Decoded frames are pushed directly from `appsink`'s `new_sample` callback so
@@ -39,7 +46,7 @@ pub struct VideoDecoder {
     implementation: String,
     hardware: bool,
     /// Maps pushed frame PTS (ns) -> push wallclock for accurate decode latency.
-    in_flight: Arc<Mutex<VecDeque<(u64, Instant)>>>,
+    in_flight: Arc<Mutex<VecDeque<Submission>>>,
     /// `vp9parse` reads the frame size only from a keyframe. Fed a delta
     /// first, it announces caps without a size, `vavp9dec` refuses them, and
     /// the pipeline stops for good. So VP9 waits for its first keyframe.
@@ -198,7 +205,7 @@ impl VideoDecoder {
             });
         }
 
-        let in_flight: Arc<Mutex<VecDeque<(u64, Instant)>>> =
+        let in_flight: Arc<Mutex<VecDeque<Submission>>> =
             Arc::new(Mutex::new(VecDeque::with_capacity(16)));
         let cb_in_flight = in_flight.clone();
         let last_emitted_pts = Mutex::new(None::<u64>);
@@ -278,7 +285,12 @@ impl VideoDecoder {
     }
 
     /// Feeds one encoded access unit into the decoder without blocking for output.
+    #[cfg(test)]
     pub fn push(&mut self, data: Arc<[u8]>, pts_ns: u64) -> Result<()> {
+        self.push_received(data, pts_ns, Instant::now())
+    }
+
+    pub fn push_received(&mut self, data: Arc<[u8]>, pts_ns: u64, received: Instant) -> Result<()> {
         if self.appsrc.current_level_buffers() >= 48
             || self.appsrc.current_level_bytes() + data.len() as u64 > 16 * 1024 * 1024
         {
@@ -297,10 +309,14 @@ impl VideoDecoder {
             .set_pts(gst::ClockTime::from_nseconds(pts_ns));
 
         if let Ok(mut queue) = self.in_flight.lock() {
-            if queue.len() >= 32 {
-                queue.pop_front();
+            if queue.len() >= 48 {
+                anyhow::bail!("decoder output backlog");
             }
-            queue.push_back((pts_ns, Instant::now()));
+            queue.push_back(Submission {
+                pts: pts_ns,
+                pushed: Instant::now(),
+                received,
+            });
         }
 
         self.appsrc
@@ -317,7 +333,7 @@ const ROLLBACK_WINDOW_NS: u64 = 2_000_000_000;
 fn finish_decoded_sample(
     sample: gst::Sample,
     zero_copy_dmabuf: bool,
-    in_flight: &Mutex<VecDeque<(u64, Instant)>>,
+    in_flight: &Mutex<VecDeque<Submission>>,
     last_emitted_pts: &Mutex<Option<u64>>,
 ) -> Option<DecodedVideoFrame> {
     let sample_pts = sample
@@ -333,28 +349,21 @@ fn finish_decoded_sample(
         }
         *prev = Some(pts);
     }
-    let decode_time = in_flight
-        .lock()
-        .ok()
-        .and_then(|mut queue| {
-            if let Some(pts) = sample_pts {
-                while let Some(&(queued_pts, pushed_at)) = queue.front() {
-                    queue.pop_front();
-                    if queued_pts == pts {
-                        return Some(pushed_at.elapsed());
-                    }
-                    if queued_pts > pts {
-                        // Out-of-order PTS; put back and fall back to zero.
-                        queue.push_front((queued_pts, pushed_at));
-                        break;
-                    }
-                }
-                None
-            } else {
-                queue.pop_front().map(|(_, pushed_at)| pushed_at.elapsed())
+    let submission = in_flight.lock().ok().and_then(|mut queue| {
+        if let Some(pts) = sample_pts {
+            while queue.front().is_some_and(|s| s.pts < pts) {
+                queue.pop_front();
             }
-        })
-        .unwrap_or_default();
+            if queue.front()?.pts != pts {
+                return None;
+            }
+        }
+        queue.pop_front()
+    });
+    if submission.is_some_and(|s| s.received.elapsed() > Duration::from_millis(250)) {
+        return None;
+    }
+    let decode_time = submission.map(|s| s.pushed.elapsed()).unwrap_or_default();
 
     let caps = sample.caps()?;
     let structure = caps.structure(0)?;

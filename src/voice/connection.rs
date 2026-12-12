@@ -14,6 +14,7 @@ use tokio::sync::{mpsc as tokio_mpsc, watch};
 
 use super::audio_io::AudioEngine;
 use super::forward::Frame;
+use super::lifecycle::MicrophoneGate;
 use super::opus::{OpusDecoder, OpusEncoder};
 use super::playback::{self, StreamAudio};
 use super::rtc::room::{LiveKitRoom, PublishedTrack, RemotePublication, RoomEvent};
@@ -28,6 +29,7 @@ use super::viewers::{StreamViewer, Viewers};
 use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
 use crate::settings::AudioSettings;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]
 pub enum VoiceEvent {
@@ -61,13 +63,23 @@ pub enum Microphone {
 pub struct VoiceConnection {
     requests: UnboundedSender<Request>,
     viewers: Arc<Viewers>,
+    gate: MicrophoneGate,
+    cancel: CancellationToken,
+    sharing: std::sync::Mutex<Option<CancellationToken>>,
+}
+
+impl Drop for VoiceConnection {
+    fn drop(&mut self) {
+        self.gate.set_muted(true);
+        self.cancel.cancel();
+    }
 }
 
 enum Request {
     Watch(Option<ParticipantIdentity>),
     ShowStream(bool),
     Mute { muted: bool, deafened: bool },
-    StartShare(ShareId, ShareSettings),
+    StartShare(ShareId, ShareSettings, CancellationToken),
     ConfigureShare(ShareSettings),
     StopSharing,
     StreamAudio(StreamAudio),
@@ -80,6 +92,8 @@ impl VoiceConnection {
         server: &VoiceServer,
         microphone: Microphone,
         settings: AudioSettings,
+        muted: bool,
+        deafened: bool,
     ) -> (
         Self,
         UnboundedReceiver<VoiceEvent>,
@@ -95,13 +109,17 @@ impl VoiceConnection {
 
         super::denoise::enable();
 
+        let gate = MicrophoneGate::new(muted || deafened);
+        let capture_gate = gate.clone();
+        let cancel = CancellationToken::new();
+        let closing = cancel.clone();
         RUNTIME.spawn(async move {
             let capture_mic = matches!(microphone, Microphone::Publish { .. });
             let (audio, mic_pcm_rx) = match AudioEngine::start(
                 capture_mic,
                 settings.input.device.clone(),
                 settings.output.device.clone(),
-                settings.input.volume,
+                settings.input.volume, capture_gate.clone(),
             ) {
                 Ok((engine, rx)) => (Some(Arc::new(engine)), Some(rx)),
                 Err(error) => {
@@ -110,18 +128,27 @@ impl VoiceConnection {
                 }
             };
 
-            match LiveKitRoom::connect(&endpoint, &token, false, e2ee_key.as_deref()).await {
+            let connected = tokio::select! {
+                biased;
+                _ = closing.cancelled() => return,
+                result = LiveKitRoom::connect(&endpoint, &token, false, e2ee_key.as_deref()) => result,
+            };
+            match connected {
                 Ok((room, room_events)) => {
                     let mic_bitrate = Arc::new(AtomicU64::new(match microphone {
                         Microphone::Publish { bitrate } => bitrate,
                         #[cfg(test)]
                         Microphone::Off => 64_000,
                     }));
-                    let mic_muted = Arc::new(AtomicBool::new(false));
+                    let mic_muted = Arc::new(AtomicBool::new(capture_gate.muted()));
                     let mic_stop = Arc::new(AtomicBool::new(false));
 
                     let mic_track = if capture_mic {
-                        publish_microphone(&room, mic_pcm_rx, &mic_bitrate, &mic_stop).await
+                        tokio::select! {
+                            biased;
+                            _ = closing.cancelled() => { room.close().await; return; }
+                            track = publish_microphone(&room, mic_pcm_rx, &mic_bitrate, &mic_stop, capture_gate.muted()) => track,
+                        }
                     } else {
                         None
                     };
@@ -140,13 +167,13 @@ impl VoiceConnection {
                         }),
                         remote_audio: HashMap::new(),
                         speaking: Speaking::default(),
-                        deafened: false,
+                        deafened,
                         share: None,
                         stream_audio: StreamAudio::default(),
                         audio,
                         settings,
                     };
-                    live.run(room_events, requests).await;
+                    live.run(room_events, requests, closing).await;
                 }
                 Err(error) => {
                     events
@@ -166,6 +193,9 @@ impl VoiceConnection {
         (
             Self {
                 requests: sender,
+                gate,
+                cancel,
+                sharing: Default::default(),
                 viewers,
             },
             received,
@@ -182,14 +212,20 @@ impl VoiceConnection {
     }
 
     pub fn mute(&self, muted: bool, deafened: bool) {
+        let muted = muted || deafened;
+        self.gate.set_muted(muted);
         self.requests
             .unbounded_send(Request::Mute { muted, deafened })
             .ok();
     }
 
     pub fn share(&self, id: ShareId, settings: ShareSettings) {
+        let token = self.cancel.child_token();
+        if let Some(old) = self.sharing.lock().unwrap().replace(token.clone()) {
+            old.cancel();
+        }
         self.requests
-            .unbounded_send(Request::StartShare(id, settings))
+            .unbounded_send(Request::StartShare(id, settings, token))
             .ok();
     }
 
@@ -200,6 +236,9 @@ impl VoiceConnection {
     }
 
     pub fn stop_sharing(&self) {
+        if let Some(old) = self.sharing.lock().unwrap().take() {
+            old.cancel();
+        }
         self.requests.unbounded_send(Request::StopSharing).ok();
     }
 
@@ -245,10 +284,17 @@ async fn publish_microphone(
     mic_pcm_rx: Option<tokio_mpsc::Receiver<super::audio_io::MicFrame>>,
     bitrate: &Arc<AtomicU64>,
     stop: &Arc<AtomicBool>,
+    muted: bool,
 ) -> Option<PublishedTrack> {
     let mut pcm_rx = mic_pcm_rx?;
     let track = match room
-        .publish_audio_track("microphone", TrackSource::Microphone, true, "microphone")
+        .publish_audio_track(
+            "microphone",
+            TrackSource::Microphone,
+            true,
+            "microphone",
+            muted,
+        )
         .await
     {
         Ok(track) => track,
@@ -295,6 +341,7 @@ async fn publish_microphone(
                         &enc_track,
                         MediaTime::new(ts, Frequency::FORTY_EIGHT_KHZ),
                         pkt,
+                        frame.permission(),
                     );
                 }
             }
@@ -334,16 +381,18 @@ impl Live {
         mut self,
         mut room_events: tokio_mpsc::UnboundedReceiver<RoomEvent>,
         mut requests: UnboundedReceiver<Request>,
+        closing: CancellationToken,
     ) {
         let mut tick = tokio::time::interval(Duration::from_millis(100));
         loop {
             tokio::select! {
                 biased;
+                _ = closing.cancelled() => break,
                 request = requests.next() => match request {
                     Some(Request::Watch(streamer)) => self.screenshare.watch(&self.room, streamer).await,
                     Some(Request::ShowStream(shown)) => self.screenshare.show(&self.room, shown).await,
                     Some(Request::Mute { muted, deafened }) => self.mute(muted, deafened).await,
-                    Some(Request::StartShare(id, settings)) => self.share(id, settings),
+                    Some(Request::StartShare(id, settings, cancel)) => if !cancel.is_cancelled() { self.share(id, settings, cancel); },
                     Some(Request::ConfigureShare(settings)) => {
                         if let Some(share) = &self.share {
                             share.configure(settings);
@@ -382,12 +431,13 @@ impl Live {
         self.room.close().await;
     }
 
-    fn share(&mut self, id: ShareId, settings: ShareSettings) {
+    fn share(&mut self, id: ShareId, settings: ShareSettings, cancel: CancellationToken) {
         self.share = Some(Share::start(
             id,
             settings,
             self.room.clone(),
             self.events.clone(),
+            cancel,
         ));
     }
 
@@ -430,9 +480,6 @@ impl Live {
     }
 
     async fn mute(&mut self, muted: bool, deafened: bool) {
-        if let Some(audio) = &self.audio {
-            audio.set_mic_muted(muted);
-        }
         if let Some(mic) = &self.mic {
             mic.muted.store(muted, Ordering::Relaxed);
             self.room.set_track_muted(mic.track, muted).await;
@@ -489,38 +536,42 @@ impl Live {
         let conn_for_thread = connection_id.clone();
         let sid_for_thread = sid.clone();
 
-        if let Err(error) = std::thread::Builder::new()
-            .name("lemon-opus-decode".into())
-            .spawn(move || {
-                let decoder = match OpusDecoder::new() {
-                    Ok(d) => d,
-                    Err(e) => {
-                        eprintln!("voice: failed to open opus decoder: {e}");
+        RUNTIME.spawn(async move {
+            let opened = tokio::task::spawn_blocking(move || {
+                OpusDecoder::new(move |pcm| {
+                    let guard = running.lock().unwrap();
+                    if !*guard {
                         return;
                     }
-                };
-                while let Some((pkt, pts_ns, received)) = rx.blocking_recv() {
-                    if received.elapsed() > Duration::from_millis(100) {
-                        continue;
+                    if let Some(conn) = &conn_for_thread {
+                        speaking.note_remote(conn, pcm);
                     }
-                    if let Ok(Some(pcm)) = decoder.decode(&pkt, pts_ns) {
-                        let guard = running.lock().unwrap();
-                        if !*guard {
-                            break;
-                        }
-                        if let Some(conn) = &conn_for_thread {
-                            speaking.note_remote(conn, &pcm);
-                        }
-                        if let Some(audio) = &audio {
-                            audio.push_remote_pcm(&sid_for_thread, &pcm);
-                        }
+                    if let Some(audio) = &audio {
+                        audio.push_remote_pcm(&sid_for_thread, pcm);
                     }
-                }
+                })
             })
-        {
-            eprintln!("voice: failed to start audio decoder: {error}");
-            return;
-        }
+            .await;
+            let decoder = match opened {
+                Ok(Ok(decoder)) => decoder,
+                Ok(Err(error)) => {
+                    eprintln!("voice: failed to open audio decoder: {error}");
+                    return;
+                }
+                Err(error) => {
+                    eprintln!("voice: audio decoder task failed: {error}");
+                    return;
+                }
+            };
+            while let Some((pkt, pts_ns, received)) = rx.recv().await {
+                if received.elapsed() <= Duration::from_millis(100)
+                    && decoder.push(pkt, pts_ns).is_err()
+                {
+                    break;
+                }
+            }
+            tokio::task::spawn_blocking(move || drop(decoder));
+        });
 
         self.remote_audio.insert(
             sid,
@@ -564,8 +615,8 @@ impl Live {
             RoomEvent::SubscriberIngressStats { track_sid, stats } => {
                 self.screenshare.update_ingress_stats(track_sid, stats);
             }
-            RoomEvent::SubscriberPeerStats(stats) => {
-                self.screenshare.update_peer_stats(stats);
+            RoomEvent::SubscriberPeerStats(stats, relayed) => {
+                self.screenshare.update_peer_stats(stats, *relayed);
             }
             RoomEvent::Disconnected(reason) => {
                 self.events

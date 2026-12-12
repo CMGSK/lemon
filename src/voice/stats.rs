@@ -10,6 +10,9 @@ use super::types::TrackSid;
 /// Totals counted by the frame forwarder since the stream was watched.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LocalCounters {
+    pub imports: u64,
+    pub uploads: u64,
+    pub ages: [Option<u64>; 4],
     /// Frames that came out of the decoder into our forwarder.
     pub frames: u64,
     /// Time spent decoding those frames.
@@ -41,6 +44,10 @@ pub struct StreamStats {
 /// Totals are known from the first poll; rates (`Option`s) need two.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VideoStats {
+    pub imports_per_sec: Option<f64>,
+    pub upload_bytes_per_sec: Option<f64>,
+    /// Milliseconds since receipt, submission, decoder output and presentation.
+    pub ages: [Option<u64>; 4],
     /// e.g. `AV1` or `H264 High`.
     pub codec: Option<String>,
     pub decoder: Option<String>,
@@ -128,7 +135,7 @@ impl Snapshot {
         self.audio_loss_percent = stats.loss.map(|l| f64::from(l) * 100.0);
     }
 
-    pub fn apply_peer_stats(&mut self, peer: &PeerStats) {
+    pub fn apply_peer_stats(&mut self, peer: &PeerStats, relayed: bool) {
         let pair = peer.selected_candidate_pair.as_ref();
         let rtt_ms = pair
             .and_then(|p| p.current_round_trip_time)
@@ -147,7 +154,7 @@ impl Snapshot {
             available_incoming_bitrate: peer.bwe_tx.map(|b| b.as_f64()),
             local_candidate: local,
             remote_candidate: remote,
-            relayed: false,
+            relayed,
         });
     }
 }
@@ -190,6 +197,15 @@ pub fn derive(
         decoder: current.decoder.clone(),
         hardware: current.hardware,
         dmabuf: current.dmabuf,
+        imports_per_sec: per_sec(delta(
+            previous.map(|p| p.local.imports as f64),
+            current.local.imports as f64,
+        )),
+        upload_bytes_per_sec: per_sec(delta(
+            previous.map(|p| p.local.uploads as f64),
+            current.local.uploads as f64,
+        )),
+        ages: current.local.ages,
         resolution: current.resolution,
         received_fps: per_sec(d_rx_frames),
         decoded_fps: per_sec(d_frames),
@@ -336,6 +352,9 @@ mod tests {
             video_bytes: 1_000_000,
             video_frames_received: 100,
             local: LocalCounters {
+                imports: 0,
+                uploads: 0,
+                ages: [None; 4],
                 frames: 100,
                 decode_time: Duration::from_millis(200),
                 convert_time: Duration::from_millis(10),

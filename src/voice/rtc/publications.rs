@@ -124,6 +124,7 @@ impl TrackRequest {
 #[derive(Debug, Clone)]
 pub struct Route {
     pub sid: TrackSid,
+    pub info: proto::TrackInfo,
     pub mid: Mid,
     pub pt: Pt,
 }
@@ -169,12 +170,18 @@ impl Publications {
         PublishedTrack(self.next)
     }
 
-    pub fn insert(&mut self, track: PublishedTrack, request: TrackRequest, route: Route) {
+    pub fn insert(
+        &mut self,
+        track: PublishedTrack,
+        request: TrackRequest,
+        route: Route,
+        muted: bool,
+    ) {
         self.tracks.insert(
             track,
             Entry {
                 request,
-                muted: false,
+                muted,
                 route: Some(route),
             },
         );
@@ -195,6 +202,20 @@ impl Publications {
         let entry = self.tracks.get_mut(&track)?;
         entry.muted = muted;
         Some(entry.route.as_ref()?.sid.clone())
+    }
+
+    pub fn snapshot(&self) -> Vec<proto::TrackPublishedResponse> {
+        self.tracks
+            .iter()
+            .filter_map(|(track, entry)| {
+                let mut info = entry.route.as_ref()?.info.clone();
+                info.muted = entry.muted;
+                Some(proto::TrackPublishedResponse {
+                    cid: cid(*track, &entry.request),
+                    track: Some(info),
+                })
+            })
+            .collect()
     }
 
     pub fn by_mid(&self, mid: Mid) -> Option<PublishedTrack> {

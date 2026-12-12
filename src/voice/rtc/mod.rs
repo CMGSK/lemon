@@ -7,5 +7,6 @@ mod publications;
 mod relay;
 pub mod room;
 mod sdp;
+mod session;
 mod signal;
 pub mod stun;

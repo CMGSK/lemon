@@ -246,6 +246,7 @@ impl Streamer {
         let impl_name = self.implementation.clone();
         let room = self.room.clone();
         let pub_track = track;
+        let transmission = tokio_util::sync::CancellationToken::new();
         let size = self.size;
         let encoder_setting = self.settings.encoder;
 
@@ -270,7 +271,7 @@ impl Streamer {
                         encoder.set_bitrate(want_br);
                         applied_br = want_br;
                     }
-                    if force_kf.swap(false, Ordering::Relaxed) {
+                    if force_kf.swap(false, Ordering::Relaxed) || room.video_needs_sync() {
                         encoder.force_keyframe();
                     }
                     let nv12 = frames(&size);
@@ -290,6 +291,10 @@ impl Streamer {
                             &pub_track,
                             MediaTime::new(rtp_ts, Frequency::NINETY_KHZ),
                             pkt.data,
+                            crate::voice::lifecycle::Transmission::Video(
+                                transmission.clone(),
+                                pkt.is_keyframe,
+                            ),
                         );
                     }
                     i += 1;
@@ -338,6 +343,8 @@ impl Viewer {
             },
             Microphone::Off,
             AudioSettings::default(),
+            false,
+            false,
         );
         let viewing = Some(call.view_stream());
         Self {
@@ -564,9 +571,15 @@ fn a_participant_never_receives_its_own_tracks() {
             LiveKitRoom::connect(&server.url, &server.token(STREAMER), false, None)
                 .await
                 .expect("joins");
-        room.publish_audio_track("microphone", TrackSource::Microphone, true, "microphone")
-            .await
-            .expect("publishes");
+        room.publish_audio_track(
+            "microphone",
+            TrackSource::Microphone,
+            true,
+            "microphone",
+            false,
+        )
+        .await
+        .expect("publishes");
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         while let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.recv()).await {

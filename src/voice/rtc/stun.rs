@@ -43,9 +43,22 @@ pub async fn local_bind_ip(raw: &str) -> anyhow::Result<IpAddr> {
     anyhow::bail!("no route to signaling host")
 }
 
-/// Queries the first reachable STUN server in `urls` on `socket` and returns
-/// our public reflexive `SocketAddr`, if discovered within a short timeout.
-pub async fn discover_srflx(socket: &UdpSocket, urls: &[String]) -> Option<SocketAddr> {
+/// Only consume responses to our binding request. The peer loop owns the
+/// socket and continues to process ICE and RTP during discovery.
+pub struct Probe {
+    targets: Vec<SocketAddr>,
+    txn_id: [u8; 12],
+}
+impl Probe {
+    pub fn response(&self, src: SocketAddr, buf: &[u8]) -> Option<SocketAddr> {
+        if self.targets.contains(&src) {
+            parse_binding_response(buf, self.txn_id)
+        } else {
+            None
+        }
+    }
+}
+pub async fn probe(socket: &UdpSocket, urls: &[String]) -> Option<Probe> {
     let mut txn_id = [0u8; 12];
     use ring::rand::SecureRandom;
     ring::rand::SystemRandom::new().fill(&mut txn_id).ok()?;
@@ -75,17 +88,7 @@ pub async fn discover_srflx(socket: &UdpSocket, urls: &[String]) -> Option<Socke
         let _ = socket.send_to(&req, target).await;
     }
 
-    let mut buf = [0u8; 512];
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(600);
-    while let Ok(Ok((n, src))) = tokio::time::timeout_at(deadline, socket.recv_from(&mut buf)).await
-    {
-        if targets.contains(&src)
-            && let Some(mapped) = parse_binding_response(&buf[..n], txn_id)
-        {
-            return Some(mapped);
-        }
-    }
-    None
+    Some(Probe { targets, txn_id })
 }
 
 fn parse_stun_url(url: &str) -> Option<String> {

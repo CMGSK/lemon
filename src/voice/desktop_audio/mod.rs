@@ -359,7 +359,14 @@ mod tests {
     #[test]
     #[ignore = "needs PipeWire"]
     fn the_share_carries_other_apps_but_not_the_call() {
-        let (_engine, _mic) = AudioEngine::start(false, None, None, 100).expect("plays the call");
+        let (_engine, _mic) = AudioEngine::start(
+            false,
+            None,
+            None,
+            100,
+            crate::voice::lifecycle::MicrophoneGate::new(true),
+        )
+        .expect("plays the call");
         let _other_app = Player(
             Command::new("pw-cat")
                 .args([

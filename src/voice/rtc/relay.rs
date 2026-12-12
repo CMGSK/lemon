@@ -59,7 +59,15 @@ impl Relay {
     }
 
     async fn allocate(ip: IpAddr, endpoint: Endpoint, server: &IceServer) -> Result<Self> {
-        let (socket, target) = endpoint.connect(ip).await?;
+        let (socket, target) = endpoint
+            .connect(ip, || {
+                RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+            })
+            .await?;
+        Self::allocate_on(socket, target, server).await
+    }
+
+    async fn allocate_on(socket: Socket, target: SocketAddr, server: &IceServer) -> Result<Self> {
         let addr = target.to_string();
         let client = Session(
             Client::new(ClientConfig {
@@ -97,8 +105,8 @@ impl Relay {
         })
     }
 
-    pub fn send(&self, bytes: &[u8], to: SocketAddr) {
-        let _ = self.queue.try_send((bytes.to_vec(), to));
+    pub fn send(&self, bytes: Vec<u8>, to: SocketAddr) {
+        let _ = self.queue.try_send((bytes, to));
     }
 
     pub async fn receive(&self, buf: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
@@ -148,7 +156,11 @@ impl Endpoint {
         })
     }
 
-    async fn connect(self, ip: IpAddr) -> Result<(Socket, SocketAddr)> {
+    async fn connect(
+        self,
+        ip: IpAddr,
+        roots: impl FnOnce() -> RootCertStore,
+    ) -> Result<(Socket, SocketAddr)> {
         let target = tokio::net::lookup_host((self.host.as_str(), self.port))
             .await?
             .find(|addr| addr.is_ipv4() == ip.is_ipv4())
@@ -162,9 +174,8 @@ impl Endpoint {
         socket.set_nodelay(true)?;
         let local = socket.local_addr()?;
         if self.tls {
-            let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             let config = TlsConfig::builder()
-                .with_root_certificates(roots)
+                .with_root_certificates(roots())
                 .with_no_client_auth();
             let tls = TlsConnector::from(Arc::new(config))
                 .connect(ServerName::try_from(self.host)?, socket)
@@ -273,9 +284,28 @@ mod tests {
     async fn authenticated_relay_forwards_both_directions() {
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = socket.local_addr().unwrap();
-        let server = Server::new(ServerConfig {
+        let server = serve(Arc::new(socket), addr).await;
+        let relay = Relay::gather(
+            addr.ip(),
+            &[credentials(format!("turn:{addr}?transport=udp"))],
+        )
+        .await
+        .unwrap();
+        roundtrip(relay, server).await;
+    }
+
+    fn credentials(url: String) -> IceServer {
+        IceServer {
+            urls: vec![url],
+            username: "lemon".into(),
+            credential: "password".into(),
+        }
+    }
+
+    async fn serve(socket: Socket, addr: SocketAddr) -> Server {
+        Server::new(ServerConfig {
             conn_configs: vec![ConnConfig {
-                conn: Arc::new(socket),
+                conn: socket,
                 relay_addr_generator: Box::new(RelayAddressGeneratorStatic {
                     relay_address: addr.ip(),
                     address: addr.ip().to_string(),
@@ -288,22 +318,15 @@ mod tests {
             alloc_close_notify: None,
         })
         .await
-        .unwrap();
-        let relay = Relay::gather(
-            addr.ip(),
-            &[IceServer {
-                urls: vec![format!("turn:{addr}?transport=udp")],
-                username: "lemon".into(),
-                credential: "password".into(),
-            }],
-        )
-        .await
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn roundtrip(relay: Relay, server: Server) {
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let remote = peer.local_addr().unwrap();
         let mut buf = [0; 128];
         timeout(Duration::from_secs(3), async {
-            relay.send(b"hello", remote);
+            relay.send(b"hello".to_vec(), remote);
             let (n, from) = peer.recv_from(&mut buf).await.unwrap();
             assert_eq!(from, relay.address);
             assert_eq!(&buf[..n], b"hello");
@@ -316,6 +339,75 @@ mod tests {
         .unwrap();
         drop(relay);
         server.close().await.unwrap();
+    }
+
+    // Use a throwaway certificate and a private root store for this test only.
+    #[tokio::test]
+    #[ignore = "requires the OpenSSL command line"]
+    async fn authenticated_turn_over_tls() {
+        use tokio_rustls::{
+            TlsAcceptor,
+            rustls::{
+                ServerConfig as TlsServer,
+                pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+            },
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("openssl")
+            .current_dir(dir.path())
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:P-256",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-addext",
+                "basicConstraints=critical,CA:FALSE",
+                "-keyout",
+                "key.pem",
+                "-out",
+                "cert.pem",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let cert = CertificateDer::from_pem_file(dir.path().join("cert.pem")).unwrap();
+        let key = PrivateKeyDer::from_pem_file(dir.path().join("key.pem")).unwrap();
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        let tls = TlsServer::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("turns:{addr}?transport=tcp");
+        let endpoint = Endpoint::parse(&url).unwrap();
+        timeout(Duration::from_secs(8), async {
+            let (client, server) = tokio::join!(endpoint.connect(addr.ip(), || roots), async {
+                let (stream, remote) = listener.accept().await.unwrap();
+                let stream = TlsAcceptor::from(Arc::new(tls))
+                    .accept(stream)
+                    .await
+                    .unwrap();
+                serve(stream_socket(stream, addr, remote), addr).await
+            });
+            let (socket, target) = client.unwrap();
+            let relay = Relay::allocate_on(socket, target, &credentials(url))
+                .await
+                .unwrap();
+            roundtrip(relay, server).await;
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

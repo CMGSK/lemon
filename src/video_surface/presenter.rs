@@ -135,7 +135,7 @@ async fn present(
                 continue;
             }
             let started = pacing.is_some().then(Instant::now);
-            renderer.show(frame.planes.clone());
+            let uploaded = renderer.show(frame.planes.clone());
             let prepared = pacing.is_some().then(Instant::now);
             renderer.draw();
             let drawn = Instant::now();
@@ -144,7 +144,7 @@ async fn present(
                 pacing.record(started, prepared, drawn);
             }
             let (freeze, hold) = pacer.note_shown(frame.planes.pts_ns(), drawn);
-            frame.record_pacing(freeze, hold);
+            frame.record_pacing(freeze, hold, uploaded);
             // Request the next frame immediately so steady/jittery streams never
             // stall behind a double timer; during NACK bursts `pending_draw` still
             // holds `Gate.ready == false` while spacing the burst frame, collapsing
