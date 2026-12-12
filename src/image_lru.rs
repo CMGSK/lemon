@@ -77,7 +77,7 @@ impl ImageCache for ImageLru {
         if result.is_none() {
             self.pending.insert(key);
         }
-        if !self.sweep_scheduled && (!self.pending.is_empty() || self.lru.over_budget()) {
+        if !self.sweep_scheduled && (!self.pending.is_empty() || self.lru.needs_sweep()) {
             self.sweep_scheduled = true;
             let this = self.this.clone();
             window.on_next_frame(move |window, cx| {
@@ -97,11 +97,14 @@ fn decoded_bytes(image: &RenderImage) -> u64 {
         .sum()
 }
 
-struct ByteLru<K> {
+pub(crate) struct ByteLru<K> {
     budget: u64,
     used: u64,
     tick: u64,
     swept_at: u64,
+    /// Set to `false` when a sweep found zero evictable entries (e.g. visible
+    /// GIFs alone exceed the budget), preventing a 60 Hz `O(M log M)` spin.
+    sweep_needed: bool,
     entries: HashMap<K, Entry>,
 }
 
@@ -111,32 +114,43 @@ struct Entry {
 }
 
 impl<K: Copy + Eq + Hash> ByteLru<K> {
-    fn new(budget: u64) -> Self {
+    pub(crate) fn new(budget: u64) -> Self {
         Self {
             budget,
             used: 0,
             tick: 0,
             swept_at: 0,
+            sweep_needed: false,
             entries: HashMap::new(),
         }
     }
 
-    fn touch(&mut self, key: K) {
+    pub(crate) fn touch(&mut self, key: K) {
         self.tick += 1;
         let tick = self.tick;
+        let mut inserted = false;
         self.entries
             .entry(key)
             .and_modify(|entry| entry.last_used = tick)
-            .or_insert(Entry {
-                last_used: tick,
-                bytes: 0,
+            .or_insert_with(|| {
+                inserted = true;
+                Entry {
+                    last_used: tick,
+                    bytes: 0,
+                }
             });
+        if inserted && self.over_budget() {
+            self.sweep_needed = true;
+        }
     }
 
-    fn set_size(&mut self, key: K, bytes: u64) {
+    pub(crate) fn set_size(&mut self, key: K, bytes: u64) {
         if let Some(entry) = self.entries.get_mut(&key) {
             self.used = self.used - entry.bytes + bytes;
             entry.bytes = bytes;
+            if self.over_budget() {
+                self.sweep_needed = true;
+            }
         }
     }
 
@@ -144,19 +158,34 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
         self.used > self.budget
     }
 
+    pub(crate) fn needs_sweep(&self) -> bool {
+        self.over_budget() && self.sweep_needed
+    }
+
     /// Unsized ones hold nothing yet, and evicting them would only
     /// cancel their load.
-    fn evict_over_budget(&mut self) -> Vec<K> {
+    pub(crate) fn evict_over_budget(&mut self) -> Vec<K> {
         let swept_at = std::mem::replace(&mut self.swept_at, self.tick);
         if !self.over_budget() {
+            self.sweep_needed = false;
             return Vec::new();
         }
-        let mut by_age: Vec<(u64, K)> = self
+        // Fast check: count evictable entries before allocating/sorting.
+        let evictable = self
             .entries
-            .iter()
-            .filter(|(_, entry)| entry.last_used <= swept_at && entry.bytes > 0)
-            .map(|(key, entry)| (entry.last_used, *key))
-            .collect();
+            .values()
+            .filter(|entry| entry.last_used <= swept_at && entry.bytes > 0)
+            .count();
+        if evictable == 0 {
+            self.sweep_needed = false;
+            return Vec::new();
+        }
+        let mut by_age: Vec<(u64, K)> = Vec::with_capacity(evictable);
+        for (key, entry) in &self.entries {
+            if entry.last_used <= swept_at && entry.bytes > 0 {
+                by_age.push((entry.last_used, *key));
+            }
+        }
         by_age.sort_unstable_by_key(|(last_used, _)| *last_used);
 
         let mut evicted = Vec::new();
@@ -168,6 +197,7 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
             self.used -= entry.bytes;
             evicted.push(key);
         }
+        self.sweep_needed = false;
         evicted
     }
 }

@@ -170,6 +170,24 @@ impl VideoDecoder {
         if decoder.has_property("compliance") {
             decoder.set_property_from_str("compliance", "flexible");
         }
+        if !hardware {
+            // Cap software decoder threads conservatively so fallback never
+            // fights demanding games for every core, and keep H.264 on slice
+            // threading so FFmpeg doesn't buffer N frames (>250 ms at 30 fps).
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(2, 4))
+                .unwrap_or(2);
+            if decoder.has_property("thread-type") {
+                decoder.set_property_from_str("thread-type", "slice");
+            }
+            if decoder.has_property("max-threads") {
+                decoder.set_property("max-threads", threads as i32);
+            } else if decoder.has_property("n-threads") {
+                decoder.set_property("n-threads", threads as u32);
+            } else if decoder.has_property("threads") {
+                decoder.set_property("threads", threads as u32);
+            }
+        }
 
         let nv12_caps = gst::Caps::builder("video/x-raw")
             .field("format", "NV12")
@@ -238,8 +256,13 @@ impl VideoDecoder {
         }
         chain.push(decoder);
         if !hardware {
-            // Software decoders may output I420; convert to NV12 so downstream is uniform.
-            chain.push(gst::ElementFactory::make("videoconvert").build()?);
+            // Software decoders may output I420; convert to NV12 with 2 threads
+            // so high-res software fallback stays under budget without starving games.
+            let conv = gst::ElementFactory::make("videoconvert").build()?;
+            if conv.has_property("n-threads") {
+                conv.set_property("n-threads", 2u32);
+            }
+            chain.push(conv);
         }
         chain.push(appsink.upcast());
 

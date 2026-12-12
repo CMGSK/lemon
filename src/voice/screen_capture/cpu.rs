@@ -145,75 +145,54 @@ impl CpuConverter {
 
         let y_len = out_w_us * out_h_us;
         let uv_len = out_w_us * (out_h_us / 2);
-        let mut nv12 = vec![0u8; y_len + uv_len];
+        let total = y_len + uv_len;
+        // Skip zero-initializing the multi-megabyte NV12 frame; every byte is
+        // overwritten below (out_w and out_h are guaranteed even by `Resolution::fit`).
+        let mut nv12 = Vec::with_capacity(total);
+        // SAFETY: `total <= capacity`, and every element in `0..total` is
+        // written below before `nv12` is returned.
+        #[allow(clippy::uninit_vec)]
+        unsafe {
+            nv12.set_len(total);
+        }
         let (y_dst, uv_dst) = nv12.split_at_mut(y_len);
 
-        let sample_rgb = |row_slice: &[u8], sx: usize| format.sample(row_slice, sx);
-
         if out_w_us == in_w_us && out_h_us == in_h_us {
-            // Unscaled 1:1 fast path: skip X/Y index table lookups.
-            for dy in (0..out_h_us).step_by(2) {
-                let row0 = &pixels[dy * stride_us..];
-                let row1 = &pixels[(dy + 1).min(in_h_us - 1) * stride_us..];
-                let (y_out0, y_out1) =
-                    y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
-                let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
-
-                for dx in (0..out_w_us).step_by(2) {
-                    let (r00, g00, b00) = sample_rgb(row0, dx);
-                    let (r01, g01, b01) = sample_rgb(row0, dx + 1);
-                    let (r10, g10, b10) = sample_rgb(row1, dx);
-                    let (r11, g11, b11) = sample_rgb(row1, dx + 1);
-                    write_2x2(
-                        y_out0,
-                        y_out1,
-                        uv_out,
-                        dx,
-                        (r00, g00, b00),
-                        (r01, g01, b01),
-                        (r10, g10, b10),
-                        (r11, g11, b11),
-                    );
-                }
+            match format {
+                PixelFormat::Bgrx | PixelFormat::Bgra => convert_unscaled_8bit::<2, 1, 0>(
+                    pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
+                ),
+                PixelFormat::Rgbx | PixelFormat::Rgba => convert_unscaled_8bit::<0, 1, 2>(
+                    pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
+                ),
+                PixelFormat::Xrgb | PixelFormat::Argb => convert_unscaled_8bit::<1, 2, 3>(
+                    pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
+                ),
+                _ => convert_unscaled_generic(
+                    pixels, stride_us, in_h_us, out_w_us, out_h_us, format, y_dst, uv_dst,
+                ),
             }
         } else {
             if self.x_map_dims != (in_w_us, out_w_us) {
                 self.x_map.clear();
                 self.x_map
-                    .extend((0..out_w_us).map(|x| (x * in_w_us) / out_w_us));
+                    .extend((0..out_w_us).map(|x| ((x * in_w_us) / out_w_us) * 4));
                 self.x_map_dims = (in_w_us, out_w_us);
             }
             let x_map = &self.x_map;
-
-            // BT.601 limited-range RGB -> NV12 (2x2 chroma subsampling).
-            for dy in (0..out_h_us).step_by(2) {
-                let sy0 = (dy * in_h_us) / out_h_us;
-                let sy1 = ((dy + 1).min(out_h_us - 1) * in_h_us) / out_h_us;
-                let row0 = &pixels[sy0 * stride_us..];
-                let row1 = &pixels[sy1 * stride_us..];
-                let (y_out0, y_out1) =
-                    y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
-                let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
-
-                for dx in (0..out_w_us).step_by(2) {
-                    let sx0 = x_map[dx];
-                    let sx1 = x_map[dx + 1];
-
-                    let (r00, g00, b00) = sample_rgb(row0, sx0);
-                    let (r01, g01, b01) = sample_rgb(row0, sx1);
-                    let (r10, g10, b10) = sample_rgb(row1, sx0);
-                    let (r11, g11, b11) = sample_rgb(row1, sx1);
-                    write_2x2(
-                        y_out0,
-                        y_out1,
-                        uv_out,
-                        dx,
-                        (r00, g00, b00),
-                        (r01, g01, b01),
-                        (r10, g10, b10),
-                        (r11, g11, b11),
-                    );
-                }
+            match format {
+                PixelFormat::Bgrx | PixelFormat::Bgra => convert_scaled_8bit::<2, 1, 0>(
+                    pixels, stride_us, in_h_us, out_w_us, out_h_us, x_map, y_dst, uv_dst,
+                ),
+                PixelFormat::Rgbx | PixelFormat::Rgba => convert_scaled_8bit::<0, 1, 2>(
+                    pixels, stride_us, in_h_us, out_w_us, out_h_us, x_map, y_dst, uv_dst,
+                ),
+                PixelFormat::Xrgb | PixelFormat::Argb => convert_scaled_8bit::<1, 2, 3>(
+                    pixels, stride_us, in_h_us, out_w_us, out_h_us, x_map, y_dst, uv_dst,
+                ),
+                _ => convert_scaled_generic(
+                    pixels, stride_us, in_h_us, out_w_us, out_h_us, format, x_map, y_dst, uv_dst,
+                ),
             }
         }
 
@@ -222,6 +201,187 @@ impl CpuConverter {
             height: out_h,
             data: FrameData::Cpu(nv12),
         })
+    }
+}
+
+/// Monomorphized 1:1 8-bit RGB -> NV12 loop with const channel offsets so LLVM
+/// eliminates per-pixel format branches and bounds checks and auto-vectorizes.
+#[allow(clippy::too_many_arguments)]
+fn convert_unscaled_8bit<const R: usize, const G: usize, const B: usize>(
+    pixels: &[u8],
+    stride_us: usize,
+    in_h_us: usize,
+    out_w_us: usize,
+    out_h_us: usize,
+    y_dst: &mut [u8],
+    uv_dst: &mut [u8],
+) {
+    let row_bytes = out_w_us * 4;
+    for dy in (0..out_h_us).step_by(2) {
+        let row0 = &pixels[dy * stride_us..dy * stride_us + row_bytes];
+        let row1_y = (dy + 1).min(in_h_us - 1);
+        let row1 = &pixels[row1_y * stride_us..row1_y * stride_us + row_bytes];
+        let (y_out0, y_out1) = y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
+        let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
+
+        let (p0_chunks, _) = row0.as_chunks::<8>();
+        let (p1_chunks, _) = row1.as_chunks::<8>();
+        let (y0_chunks, _) = y_out0.as_chunks_mut::<2>();
+        let (y1_chunks, _) = y_out1.as_chunks_mut::<2>();
+        let (uv_chunks, _) = uv_out.as_chunks_mut::<2>();
+
+        for ((((p0, p1), y0), y1), uv) in p0_chunks
+            .iter()
+            .zip(p1_chunks)
+            .zip(y0_chunks)
+            .zip(y1_chunks)
+            .zip(uv_chunks)
+        {
+            let (r00, g00, b00) = (i32::from(p0[R]), i32::from(p0[G]), i32::from(p0[B]));
+            let (r01, g01, b01) = (
+                i32::from(p0[4 + R]),
+                i32::from(p0[4 + G]),
+                i32::from(p0[4 + B]),
+            );
+            let (r10, g10, b10) = (i32::from(p1[R]), i32::from(p1[G]), i32::from(p1[B]));
+            let (r11, g11, b11) = (
+                i32::from(p1[4 + R]),
+                i32::from(p1[4 + G]),
+                i32::from(p1[4 + B]),
+            );
+
+            y0[0] = rgb_to_y(r00, g00, b00);
+            y0[1] = rgb_to_y(r01, g01, b01);
+            y1[0] = rgb_to_y(r10, g10, b10);
+            y1[1] = rgb_to_y(r11, g11, b11);
+
+            let r = (r00 + r01 + r10 + r11 + 2) >> 2;
+            let g = (g00 + g01 + g10 + g11 + 2) >> 2;
+            let b = (b00 + b01 + b10 + b11 + 2) >> 2;
+            uv[0] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+            uv[1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+        }
+    }
+}
+
+/// Monomorphized scaled 8-bit RGB -> NV12 loop with pre-multiplied byte offsets.
+#[allow(clippy::too_many_arguments)]
+fn convert_scaled_8bit<const R: usize, const G: usize, const B: usize>(
+    pixels: &[u8],
+    stride_us: usize,
+    in_h_us: usize,
+    out_w_us: usize,
+    out_h_us: usize,
+    x_map: &[usize],
+    y_dst: &mut [u8],
+    uv_dst: &mut [u8],
+) {
+    for dy in (0..out_h_us).step_by(2) {
+        let sy0 = (dy * in_h_us) / out_h_us;
+        let sy1 = ((dy + 1).min(out_h_us - 1) * in_h_us) / out_h_us;
+        let row0 = &pixels[sy0 * stride_us..];
+        let row1 = &pixels[sy1 * stride_us..];
+        let (y_out0, y_out1) = y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
+        let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
+
+        let (x_chunks, _) = x_map.as_chunks::<2>();
+        let (y0_chunks, _) = y_out0.as_chunks_mut::<2>();
+        let (y1_chunks, _) = y_out1.as_chunks_mut::<2>();
+        let (uv_chunks, _) = uv_out.as_chunks_mut::<2>();
+
+        for (((&[o0, o1], y0), y1), uv) in
+            x_chunks.iter().zip(y0_chunks).zip(y1_chunks).zip(uv_chunks)
+        {
+            let p00 = &row0[o0..o0 + 4];
+            let p01 = &row0[o1..o1 + 4];
+            let p10 = &row1[o0..o0 + 4];
+            let p11 = &row1[o1..o1 + 4];
+
+            let (r00, g00, b00) = (i32::from(p00[R]), i32::from(p00[G]), i32::from(p00[B]));
+            let (r01, g01, b01) = (i32::from(p01[R]), i32::from(p01[G]), i32::from(p01[B]));
+            let (r10, g10, b10) = (i32::from(p10[R]), i32::from(p10[G]), i32::from(p10[B]));
+            let (r11, g11, b11) = (i32::from(p11[R]), i32::from(p11[G]), i32::from(p11[B]));
+
+            y0[0] = rgb_to_y(r00, g00, b00);
+            y0[1] = rgb_to_y(r01, g01, b01);
+            y1[0] = rgb_to_y(r10, g10, b10);
+            y1[1] = rgb_to_y(r11, g11, b11);
+
+            let r = (r00 + r01 + r10 + r11 + 2) >> 2;
+            let g = (g00 + g01 + g10 + g11 + 2) >> 2;
+            let b = (b00 + b01 + b10 + b11 + 2) >> 2;
+            uv[0] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+            uv[1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn convert_unscaled_generic(
+    pixels: &[u8],
+    stride_us: usize,
+    in_h_us: usize,
+    out_w_us: usize,
+    out_h_us: usize,
+    format: PixelFormat,
+    y_dst: &mut [u8],
+    uv_dst: &mut [u8],
+) {
+    for dy in (0..out_h_us).step_by(2) {
+        let row0 = &pixels[dy * stride_us..];
+        let row1 = &pixels[(dy + 1).min(in_h_us - 1) * stride_us..];
+        let (y_out0, y_out1) = y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
+        let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
+
+        for dx in (0..out_w_us).step_by(2) {
+            write_2x2(
+                y_out0,
+                y_out1,
+                uv_out,
+                dx,
+                format.sample(row0, dx),
+                format.sample(row0, dx + 1),
+                format.sample(row1, dx),
+                format.sample(row1, dx + 1),
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn convert_scaled_generic(
+    pixels: &[u8],
+    stride_us: usize,
+    in_h_us: usize,
+    out_w_us: usize,
+    out_h_us: usize,
+    format: PixelFormat,
+    x_map: &[usize],
+    y_dst: &mut [u8],
+    uv_dst: &mut [u8],
+) {
+    for dy in (0..out_h_us).step_by(2) {
+        let sy0 = (dy * in_h_us) / out_h_us;
+        let sy1 = ((dy + 1).min(out_h_us - 1) * in_h_us) / out_h_us;
+        let row0 = &pixels[sy0 * stride_us..];
+        let row1 = &pixels[sy1 * stride_us..];
+        let (y_out0, y_out1) = y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
+        let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
+
+        for dx in (0..out_w_us).step_by(2) {
+            let sx0 = x_map[dx] / 4;
+            let sx1 = x_map[dx + 1] / 4;
+            write_2x2(
+                y_out0,
+                y_out1,
+                uv_out,
+                dx,
+                format.sample(row0, sx0),
+                format.sample(row0, sx1),
+                format.sample(row1, sx0),
+                format.sample(row1, sx1),
+            );
+        }
     }
 }
 

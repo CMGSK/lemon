@@ -183,8 +183,11 @@ fn extract_cpu_nv12(sample: &gst::Sample, width: u32, height: u32) -> Option<Cpu
 }
 
 /// Pure-Rust NV12 → BGRA conversion honoring the frame's colorimetry matrix and range.
+/// Processes 2×2 blocks at a time so chroma terms (`rv*v`, `gu*u+gv*v`, `bu*u`)
+/// are computed once per 4 pixels instead of 4 times, with slice chunks that
+/// eliminate bounds checks and allow LLVM auto-vectorization.
 #[allow(clippy::too_many_arguments)]
-fn nv12_to_bgra(
+pub(crate) fn nv12_to_bgra(
     y_plane: &[u8],
     stride_y: usize,
     uv_plane: &[u8],
@@ -202,22 +205,95 @@ fn nv12_to_bgra(
     let gv = (gv_f * 256.0).round() as i32;
     let bu = (bu_f * 256.0).round() as i32;
 
-    for row in 0..height {
+    let even_w = width & !1;
+    let even_h = height & !1;
+    let row_out_bytes = width * 4;
+
+    for row in (0..even_h).step_by(2) {
+        let y_row0 = &y_plane[row * stride_y..row * stride_y + even_w];
+        let y_row1 = &y_plane[(row + 1) * stride_y..(row + 1) * stride_y + even_w];
+        let uv_row = &uv_plane[(row / 2) * stride_uv..(row / 2) * stride_uv + even_w];
+        let (out_row0, out_row1) =
+            bgra[row * row_out_bytes..(row + 2) * row_out_bytes].split_at_mut(row_out_bytes);
+
+        let (y0_pairs, _) = y_row0.as_chunks::<2>();
+        let (y1_pairs, _) = y_row1.as_chunks::<2>();
+        let (uv_pairs, _) = uv_row.as_chunks::<2>();
+        let (o0_pairs, _) = out_row0[..even_w * 4].as_chunks_mut::<8>();
+        let (o1_pairs, _) = out_row1[..even_w * 4].as_chunks_mut::<8>();
+
+        for ((((&[y00, y01], &[y10, y11]), &[u_raw, v_raw]), o0), o1) in y0_pairs
+            .iter()
+            .zip(y1_pairs)
+            .zip(uv_pairs)
+            .zip(o0_pairs)
+            .zip(o1_pairs)
+        {
+            let u = i32::from(u_raw) - 128;
+            let v = i32::from(v_raw) - 128;
+            let cr = rv * v + 128;
+            let cg = -gu * u - gv * v + 128;
+            let cb = bu * u + 128;
+
+            let l00 = (i32::from(y00) - y_off).max(0) * y_scale;
+            o0[0] = ((l00 + cb) >> 8).clamp(0, 255) as u8;
+            o0[1] = ((l00 + cg) >> 8).clamp(0, 255) as u8;
+            o0[2] = ((l00 + cr) >> 8).clamp(0, 255) as u8;
+            o0[3] = 255;
+
+            let l01 = (i32::from(y01) - y_off).max(0) * y_scale;
+            o0[4] = ((l01 + cb) >> 8).clamp(0, 255) as u8;
+            o0[5] = ((l01 + cg) >> 8).clamp(0, 255) as u8;
+            o0[6] = ((l01 + cr) >> 8).clamp(0, 255) as u8;
+            o0[7] = 255;
+
+            let l10 = (i32::from(y10) - y_off).max(0) * y_scale;
+            o1[0] = ((l10 + cb) >> 8).clamp(0, 255) as u8;
+            o1[1] = ((l10 + cg) >> 8).clamp(0, 255) as u8;
+            o1[2] = ((l10 + cr) >> 8).clamp(0, 255) as u8;
+            o1[3] = 255;
+
+            let l11 = (i32::from(y11) - y_off).max(0) * y_scale;
+            o1[4] = ((l11 + cb) >> 8).clamp(0, 255) as u8;
+            o1[5] = ((l11 + cg) >> 8).clamp(0, 255) as u8;
+            o1[6] = ((l11 + cr) >> 8).clamp(0, 255) as u8;
+            o1[7] = 255;
+        }
+
+        if even_w < width {
+            let col = even_w;
+            let uv_idx = (col / 2) * 2;
+            let u = i32::from(uv_plane[(row / 2) * stride_uv + uv_idx]) - 128;
+            let v = i32::from(uv_plane[(row / 2) * stride_uv + uv_idx + 1]) - 128;
+            let cr = rv * v + 128;
+            let cg = -gu * u - gv * v + 128;
+            let cb = bu * u + 128;
+            for (r_off, out_row) in [(0usize, out_row0), (1usize, out_row1)] {
+                let y =
+                    (i32::from(y_plane[(row + r_off) * stride_y + col]) - y_off).max(0) * y_scale;
+                let dst = &mut out_row[col * 4..col * 4 + 4];
+                dst[0] = ((y + cb) >> 8).clamp(0, 255) as u8;
+                dst[1] = ((y + cg) >> 8).clamp(0, 255) as u8;
+                dst[2] = ((y + cr) >> 8).clamp(0, 255) as u8;
+                dst[3] = 255;
+            }
+        }
+    }
+
+    if even_h < height {
+        let row = even_h;
         let y_row = &y_plane[row * stride_y..row * stride_y + width];
         let uv_row = &uv_plane[(row / 2) * stride_uv..];
-        let out_row = &mut bgra[row * width * 4..(row + 1) * width * 4];
+        let out_row = &mut bgra[row * row_out_bytes..(row + 1) * row_out_bytes];
         for col in 0..width {
             let y = (i32::from(y_row[col]) - y_off).max(0) * y_scale;
             let uv_idx = (col / 2) * 2;
             let u = i32::from(uv_row[uv_idx]) - 128;
             let v = i32::from(uv_row[uv_idx + 1]) - 128;
-            let r = ((y + rv * v + 128) >> 8).clamp(0, 255) as u8;
-            let g = ((y - gu * u - gv * v + 128) >> 8).clamp(0, 255) as u8;
-            let b = ((y + bu * u + 128) >> 8).clamp(0, 255) as u8;
             let dst = &mut out_row[col * 4..col * 4 + 4];
-            dst[0] = b;
-            dst[1] = g;
-            dst[2] = r;
+            dst[0] = ((y + bu * u + 128) >> 8).clamp(0, 255) as u8;
+            dst[1] = ((y - gu * u - gv * v + 128) >> 8).clamp(0, 255) as u8;
+            dst[2] = ((y + rv * v + 128) >> 8).clamp(0, 255) as u8;
             dst[3] = 255;
         }
     }

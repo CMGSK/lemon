@@ -25,15 +25,30 @@ pub fn bare(text: &str, before: Option<char>) -> Option<usize> {
     let mut end = text
         .find(|c: char| c.is_whitespace() || c == '<')
         .unwrap_or(text.len());
+    // Count parentheses once in O(N) instead of rescanning the URL on every
+    // trailing `)` (which was O(N^2) on URLs with many closing parens).
+    let (mut open_parens, mut close_parens) = (0usize, 0usize);
+    for byte in text[..end].bytes() {
+        match byte {
+            b'(' => open_parens += 1,
+            b')' => close_parens += 1,
+            _ => {}
+        }
+    }
     loop {
         let url = &text[..end];
         let Some(last) = url.chars().next_back() else {
             break;
         };
-        let unbalanced = last == ')' && url.matches(')').count() > url.matches('(').count();
+        let unbalanced = last == ')' && close_parens > open_parens;
         let closes_mark = MARKS.contains(&last) && before == Some(last);
         if !TRAILING.contains(&last) && !unbalanced && !closes_mark {
             break;
+        }
+        if last == ')' {
+            close_parens -= 1;
+        } else if last == '(' {
+            open_parens -= 1;
         }
         end -= last.len_utf8();
     }

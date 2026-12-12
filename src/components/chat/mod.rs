@@ -40,3 +40,5 @@ pub(crate) use clip::Clip;
 pub(crate) use clip_frame::ClipFrame;
 #[cfg(test)]
 pub(crate) use picture::Picture;
+#[cfg(test)]
+pub(crate) use timeline::bench_prepend_pages;
