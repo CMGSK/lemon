@@ -258,8 +258,8 @@ impl LiveKitRoom {
         track_sid: &TrackSid,
         subscribe: bool,
     ) {
-        let signal = self.shared.state.read().await.signal.clone();
-        {
+        let signal = {
+            let state = self.shared.state.read().await;
             let mut session = self.shared.session.lock().unwrap();
             if subscribe != self.shared.auto_subscribe {
                 session.exceptions.insert(track_sid.0.clone());
@@ -269,7 +269,8 @@ impl LiveKitRoom {
             if !subscribe {
                 session.disabled.remove(&track_sid.0);
             }
-        }
+            state.signal.clone()
+        };
         let req = proto::UpdateSubscription {
             track_sids: vec![track_sid.0.clone()],
             subscribe,
@@ -284,15 +285,16 @@ impl LiveKitRoom {
     }
 
     pub async fn set_track_enabled(&self, track_sid: &TrackSid, enabled: bool) {
-        let signal = self.shared.state.read().await.signal.clone();
-        {
+        let signal = {
+            let state = self.shared.state.read().await;
             let mut session = self.shared.session.lock().unwrap();
             if enabled {
                 session.disabled.remove(&track_sid.0);
             } else {
                 session.disabled.insert(track_sid.0.clone());
             }
-        }
+            state.signal.clone()
+        };
         let req = proto::UpdateTrackSettings {
             track_sids: vec![track_sid.0.clone()],
             disabled: !enabled,
@@ -347,19 +349,25 @@ impl LiveKitRoom {
 impl RoomShared {
     async fn resume(&self) -> Result<SignalEvents> {
         let _guard = self.publisher.try_idle()?;
-        let (sid, token, sync) = {
+        let (sid, token) = {
             let session = self.session.lock().unwrap();
-            let tracks = self.publisher.snapshot();
-            (
-                session.sid.clone(),
-                session.token.clone(),
-                session.sync(self.auto_subscribe, tracks),
-            )
+            (session.sid.clone(), session.token.clone())
         };
         anyhow::ensure!(!sid.is_empty(), "no session to resume");
         let (client, events) =
-            SignalClient::resume(&self.url, &token, self.auto_subscribe, &sid, sync).await?;
+            SignalClient::resume(&self.url, &token, self.auto_subscribe, &sid).await?;
+        // Each subscription edit holds the read guard until it records intent
+        // and selects its socket. Include all pre-swap edits in the first
+        // message, then let later edits use the replacement socket.
         let mut st = self.state.write().await;
+        let sync = self
+            .session
+            .lock()
+            .unwrap()
+            .sync(self.auto_subscribe, self.publisher.snapshot());
+        client
+            .send(proto::signal_request::Message::SyncState(sync))
+            .await?;
         st.signal.abort();
         st.signal = client;
         Ok(events)

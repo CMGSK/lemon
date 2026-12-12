@@ -261,3 +261,41 @@ async fn media_only_failure_rejoins_but_a_server_rejection_stops_retries() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn resume_includes_subscription_and_visibility_edits_during_handshake() {
+    timeout(Duration::from_secs(8), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connected, mut ws) = tokio::join!(
+            LiveKitRoom::connect(&url, "old", false, None),
+            join(&listener)
+        );
+        let (room, mut events) = connected.unwrap();
+        let _ = events.recv().await;
+        let sid = TrackSid("screen".into());
+        room.set_subscribed("remote", &sid, true).await;
+        assert!(matches!(next(&mut ws).await, Request::Subscription(_)));
+        send(&mut ws, leave(Action::Resume)).await;
+        let mut resumed = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        room.set_subscribed("remote", &sid, false).await;
+        let next_sid = TrackSid("new".into());
+        room.set_subscribed("remote", &next_sid, true).await;
+        room.set_track_enabled(&next_sid, false).await;
+        send(&mut resumed, Response::Reconnect(Default::default())).await;
+        let Request::SyncState(sync) = next(&mut resumed).await else {
+            panic!("expected SyncState")
+        };
+        assert_eq!(sync.subscription.unwrap().track_sids, ["new"]);
+        assert_eq!(sync.track_sids_disabled, ["new"]);
+        room.set_track_enabled(&next_sid, true).await;
+        assert!(
+            matches!(next(&mut resumed).await,Request::TrackSetting(settings) if !settings.disabled)
+        );
+        room.close().await;
+    })
+    .await
+    .unwrap()
+}

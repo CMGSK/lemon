@@ -59,7 +59,6 @@ impl SignalClient {
         token: &str,
         auto_subscribe: bool,
         sid: &str,
-        sync: proto::SyncState,
     ) -> Result<(Arc<Self>, SignalEvents)> {
         let mut url = reqwest::Url::parse(&build_rtc_url(url, auto_subscribe)?)?;
         url.query_pairs_mut()
@@ -69,11 +68,7 @@ impl SignalClient {
         tokio::time::timeout(JOIN_TIMEOUT, read_handshake(&mut ws, true))
             .await
             .context("LiveKit resume timeout")??;
-        let (client, events) = Self::start(ws, 0, 0);
-        client
-            .send(proto::signal_request::Message::SyncState(sync))
-            .await?;
-        Ok((client, events))
+        Ok(Self::start(ws, 0, 0))
     }
 
     pub fn abort(&self) {
