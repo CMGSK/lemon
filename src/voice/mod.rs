@@ -41,6 +41,8 @@ pub use call::{
 pub use devices::AudioDevices;
 pub use forward::Frame;
 pub use nv12_frame::Nv12Frame;
+#[cfg(test)]
+pub(crate) use rtc::e2ee::FrameCryptor;
 pub use screenshare::LiveStream;
 pub use share_settings::{Encoder, FrameRate, Resolution, ShareSettings};
 pub use types::{Colorimetry, DmaBufFrame, DmaBufPlane, ParticipantIdentity};

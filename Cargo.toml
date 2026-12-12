@@ -6,12 +6,12 @@ edition = "2024"
 [dependencies]
 # gpui-fast: retained rendering, and native window composition for stream video.
 gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess = "2"
 bytes = "1"
 tokio-util = { version = "0.7", features = ["rt"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 altcha = "1.1"
 base64 = "0.22"
@@ -68,3 +68,8 @@ gstreamer-video = "0.24"
 [dev-dependencies]
 gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "test-support"] }
 tempfile = "=3.27.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

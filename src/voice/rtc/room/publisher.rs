@@ -105,7 +105,10 @@ impl PublicationManager {
         let signal = self.state.read().await.signal.clone();
         let _ = signal
             .send(proto::signal_request::Message::Mute(
-                proto::MuteTrackRequest { sid: sid.0, muted },
+                proto::MuteTrackRequest {
+                    sid: sid.as_str().to_owned(),
+                    muted,
+                },
             ))
             .await;
     }
@@ -133,9 +136,11 @@ impl PublicationManager {
         if !permission.allowed() {
             return;
         }
-        // Resolve the route and peer under the same session guard.
-        let Ok(st) = self.state.try_read() else {
-            return;
+        // Snapshot the peer handle and route metadata, then release both locks
+        // before running E2EE encryption so reconnects never stall on AES-GCM.
+        let publisher = match self.state.try_read() {
+            Ok(st) => st.publisher.clone(),
+            Err(_) => return,
         };
         let Some((mid, pt, codec)) = self
             .publications
@@ -152,17 +157,17 @@ impl PublicationManager {
         };
         let payload = match &self.e2ee {
             Some(cryptor) => match cryptor.encrypt(codec, rtp_time.numer() as u32, &data) {
-                Some(encrypted) => Arc::from(encrypted.into_boxed_slice()),
+                Some(encrypted) => Arc::from(encrypted),
                 None => {
                     if keyframe.is_some() {
-                        st.publisher.video_lost();
+                        publisher.video_lost();
                     }
                     return;
                 }
             },
             None => data,
         };
-        st.publisher.write_frame(EncodedFrame {
+        publisher.write_frame(EncodedFrame {
             permission,
             keyframe,
             mid,

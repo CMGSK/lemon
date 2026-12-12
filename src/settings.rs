@@ -1,7 +1,11 @@
+use std::time::Duration;
+
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, task::JoinHandle};
+
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
 
@@ -87,9 +91,13 @@ impl AppSettings {
             .inspect_err(|error| eprintln!("lemon: couldn't load settings: {error}"))
             .unwrap_or_default();
         let (sender, mut pending) = watch::channel(current.clone());
-        // One writer serializes saves and skips superseded snapshots.
+        // Coalesce rapid updates (e.g. volume slider drags) into a single
+        // SQLite transaction while flushing immediately on shutdown.
         let task = RUNTIME.spawn(async move {
             while pending.changed().await.is_ok() {
+                let deadline = tokio::time::Instant::now() + SAVE_DEBOUNCE;
+                // Keep coalescing until the debounce window expires or shutdown drops the sender.
+                while let Ok(Ok(())) = tokio::time::timeout_at(deadline, pending.changed()).await {}
                 let settings = pending.borrow_and_update().clone();
                 if let Err(error) = store.save_settings(&settings).await {
                     eprintln!("lemon: couldn't save settings: {error}");

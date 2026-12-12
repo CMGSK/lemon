@@ -125,11 +125,24 @@ impl LiveKitRoom {
         auto_subscribe: bool,
         e2ee_key: Option<&str>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<RoomEvent>)> {
-        let e2ee = e2ee_key
-            .map(|k| FrameCryptor::from_shared_key(k.as_bytes()).map(Arc::new))
-            .transpose()?;
-        let (signal, join_response, signal_events) =
-            connect_signal(url, token, auto_subscribe).await?;
+        // Run 100k-iteration PBKDF2-HMAC-SHA256 on a blocking worker
+        // concurrently with the TLS/WebSocket signaling handshake.
+        let e2ee_fut = async {
+            match e2ee_key {
+                Some(key) => {
+                    let bytes = key.as_bytes().to_vec();
+                    let cryptor = tokio::task::spawn_blocking(move || {
+                        FrameCryptor::from_shared_key(&bytes).map(Arc::new)
+                    })
+                    .await
+                    .context("E2EE key derivation task failed")??;
+                    Ok::<_, anyhow::Error>(Some(cryptor))
+                }
+                None => Ok(None),
+            }
+        };
+        let (e2ee, (signal, join_response, signal_events)) =
+            tokio::try_join!(e2ee_fut, connect_signal(url, token, auto_subscribe))?;
 
         let (publisher, pub_events, subscriber, sub_events) =
             spawn_peers(url, &join_response).await?;
@@ -261,22 +274,24 @@ impl LiveKitRoom {
         let signal = {
             let state = self.shared.state.read().await;
             let mut session = self.shared.session.lock().unwrap();
+            let sid = track_sid.as_str();
             if subscribe != self.shared.auto_subscribe {
-                session.exceptions.insert(track_sid.0.clone());
+                session.exceptions.insert(sid.to_owned());
             } else {
-                session.exceptions.remove(&track_sid.0);
+                session.exceptions.remove(sid);
             }
             if !subscribe {
-                session.disabled.remove(&track_sid.0);
+                session.disabled.remove(sid);
             }
             state.signal.clone()
         };
+        let sid_owned = track_sid.as_str().to_owned();
         let req = proto::UpdateSubscription {
-            track_sids: vec![track_sid.0.clone()],
+            track_sids: vec![sid_owned.clone()],
             subscribe,
             participant_tracks: vec![proto::ParticipantTracks {
                 participant_sid: participant_sid.to_owned(),
-                track_sids: vec![track_sid.0.clone()],
+                track_sids: vec![sid_owned],
             }],
         };
         let _ = signal
@@ -288,15 +303,16 @@ impl LiveKitRoom {
         let signal = {
             let state = self.shared.state.read().await;
             let mut session = self.shared.session.lock().unwrap();
+            let sid = track_sid.as_str();
             if enabled {
-                session.disabled.remove(&track_sid.0);
+                session.disabled.remove(sid);
             } else {
-                session.disabled.insert(track_sid.0.clone());
+                session.disabled.insert(sid.to_owned());
             }
             state.signal.clone()
         };
         let req = proto::UpdateTrackSettings {
-            track_sids: vec![track_sid.0.clone()],
+            track_sids: vec![track_sid.as_str().to_owned()],
             disabled: !enabled,
             quality: proto::VideoQuality::High as i32,
             ..Default::default()
@@ -424,10 +440,10 @@ async fn send_trickles(signal: &SignalClient, candidates: &[String], target: pro
 }
 
 fn participant_from_proto(p: &proto::ParticipantInfo) -> RemoteParticipant {
-    let identity = ParticipantIdentity(p.identity.clone());
+    let identity = ParticipantIdentity::from(p.identity.as_str());
     let mut publications = HashMap::new();
     for track in &p.tracks {
-        let sid = TrackSid(track.sid.clone());
+        let sid = TrackSid::from(track.sid.as_str());
         let pub_info = RemotePublication {
             participant_sid: p.sid.clone(),
             participant_identity: identity.clone(),

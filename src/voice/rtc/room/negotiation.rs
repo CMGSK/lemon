@@ -94,7 +94,7 @@ impl Negotiation {
             .await
             .ok_or_else(|| anyhow!("{codec} was not negotiated in the publisher's SDP answer"))?;
         Ok(Route {
-            sid: TrackSid(track_info.sid.clone()),
+            sid: TrackSid::from(track_info.sid.as_str()),
             info: track_info,
             mid,
             pt,

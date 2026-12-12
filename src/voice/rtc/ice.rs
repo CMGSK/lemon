@@ -193,7 +193,7 @@ impl IceTransport {
 /// video keyframes during scheduling jitter. Asking for 2 MiB eliminates burst
 /// drops without exceeding `net.core.rmem_max`.
 #[cfg(target_os = "linux")]
-fn tune_udp_socket(socket: &UdpSocket) {
+pub(super) fn tune_udp_socket(socket: &UdpSocket) {
     use std::os::fd::AsRawFd as _;
     let fd = socket.as_raw_fd();
     let size: libc::c_int = 2 * 1024 * 1024;
@@ -218,7 +218,7 @@ fn tune_udp_socket(socket: &UdpSocket) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn tune_udp_socket(_socket: &UdpSocket) {}
+pub(super) fn tune_udp_socket(_socket: &UdpSocket) {}
 
 #[tokio::test]
 async fn direct_udp_and_disconnect_deadline_share_the_receive_loop() {

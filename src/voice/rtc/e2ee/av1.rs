@@ -111,14 +111,18 @@ pub fn normalize(frame: &[u8]) -> Option<Vec<u8>> {
 
 /// The RTP packetizer drops the temporal delimiter. libwebrtc's depacketizer
 /// puts it back, str0m's does not, and the sender authenticated it.
+/// Reserves `TAG_LEN` extra bytes so `decrypt_av1` can append the GCM tag
+/// without reallocating and copying the entire video frame.
 pub fn with_temporal_delimiter_owned(obus: &[u8]) -> Vec<u8> {
     if obus
         .first()
         .is_some_and(|&header| (header >> 3) & 0x0F == OBU_TEMPORAL_DELIMITER)
     {
-        return obus.to_vec();
+        let mut out = Vec::with_capacity(obus.len() + TAG_LEN);
+        out.extend_from_slice(obus);
+        return out;
     }
-    let mut out = Vec::with_capacity(obus.len() + TEMPORAL_DELIMITER.len());
+    let mut out = Vec::with_capacity(obus.len() + TEMPORAL_DELIMITER.len() + TAG_LEN);
     out.extend_from_slice(&TEMPORAL_DELIMITER);
     out.extend_from_slice(obus);
     out
@@ -178,17 +182,21 @@ impl Layout {
             }
             Cow::Borrowed(&stack[..pos])
         } else {
-            Cow::Owned(gather(data, &self.aad))
+            Cow::Owned(gather(data, &self.aad, 0))
         }
     }
 
     #[cfg(test)]
     pub fn aad(&self, data: &[u8]) -> Vec<u8> {
-        gather(data, &self.aad)
+        gather(data, &self.aad, 0)
     }
 
     pub fn protected(&self, data: &[u8]) -> Vec<u8> {
-        gather(data, &self.protected)
+        gather(data, &self.protected, 0)
+    }
+
+    pub fn protected_with_extra(&self, data: &[u8], extra_cap: usize) -> Vec<u8> {
+        gather(data, &self.protected, extra_cap)
     }
 
     /// Writes `bytes` back over the protected ranges of `data`.
@@ -202,8 +210,8 @@ impl Layout {
     }
 }
 
-fn gather(data: &[u8], ranges: &[Range<usize>]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(ranges.iter().map(Range::len).sum());
+fn gather(data: &[u8], ranges: &[Range<usize>], extra_cap: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ranges.iter().map(Range::len).sum::<usize>() + extra_cap);
     for range in ranges {
         out.extend_from_slice(&data[range.clone()]);
     }

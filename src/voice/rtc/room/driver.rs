@@ -65,7 +65,7 @@ pub(super) async fn run(
                             if let Some(cryptor) = &shared.e2ee {
                                 let codec = data.params.spec().codec;
                                 match cryptor.decrypt(codec, &data.data) {
-                                    Some(plain) => data.data = Arc::from(plain.into_boxed_slice()),
+                                    Some(plain) => data.data = Arc::from(plain),
                                     None => {
                                         decrypt_failures += 1;
                                         if decrypt_failures.is_power_of_two() {
@@ -282,8 +282,8 @@ async fn handle_subscriber_media_added(
             .next()
             .unwrap_or_default()
             .to_owned(),
-        participant_identity: ParticipantIdentity(info.stream_id.clone()),
-        sid: TrackSid(if !info.track_id.is_empty() {
+        participant_identity: ParticipantIdentity::from(info.stream_id.as_str()),
+        sid: TrackSid::from(if !info.track_id.is_empty() {
             info.track_id.clone()
         } else {
             format!("mid-{}", info.mid)
@@ -355,7 +355,7 @@ async fn handle_participant_update(
         if p.identity == shared.local_identity {
             continue;
         }
-        let identity = ParticipantIdentity(p.identity.clone());
+        let identity = ParticipantIdentity::from(p.identity.as_str());
         let state = proto::participant_info::State::try_from(p.state)
             .unwrap_or(proto::participant_info::State::Active);
 

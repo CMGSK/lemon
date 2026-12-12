@@ -5,15 +5,24 @@ use livekit_protocol::IceServer;
 use std::{
     io,
     net::{IpAddr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpStream, UdpSocket},
     sync::{Mutex, mpsc},
     time::timeout,
 };
+
+static DEFAULT_TLS_CONFIG: LazyLock<Arc<TlsConfig>> = LazyLock::new(|| {
+    let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    Arc::new(
+        TlsConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
+});
 use tokio_rustls::{
     TlsConnector,
     rustls::{ClientConfig as TlsConfig, RootCertStore, pki_types::ServerName},
@@ -60,9 +69,7 @@ impl Relay {
 
     async fn allocate(ip: IpAddr, endpoint: Endpoint, server: &IceServer) -> Result<Self> {
         let (socket, target) = endpoint
-            .connect(ip, || {
-                RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
-            })
+            .connect_with_tls(ip, || Arc::clone(&DEFAULT_TLS_CONFIG))
             .await?;
         Self::allocate_on(socket, target, server).await
     }
@@ -156,10 +163,26 @@ impl Endpoint {
         })
     }
 
+    #[cfg(test)]
     async fn connect(
         self,
         ip: IpAddr,
         roots: impl FnOnce() -> RootCertStore,
+    ) -> Result<(Socket, SocketAddr)> {
+        self.connect_with_tls(ip, || {
+            Arc::new(
+                TlsConfig::builder()
+                    .with_root_certificates(roots())
+                    .with_no_client_auth(),
+            )
+        })
+        .await
+    }
+
+    async fn connect_with_tls(
+        self,
+        ip: IpAddr,
+        tls_config: impl FnOnce() -> Arc<TlsConfig>,
     ) -> Result<(Socket, SocketAddr)> {
         let target = tokio::net::lookup_host((self.host.as_str(), self.port))
             .await?
@@ -167,6 +190,7 @@ impl Endpoint {
             .context("TURN address family")?;
         if !self.tcp {
             let socket = UdpSocket::bind((ip, 0)).await?;
+            super::ice::tune_udp_socket(&socket);
             socket.connect(target).await?;
             return Ok((Arc::new(socket), target));
         }
@@ -174,21 +198,19 @@ impl Endpoint {
         socket.set_nodelay(true)?;
         let local = socket.local_addr()?;
         if self.tls {
-            let config = TlsConfig::builder()
-                .with_root_certificates(roots())
-                .with_no_client_auth();
-            let tls = TlsConnector::from(Arc::new(config))
+            let tls = TlsConnector::from(tls_config())
                 .connect(ServerName::try_from(self.host)?, socket)
                 .await?;
             Ok((stream_socket(tls, local, target), target))
         } else {
-            Ok((stream_socket(socket, local, target), target))
+            let (reader, writer) = socket.into_split();
+            Ok((stream_socket_parts(reader, writer, local, target), target))
         }
     }
 }
 
 struct StreamSocket {
-    reader: Mutex<Box<dyn AsyncRead + Unpin + Send>>,
+    reader: Mutex<BufReader<Box<dyn AsyncRead + Unpin + Send>>>,
     writer: Mutex<Box<dyn AsyncWrite + Unpin + Send>>,
     local: SocketAddr,
     remote: SocketAddr,
@@ -200,8 +222,17 @@ fn stream_socket(
     remote: SocketAddr,
 ) -> Socket {
     let (reader, writer) = tokio::io::split(stream);
+    stream_socket_parts(reader, writer, local, remote)
+}
+
+fn stream_socket_parts(
+    reader: impl AsyncRead + Unpin + Send + 'static,
+    writer: impl AsyncWrite + Unpin + Send + 'static,
+    local: SocketAddr,
+    remote: SocketAddr,
+) -> Socket {
     Arc::new(StreamSocket {
-        reader: Mutex::new(Box::new(reader)),
+        reader: Mutex::new(BufReader::with_capacity(64 * 1024, Box::new(reader))),
         writer: Mutex::new(Box::new(writer)),
         local,
         remote,
