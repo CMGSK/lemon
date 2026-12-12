@@ -25,6 +25,7 @@ use super::sdp::prioritize_video_codec_in_sdp;
 use super::session::{Session, leave_action};
 use super::signal::{SignalClient, SignalEvent, SignalEvents, Terminated};
 mod driver;
+mod negotiation;
 mod publisher;
 mod reconnect;
 use super::stun;
@@ -328,7 +329,7 @@ impl LiveKitRoom {
     }
     pub async fn close(&self) {
         self.driver_cancel.notify_one();
-        self.shared.publisher.cancel();
+        self.shared.publisher.negotiation.cancel();
         let st = self.shared.state.read().await;
         st.publisher.shutdown();
         st.subscriber.shutdown();

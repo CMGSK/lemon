@@ -2,15 +2,10 @@
 //! The room driver delivers replies without acquiring the publisher lock.
 use super::*;
 
-enum Pending {
-    Track(String, oneshot::Sender<proto::TrackInfo>),
-    Answer(oneshot::Sender<String>),
-}
-
 pub(super) struct PublicationManager {
     state: Arc<RwLock<RoomState>>,
     e2ee: Option<Arc<FrameCryptor>>,
-    pending: std::sync::Mutex<Option<Pending>>,
+    pub(super) negotiation: negotiation::Negotiation,
     /// Serializes publisher SDP offer/answer exchanges so two publishes never collide.
     publish_lock: Arc<Mutex<()>>,
     publications: std::sync::Mutex<Publications>,
@@ -27,31 +22,11 @@ impl PublicationManager {
         Self {
             state,
             e2ee,
-            pending: Default::default(),
+            negotiation: Default::default(),
             publish_lock: Default::default(),
             publications: Default::default(),
             publisher_bwe: Default::default(),
             egress_estimate: Default::default(),
-        }
-    }
-    pub(super) fn cancel(&self) {
-        self.pending.lock().unwrap().take();
-    }
-    pub(super) fn answer(&self, sdp: String) {
-        let mut pending = self.pending.lock().unwrap();
-        if matches!(*pending, Some(Pending::Answer(_)))
-            && let Some(Pending::Answer(tx)) = pending.take()
-        {
-            let _ = tx.send(sdp);
-        }
-    }
-    pub(super) fn published(&self, resp: proto::TrackPublishedResponse) {
-        let mut pending = self.pending.lock().unwrap();
-        if matches!(&*pending,Some(Pending::Track(cid,_)) if *cid==resp.cid)
-            && let Some(Pending::Track(_, tx)) = pending.take()
-            && let Some(track) = resp.track
-        {
-            let _ = tx.send(track);
         }
     }
     pub(super) fn by_mid(&self, mid: Mid) -> Option<PublishedTrack> {
@@ -94,7 +69,14 @@ impl PublicationManager {
         let _guard = self.publish_lock.lock().await;
         let track = self.publications.lock().unwrap().reserve();
         let route = self
-            .add_track(&publications::cid(track, &request), &request, muted)
+            .negotiation
+            .add_track(
+                &self.state,
+                self.e2ee.is_some(),
+                &publications::cid(track, &request),
+                &request,
+                muted,
+            )
             .await?;
         self.publications
             .lock()
@@ -107,7 +89,7 @@ impl PublicationManager {
         let _guard = self.publish_lock.lock().await;
         let route = self.publications.lock().unwrap().remove(track);
         match route {
-            Some(route) => self.remove_track(route.mid).await,
+            Some(route) => self.negotiation.remove_track(&self.state, route.mid).await,
             None => Ok(()),
         }
     }
@@ -203,71 +185,18 @@ impl PublicationManager {
         }
     }
 
-    async fn add_track(&self, cid: &str, request: &TrackRequest, muted: bool) -> Result<Route> {
-        let (signal, publisher) = {
-            let st = self.state.read().await;
-            (st.signal.clone(), st.publisher.clone())
-        };
-
-        let (mid, offer_sdp) = publisher
-            .add_media_and_offer(
-                request.kind(),
-                Direction::SendOnly,
-                Some(request.stream().to_owned()),
-                Some(cid.to_owned()),
-            )
-            .await?;
-        let codec = request.codec();
-        let offer_sdp = match request.kind() {
-            MediaKind::Video => prioritize_video_codec_in_sdp(&offer_sdp, mid.as_ref(), codec),
-            MediaKind::Audio => offer_sdp,
-        };
-
-        let (track_tx, track_rx) = oneshot::channel();
-        *self.pending.lock().unwrap() = Some(Pending::Track(cid.to_owned(), track_tx));
-        signal
-            .send(proto::signal_request::Message::AddTrack(request.add_track(
-                cid,
-                muted,
-                self.e2ee.is_some(),
-            )))
-            .await?;
-        let track_info = tokio::time::timeout(Duration::from_secs(10), track_rx)
-            .await
-            .inspect_err(|_| signal.abort())
-            .context("timed out waiting for TrackPublished")?
-            .context("TrackPublished channel closed")?;
-
-        self.negotiate_publisher_offer(&signal, &publisher, offer_sdp)
-            .await?;
-
-        let pt = publisher
-            .negotiated_pt(mid, codec)
-            .await
-            .ok_or_else(|| anyhow!("{codec} was not negotiated in the publisher's SDP answer"))?;
-        Ok(Route {
-            sid: TrackSid(track_info.sid.clone()),
-            info: track_info,
-            mid,
-            pt,
-        })
-    }
-
-    async fn remove_track(&self, mid: Mid) -> Result<()> {
-        let (signal, publisher) = {
-            let st = self.state.read().await;
-            (st.signal.clone(), st.publisher.clone())
-        };
-        let offer_sdp = publisher.deactivate_media_and_offer(mid).await?;
-        self.negotiate_publisher_offer(&signal, &publisher, offer_sdp)
-            .await
-    }
-
     /// The new session after a rejoin knows none of our tracks.
     async fn republish(&self, tracks: Vec<publications::Unrouted>) -> Result<()> {
         for track in tracks {
             match self
-                .add_track(&track.cid(), &track.request, track.muted)
+                .negotiation
+                .add_track(
+                    &self.state,
+                    self.e2ee.is_some(),
+                    &track.cid(),
+                    &track.request,
+                    track.muted,
+                )
                 .await
             {
                 Ok(route) => {
@@ -280,7 +209,10 @@ impl PublicationManager {
                         .unwrap()
                         .reroute(track.track, route);
                     if let Some(route) = unpublished {
-                        self.remove_track(route.mid).await.ok();
+                        self.negotiation
+                            .remove_track(&self.state, route.mid)
+                            .await
+                            .ok();
                     }
                 }
                 Err(error) => {
@@ -297,40 +229,5 @@ impl PublicationManager {
                 .set_bwe_bitrates(minimum, desired);
         }
         Ok(())
-    }
-
-    async fn negotiate_publisher_offer(
-        &self,
-        signal: &SignalClient,
-        publisher: &RtcPeer,
-        offer_sdp: String,
-    ) -> Result<()> {
-        let (ans_tx, ans_rx) = oneshot::channel();
-        *self.pending.lock().unwrap() = Some(Pending::Answer(ans_tx));
-
-        signal
-            .send(proto::signal_request::Message::Offer(
-                proto::SessionDescription {
-                    r#type: "offer".to_owned(),
-                    sdp: offer_sdp,
-                    ..Default::default()
-                },
-            ))
-            .await?;
-
-        send_trickles(
-            signal,
-            &publisher.local_candidates_sdp(),
-            proto::SignalTarget::Publisher,
-        )
-        .await;
-
-        let answer_sdp = tokio::time::timeout(Duration::from_secs(10), ans_rx)
-            .await
-            .inspect_err(|_| signal.abort())
-            .context("timed out waiting for publisher SDP answer")?
-            .context("publisher answer channel closed")?;
-
-        publisher.accept_answer(answer_sdp).await
     }
 }

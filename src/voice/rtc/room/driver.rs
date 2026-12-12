@@ -122,7 +122,7 @@ pub(super) async fn run(
                                 let reason = format!("{:?}", leave.reason());
                                 match policy.leave(&leave, restoring.is_some()) {
                                     Action::Disconnect => {
-                                        shared.publisher.cancel();
+                                        shared.publisher.negotiation.cancel();
                                         let _ = event_tx.send(RoomEvent::Disconnected(reason));
                                         return;
                                     }
@@ -163,7 +163,7 @@ pub(super) async fn run(
         // Retry on a fresh peer. Reusing an unanswered offer could apply
         // a delayed answer to the next negotiation.
         let retrying = restoring.take().is_some();
-        shared.publisher.cancel();
+        shared.publisher.negotiation.cancel();
         let Some(delays) = policy.rejoin(retrying) else {
             let _ = event_tx.send(RoomEvent::Disconnected(reason));
             return;
@@ -313,38 +313,8 @@ async fn handle_signal(
 ) {
     use proto::signal_response::Message;
     match msg {
-        Message::Offer(desc) => {
-            let (signal, subscriber) = {
-                let st = shared.state.read().await;
-                (st.signal.clone(), st.subscriber.clone())
-            };
-            match subscriber.accept_offer(desc.sdp.clone()).await {
-                Ok(answer_sdp) => {
-                    let answer = proto::SessionDescription {
-                        r#type: "answer".into(),
-                        sdp: answer_sdp,
-                        id: desc.id,
-                        ..Default::default()
-                    };
-                    {
-                        let mut session = shared.session.lock().unwrap();
-                        session.offer = Some(desc);
-                        session.answer = Some(answer.clone());
-                    }
-                    let _ = signal
-                        .send(proto::signal_request::Message::Answer(answer))
-                        .await;
-                    send_trickles(
-                        &signal,
-                        &subscriber.local_candidates_sdp(),
-                        proto::SignalTarget::Subscriber,
-                    )
-                    .await;
-                }
-                Err(e) => eprintln!("voice: subscriber accept_offer failed: {e}"),
-            }
-        }
-        Message::Answer(desc) => shared.publisher.answer(desc.sdp),
+        Message::Offer(desc) => negotiation::accept_offer(shared, desc).await,
+        Message::Answer(desc) => shared.publisher.negotiation.answer(desc.sdp),
         Message::Trickle(trickle) => {
             if let Ok(init) = serde_json::from_str::<TrickleCandidateInit>(&trickle.candidate_init)
             {
@@ -360,7 +330,7 @@ async fn handle_signal(
                 }
             }
         }
-        Message::TrackPublished(resp) => shared.publisher.published(resp),
+        Message::TrackPublished(resp) => shared.publisher.negotiation.published(resp),
         Message::Update(update) => {
             handle_participant_update(shared, mid_to_pub, update.participants, event_tx).await;
         }
