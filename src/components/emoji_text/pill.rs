@@ -14,8 +14,12 @@ pub struct PillColors {
 }
 
 impl PillColors {
+    pub fn is_dark(cx: &App) -> bool {
+        cx.theme().is_dark()
+    }
+
     pub fn new(cx: &App) -> Self {
-        let (lightness, border_alpha) = match cx.theme().is_dark() {
+        let (lightness, border_alpha) = match Self::is_dark(cx) {
             true => (0.70, 0.3),
             false => (0.45, 0.4),
         };

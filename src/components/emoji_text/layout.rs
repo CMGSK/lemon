@@ -14,6 +14,11 @@ pub const SPACES: [char; 6] = [
     '\u{2003}', '\u{2002}', '\u{2004}', '\u{2005}', '\u{2006}', '\u{200A}',
 ];
 
+/// Static UTF-8 strings matching [`SPACES`], avoiding per-char `String` allocations.
+pub const SPACE_STRS: [&str; 6] = [
+    "\u{2003}", "\u{2002}", "\u{2004}", "\u{2005}", "\u{2006}", "\u{200A}",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sizing {
     /// Plain text such as a channel name, where the emoji font draws at the
@@ -98,22 +103,37 @@ impl EmojiLayout {
     }
 }
 
-/// Spaces from `spaces` (widest first) adding up to about `width`.
-pub fn placeholder(width: f32, spaces: &[(char, f32)]) -> String {
-    let spaces: Vec<_> = spaces.iter().filter(|(_, w)| *w > 0.0).collect();
-    let Some(slack) = spaces.iter().map(|(_, w)| w / 2.0).reduce(f32::min) else {
-        return String::new();
-    };
+/// Appends spaces from `spaces` (widest first) adding up to about `width`
+/// directly into `out`, returning the last space written (or `None` when none
+/// fits).
+pub fn push_placeholder(out: &mut String, width: f32, spaces: &[(char, f32)]) -> Option<char> {
+    let slack = spaces
+        .iter()
+        .filter(|(_, w)| *w > 0.0)
+        .map(|(_, w)| w * 0.5)
+        .reduce(f32::min)?;
     let mut remaining = width;
-    let mut placeholder = String::new();
-    while let Some((space, space_width)) = spaces.iter().find(|(_, w)| *w <= remaining + slack) {
-        if !placeholder.is_empty() {
-            placeholder.push(WORD_JOINER);
+    let mut last = None;
+    while let Some(&(space, space_width)) = spaces
+        .iter()
+        .find(|(_, w)| *w > 0.0 && *w <= remaining + slack)
+    {
+        if last.is_some() {
+            out.push(WORD_JOINER);
         }
-        placeholder.push(*space);
+        out.push(space);
+        last = Some(space);
         remaining -= space_width;
     }
-    placeholder
+    last
+}
+
+/// Spaces from `spaces` (widest first) adding up to about `width`.
+#[cfg(test)]
+pub fn placeholder(width: f32, spaces: &[(char, f32)]) -> String {
+    let mut out = String::new();
+    push_placeholder(&mut out, width, spaces);
+    out
 }
 
 #[cfg(test)]

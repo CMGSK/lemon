@@ -13,6 +13,9 @@ pub struct Styles {
 /// gpui wants highlights that never overlap, but a link can sit in bold
 /// text, so each stretch gets every style that covers it.
 pub fn highlights(spans: &[Span], styles: &Styles) -> Vec<(Range<usize>, HighlightStyle)> {
+    if spans.is_empty() {
+        return Vec::new();
+    }
     // Mentions and links never nest, so most text needs no combining.
     if spans
         .windows(2)
@@ -24,23 +27,51 @@ pub fn highlights(spans: &[Span], styles: &Styles) -> Vec<(Range<usize>, Highlig
             .map(|span| (span.range.clone(), style(&span.kind, styles)))
             .collect();
     }
-    let mut cuts: Vec<usize> = spans
-        .iter()
-        .flat_map(|span| [span.range.start, span.range.end])
-        .collect();
-    cuts.sort_unstable();
-    cuts.dedup();
-    cuts.windows(2)
-        .filter_map(|cut| {
-            let stretch = cut[0]..cut[1];
-            spans
-                .iter()
-                .filter(|span| span.range.start <= stretch.start && stretch.end <= span.range.end)
-                .map(|span| style(&span.kind, styles))
-                .reduce(HighlightStyle::highlight)
-                .map(|style| (stretch, style))
-        })
-        .collect()
+    // Sweep-line over non-empty span endpoints: O(S log S + S * D) where D is
+    // nesting depth, preserving original span precedence.
+    let mut events: Vec<(usize, bool, usize)> = Vec::with_capacity(spans.len() * 2);
+    for (idx, span) in spans.iter().enumerate() {
+        if !span.range.is_empty() {
+            events.push((span.range.start, false, idx));
+            events.push((span.range.end, true, idx));
+        }
+    }
+    if events.is_empty() {
+        return Vec::new();
+    }
+    events.sort_unstable_by_key(|&(pos, _, _)| pos);
+
+    let mut result = Vec::with_capacity(events.len());
+    let mut active: Vec<usize> = Vec::with_capacity(4);
+    let mut i = 0;
+    while i < events.len() {
+        let pos = events[i].0;
+        while i < events.len() && events[i].0 == pos {
+            let (_, is_end, idx) = events[i];
+            if is_end {
+                if let Some(pos_in_active) = active.iter().position(|&active_idx| active_idx == idx)
+                {
+                    active.remove(pos_in_active);
+                }
+            } else {
+                let insert_at = active.partition_point(|&active_idx| active_idx < idx);
+                active.insert(insert_at, idx);
+            }
+            i += 1;
+        }
+        if i < events.len() && !active.is_empty() {
+            let next_pos = events[i].0;
+            if pos < next_pos
+                && let Some(combined) = active
+                    .iter()
+                    .map(|&idx| style(&spans[idx].kind, styles))
+                    .reduce(HighlightStyle::highlight)
+            {
+                result.push((pos..next_pos, combined));
+            }
+        }
+    }
+    result
 }
 
 /// Underlines the stretches of one link, the way a hovered link looks.
@@ -149,5 +180,52 @@ mod tests {
                 (12..14, style(&SpanKind::Italic, &styles)),
             ]
         );
+    }
+
+    #[test]
+    fn sweep_line_matches_reference_on_complex_overlaps() {
+        let styles = Styles {
+            mention: HighlightStyle {
+                color: Some(hsla(0.5, 1., 0.5, 1.)),
+                ..Default::default()
+            },
+            link: HighlightStyle {
+                color: Some(red()),
+                ..Default::default()
+            },
+        };
+        let span = |range, kind| Span { range, kind };
+        let spans = [
+            span(0..20, SpanKind::Bold),
+            span(5..25, SpanKind::Italic),
+            span(5..15, SpanKind::Link("https://a.test".into())),
+            span(10..10, SpanKind::Bold),
+            span(15..20, SpanKind::Mention),
+            span(0..5, SpanKind::Italic),
+            span(30..40, SpanKind::Bold),
+            span(30..40, SpanKind::Link("https://b.test".into())),
+        ];
+        // Reference O(S^2) cut-based computation over non-empty spans
+        let mut cuts: Vec<usize> = spans
+            .iter()
+            .filter(|s| !s.range.is_empty())
+            .flat_map(|s| [s.range.start, s.range.end])
+            .collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        let expected: Vec<_> = cuts
+            .windows(2)
+            .filter_map(|cut| {
+                let stretch = cut[0]..cut[1];
+                spans
+                    .iter()
+                    .filter(|s| s.range.start <= stretch.start && stretch.end <= s.range.end)
+                    .map(|s| style(&s.kind, &styles))
+                    .reduce(HighlightStyle::highlight)
+                    .map(|style| (stretch, style))
+            })
+            .collect();
+
+        assert_eq!(highlights(&spans, &styles), expected);
     }
 }

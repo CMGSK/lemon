@@ -66,4 +66,5 @@ gstreamer-app = { version = "0.24", features = ["v1_20"] }
 gstreamer-video = "0.24"
 
 [dev-dependencies]
+gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "test-support"] }
 tempfile = "=3.27.0"
