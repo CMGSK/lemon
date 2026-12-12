@@ -1,5 +1,6 @@
 //! Drive signaling while the publisher awaits answers. Dropping the restoration
 //! future cancels the previous session and releases its publication lock.
+use super::reconnect::ReconnectPolicy;
 use super::*;
 
 async fn announce_restored(shared: &RoomShared, events: &mpsc::UnboundedSender<RoomEvent>) {
@@ -23,7 +24,7 @@ pub(super) async fn run(
     cancel: Arc<tokio::sync::Notify>,
 ) {
     let mut restoring: Option<futures::future::BoxFuture<'static, Result<()>>> = None;
-    let mut failures = 0u32;
+    let mut policy = ReconnectPolicy::default();
     let mut decrypt_failures = 0u64;
     let mut mid_to_pub: HashMap<Mid, RemotePublication> = HashMap::new();
     loop {
@@ -35,7 +36,7 @@ pub(super) async fn run(
                         break format!("media restoration failed: {error:#}");
                     }
                     restoring = None;
-                    failures = 0;
+                    policy.restored();
                     announce_restored(&shared, &event_tx).await;
                 }
                 ev = sub_events.recv() => match ev {
@@ -119,13 +120,13 @@ pub(super) async fn run(
                             Message::RefreshToken(token) => shared.session.lock().unwrap().refresh(token),
                             Message::Leave(leave) => {
                                 let reason = format!("{:?}", leave.reason());
-                                match leave_action(&leave) {
+                                match policy.leave(&leave, restoring.is_some()) {
                                     Action::Disconnect => {
                                         shared.publisher.cancel();
                                         let _ = event_tx.send(RoomEvent::Disconnected(reason));
                                         return;
                                     }
-                                    Action::Resume if restoring.is_none() => {
+                                    Action::Resume => {
                                         let resumed = tokio::select! {
                                             _ = cancel.notified() => return,
                                             result = shared.resume() => result,
@@ -135,7 +136,7 @@ pub(super) async fn run(
                                                 signal_events = events;
                                                 continue;
                                             }
-                                            Err(error) if error.is::<Terminated>() => {
+                                            Err(error) if ReconnectPolicy::terminal(&error) => {
                                                 let _ = event_tx.send(RoomEvent::Disconnected(error.to_string()));
                                                 return;
                                             }
@@ -162,14 +163,11 @@ pub(super) async fn run(
         // Retry on a fresh peer. Reusing an unanswered offer could apply
         // a delayed answer to the next negotiation.
         let retrying = restoring.take().is_some();
-        if retrying {
-            failures += 1;
-        }
         shared.publisher.cancel();
-        if failures >= 3 {
+        let Some(delays) = policy.rejoin(retrying) else {
             let _ = event_tx.send(RoomEvent::Disconnected(reason));
             return;
-        }
+        };
 
         // Attempt full automatic rejoin (handles server restarts / transient drops).
         let _ = event_tx.send(RoomEvent::Reconnecting);
@@ -182,8 +180,7 @@ pub(super) async fn run(
 
         shared.publisher.estimate(0);
         let mut reconnected = None;
-        for attempt in 0..8u32 {
-            let backoff = Duration::from_millis(250 * (1u64 << (attempt + failures).min(4)));
+        for backoff in delays {
             tokio::select! {
                 _ = cancel.notified() => return,
                 _ = tokio::time::sleep(backoff) => {}
@@ -202,7 +199,7 @@ pub(super) async fn run(
                         reconnected = Some(session);
                         break;
                     }
-                    Err(error) if error.is::<Terminated>() => {
+                    Err(error) if ReconnectPolicy::terminal(&error) => {
                         let _ = event_tx.send(RoomEvent::Disconnected(format!("{error:#}")));
                         return;
                     }

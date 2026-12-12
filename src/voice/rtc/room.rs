@@ -26,6 +26,7 @@ use super::session::{Session, leave_action};
 use super::signal::{SignalClient, SignalEvent, SignalEvents, Terminated};
 mod driver;
 mod publisher;
+mod reconnect;
 use super::stun;
 use crate::voice::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource, VideoResolution};
 use publisher::PublicationManager;
