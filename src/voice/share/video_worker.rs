@@ -1,11 +1,6 @@
 //! Screen encoder worker. No publication or SDP operations run here.
 use super::*;
 use crate::voice::lifecycle::Worker;
-/// The stream audio, the mic and packet headers, kept out of the estimate
-/// before video takes the rest.
-const AUDIO_RESERVE: u64 = 300_000;
-/// Below this a screen is unreadable, so video stops yielding to congestion.
-const MIN_VIDEO_BITRATE: u64 = 250_000;
 /// Extra frames sent at full rate after motion stops so CBR sharpens static text.
 const SETTLE_FRAMES: u8 = 3;
 /// Keepalive encode cadence while the captured screen has not changed at all.
@@ -36,7 +31,7 @@ impl VideoWorker {
         }
         let bitrate = settings.bitrate(self.size.width, self.size.height);
         self.target_bitrate.store(bitrate, Ordering::Relaxed);
-        room.set_publisher_bwe(0, bitrate + AUDIO_HEADROOM);
+        room.set_publisher_bwe(0, RateController::probe_target(bitrate));
         self.wake.notify_one();
         self.settings = settings;
         true
@@ -108,9 +103,7 @@ impl VideoWorker {
                         return;
                     }
                 };
-                let mut applied_br = bitrate;
-                let mut ceiling = enc_br.load(Ordering::Relaxed);
-                let mut policy = RatePolicy::new(bitrate, Instant::now());
+                let mut rate = RateController::new(bitrate, Instant::now());
                 let frame_interval = Duration::from_secs_f64(1.0 / f64::from(fps));
                 let mut next_at = Instant::now();
                 let mut failing = false;
@@ -200,15 +193,13 @@ impl VideoWorker {
                     }
                     let keyframe_due =
                         enc_kf.swap(false, Ordering::Relaxed) || enc_room.video_needs_sync();
-                    // A new ceiling is the user's choice and applies at once.
-                    let new_ceiling = enc_br.load(Ordering::Relaxed);
-                    let settings_moved =
-                        std::mem::replace(&mut ceiling, new_ceiling) != new_ceiling;
-                    let want_br = video_bitrate(new_ceiling, enc_room.egress_estimate());
-                    if let Some(bps) = policy.retarget(want_br, now, keyframe_due || settings_moved)
-                    {
+                    if let Some(bps) = rate.update(
+                        enc_br.load(Ordering::Relaxed),
+                        enc_room.egress_estimate(),
+                        now,
+                        keyframe_due,
+                    ) {
                         encoder.set_bitrate(bps);
-                        applied_br = bps;
                     }
                     if keyframe_due {
                         encoder.force_keyframe();
@@ -231,10 +222,10 @@ impl VideoWorker {
                                 break;
                             }
                             let retry = if encoder.software_only() || failing {
-                                software(applied_br)
+                                software(rate.configured())
                             } else {
-                                start(applied_br, current.va_context())
-                                    .or_else(|_| software(applied_br))
+                                start(rate.configured(), current.va_context())
+                                    .or_else(|_| software(rate.configured()))
                             };
                             failing = true;
                             match retry {
@@ -261,17 +252,5 @@ impl VideoWorker {
             wake,
             encode_thread: Worker::new(encode_thread),
         })
-    }
-}
-/// Video gets what the settings allow, lowered to 90% of the uplink headroom
-/// beside the audio so we stay below congestion instead of oscillating against
-/// the link ceiling and stalling frames behind queued packets.
-fn video_bitrate(ceiling: u64, estimate: Option<u64>) -> u64 {
-    match estimate {
-        Some(bps) => {
-            let headroom = bps.saturating_sub(AUDIO_RESERVE) * 9 / 10;
-            ceiling.min(headroom.max(MIN_VIDEO_BITRATE))
-        }
-        None => ceiling,
     }
 }

@@ -20,7 +20,7 @@ mod playback;
 mod preview_image;
 mod preview_schedule;
 mod preview_uploader;
-mod rate_policy;
+mod rate_controller;
 mod rtc;
 mod screen_capture;
 mod screenshare;

@@ -15,7 +15,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use super::connection::VoiceEvent;
 use super::desktop_audio::DesktopAudio;
 use super::opus::{FRAME_SAMPLES, OpusEncoder};
-use super::rate_policy::RatePolicy;
+use super::rate_controller::RateController;
 use super::rtc::room::{LiveKitRoom, PublishedTrack};
 use super::screen_capture::{CaptureEvent, LocalVideoSource, PreviewFrames, ScreenCapture};
 use super::share_settings::{Resolution, ShareSettings};
@@ -27,8 +27,6 @@ mod audio_worker;
 mod video_worker;
 use audio_worker::{AudioInput, AudioWorker};
 use video_worker::VideoWorker;
-/// Room left for the audio tracks and packet headers when reserving BWE.
-const AUDIO_HEADROOM: u64 = 1_000_000;
 /// Groups the video and audio so viewers play them in sync.
 const STREAM: &str = "screen_share";
 
@@ -215,7 +213,8 @@ impl Publisher {
         }
         // Keep `minimum = 0` so str0m doesn't flood the uplink with dummy
         // padding packets on static screens; `desired` still drives probing.
-        self.room.set_publisher_bwe(0, bitrate + AUDIO_HEADROOM);
+        self.room
+            .set_publisher_bwe(0, RateController::probe_target(bitrate));
 
         match VideoWorker::start(
             self.room.clone(),

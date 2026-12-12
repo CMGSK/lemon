@@ -24,16 +24,18 @@ enum Side {
     Above,
 }
 
-pub struct RatePolicy {
+pub(super) struct RateController {
+    ceiling: u64,
     configured: u64,
     side: Side,
     since: Instant,
     severe_since: Option<Instant>,
 }
 
-impl RatePolicy {
+impl RateController {
     pub fn new(configured: u64, now: Instant) -> Self {
         Self {
+            ceiling: configured,
             configured,
             side: Side::Near,
             since: now,
@@ -41,10 +43,34 @@ impl RatePolicy {
         }
     }
 
+    pub(super) fn probe_target(ceiling: u64) -> u64 {
+        ceiling.saturating_add(AUDIO_HEADROOM)
+    }
+
+    pub(super) fn configured(&self) -> u64 {
+        self.configured
+    }
+
+    pub(super) fn update(
+        &mut self,
+        ceiling: u64,
+        estimate: Option<u64>,
+        now: Instant,
+        keyframe_due: bool,
+    ) -> Option<u64> {
+        // A user retune can bypass the congestion timers like a scheduled keyframe.
+        let changed = std::mem::replace(&mut self.ceiling, ceiling) != ceiling;
+        self.retarget(
+            video_bitrate(ceiling, estimate),
+            now,
+            keyframe_due || changed,
+        )
+    }
+
     /// The bitrate to reconfigure the encoder to, when `target` is worth it.
     /// `keyframe_due`: the next frame is a keyframe anyway, so any real
     /// change is free.
-    pub fn retarget(&mut self, target: u64, now: Instant, keyframe_due: bool) -> Option<u64> {
+    fn retarget(&mut self, target: u64, now: Instant, keyframe_due: bool) -> Option<u64> {
         if target == 0 || self.configured == 0 {
             return None;
         }
@@ -85,16 +111,54 @@ impl RatePolicy {
     }
 }
 
+/// Room left for the audio tracks and packet headers when reserving BWE.
+const AUDIO_HEADROOM: u64 = 1_000_000;
+/// The stream audio, the mic and packet headers, kept out of the estimate
+/// before video takes the rest.
+const AUDIO_RESERVE: u64 = 300_000;
+/// Below this a screen is unreadable, so video stops yielding to congestion.
+const MIN_VIDEO_BITRATE: u64 = 250_000;
+/// Video gets what the settings allow, lowered to 90% of the uplink headroom
+/// beside the audio so we stay below congestion instead of oscillating against
+/// the link ceiling and stalling frames behind queued packets.
+fn video_bitrate(ceiling: u64, estimate: Option<u64>) -> u64 {
+    match estimate {
+        Some(bps) => {
+            let headroom = bps.saturating_sub(AUDIO_RESERVE).saturating_mul(9) / 10;
+            ceiling.min(headroom.max(MIN_VIDEO_BITRATE))
+        }
+        None => ceiling,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimate_and_ceiling_share_one_budget() {
+        let start = Instant::now();
+        let mut rate = RateController::new(8 * MBPS, start);
+        assert_eq!(
+            rate.update(8 * MBPS, Some(4 * MBPS + AUDIO_RESERVE), start, true),
+            Some(3_600_000)
+        );
+        assert_eq!(rate.update(2 * MBPS, None, start, false), Some(2 * MBPS));
+        assert_eq!(rate.configured(), 2 * MBPS);
+        assert_eq!(
+            rate.update(2 * MBPS, Some(1), start, true),
+            Some(MIN_VIDEO_BITRATE)
+        );
+        assert_eq!(rate.update(100_000, Some(1), start, false), Some(100_000));
+        assert_eq!(RateController::probe_target(MBPS), 2 * MBPS);
+    }
 
     const MBPS: u64 = 1_000_000;
 
     #[test]
     fn one_severe_sample_does_not_inherit_the_moderate_timer() {
         let start = Instant::now();
-        let mut policy = RatePolicy::new(10 * MBPS, start);
+        let mut policy = RateController::new(10 * MBPS, start);
         assert_eq!(policy.retarget(8 * MBPS, start, false), None);
         let dip = start + Duration::from_millis(300);
         assert_eq!(policy.retarget(4 * MBPS, dip, false), None);
@@ -107,7 +171,7 @@ mod tests {
     #[test]
     fn small_swings_ignored_unless_keyframe_due() {
         let start = Instant::now();
-        let mut policy = RatePolicy::new(8 * MBPS, start);
+        let mut policy = RateController::new(8 * MBPS, start);
         for second in 0..30 {
             let target = if second % 2 == 0 { 7 * MBPS } else { 9 * MBPS };
             assert_eq!(
@@ -122,7 +186,7 @@ mod tests {
     #[test]
     fn congestion_backs_off_promptly_and_recovery_waits_longer() {
         let start = Instant::now();
-        let mut policy = RatePolicy::new(10 * MBPS, start);
+        let mut policy = RateController::new(10 * MBPS, start);
 
         // Transient dip resets the wait when target recovers.
         assert_eq!(policy.retarget(7 * MBPS, start, false), None);
