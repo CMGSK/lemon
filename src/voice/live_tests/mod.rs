@@ -394,6 +394,12 @@ impl Viewer {
                 self.frames.changed().await.expect("call is running");
                 let frame = self.frames.borrow_and_update().clone();
                 if let Some(frame) = frame {
+                    if let Some(dmabuf) = frame.planes.dmabuf() {
+                        assert!(
+                            dmabuf.wait_readable(Duration::ZERO),
+                            "decoder still writing a delivered frame"
+                        );
+                    }
                     frame.request_next();
                     frames += 1;
                 }

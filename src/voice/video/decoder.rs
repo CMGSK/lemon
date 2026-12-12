@@ -361,10 +361,8 @@ fn finish_decoded_sample(
         }
         queue.pop_front()
     });
-    if submission.is_some_and(|s| s.received.elapsed() > Duration::from_millis(250)) {
-        return None;
-    }
-    let decode_time = submission.map(|s| s.pushed.elapsed()).unwrap_or_default();
+    let age = submission.map(|s| s.received.elapsed()).unwrap_or_default();
+    let remaining = Duration::from_millis(250).checked_sub(age)?;
 
     let caps = sample.caps()?;
     let structure = caps.structure(0)?;
@@ -381,6 +379,12 @@ fn finish_decoded_sample(
         None
     };
 
+    if let Some(frame) = &dmabuf
+        && !frame.wait_readable(remaining)
+    {
+        return None;
+    }
+
     Some(DecodedVideoFrame {
         sample,
         width,
@@ -388,7 +392,7 @@ fn finish_decoded_sample(
         colorimetry,
         pts_ns: sample_pts,
         dmabuf,
-        decode_time,
+        decode_time: submission.map(|s| s.pushed.elapsed()).unwrap_or_default(),
     })
 }
 

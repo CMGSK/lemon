@@ -1,8 +1,34 @@
 //! Validate per-plane layout before exporting descriptors from a decoded sample.
+use std::time::{Duration, Instant};
+
 use crate::voice::types::{DmaBufFrame, DmaBufPlane};
 use gstreamer as gst;
 use gstreamer_allocators as gst_alloc;
 use gstreamer_video as gst_video;
+
+impl DmaBufFrame {
+    /// VA-API can return a recycled surface before decoding has overwritten
+    /// its previous contents. Vulkan imports don't wait on implicit DMA-BUF
+    /// fences. POLLIN signals that the producer has finished writing.
+    pub(in crate::voice) fn wait_readable(&self, timeout: Duration) -> bool {
+        let start = Instant::now();
+        let [y, uv] = &self.planes;
+        let ready = |fd| {
+            let mut entry = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let remaining = timeout.saturating_sub(start.elapsed());
+            let millis = i32::try_from(remaining.as_millis()).unwrap_or(i32::MAX);
+            // SAFETY: entry is one writable pollfd and the sample owns the fd.
+            let count = unsafe { libc::poll(&mut entry, 1, millis) };
+            count == 1 && entry.revents == libc::POLLIN
+        };
+        ready(y.fd) && (uv.fd == y.fd || ready(uv.fd))
+    }
+}
+
 pub(super) fn extract_dmabuf_frame(
     sample: &gst::Sample,
     structure: &gst::StructureRef,
