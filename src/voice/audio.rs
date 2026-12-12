@@ -36,7 +36,7 @@ mod tests {
     use super::*;
 
     fn streamer(name: &str) -> ParticipantIdentity {
-        ParticipantIdentity(name.to_owned())
+        ParticipantIdentity::from(name)
     }
 
     #[test]

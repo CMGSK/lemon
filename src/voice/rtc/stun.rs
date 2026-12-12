@@ -59,18 +59,25 @@ impl Probe {
     }
 }
 pub async fn probe(socket: &UdpSocket, urls: &[String]) -> Option<Probe> {
-    let mut txn_id = [0u8; 12];
+    use futures::StreamExt as _;
     use ring::rand::SecureRandom;
+
+    let mut txn_id = [0u8; 12];
     ring::rand::SystemRandom::new().fill(&mut txn_id).ok()?;
     let req = build_binding_request(txn_id);
+    let want_v4 = socket.local_addr().ok().is_some_and(|a| a.is_ipv4());
 
+    // Resolve all candidate STUN endpoints concurrently so one slow DNS host
+    // cannot starve the 1s probe timeout.
+    let mut lookups = futures::stream::FuturesUnordered::new();
+    for host_port in urls.iter().filter_map(|url| parse_stun_url(url)).take(6) {
+        lookups.push(async move { lookup_host(host_port).await.ok() });
+    }
     let mut targets = Vec::new();
-    for url in urls {
-        if let Some(host_port) = parse_stun_url(url)
-            && let Ok(addrs) = lookup_host(&host_port).await
-        {
+    while let Some(result) = lookups.next().await {
+        if let Some(addrs) = result {
             for addr in addrs {
-                if addr.is_ipv4() == socket.local_addr().ok().is_some_and(|a| a.is_ipv4()) {
+                if addr.is_ipv4() == want_v4 {
                     targets.push(addr);
                     break;
                 }

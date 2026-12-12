@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use sqlx::FromRow;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+};
 use sqlx::types::Json;
 
 use crate::settings::Settings;
@@ -42,7 +44,19 @@ impl Store {
         create_private_dir(&dir)?;
         let options = SqliteConnectOptions::new()
             .filename(dir.join("lemon.db"))
-            .create_if_missing(true);
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal);
+        Self::connect(options).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn open_at(path: &Path) -> Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal);
         Self::connect(options).await
     }
 
