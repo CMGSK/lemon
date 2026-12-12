@@ -2,6 +2,9 @@
 //! losing, so apps keep playing to the speakers and are linked straight into
 //! the capture instead.
 
+#[cfg(test)]
+pub(super) mod routing;
+#[cfg(not(test))]
 mod routing;
 
 use std::cell::RefCell;
@@ -16,7 +19,7 @@ use pw::spa;
 use pw::types::ObjectType;
 use tokio::sync::mpsc;
 
-use self::routing::{Graph, Link, Props};
+use self::routing::{Graph, Link, PLAYBACK_STREAM};
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
@@ -26,7 +29,7 @@ const QUEUED_CHUNKS: usize = 16;
 
 pub(super) struct Chunk {
     pub captured: std::time::Instant,
-    pub samples: Vec<i16>,
+    pub samples: Vec<f32>,
 }
 
 /// Dropping it removes the capture stream and its links.
@@ -117,13 +120,23 @@ impl Capture {
                 let (router, registry) = (router.clone(), registry.downgrade());
                 move |global| match global.type_ {
                     ObjectType::Node => {
-                        if let Some(registry) = registry.upgrade() {
+                        if is_relevant_node(global.props)
+                            && let Some(registry) = registry.upgrade()
+                        {
                             watch_node(&router, &registry, global);
                         }
                     }
                     ObjectType::Port => {
                         let mut router = router.borrow_mut();
-                        router.graph.add_port(global.id, &to_props(global.props));
+                        if let Some(dict) = global.props {
+                            router.graph.add_port_fields(
+                                global.id,
+                                dict.get("node.id"),
+                                dict.get("port.monitor"),
+                                dict.get("port.direction"),
+                                dict.get("audio.channel"),
+                            );
+                        }
                         router.grew();
                     }
                     _ => {}
@@ -288,7 +301,14 @@ fn watch_node(
                     return;
                 };
                 let mut router = router.borrow_mut();
-                router.graph.add_node(id, to_props(info.props()));
+                if let Some(dict) = info.props() {
+                    router.graph.add_node_fields(
+                        id,
+                        dict.get("node.name"),
+                        dict.get("media.class"),
+                        dict.get("application.process.id"),
+                    );
+                }
                 router.grew();
             }
         })
@@ -296,13 +316,17 @@ fn watch_node(
     router.borrow_mut().nodes.insert(id, (listener, node));
 }
 
-fn to_props(dict: Option<&spa::utils::dict::DictRef>) -> Props {
-    dict.map(|dict| {
-        dict.iter()
-            .map(|(key, value)| (key.to_owned(), value.to_owned()))
-            .collect()
-    })
-    .unwrap_or_default()
+/// Only bind PipeWire `Node` proxies for playback audio streams and our own
+/// screen-audio capture node — skipping video devices, sinks, and sources.
+fn is_relevant_node(dict: Option<&spa::utils::dict::DictRef>) -> bool {
+    let Some(dict) = dict else {
+        return true;
+    };
+    let class = dict.get("media.class");
+    let name = dict.get("node.name");
+    class.is_none()
+        || class == Some(PLAYBACK_STREAM)
+        || name.is_some_and(|n| n.starts_with("lemon-screen-audio-"))
 }
 
 fn audio_format() -> Result<Vec<u8>, pw::Error> {
@@ -324,7 +348,7 @@ fn audio_format() -> Result<Vec<u8>, pw::Error> {
         .map_err(|_| pw::Error::CreationFailed)
 }
 
-fn read_samples(stream: &pw::stream::Stream) -> Option<Vec<i16>> {
+fn read_samples(stream: &pw::stream::Stream) -> Option<Vec<f32>> {
     let mut buffer = stream.dequeue_buffer()?;
     let data = buffer.datas_mut().first_mut()?;
     let chunk = data.chunk();
@@ -336,10 +360,7 @@ fn read_samples(stream: &pw::stream::Stream) -> Option<Vec<i16>> {
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|&sample| {
-                let sample = f32::from_le_bytes(sample);
-                (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16
-            })
+            .map(|&sample| f32::from_le_bytes(sample).clamp(-1.0, 1.0))
             .collect(),
     )
 }

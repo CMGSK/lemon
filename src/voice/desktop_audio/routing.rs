@@ -3,9 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+#[cfg(test)]
 pub type Props = HashMap<String, String>;
 
-const PLAYBACK_STREAM: &str = "Stream/Output/Audio";
+pub(super) const PLAYBACK_STREAM: &str = "Stream/Output/Audio";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Link {
@@ -15,55 +16,148 @@ pub struct Link {
     pub input_port: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Fl,
+    Fr,
+    Other,
+}
+
+impl Channel {
+    fn from_str(value: Option<&str>) -> Self {
+        match value {
+            Some(v) if v.eq_ignore_ascii_case("FL") => Self::Fl,
+            Some(v) if v.eq_ignore_ascii_case("FR") => Self::Fr,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Port {
-    pub node: u32,
-    pub output: bool,
-    /// The `audio.channel`, such as `FL`, or empty when the port has none.
-    pub channel: String,
+pub struct NodeInfo {
+    pub name: Option<String>,
+    pub is_playback: bool,
+    pub pid: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PortEntry {
+    id: u32,
+    output: bool,
+    channel: Channel,
 }
 
 #[derive(Default)]
 pub struct Graph {
-    nodes: HashMap<u32, Props>,
-    ports: HashMap<u32, Port>,
+    nodes: HashMap<u32, NodeInfo>,
+    /// Ports indexed by owning `node_id` so `stereo_ports` is O(ports_of_node)
+    /// (~2 entries) instead of scanning every port in the PipeWire graph.
+    ports_by_node: HashMap<u32, Vec<PortEntry>>,
+    /// Reverse index (`port_id -> node_id`) for O(1) port removal.
+    port_to_node: HashMap<u32, u32>,
 }
 
 impl Graph {
-    pub fn add_node(&mut self, id: u32, props: Props) {
-        self.nodes.insert(id, props);
+    /// Stores only the 3 fields needed for routing instead of cloning a whole
+    /// PipeWire property dictionary.
+    pub fn add_node_fields(
+        &mut self,
+        id: u32,
+        name: Option<&str>,
+        media_class: Option<&str>,
+        pid: Option<&str>,
+    ) {
+        self.nodes.insert(
+            id,
+            NodeInfo {
+                name: name.map(str::to_owned),
+                is_playback: media_class == Some(PLAYBACK_STREAM),
+                pid: pid.and_then(|p| p.parse().ok()),
+            },
+        );
     }
 
     /// Monitor ports copy a sink's output, so they never feed the share.
-    pub fn add_port(&mut self, id: u32, props: &Props) {
-        let get = |key: &str| props.get(key).map(String::as_str);
-        let Some(node) = get("node.id").and_then(|node| node.parse().ok()) else {
+    pub fn add_port_fields(
+        &mut self,
+        id: u32,
+        node_id: Option<&str>,
+        monitor: Option<&str>,
+        direction: Option<&str>,
+        channel: Option<&str>,
+    ) {
+        let Some(node) = node_id.and_then(|node| node.parse().ok()) else {
             return;
         };
-        if get("port.monitor") == Some("true") {
+        if monitor == Some("true") {
             return;
         }
-        let output = match get("port.direction") {
+        let output = match direction {
             Some("out") => true,
             Some("in") => false,
             _ => return,
         };
-        let channel = get("audio.channel")
-            .unwrap_or_default()
-            .to_ascii_uppercase();
-        self.ports.insert(
+        if let Some(prev_node) = self.port_to_node.insert(id, node)
+            && prev_node != node
+            && let Some(prev_ports) = self.ports_by_node.get_mut(&prev_node)
+        {
+            prev_ports.retain(|p| p.id != id);
+        }
+        let entry = PortEntry {
             id,
-            Port {
-                node,
-                output,
-                channel,
-            },
+            output,
+            channel: Channel::from_str(channel),
+        };
+        let list = self.ports_by_node.entry(node).or_default();
+        if let Some(existing) = list.iter_mut().find(|p| p.id == id) {
+            *existing = entry;
+        } else {
+            // Keep per-node port list sorted by port id so `stereo_ports`
+            // never allocates or sorts.
+            let pos = list
+                .binary_search_by_key(&id, |p| p.id)
+                .unwrap_or_else(|pos| pos);
+            list.insert(pos, entry);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn add_node(&mut self, id: u32, props: Props) {
+        self.add_node_fields(
+            id,
+            props.get("node.name").map(String::as_str),
+            props.get("media.class").map(String::as_str),
+            props.get("application.process.id").map(String::as_str),
+        );
+    }
+
+    #[cfg(test)]
+    pub fn add_port(&mut self, id: u32, props: &Props) {
+        let get = |key: &str| props.get(key).map(String::as_str);
+        self.add_port_fields(
+            id,
+            get("node.id"),
+            get("port.monitor"),
+            get("port.direction"),
+            get("audio.channel"),
         );
     }
 
     pub fn remove(&mut self, id: u32) {
         self.nodes.remove(&id);
-        self.ports.remove(&id);
+        if let Some(ports) = self.ports_by_node.remove(&id) {
+            for port in ports {
+                self.port_to_node.remove(&port.id);
+            }
+        }
+        if let Some(node) = self.port_to_node.remove(&id)
+            && let Some(ports) = self.ports_by_node.get_mut(&node)
+        {
+            ports.retain(|p| p.id != id);
+            if ports.is_empty() {
+                self.ports_by_node.remove(&node);
+            }
+        }
     }
 
     /// Links every playback stream not owned by `own_pid` into the left and
@@ -72,7 +166,7 @@ impl Graph {
         let Some((&capture_id, _)) = self
             .nodes
             .iter()
-            .find(|(_, props)| props.get("node.name").is_some_and(|name| name == capture))
+            .find(|(_, info)| info.name.as_deref() == Some(capture))
         else {
             return HashSet::new();
         };
@@ -81,10 +175,7 @@ impl Graph {
         };
         self.nodes
             .iter()
-            .filter(|(_, props)| {
-                props.get("media.class").map(String::as_str) == Some(PLAYBACK_STREAM)
-            })
-            .filter(|(_, props)| process_id(props) != Some(own_pid))
+            .filter(|(_, info)| info.is_playback && info.pid != Some(own_pid))
             .filter_map(|(&node, _)| Some((node, self.stereo_ports(node, true)?)))
             .flat_map(|(node, (left, right))| {
                 [(left, left_in), (right, right_in)].map(|(output_port, input_port)| Link {
@@ -98,27 +189,35 @@ impl Graph {
     }
 
     /// The left and right ports of a node: by channel name, else the two
-    /// lowest ids, else one mono port for both.
+    /// lowest ids, else one mono port for both. Zero allocations.
     fn stereo_ports(&self, node: u32, output: bool) -> Option<(u32, u32)> {
-        let mut ports: Vec<(u32, &str)> = self
-            .ports
-            .iter()
-            .filter(|(_, port)| port.node == node && port.output == output)
-            .map(|(&id, port)| (id, port.channel.as_str()))
-            .collect();
-        ports.sort_unstable();
-        let named = |channel: &str| ports.iter().find(|(_, c)| *c == channel).map(|(id, _)| *id);
-        match (named("FL"), named("FR"), ports.as_slice()) {
-            (Some(left), Some(right), _) => Some((left, right)),
-            (_, _, [(left, _), (right, _), ..]) => Some((*left, *right)),
-            (_, _, [(mono, _)]) => Some((*mono, *mono)),
+        let ports = self.ports_by_node.get(&node)?;
+        let mut fl = None;
+        let mut fr = None;
+        let mut first = None;
+        let mut second = None;
+        for port in ports {
+            if port.output != output {
+                continue;
+            }
+            if first.is_none() {
+                first = Some(port.id);
+            } else if second.is_none() {
+                second = Some(port.id);
+            }
+            match port.channel {
+                Channel::Fl if fl.is_none() => fl = Some(port.id),
+                Channel::Fr if fr.is_none() => fr = Some(port.id),
+                _ => {}
+            }
+        }
+        match (fl, fr, first, second) {
+            (Some(left), Some(right), _, _) => Some((left, right)),
+            (_, _, Some(left), Some(right)) => Some((left, right)),
+            (_, _, Some(mono), None) => Some((mono, mono)),
             _ => None,
         }
     }
-}
-
-fn process_id(node: &Props) -> Option<u32> {
-    node.get("application.process.id")?.parse().ok()
 }
 
 #[cfg(test)]

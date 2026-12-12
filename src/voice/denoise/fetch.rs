@@ -16,15 +16,22 @@ pub async fn model() -> anyhow::Result<PathBuf> {
         .join("lemon")
         .join("models");
     let path = dir.join(NAME);
-    if tokio::fs::read(&path)
-        .await
-        .is_ok_and(|bytes| matches(&bytes))
-    {
+    let check_path = path.clone();
+    let cached_valid = tokio::task::spawn_blocking(move || {
+        std::fs::read(&check_path).is_ok_and(|bytes| matches(&bytes))
+    })
+    .await
+    .unwrap_or(false);
+    if cached_valid {
         return Ok(path);
     }
     eprintln!("voice: downloading {URL}");
     let bytes = reqwest::get(URL).await?.error_for_status()?.bytes().await?;
-    anyhow::ensure!(matches(&bytes), "{URL} is not the expected model");
+    let verify = bytes.clone();
+    let ok = tokio::task::spawn_blocking(move || matches(&verify))
+        .await
+        .unwrap_or(false);
+    anyhow::ensure!(ok, "{URL} is not the expected model");
     tokio::fs::create_dir_all(&dir).await?;
     let partial = dir.join(format!("{NAME}.part"));
     tokio::fs::write(&partial, &bytes).await?;

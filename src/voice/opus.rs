@@ -49,8 +49,8 @@ struct LibOpus {
     encoder_create: OpusEncoderCreateFn,
     encoder_destroy: OpusEncoderDestroyFn,
     encoder_ctl: OpusEncoderCtlFn,
-    encode: OpusEncodeFn,
     #[allow(dead_code)]
+    encode: OpusEncodeFn,
     encode_float: OpusEncodeFloatFn,
     decoder_create: OpusDecoderCreateFn,
     decoder_destroy: OpusDecoderDestroyFn,
@@ -205,6 +205,7 @@ impl OpusEncoder {
 
     /// Encodes one 20 ms frame (`FRAME_SAMPLES * channels` i16 samples) into an Opus packet.
     /// Returns `(opus_packet, rtp_timestamp_samples)`.
+    #[cfg(test)]
     pub fn encode_20ms(&self, pcm: &[i16]) -> Result<(Arc<[u8]>, u64)> {
         let samples_per_ch = pcm.len() / self.channels as usize;
         let ts_samples = self
@@ -228,7 +229,6 @@ impl OpusEncoder {
     }
 
     /// Encodes one 20 ms frame (`FRAME_SAMPLES * channels` normalized `f32` samples).
-    #[allow(dead_code)]
     pub fn encode_20ms_float(&self, pcm: &[f32]) -> Result<(Arc<[u8]>, u64)> {
         let samples_per_ch = pcm.len() / self.channels as usize;
         let ts_samples = self
