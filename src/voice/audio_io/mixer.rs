@@ -87,6 +87,9 @@ impl PlaybackMixer {
     pub(in crate::voice) fn set_deafened(&self, deafened: bool) {
         self.deafened.store(deafened, Ordering::Release);
     }
+    pub(in crate::voice) fn is_deafened(&self) -> bool {
+        self.deafened.load(Ordering::Acquire)
+    }
     pub(super) fn mix(&self, output: &mut [f32]) {
         for track in self.tracks.load().values() {
             track.mix(output);
