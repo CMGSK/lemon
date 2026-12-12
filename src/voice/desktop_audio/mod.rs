@@ -9,9 +9,6 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use futures::channel::oneshot;
-use livekit::webrtc::audio_frame::AudioFrame;
-use livekit::webrtc::audio_source::AudioSourceOptions;
-use livekit::webrtc::audio_source::native::NativeAudioSource;
 use pipewire as pw;
 use pw::properties::properties;
 use pw::proxy::ProxyT;
@@ -20,49 +17,43 @@ use pw::types::ObjectType;
 use tokio::sync::mpsc;
 
 use self::routing::{Graph, Link, Props};
-use super::webrtc_pipewire;
-use crate::runtime::RUNTIME;
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
-const QUEUE_MS: u32 = 100;
-/// WebRTC applies the latest track's to the microphone, and to nothing in a
-/// native source, so these keep the microphone's as they are.
-const MICROPHONE_OPTIONS: AudioSourceOptions = AudioSourceOptions {
-    echo_cancellation: true,
-    noise_suppression: true,
-    auto_gain_control: true,
-};
-/// PipeWire chunks waiting for LiveKit. More than this means LiveKit fell
-/// behind, and the newest audio is dropped rather than delayed.
+/// PipeWire chunks waiting for the Opus encoder. More than this means the
+/// encoder fell behind, and the newest audio is dropped rather than delayed.
 const QUEUED_CHUNKS: usize = 16;
+
+pub(super) struct Chunk {
+    pub captured: std::time::Instant,
+    pub samples: Vec<i16>,
+}
 
 /// Dropping it removes the capture stream and its links.
 pub struct DesktopAudio {
-    source: NativeAudioSource,
+    _worker: super::lifecycle::Worker,
     stop: pw::channel::Sender<()>,
 }
 
 impl DesktopAudio {
-    /// Fails without a PipeWire server.
-    pub async fn start() -> Result<Self, String> {
-        let source = NativeAudioSource::new(MICROPHONE_OPTIONS, SAMPLE_RATE, CHANNELS, QUEUE_MS);
+    /// Fails without a PipeWire server. Returns `(handle, stereo_48khz_s16_pcm_receiver)`.
+    pub async fn start() -> Result<(Self, mpsc::Receiver<Chunk>), String> {
         let (samples, received) = mpsc::channel(QUEUED_CHUNKS);
         let (stop, stopped) = pw::channel::channel();
         let (ready, started) = oneshot::channel();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("desktop-audio".into())
             .spawn(move || run(samples, stopped, ready))
             .map_err(|error| error.to_string())?;
+        // Own the stop signal even if startup is cancelled before PipeWire is ready.
+        let capture = Self {
+            stop,
+            _worker: super::lifecycle::Worker::new(thread),
+        };
         started
             .await
             .map_err(|_| "the PipeWire thread died".to_owned())??;
-        RUNTIME.spawn(forward(source.clone(), received));
-        Ok(Self { source, stop })
-    }
-
-    pub fn source(&self) -> NativeAudioSource {
-        self.source.clone()
+        Ok((capture, received))
     }
 }
 
@@ -72,31 +63,12 @@ impl Drop for DesktopAudio {
     }
 }
 
-async fn forward(source: NativeAudioSource, mut samples: mpsc::Receiver<Vec<i16>>) {
-    while let Some(samples) = samples.recv().await {
-        let frame = AudioFrame {
-            samples_per_channel: samples.len() as u32 / CHANNELS,
-            data: samples.into(),
-            sample_rate: SAMPLE_RATE,
-            num_channels: CHANNELS,
-        };
-        if let Err(error) = source.capture_frame(&frame).await {
-            eprintln!("voice: desktop audio dropped: {error}");
-            return;
-        }
-    }
-}
-
 /// Runs PipeWire on this thread until `stop` fires.
 fn run(
-    samples: mpsc::Sender<Vec<i16>>,
+    samples: mpsc::Sender<Chunk>,
     stop: pw::channel::Receiver<()>,
     ready: oneshot::Sender<Result<(), String>>,
 ) {
-    if let Err(error) = webrtc_pipewire::load() {
-        ready.send(Err(error.to_owned())).ok();
-        return;
-    }
     pw::init();
     let pipewire = match Capture::open(samples) {
         Ok(pipewire) => pipewire,
@@ -115,8 +87,6 @@ pub(super) fn capture_name() -> String {
     format!("lemon-screen-audio-{}", std::process::id())
 }
 
-/// Everything PipeWire needs kept alive while capturing. Fields drop in
-/// order, and a listener must go before the object it listens to.
 struct Capture {
     _graph_listener: pw::registry::Listener,
     _router: Rc<RefCell<Router>>,
@@ -129,7 +99,7 @@ struct Capture {
 }
 
 impl Capture {
-    fn open(samples: mpsc::Sender<Vec<i16>>) -> Result<Self, pw::Error> {
+    fn open(samples: mpsc::Sender<Chunk>) -> Result<Self, pw::Error> {
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
         let core = context.connect_rc(None)?;
@@ -178,18 +148,31 @@ impl Capture {
                 *pw::keys::MEDIA_CATEGORY => "Capture",
                 *pw::keys::MEDIA_ROLE => "Screen",
                 "node.name" => capture_name().as_str(),
-                // The session manager must leave it alone: linking it to
-                // anything else, such as the speakers' monitor, would echo
-                // the call back to its viewers.
                 "node.autoconnect" => "false",
                 "node.dont-reconnect" => "true",
             },
         )?;
         let stream_listener = stream
             .add_local_listener::<()>()
+            .state_changed({
+                let mainloop = mainloop.clone();
+                move |_, _, _, state| {
+                    if matches!(
+                        state,
+                        pw::stream::StreamState::Error(_) | pw::stream::StreamState::Unconnected
+                    ) {
+                        mainloop.quit();
+                    }
+                }
+            })
             .process(move |stream, _| {
                 if let Some(chunk) = read_samples(stream) {
-                    samples.try_send(chunk).ok();
+                    samples
+                        .try_send(Chunk {
+                            captured: std::time::Instant::now(),
+                            samples: chunk,
+                        })
+                        .ok();
                 }
             })
             .register()?;
@@ -215,13 +198,10 @@ impl Capture {
     }
 }
 
-/// Keeps the links matching the graph as PipeWire announces it.
 struct Router {
     core: pw::core::CoreRc,
     graph: Graph,
     links: HashMap<Link, (pw::proxy::ProxyListener, pw::link::Link)>,
-    /// Links PipeWire refused or removed. They wait for the graph to grow
-    /// before another try, as retrying straight away could repeat forever.
     broken: Rc<RefCell<HashSet<Link>>>,
     nodes: HashMap<u32, (pw::node::NodeListener, pw::node::Node)>,
 }
@@ -229,12 +209,10 @@ struct Router {
 impl Router {
     fn grew(&mut self) {
         let broken = std::mem::take(&mut *self.broken.borrow_mut());
-        // Their proxies go too, or the retry would take them for working links.
         self.links.retain(|link, _| !broken.contains(link));
         self.relink();
     }
 
-    /// A dropped link proxy removes its link, since none of them linger.
     fn relink(&mut self) {
         let wanted = self.graph.links(&capture_name(), std::process::id());
         let broken = self.broken.borrow();
@@ -285,10 +263,6 @@ fn watch_link(
         .register()
 }
 
-/// Adds the node to the graph once its own properties arrive. The registry
-/// leaves out the process id, and an app playing through pipewire-pulse
-/// shares its client with every other, so only the node tells lemon's own
-/// playback apart.
 fn watch_node(
     router: &Rc<RefCell<Router>>,
     registry: &pw::registry::RegistryRc,
@@ -307,7 +281,6 @@ fn watch_node(
         .info({
             let router = Rc::downgrade(router);
             move |info| {
-                // Other updates carry no properties.
                 if !info.change_mask().contains(pw::node::NodeChangeMask::PROPS) {
                     return;
                 }
@@ -332,7 +305,6 @@ fn to_props(dict: Option<&spa::utils::dict::DictRef>) -> Props {
     .unwrap_or_default()
 }
 
-/// Interleaved stereo at 48 kHz, which PipeWire converts to.
 fn audio_format() -> Result<Vec<u8>, pw::Error> {
     let mut info = spa::param::audio::AudioInfoRaw::new();
     info.set_format(spa::param::audio::AudioFormat::F32LE);
@@ -370,4 +342,98 @@ fn read_samples(stream: &pw::stream::Stream) -> Option<Vec<i16>> {
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Child, Command, Stdio};
+    use std::time::Duration;
+
+    use super::*;
+    use crate::runtime::RUNTIME;
+    use crate::voice::audio_io::AudioEngine;
+
+    /// What `pw-link` shows feeding the share's capture, as `node:port` names.
+    fn captured_sources() -> Vec<String> {
+        let output = Command::new("pw-link")
+            .arg("-l")
+            .output()
+            .expect("pw-link runs");
+        let listing = String::from_utf8_lossy(&output.stdout);
+        let capture = capture_name();
+        let mut sources = Vec::new();
+        let mut output_port = "";
+        for line in listing.lines() {
+            match line.trim_start().strip_prefix("|-> ") {
+                Some(input) if input.starts_with(&capture) => sources.push(output_port.to_owned()),
+                Some(_) => {}
+                None if !line.starts_with(' ') => output_port = line,
+                None => {}
+            }
+        }
+        sources
+    }
+
+    struct Player(Child);
+
+    impl Drop for Player {
+        fn drop(&mut self) {
+            self.0.kill().ok();
+            self.0.wait().ok();
+        }
+    }
+
+    #[test]
+    #[ignore = "needs PipeWire"]
+    fn the_share_carries_other_apps_but_not_the_call() {
+        let (_engine, _mic) = AudioEngine::start(
+            false,
+            None,
+            None,
+            100,
+            crate::voice::lifecycle::MicrophoneGate::new(true),
+            Default::default(),
+        )
+        .expect("plays the call");
+        let _other_app = Player(
+            Command::new("pw-cat")
+                .args([
+                    "--playback",
+                    "--raw",
+                    "--format",
+                    "s16",
+                    "--rate",
+                    "48000",
+                    "--channels",
+                    "2",
+                ])
+                .args([
+                    "--properties",
+                    r#"{ "node.name": "lemon-test-other-app" }"#,
+                    "-",
+                ])
+                .stdin(Stdio::from(
+                    std::fs::File::open("/dev/zero").expect("opens"),
+                ))
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("pw-cat runs"),
+        );
+        let (_capture, _samples) = RUNTIME.block_on(DesktopAudio::start()).expect("captures");
+        std::thread::sleep(Duration::from_secs(2));
+
+        let sources = captured_sources();
+        assert!(
+            sources
+                .iter()
+                .any(|port| port.starts_with("lemon-test-other-app:")),
+            "another app's audio is shared: {sources:?}"
+        );
+        assert!(
+            !sources
+                .iter()
+                .any(|port| port.starts_with("lemon-voice-playback:")),
+            "the call is not shared: {sources:?}"
+        );
+    }
 }

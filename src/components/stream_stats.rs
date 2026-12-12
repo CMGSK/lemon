@@ -81,7 +81,41 @@ fn groups(stats: Option<&StreamStats>, streamer: &str) -> Vec<Group> {
         rows: vec![
             ("Codec", v(|v| v.codec.clone())),
             ("Decoder", v(|v| v.decoder.clone())),
+            (
+                "DMA-BUF imports",
+                v(|v| v.imports_per_sec.map(|n| format!("{n:.1} fps"))),
+            ),
+            (
+                "GPU uploads",
+                v(|v| {
+                    v.upload_bytes_per_sec
+                        .map(|n| format!("{:.1} MiB/s", n / 1048576.0))
+                }),
+            ),
+            (
+                "Last received",
+                v(|v| v.ages[0].map(|n| format!("{n} ms ago"))),
+            ),
+            (
+                "Last submitted",
+                v(|v| v.ages[1].map(|n| format!("{n} ms ago"))),
+            ),
+            (
+                "Last decoded",
+                v(|v| v.ages[2].map(|n| format!("{n} ms ago"))),
+            ),
+            (
+                "Last presented",
+                v(|v| v.ages[3].map(|n| format!("{n} ms ago"))),
+            ),
             ("Hardware", v(|v| v.hardware.map(yes_no))),
+            (
+                "Decoder output",
+                v(|v| {
+                    v.dmabuf
+                        .map(|gpu| if gpu { "DMA-BUF" } else { "System memory" }.into())
+                }),
+            ),
             ("Resolution", v(|v| v.resolution.map(resolution))),
             (
                 "FPS recv / dec / out / shown",
@@ -245,7 +279,7 @@ pub fn panel(stats: Option<&StreamStats>, streamer: &str, cx: &App) -> impl Into
 
 #[cfg(test)]
 mod tests {
-    use livekit::prelude::TrackSid;
+    use crate::voice::types::TrackSid;
 
     use super::{Group, badge_details, decoder_kind, groups};
     use crate::voice::stats::{AudioStats, StreamStats, VideoStats};
@@ -296,7 +330,7 @@ mod tests {
     #[test]
     fn panel_rows_format_known_values() {
         let stats = StreamStats {
-            track_sid: TrackSid::try_from("TR_video".to_owned()).unwrap(),
+            track_sid: TrackSid::from("TR_video"),
             video: Some(video()),
             audio: Some(AudioStats {
                 codec: Some("opus".into()),

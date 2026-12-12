@@ -1,6 +1,8 @@
 //! How loud a call plays.
 
-use livekit::prelude::*;
+use super::audio_io::AudioEngine;
+use super::rtc::room::{LiveKitRoom, RemotePublication};
+use super::types::TrackSource;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamAudio {
@@ -18,35 +20,33 @@ impl Default for StreamAudio {
     }
 }
 
-/// Plays at the output volume, and a stream at its own on top. Takes effect
-/// once the publication is subscribed, so it is applied again on each
-/// subscription. A silenced stream's audio is not sent to us.
-pub(super) fn apply(
-    publication: &RemoteTrackPublication,
+/// Plays at the output volume, and a stream at its own on top. A silenced
+/// stream's audio is paused on the server so it isn't downloaded.
+pub(super) async fn apply(
+    room: &LiveKitRoom,
+    audio: Option<&AudioEngine>,
+    publication: &RemotePublication,
     deafened: bool,
     output_volume: u8,
     stream: StreamAudio,
 ) {
-    let Some(RemoteTrack::Audio(track)) = publication.track() else {
-        return;
-    };
     let mut volume = gain(output_volume);
-    if publication.source() == TrackSource::ScreenshareAudio {
-        // It skips the server when the track is already as asked, so nothing
-        // else may turn the track on or off.
-        publication.set_enabled(!deafened && !stream.muted);
+    let enabled = if publication.source == TrackSource::ScreenshareAudio {
+        let enabled = !deafened && !stream.muted;
+        room.set_track_enabled(&publication.sid, enabled).await;
         volume *= gain(stream.volume);
-    } else if deafened {
-        track.disable();
+        enabled
     } else {
-        track.enable();
+        !deafened
+    };
+    if let Some(audio) = audio {
+        audio.set_track_gain(&publication.sid, volume, enabled);
     }
-    webrtc_sys::set_audio_track_volume(&track.rtc_track().id(), volume);
 }
 
 /// Fluxer's curve, under which each step sounds about as loud as the last:
 /// 100% plays audio as sent, and 200% four times as loud.
-fn gain(percent: u8) -> f64 {
+pub(super) fn gain(percent: u8) -> f64 {
     let above_full = (f64::from(percent) - 100.0) / 100.0;
     match percent {
         0 => 0.0,

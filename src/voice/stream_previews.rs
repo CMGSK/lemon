@@ -150,8 +150,8 @@ mod tests {
 
     #[test]
     fn decodes_an_uploaded_preview_as_bgra() {
-        let mut frame = frame_pixels::tests::frame(320, 200, [220, 30, 30]);
-        let jpeg = preview_image::encode(&mut frame).expect("jpeg");
+        let frame = frame_pixels::tests::frame(320, 200, [220, 30, 30]);
+        let jpeg = preview_image::encode(&frame).expect("jpeg");
         let image = decode(&jpeg).expect("decodes");
         let size = image.size(0);
         assert_eq!((size.width.0, size.height.0), (320, 200));

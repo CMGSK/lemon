@@ -4,14 +4,11 @@
 use std::sync::Arc;
 
 use gpui_kit::RenderImage;
-use livekit::webrtc::native::yuv_helper;
-use livekit::webrtc::prelude::{I420Buffer, VideoBuffer as _};
 use tokio::sync::watch;
 
-use crate::feed::Frames;
+use crate::feed::{Frames, Nv12FrameData};
 use crate::runtime::RUNTIME;
 
-/// Converts every frame as it comes, until the receiver is dropped.
 pub fn forward(mut frames: Frames) -> watch::Receiver<Option<Arc<RenderImage>>> {
     let (sender, images) = watch::channel(None);
     RUNTIME.spawn(async move {
@@ -27,29 +24,31 @@ pub fn forward(mut frames: Frames) -> watch::Receiver<Option<Arc<RenderImage>>> 
     images
 }
 
-fn render_image(i420: &I420Buffer) -> Option<Arc<RenderImage>> {
-    let (width, height) = (i420.width(), i420.height());
-    let pixels = image::RgbaImage::from_raw(width, height, i420_to_bgra(i420))?;
+fn render_image(frame: &Nv12FrameData) -> Option<Arc<RenderImage>> {
+    let (width, height) = (frame.width, frame.height);
+    let pixels = image::RgbaImage::from_raw(width, height, nv12_to_bgra(frame))?;
     Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }
 
-/// GPUI stores render images as BGRA, which libyuv calls ARGB.
-fn i420_to_bgra(buffer: &I420Buffer) -> Vec<u8> {
-    let (width, height) = (buffer.width(), buffer.height());
-    let (stride_y, stride_u, stride_v) = buffer.strides();
-    let (y, u, v) = buffer.data();
-    let mut bgra = vec![0; width as usize * height as usize * 4];
-    yuv_helper::i420_to_argb(
-        y,
-        stride_y,
-        u,
-        stride_u,
-        v,
-        stride_v,
-        &mut bgra,
-        width * 4,
-        width as i32,
-        height as i32,
-    );
+fn nv12_to_bgra(frame: &Nv12FrameData) -> Vec<u8> {
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    let (y_plane, uv_plane) = frame.nv12.split_at(w * h);
+    let mut bgra = vec![0u8; w * h * 4];
+    for row in 0..h {
+        let y_row = &y_plane[row * w..(row + 1) * w];
+        let uv_row = &uv_plane[(row / 2) * w..];
+        let out_row = &mut bgra[row * w * 4..(row + 1) * w * 4];
+        for col in 0..w {
+            let y = (i32::from(y_row[col]) - 16).max(0) * 298;
+            let uv_idx = (col / 2) * 2;
+            let u = i32::from(uv_row[uv_idx]) - 128;
+            let v = i32::from(uv_row[uv_idx + 1]) - 128;
+            let dst = &mut out_row[col * 4..col * 4 + 4];
+            dst[0] = ((y + 516 * u + 128) >> 8).clamp(0, 255) as u8;
+            dst[1] = ((y - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
+            dst[2] = ((y + 409 * v + 128) >> 8).clamp(0, 255) as u8;
+            dst[3] = 255;
+        }
+    }
     bgra
 }

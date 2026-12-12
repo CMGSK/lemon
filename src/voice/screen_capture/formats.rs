@@ -8,13 +8,27 @@ use spa::param::format::{FormatProperties, MediaSubtype, MediaType};
 use spa::param::format_utils::parse_format;
 use spa::param::video::{VideoFormat, VideoInfoRaw};
 use spa::pod::serialize::PodSerializer;
-use spa::pod::{ChoiceValue, Object, Pod, Property, PropertyFlags, Value, object, property};
-use spa::utils::{Choice, ChoiceEnum, ChoiceFlags, Fraction, Rectangle, SpaTypes};
+use spa::pod::{
+    CanonicalFixedSizedPod, ChoiceValue, Object, Pod, Property, PropertyFlags, Value, object,
+    property,
+};
+use spa::utils::{Choice, ChoiceEnum, ChoiceFlags, Fraction, Id, Rectangle, SpaTypes};
 
 use super::cpu::PixelFormat;
 
-/// `DRM_FORMAT_MOD_LINEAR`, the only layout VA-API is sure to import.
-const LINEAR: u64 = 0;
+/// The pixel formats we read, most wanted first (8-bit, then 10-bit for HDR/wide-gamut displays).
+const PIXELS: [(PixelFormat, VideoFormat); 10] = [
+    (PixelFormat::Bgrx, VideoFormat::BGRx),
+    (PixelFormat::Bgra, VideoFormat::BGRA),
+    (PixelFormat::Rgbx, VideoFormat::RGBx),
+    (PixelFormat::Rgba, VideoFormat::RGBA),
+    (PixelFormat::Xrgb, VideoFormat::xRGB),
+    (PixelFormat::Argb, VideoFormat::ARGB),
+    (PixelFormat::Xrgb210Le, VideoFormat::xRGB_210LE),
+    (PixelFormat::Argb210Le, VideoFormat::ARGB_210LE),
+    (PixelFormat::Xbgr210Le, VideoFormat::xBGR_210LE),
+    (PixelFormat::Abgr210Le, VideoFormat::ABGR_210LE),
+];
 
 /// The format both sides settled on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,16 +40,25 @@ pub struct Format {
     pub modifier: Option<u64>,
 }
 
-/// The formats to offer, most wanted first: linear DMA-BUFs when `dmabuf`,
-/// then shared memory. Capped at `fps` frames a second.
-pub fn offers(fps: u32, dmabuf: bool) -> Option<Vec<Vec<u8>>> {
+/// The formats to offer, most wanted first: DMA-BUFs in the layouts the GPU
+/// reads, then shared memory. Capped at `fps` frames a second.
+pub fn offers(fps: u32, dmabuf: &[(PixelFormat, Vec<u64>)]) -> Option<Vec<Vec<u8>>> {
     let mut offers = Vec::new();
-    if dmabuf {
-        let mut format = video_format(fps);
-        format.properties.push(linear_modifier());
+    for (pixels, modifiers) in dmabuf {
+        let (Some(&(_, format)), Some(modifiers)) = (
+            PIXELS.iter().find(|(p, _)| p == pixels),
+            modifier_choice(modifiers),
+        ) else {
+            continue;
+        };
+        let mut format = video_format(fps, &[format])?;
+        format.properties.push(modifiers);
         offers.push(serialize(format)?);
     }
-    offers.push(serialize(video_format(fps))?);
+    offers.push(serialize(video_format(
+        fps,
+        &PIXELS.map(|(_, format)| format),
+    )?)?);
     Some(offers)
 }
 
@@ -47,13 +70,7 @@ pub fn parse(pod: &Pod) -> Option<Format> {
     }
     let mut info = VideoInfoRaw::new();
     info.parse(pod).ok()?;
-    let pixels = match info.format() {
-        VideoFormat::BGRx => PixelFormat::Bgrx,
-        VideoFormat::BGRA => PixelFormat::Bgra,
-        VideoFormat::RGBx => PixelFormat::Rgbx,
-        VideoFormat::RGBA => PixelFormat::Rgba,
-        _ => return None,
-    };
+    let (pixels, _) = *PIXELS.iter().find(|(_, format)| *format == info.format())?;
     let size = info.size();
     let has_modifier = info.flags().bits() & spa::sys::SPA_VIDEO_FLAG_MODIFIER != 0;
     Some(Format {
@@ -80,31 +97,20 @@ pub fn buffers(format: &Format) -> Option<Vec<u8>> {
                 ChoiceFlags::empty(),
                 ChoiceEnum::Flags {
                     default: data_types,
-                    flags: Vec::new(),
+                    flags: vec![data_types],
                 },
             ))),
         )],
     })
 }
 
-fn video_format(fps: u32) -> Object {
+fn video_format(fps: u32, formats: &[VideoFormat]) -> Option<Object> {
     let fps = fps.max(1);
-    object!(
+    let mut object = object!(
         SpaTypes::ObjectParamFormat,
         ParamType::EnumFormat,
         property!(FormatProperties::MediaType, Id, MediaType::Video),
         property!(FormatProperties::MediaSubtype, Id, MediaSubtype::Raw),
-        property!(
-            FormatProperties::VideoFormat,
-            Choice,
-            Enum,
-            Id,
-            VideoFormat::BGRx,
-            VideoFormat::BGRx,
-            VideoFormat::BGRA,
-            VideoFormat::RGBx,
-            VideoFormat::RGBA,
-        ),
         property!(
             FormatProperties::VideoSize,
             Choice,
@@ -123,7 +129,9 @@ fn video_format(fps: u32) -> Object {
                 height: 8192
             }
         ),
-        // Frames come when the screen changes, up to the maximum.
+        // Frames come when the screen changes. Keep `max` wide (1000 fps) so
+        // fixed-refresh high-Hz portals (144/165/240 Hz) still negotiate when
+        // the user picks 30/60 fps; `default = fps` still caps portals that honor it.
         property!(
             FormatProperties::VideoFramerate,
             Choice,
@@ -131,7 +139,10 @@ fn video_format(fps: u32) -> Object {
             Fraction,
             Fraction { num: 0, denom: 1 },
             Fraction { num: 0, denom: 1 },
-            Fraction { num: fps, denom: 1 }
+            Fraction {
+                num: 1000,
+                denom: 1
+            }
         ),
         property!(
             FormatProperties::VideoMaxFramerate,
@@ -140,18 +151,46 @@ fn video_format(fps: u32) -> Object {
             Fraction,
             Fraction { num: fps, denom: 1 },
             Fraction { num: 1, denom: 1 },
-            Fraction { num: fps, denom: 1 }
+            Fraction {
+                num: 1000,
+                denom: 1
+            }
         ),
-    )
+    );
+    object.properties.push(Property::new(
+        FormatProperties::VideoFormat.as_raw(),
+        enumeration(
+            formats.iter().map(|format| Id(format.as_raw())),
+            ChoiceValue::Id,
+        )?,
+    ));
+    Some(object)
 }
 
-/// Linear only, and the compositor must agree to it rather than pick.
-fn linear_modifier() -> Property {
-    Property {
+/// One of `modifiers`, which the compositor must pick from. `None` when empty.
+fn modifier_choice(modifiers: &[u64]) -> Option<Property> {
+    Some(Property {
         key: FormatProperties::VideoModifier.as_raw(),
-        flags: PropertyFlags::MANDATORY,
-        value: Value::Long(LINEAR as i64),
-    }
+        flags: PropertyFlags::MANDATORY
+            | PropertyFlags::from_bits_retain(spa::sys::SPA_POD_PROP_FLAG_DONT_FIXATE),
+        value: enumeration(modifiers.iter().map(|&m| m as i64), ChoiceValue::Long)?,
+    })
+}
+
+/// A choice of `values`, the first as the default. `None` when empty.
+fn enumeration<T: CanonicalFixedSizedPod + Copy>(
+    values: impl IntoIterator<Item = T>,
+    choice: fn(Choice<T>) -> ChoiceValue,
+) -> Option<Value> {
+    let alternatives: Vec<T> = values.into_iter().collect();
+    let default = *alternatives.first()?;
+    Some(Value::Choice(choice(Choice(
+        ChoiceFlags::empty(),
+        ChoiceEnum::Enum {
+            default,
+            alternatives,
+        },
+    ))))
 }
 
 fn serialize(object: Object) -> Option<Vec<u8>> {

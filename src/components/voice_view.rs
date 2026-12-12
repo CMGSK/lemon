@@ -1,7 +1,6 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use livekit::prelude::ParticipantIdentity;
 use tokio::sync::watch;
 
 use gpui_kit::assets::IconName;
@@ -27,7 +26,8 @@ use crate::components::window_focus::WindowFocus;
 #[cfg(target_os = "linux")]
 use crate::video_surface::StreamSurface;
 use crate::voice::{
-    CallState, Frame, LiveStream, Nv12Frame, StreamFrameChanged, StreamViewer, VoiceCall, Watching,
+    CallState, Frame, LiveStream, Nv12Frame, ParticipantIdentity, StreamFrameChanged, StreamViewer,
+    VoiceCall, Watching,
 };
 
 const TILE_GAP: f32 = 12.;

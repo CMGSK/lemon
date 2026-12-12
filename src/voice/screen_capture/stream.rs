@@ -13,9 +13,9 @@ use spa::buffer::{ChunkFlags, DataType};
 use spa::param::ParamType;
 use spa::pod::Pod;
 
-use super::cpu::{CpuConverter, RgbImage};
+use super::cpu::{CpuConverter, PixelFormat, RgbImage};
 use super::formats::{self, Format};
-use super::gpu::{DmaBufImage, GpuConverter};
+use super::gpu::{DmaBufImage, GpuConverter, Region};
 use super::publisher::Publisher;
 use std::os::fd::OwnedFd;
 
@@ -138,7 +138,11 @@ impl Capture {
                             return;
                         }
                         StreamState::Error(error) => {
-                            eprintln!("voice: the screen cast failed: {error}");
+                            eprintln!(
+                                "voice: the screen cast failed: {error} (gpu={}, fps={})",
+                                state.gpu.is_some(),
+                                state.fps
+                            );
                         }
                         StreamState::Unconnected if !state.reconnecting => {}
                         StreamState::Unconnected => return,
@@ -190,9 +194,9 @@ impl Capture {
         // borrowed.
         let (fps, dmabuf) = {
             let state = state.borrow();
-            (state.fps, state.gpu.is_some())
+            (state.fps, state.dmabuf_layouts())
         };
-        connect(&stream, node, fps, dmabuf)?;
+        connect(&stream, node, fps, &dmabuf)?;
         Ok(Self {
             _listener: listener,
             stream,
@@ -211,6 +215,14 @@ enum Next {
 }
 
 impl State {
+    /// What DMA-BUFs to ask for: none once the GPU gave up.
+    fn dmabuf_layouts(&self) -> Vec<(PixelFormat, Vec<u64>)> {
+        self.gpu
+            .as_ref()
+            .map(|gpu| gpu.layouts().to_vec())
+            .unwrap_or_default()
+    }
+
     /// Sends the newest frame and drops the older ones, which go back to
     /// the compositor.
     fn process(&mut self, stream: &Stream) -> Next {
@@ -268,28 +280,32 @@ impl State {
         {
             return None;
         }
-        let resolution = self.publisher.settings().resolution;
+        let settings = self.publisher.settings();
+        let resolution = settings.resolution;
         if data.type_() == DataType::DmaBuf {
             let gpu = self.gpu.as_mut()?;
             let image = DmaBufImage {
                 fd: data.fd(),
-                offset: data
-                    .as_raw()
-                    .mapoffset
-                    .checked_add(offset)?
-                    .checked_add(crop_offset)?,
+                offset: data.as_raw().mapoffset.checked_add(offset)?,
                 stride,
-                width,
-                height,
+                width: format.width,
+                height: format.height,
+                visible: Region {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
                 format: format.pixels,
                 modifier: format.modifier?,
             };
-            let Some(buffer) = gpu.convert(&image, resolution) else {
+            let want_gpu = crate::voice::video::will_encode_on_gpu(settings.encoder);
+            let Some(frame) = gpu.convert(&image, resolution, want_gpu) else {
                 eprintln!("voice: the GPU could not convert the screen; using the CPU");
                 self.gpu = None;
                 return Some(Next::Reconnect);
             };
-            self.publisher.send(resolution, buffer);
+            self.publisher.send(resolution, frame);
         } else {
             let start = usize::try_from(offset).ok()?;
             let end = start.checked_add(usize::try_from(size).ok()?)?;
@@ -317,14 +333,19 @@ fn reconnect(stream: &Stream, node: u32, state: &RefCell<State>) -> Result<(), p
         state.reconnecting = true;
         state.format = None;
         state.fps = state.publisher.settings().frame_rate.fps();
-        (state.fps, state.gpu.is_some())
+        (state.fps, state.dmabuf_layouts())
     };
     // Both run the state callback, so the state must not be borrowed here.
     stream.disconnect()?;
-    connect(stream, node, fps, dmabuf)
+    connect(stream, node, fps, &dmabuf)
 }
 
-fn connect(stream: &Stream, node: u32, fps: u32, dmabuf: bool) -> Result<(), pw::Error> {
+fn connect(
+    stream: &Stream,
+    node: u32,
+    fps: u32,
+    dmabuf: &[(PixelFormat, Vec<u64>)],
+) -> Result<(), pw::Error> {
     let offers = formats::offers(fps, dmabuf).ok_or(pw::Error::CreationFailed)?;
     let mut params = offers
         .iter()

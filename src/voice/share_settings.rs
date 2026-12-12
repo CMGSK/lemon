@@ -1,5 +1,6 @@
+use str0m::format::Codec;
+
 use crate::api::ShareLimits;
-use livekit::options::{VideoCodec, VideoEncoderBackend};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShareSettings {
@@ -45,11 +46,12 @@ const BITRATE_1080P60: f64 = 12_000_000.0;
 const MIN_BITRATE: f64 = 1_000_000.0;
 
 impl ShareSettings {
-    /// Bits per second for frames of this size.
+    /// Bits per second for frames of this size, at most the server's limit.
     pub fn bitrate(&self, width: u32, height: u32) -> u64 {
         let pixels = f64::from(width) * f64::from(height) / (1920.0 * 1080.0);
         let rate = (f64::from(self.frame_rate.fps()) / 60.0).sqrt();
-        ((BITRATE_1080P60 * pixels * rate).max(MIN_BITRATE) as u64).min(self.limits.bitrate)
+        ((BITRATE_1080P60 * pixels * rate * self.encoder.efficiency()).max(MIN_BITRATE) as u64)
+            .min(self.limits.bitrate)
     }
 }
 
@@ -80,7 +82,6 @@ impl Resolution {
             Self::P1080 => (1920, 1080),
             Self::P1440 => (2560, 1440),
             Self::Source => {
-                // Fluxer gives Source a 4K pixel budget regardless of aspect ratio.
                 let scale = (3840.0 * 2160.0 / (f64::from(width) * f64::from(height)))
                     .sqrt()
                     .min(1.0);
@@ -129,25 +130,28 @@ pub enum Encoder {
     H264Cpu,
     /// On the GPU where it encodes VP9 (VA-API on Intel), else libvpx.
     Vp9,
-    /// On the GPU where it encodes AV1 (VA-API, NVENC), else libaom.
+    /// On the GPU where it encodes AV1 (VA-API), else libaom.
     Av1,
 }
 
 impl Encoder {
     pub const ALL: [Self; 4] = [Self::H264Gpu, Self::H264Cpu, Self::Vp9, Self::Av1];
 
-    pub(super) fn codec(self) -> VideoCodec {
+    pub(super) fn codec(self) -> Codec {
         match self {
-            Self::H264Gpu | Self::H264Cpu => VideoCodec::H264,
-            Self::Vp9 => VideoCodec::VP9,
-            Self::Av1 => VideoCodec::AV1,
+            Self::H264Gpu | Self::H264Cpu => Codec::H264,
+            Self::Vp9 => Codec::Vp9,
+            Self::Av1 => Codec::Av1,
         }
     }
 
-    pub(super) fn backend(self) -> VideoEncoderBackend {
+    /// The share of H264's bitrate this codec needs to look about as good.
+    /// Rough figures for hardware encoders on screen content.
+    fn efficiency(self) -> f64 {
         match self {
-            Self::H264Gpu | Self::Vp9 | Self::Av1 => VideoEncoderBackend::Hardware,
-            Self::H264Cpu => VideoEncoderBackend::Software,
+            Self::H264Gpu | Self::H264Cpu => 1.0,
+            Self::Vp9 => 0.75,
+            Self::Av1 => 0.65,
         }
     }
 }
@@ -188,9 +192,7 @@ mod tests {
         assert_eq!(Resolution::P1080.fit(3840, 2160), (1920, 1080));
         assert_eq!(Resolution::P720.fit(2560, 1440), (1280, 720));
         assert_eq!(Resolution::P480.fit(1920, 1080), (854, 480));
-        // Ultrawide is bound by width.
         assert_eq!(Resolution::P1080.fit(5120, 1440), (1920, 540));
-        // Portrait is bound by height.
         assert_eq!(Resolution::P1080.fit(1440, 2560), (608, 1080));
     }
 
@@ -208,29 +210,15 @@ mod tests {
     }
 
     #[test]
-    fn a_downgrade_limits_capture_and_every_published_codec() {
-        use super::super::share::video_options;
-        let limits = ShareLimits {
-            bitrate: 2_500_000,
-            height: 1300,
-            fps: 59,
+    fn newer_codecs_need_fewer_bits_for_the_same_picture() {
+        let with = |encoder| ShareSettings {
+            encoder,
+            ..ShareSettings::for_test_instance()
         };
-        for encoder in Encoder::ALL {
-            let requested = ShareSettings {
-                encoder,
-                resolution: Resolution::Source,
-                frame_rate: FrameRate::Fps120,
-                ..ShareSettings::for_test_instance()
-            };
-            let settings = requested.with_limits(limits);
-            assert!(settings.allowed());
-            assert_eq!(settings.resolution, Resolution::P1080);
-            assert_eq!(settings.frame_rate, FrameRate::Fps30);
-            let (w, h) = settings.resolution.fit(3840, 2160);
-            assert_eq!((w, h), (1920, 1080));
-            let encoding = video_options(settings, w, h).video_encoding.unwrap();
-            assert_eq!(encoding.max_bitrate, limits.bitrate);
-            assert_eq!(encoding.max_framerate, 30.);
-        }
+        let h264 = with(Encoder::H264Gpu).bitrate(1920, 1080);
+        let vp9 = with(Encoder::Vp9).bitrate(1920, 1080);
+        let av1 = with(Encoder::Av1).bitrate(1920, 1080);
+        assert!(av1 < vp9 && vp9 < h264);
+        assert_eq!(with(Encoder::Av1).bitrate(3840, 2160), 31_200_000);
     }
 }

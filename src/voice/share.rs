@@ -1,31 +1,35 @@
-//! Our own screen share: the captured screen and the desktop audio,
-//! published to the room once the first frame arrives, so a cancelled
-//! picker publishes nothing. It runs on a task of its own, so publishing
-//! never holds up the room.
+//! Our own screen share: the captured screen and desktop audio, encoded with
+//! GStreamer VA-API / Opus and published straight to `LiveKitRoom`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use super::lifecycle::{AudioRetry, Transmission};
+use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
-use livekit::options::{AudioEncoding, TrackPublishOptions, VideoEncoding};
-use livekit::prelude::*;
-use livekit::webrtc::audio_source::RtcAudioSource;
-use livekit::webrtc::video_source::native::NativeVideoSource;
-use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
-use tokio::sync::{mpsc, watch};
+use str0m::media::{Frequency, MediaTime};
+use tokio::sync::{Notify, mpsc, watch};
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::connection::VoiceEvent;
 use super::desktop_audio::DesktopAudio;
-use super::screen_capture::{CaptureEvent, PreviewFrames, ScreenCapture};
+use super::opus::{FRAME_SAMPLES, OpusEncoder};
+use super::rate_controller::RateController;
+use super::rtc::room::{LiveKitRoom, PublishedTrack};
+use super::screen_capture::{CaptureEvent, LocalVideoSource, PreviewFrames, ScreenCapture};
 use super::share_settings::{Resolution, ShareSettings};
-use super::share_upload::ShareUpload;
+use super::types::{TrackSource, VideoResolution};
+use super::video::VideoEncoder;
 use crate::runtime::RUNTIME;
 
-/// Fluxer's stream audio bitrate. Stereo music sounds no better above it,
-/// and RED doubles what is sent.
-const AUDIO_BITRATE: u64 = 128_000;
+mod audio_worker;
+mod video_worker;
+use audio_worker::{AudioInput, AudioWorker};
+use video_worker::VideoWorker;
 /// Groups the video and audio so viewers play them in sync.
 const STREAM: &str = "screen_share";
 
-/// Tells one share from the next, so the call can ignore the events of a
-/// share it already stopped.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShareId(u64);
 
@@ -35,44 +39,48 @@ impl ShareId {
     }
 }
 
-/// Dropping it stops capturing at once, and unpublishes once any publish
-/// under way is done.
+/// Dropping it stops capturing at once and unpublishes the tracks.
 pub struct Share {
     settings: watch::Sender<ShareSettings>,
+    keyframe_tx: watch::Sender<Option<PublishedTrack>>,
     _capture: ScreenCapture,
+    _stop: DropGuard,
 }
 
 impl Share {
-    /// Opens the screen picker where the system has one. Sends
-    /// [`VoiceEvent::ShareStarted`] once viewers can see it, and
-    /// [`VoiceEvent::ShareEnded`] if it ends before it is dropped.
     pub fn start(
         id: ShareId,
         settings: ShareSettings,
-        local: LocalParticipant,
+        room: LiveKitRoom,
         events: UnboundedSender<VoiceEvent>,
+        cancel: CancellationToken,
     ) -> Self {
-        let (sender, settings) = watch::channel(settings);
-        let (capture, captured) = ScreenCapture::start(settings.clone());
+        let (sender, settings_rx) = watch::channel(settings);
+        let (keyframe_tx, keyframe_rx) = watch::channel(None);
+        let (capture, captured) = ScreenCapture::start(settings_rx.clone());
         let publisher = Publisher {
             id,
-            local,
+            room,
             events,
-            settings,
+            settings: settings_rx,
             captured,
+            cancel: cancel.clone(),
             preview: capture.preview_frames(),
+            keyframe_rx,
             source: None,
             video: None,
             audio: None,
+            audio_retry: Default::default(),
         };
         RUNTIME.spawn(publisher.run());
         Self {
             settings: sender,
+            keyframe_tx,
             _capture: capture,
+            _stop: cancel.drop_guard(),
         }
     }
 
-    /// Viewers see the share pause while it republishes.
     pub fn configure(&self, settings: ShareSettings) {
         self.settings.send_if_modified(|current| {
             let changed = *current != settings;
@@ -80,70 +88,63 @@ impl Share {
             changed
         });
     }
+
+    pub fn request_keyframe(&self, track: PublishedTrack) {
+        let _ = self.keyframe_tx.send(Some(track));
+    }
 }
 
 struct Publisher {
+    cancel: CancellationToken,
     id: ShareId,
-    local: LocalParticipant,
+    room: LiveKitRoom,
     events: UnboundedSender<VoiceEvent>,
-    /// Closes once the [`Share`] is dropped.
     settings: watch::Receiver<ShareSettings>,
     captured: mpsc::UnboundedReceiver<CaptureEvent>,
     preview: PreviewFrames,
-    source: Option<(Resolution, NativeVideoSource)>,
-    video: Option<PublishedVideo>,
-    /// Published with the first video, and kept as the video republishes.
-    audio: Option<(DesktopAudio, LocalAudioTrack)>,
-}
-
-/// The tracks are kept rather than their ids, which change when the room
-/// reconnects and republishes them.
-struct PublishedVideo {
-    track: LocalVideoTrack,
-    size: VideoResolution,
-    settings: ShareSettings,
-    _upload: ShareUpload,
-}
-
-impl PublishedVideo {
-    /// Applies a change that only moves the bitrate ceiling to the running
-    /// track, so viewers see no pause. Anything else needs a republish.
-    fn retune(&mut self, settings: ShareSettings) -> bool {
-        let same_stream = ShareSettings {
-            limits: self.settings.limits,
-            ..settings
-        } == self.settings;
-        let bitrate = settings.bitrate(self.size.width, self.size.height);
-        if !same_stream
-            || !webrtc_sys::set_sender_max_bitrate(&self.track.rtc_track().id(), Some(bitrate))
-        {
-            return false;
-        }
-        self._upload = ShareUpload::reserve(bitrate);
-        self.settings = settings;
-        true
-    }
+    keyframe_rx: watch::Receiver<Option<PublishedTrack>>,
+    source: Option<(Resolution, LocalVideoSource)>,
+    video: Option<VideoWorker>,
+    audio: Option<AudioWorker>,
+    audio_retry: AudioRetry,
 }
 
 impl Publisher {
     async fn run(mut self) {
         let mut announced = false;
+        let mut health = tokio::time::interval(Duration::from_secs(1));
         loop {
             let source_changed = tokio::select! {
+                _ = self.cancel.cancelled() => break,
+                _ = health.tick() => {
+                    if self.video.as_ref().is_some_and(VideoWorker::is_finished) { break; }
+                    self.check_audio().await;
+                    continue;
+                }
                 event = self.captured.recv() => match event {
                     Some(CaptureEvent::Started(resolution, source)) => {
                         self.source = Some((resolution, source));
                         true
-                    },
+                    }
                     Some(CaptureEvent::Ended) | None => break,
                 },
                 changed = self.settings.changed() => match changed {
                     Ok(()) => false,
                     Err(_) => break,
                 },
+                Ok(()) = self.keyframe_rx.changed() => {
+                    let Some(track) = *self.keyframe_rx.borrow_and_update() else { continue };
+                    if let Some(video) = &self.video {
+                        video.request_keyframe(track);
+                    }
+                    continue;
+                }
             };
             if let Err(error) = self.configure(source_changed).await {
                 eprintln!("voice: screen share failed: {error}");
+                break;
+            }
+            if self.stopped() {
                 break;
             }
             if !announced && self.video.is_some() {
@@ -153,30 +154,32 @@ impl Publisher {
                 announced = true;
             }
         }
+        let notify = !self.stopped();
+        self.cancel.cancel();
         self.unpublish().await;
-        if !self.stopped() {
+        if notify {
             self.events
                 .unbounded_send(VoiceEvent::ShareEnded(self.id))
                 .ok();
         }
     }
 
-    /// Whether the [`Share`] was dropped, which also ends the capture.
     fn stopped(&self) -> bool {
-        self.settings.has_changed().is_err()
+        self.cancel.is_cancelled() || self.settings.has_changed().is_err()
     }
 
-    async fn configure(&mut self, source_changed: bool) -> RoomResult<()> {
+    async fn configure(&mut self, source_changed: bool) -> Result<()> {
         let settings = *self.settings.borrow_and_update();
         if !source_changed
             && let Some(video) = &mut self.video
-            && (video.settings == settings || video.retune(settings))
+            && video.retune(&self.room, settings)
         {
             return Ok(());
         }
-        self.unpublish_video().await?;
-        // A downgrade can reach the publisher before capture produces its
-        // first smaller frame. Hold publication until the source matches.
+        self.unpublish_video().await;
+        if self.stopped() {
+            return Ok(());
+        }
         let Some((resolution, source)) = &self.source else {
             return Ok(());
         };
@@ -188,101 +191,137 @@ impl Publisher {
 
     async fn publish_video(
         &mut self,
-        source: NativeVideoSource,
+        source: LocalVideoSource,
         settings: ShareSettings,
-    ) -> RoomResult<()> {
-        let size = source.video_resolution();
-        let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source));
-        let upload = ShareUpload::reserve(settings.bitrate(size.width, size.height));
-        self.local
-            .publish_track(
-                LocalTrack::Video(track.clone()),
-                video_options(settings, size.width, size.height),
+    ) -> Result<()> {
+        let size = source.resolution();
+        let bitrate = settings.bitrate(size.width, size.height);
+        let codec = settings.encoder.codec();
+
+        let track = self
+            .room
+            .publish_video_track(
+                "screen",
+                TrackSource::Screenshare,
+                codec,
+                size,
+                bitrate.min(u32::MAX as u64) as u32,
+                STREAM,
             )
             .await?;
-        self.video = Some(PublishedVideo {
+
+        if self.stopped() {
+            let _ = self.room.unpublish_track(track).await;
+            return Ok(());
+        }
+        // Keep `minimum = 0` so str0m doesn't flood the uplink with dummy
+        // padding packets on static screens; `desired` still drives probing.
+        self.room
+            .set_publisher_bwe(0, RateController::probe_target(bitrate));
+
+        match VideoWorker::start(
+            self.room.clone(),
             track,
-            size,
+            source,
             settings,
-            _upload: upload,
-        });
-        if self.audio.is_none() && !self.stopped() {
+            self.cancel.child_token(),
+        ) {
+            Ok(worker) => self.video = Some(worker),
+            Err(error) => {
+                let _ = self.room.unpublish_track(track).await;
+                return Err(error.into());
+            }
+        }
+        if self.audio.is_none() && !self.stopped() && self.audio_retry.can_start(Instant::now()) {
             self.publish_audio().await;
         }
         Ok(())
     }
 
-    async fn unpublish_video(&mut self) -> RoomResult<()> {
-        if let Some(video) = &self.video {
-            self.local.unpublish_track(&video.track.sid()).await?;
-            self.video = None;
+    async fn unpublish_video(&mut self) {
+        if let Some(video) = self.video.take() {
+            let track = video.stop().await;
+            let _ = self.room.unpublish_track(track).await;
         }
-        Ok(())
+    }
+    async fn check_audio(&mut self) {
+        if self.audio.as_ref().is_some_and(AudioWorker::is_finished) {
+            self.audio_failed();
+            self.unpublish_audio().await;
+        } else if self.video.is_some()
+            && self.audio.is_none()
+            && self.audio_retry.ready(Instant::now())
+            && !self.stopped()
+        {
+            self.publish_audio().await;
+        }
+    }
+
+    fn audio_failed(&mut self) {
+        self.audio_retry.failed(Instant::now());
+        let _ = self
+            .events
+            .unbounded_send(VoiceEvent::ShareAudioUnavailable(self.id, true));
     }
 
     async fn publish_audio(&mut self) {
-        let audio = match DesktopAudio::start().await {
-            Ok(audio) => audio,
+        let input = match AudioInput::open(self.cancel.child_token()).await {
+            Ok(input) => input,
             Err(error) => {
                 eprintln!("voice: sharing without audio: {error}");
+                self.audio_failed();
                 return;
             }
         };
-        let track = LocalAudioTrack::create_audio_track(
-            "screen-audio",
-            RtcAudioSource::Native(audio.source()),
-        );
-        let options = TrackPublishOptions {
-            source: TrackSource::ScreenshareAudio,
-            audio_encoding: Some(AudioEncoding {
-                max_bitrate: AUDIO_BITRATE,
-            }),
-            red: true,
-            dtx: false,
-            stream: STREAM.into(),
-            ..Default::default()
-        };
-        match self
-            .local
-            .publish_track(LocalTrack::Audio(track.clone()), options)
+        if self.stopped() {
+            return;
+        }
+        let track = match self
+            .room
+            .publish_audio_track(
+                "screen-audio",
+                TrackSource::ScreenshareAudio,
+                true,
+                STREAM,
+                false,
+            )
             .await
         {
-            Ok(_) => self.audio = Some((audio, track)),
-            Err(error) => eprintln!("voice: sharing without audio: {error}"),
+            Ok(track) => track,
+            Err(error) => {
+                eprintln!("voice: sharing without audio: {error}");
+                self.audio_failed();
+                return;
+            }
+        };
+
+        if self.stopped() {
+            let _ = self.room.unpublish_track(track).await;
+            return;
+        }
+
+        match input.start(self.room.clone(), track) {
+            Ok(worker) => {
+                self.audio = Some(worker);
+                let _ = self
+                    .events
+                    .unbounded_send(VoiceEvent::ShareAudioUnavailable(self.id, false));
+            }
+            Err(error) => {
+                eprintln!("voice: desktop audio worker failed: {error}");
+                self.audio_failed();
+                let _ = self.room.unpublish_track(track).await;
+            }
         }
     }
-
-    /// The desktop audio stops first, so it never plays on while the room
-    /// is slow to answer.
+    async fn unpublish_audio(&mut self) {
+        if let Some(audio) = self.audio.take() {
+            let track = audio.stop().await;
+            let _ = self.room.unpublish_track(track).await;
+        }
+    }
     async fn unpublish(&mut self) {
-        let audio = self.audio.take().map(|(capture, track)| {
-            drop(capture);
-            track
-        });
-        if let Some(video) = &self.video {
-            self.local.unpublish_track(&video.track.sid()).await.ok();
-        }
-        if let Some(track) = audio {
-            self.local.unpublish_track(&track.sid()).await.ok();
-        }
-    }
-}
-
-pub(super) fn video_options(
-    settings: ShareSettings,
-    width: u32,
-    height: u32,
-) -> TrackPublishOptions {
-    TrackPublishOptions {
-        source: TrackSource::Screenshare,
-        video_codec: settings.encoder.codec(),
-        video_encoder: settings.encoder.backend(),
-        video_encoding: Some(VideoEncoding {
-            max_bitrate: settings.bitrate(width, height),
-            max_framerate: f64::from(settings.frame_rate.fps()),
-        }),
-        simulcast: false,
-        stream: STREAM.into(),
-        ..Default::default()
+        self.unpublish_audio().await;
+        self.unpublish_video().await;
     }
 }

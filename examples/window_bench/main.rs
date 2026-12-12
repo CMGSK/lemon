@@ -32,8 +32,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use livekit::webrtc::video_source::VideoResolution;
 use serde_json::json;
+
+#[derive(Clone, Copy, Debug)]
+pub struct VideoResolution {
+    pub width: u32,
+    pub height: u32,
+}
 
 use metrics::Sample;
 use pacing::Pacing;

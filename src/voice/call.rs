@@ -6,7 +6,6 @@ use std::collections::HashSet;
 
 use futures::StreamExt as _;
 use gpui_kit::*;
-use livekit::prelude::ParticipantIdentity;
 use tokio::sync::watch;
 
 use super::audio::StreamVolumes;
@@ -20,6 +19,7 @@ use super::share::ShareId;
 use super::share_settings::ShareSettings;
 use super::stats::StreamStats;
 use super::stream_previews::StreamPreviews;
+use super::types::ParticipantIdentity;
 use super::viewers::StreamViewer;
 use crate::api::{
     CallLimits, ChannelId, Gateway, GuildId, Session, StreamKey, VoiceServer, VoiceSession,
@@ -63,6 +63,9 @@ pub struct Live {
     streams: Vec<LiveStream>,
     watching: Option<Watching>,
     sharing: Sharing,
+    share_audio_failed: bool,
+    remote_audio_failed: bool,
+    devices: Option<super::audio_io::DeviceStatus>,
     /// The latest share asked for, whose events are the only ones that count.
     share_id: ShareId,
     /// Set while our share is live.
@@ -100,6 +103,22 @@ impl EventEmitter<StreamFrameChanged> for VoiceCall {}
 impl EventEmitter<CallEvent> for VoiceCall {}
 
 impl Live {
+    pub fn audio_warning(&self) -> Option<&'static str> {
+        if let Some(status) = self.devices {
+            match (status.input, status.output) {
+                (Some(false), false) => return Some("Microphone and speakers unavailable"),
+                (Some(false), _) => return Some("Microphone unavailable"),
+                (_, false) => return Some("Speakers unavailable"),
+                _ => {}
+            }
+        }
+        if self.share_audio_failed {
+            return Some("Sharing without audio");
+        }
+        self.remote_audio_failed
+            .then_some("Some call audio unavailable")
+    }
+
     pub fn streams(&self) -> &[LiveStream] {
         &self.streams
     }
@@ -266,8 +285,9 @@ impl VoiceCall {
                 bitrate: self.mic_bitrate,
             },
             AppSettings::get(cx).audio.clone(),
+            self.muted(),
+            self.deafened(),
         );
-        connection.mute(self.muted(), self.deafened);
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this.update(cx, |this, cx| this.apply(event, cx)).is_err() {
@@ -291,6 +311,9 @@ impl VoiceCall {
                 streams: Vec::new(),
                 watching: None,
                 sharing: Sharing::Off,
+                share_audio_failed: false,
+                remote_audio_failed: false,
+                devices: None,
                 share_id: ShareId::default(),
                 preview: None,
                 frames,
@@ -430,7 +453,9 @@ impl VoiceCall {
         };
         match event {
             // Events of a share stopped before, which already shows as off.
-            VoiceEvent::ShareStarted(id, _) | VoiceEvent::ShareEnded(id)
+            VoiceEvent::ShareStarted(id, _)
+            | VoiceEvent::ShareEnded(id)
+            | VoiceEvent::ShareAudioUnavailable(id, _)
                 if id != live.share_id || live.sharing == Sharing::Off =>
             {
                 return;
@@ -481,6 +506,9 @@ impl VoiceCall {
                 };
                 watching.stats = Some(stats);
             }
+            VoiceEvent::ShareAudioUnavailable(_, failed) => live.share_audio_failed = failed,
+            VoiceEvent::RemoteAudioUnavailable(failed) => live.remote_audio_failed = failed,
+            VoiceEvent::Devices(status) => live.devices = Some(status),
             VoiceEvent::Speaking(speaking) => self.speaking = speaking,
             VoiceEvent::Disconnected(reason) => {
                 self.set_state(
@@ -545,6 +573,9 @@ impl VoiceCall {
 fn set_sharing(voice: &mut VoiceSession, live: &mut Live, sharing: Sharing) {
     let was_live = live.sharing == Sharing::Live;
     live.sharing = sharing;
+    if sharing == Sharing::Off {
+        live.share_audio_failed = false;
+    }
     if sharing != Sharing::Live {
         live.preview = None;
     }

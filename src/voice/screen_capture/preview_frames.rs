@@ -1,132 +1,139 @@
-//! Still frames of the share, taken from the frames it publishes, for the
-//! preview shown to those not watching it.
+//! Still frames of the share, handed straight from the capture pipeline
+//! without blocking or copying on the capture thread.
 
-use livekit::webrtc::prelude::{I420Buffer, VideoBuffer};
-use livekit::webrtc::video_frame::native::{NativeBuffer, VideoFrameBufferExt as _};
+use std::sync::{Arc, Mutex};
+
 use tokio::sync::{mpsc, oneshot};
-#[cfg(target_os = "linux")]
-use webrtc_sys::video_frame_buffer::ffi::read_dmabuf_i420;
 
-type Request = oneshot::Sender<I420Buffer>;
+use super::cpu::{CapturedFrame, FrameData};
 
-/// Asks the capture for a copy of its next frame.
+/// A captured frame handed to preview consumers (`SelfView`, `PreviewUploader`).
+/// Holds an `Arc<CapturedFrame>` so handing it off on the capture thread is a
+/// single refcount bump with zero VRAM readback or pixel copy.
 #[derive(Debug, Clone)]
-pub struct PreviewFrames(mpsc::UnboundedSender<Request>);
+pub struct PreviewFrame(Arc<CapturedFrame>);
+
+impl PreviewFrame {
+    pub fn from_captured(frame: Arc<CapturedFrame>) -> Self {
+        Self(frame)
+    }
+
+    pub fn captured(&self) -> &CapturedFrame {
+        &self.0
+    }
+}
+
+type Request = oneshot::Sender<PreviewFrame>;
+
+/// Asks the capture for a handle to its next frame.
+#[derive(Debug, Clone)]
+pub struct PreviewFrames(mpsc::Sender<Request>);
 
 impl PreviewFrames {
     /// `None` once the capture ended, or when the frame could not be read.
-    pub async fn next(&self) -> Option<I420Buffer> {
+    pub async fn next(&self) -> Option<PreviewFrame> {
         let (request, frame) = oneshot::channel();
-        self.0.send(request).ok()?;
+        self.0.send(request).await.ok()?;
         frame.await.ok()
     }
 }
 
 /// Answers [`PreviewFrames`] with the frames passing through the capture.
-pub struct PreviewTap(mpsc::UnboundedReceiver<Request>);
+#[derive(Clone)]
+pub struct PreviewTap(Arc<Mutex<mpsc::Receiver<Request>>>);
 
 pub fn channel() -> (PreviewFrames, PreviewTap) {
-    let (requests, received) = mpsc::unbounded_channel();
-    (PreviewFrames(requests), PreviewTap(received))
+    let (requests, received) = mpsc::channel(4);
+    (
+        PreviewFrames(requests),
+        PreviewTap(Arc::new(Mutex::new(received))),
+    )
 }
 
 impl PreviewTap {
-    /// Copies `buffer` for the oldest request still waiting, if any.
-    pub fn answer(&mut self, buffer: &dyn VideoBuffer) {
-        while let Ok(request) = self.0.try_recv() {
+    /// Answers all waiting preview requests with `frame` in O(1) (`Arc::clone`).
+    pub fn answer(&self, frame: &Arc<CapturedFrame>) {
+        let Ok(mut rx) = self.0.lock() else {
+            return;
+        };
+        let mut readable = None;
+        while let Ok(request) = rx.try_recv() {
             if request.is_closed() {
                 continue;
             }
-            if let Some(frame) = copy(buffer) {
-                request.send(frame).ok();
+            if *readable.get_or_insert_with(|| is_readable(frame)) {
+                request
+                    .send(PreviewFrame::from_captured(Arc::clone(frame)))
+                    .ok();
             }
-            return;
         }
     }
 }
 
-/// `None` for a buffer the CPU cannot read, such as a GPU surface whose
-/// readback failed.
-fn copy(buffer: &dyn VideoBuffer) -> Option<I420Buffer> {
-    if let Some(native) = buffer.as_native() {
-        return read_native(native);
+fn is_readable(frame: &CapturedFrame) -> bool {
+    if frame.width == 0 || frame.height == 0 {
+        return false;
     }
-    Some(buffer.as_i420()?.to_i420())
-}
-
-#[cfg(target_os = "linux")]
-fn read_native(native: &NativeBuffer) -> Option<I420Buffer> {
-    let fd = native.get_dmabuf_fd()?;
-    let (width, height) = (native.width(), native.height());
-    let mut frame = I420Buffer::new(width, height);
-    let (stride_y, stride_u, stride_v) = frame.strides();
-    let (y, u, v) = frame.data_mut();
-    let read = read_dmabuf_i420(
-        fd,
-        width as i32,
-        height as i32,
-        y,
-        stride_y as i32,
-        u,
-        stride_u as i32,
-        v,
-        stride_v as i32,
-    );
-    read.then_some(frame)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn read_native(_: &NativeBuffer) -> Option<I420Buffer> {
-    None
+    match &frame.data {
+        FrameData::Cpu(nv12) => {
+            let stride_uv = frame.width.div_ceil(2) * 2;
+            let Some(y_len) = (frame.width as usize).checked_mul(frame.height as usize) else {
+                return false;
+            };
+            let Some(uv_len) = (stride_uv as usize).checked_mul(frame.height.div_ceil(2) as usize)
+            else {
+                return false;
+            };
+            nv12.len() >= y_len + uv_len
+        }
+        FrameData::Gpu { sample, .. } => sample.caps().is_some() && sample.buffer().is_some(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::os::fd::AsRawFd as _;
-
-    use livekit::webrtc::prelude::VideoResolution;
-    use livekit::webrtc::video_frame::native::DmaBufPixelFormat;
-
     use super::*;
 
-    fn pattern(width: u32, height: u32) -> I420Buffer {
-        let mut frame = I420Buffer::new(width, height);
-        let (y, u, v) = frame.data_mut();
-        for (index, byte) in y.iter_mut().enumerate() {
+    fn pattern(width: u32, height: u32) -> Arc<CapturedFrame> {
+        let y_len = (width * height) as usize;
+        let uv_len = (width.div_ceil(2) * 2 * height.div_ceil(2)) as usize;
+        let mut nv12 = vec![0u8; y_len + uv_len];
+        for (index, byte) in nv12[..y_len].iter_mut().enumerate() {
             *byte = (index % 251) as u8;
         }
-        u.fill(90);
-        v.fill(200);
-        frame
+        for pair in nv12[y_len..].as_chunks_mut::<2>().0 {
+            pair[0] = 90;
+            pair[1] = 200;
+        }
+        Arc::new(CapturedFrame {
+            width,
+            height,
+            data: FrameData::Cpu(nv12),
+        })
     }
 
     #[tokio::test]
     async fn answers_a_request_with_the_next_frame() {
-        let (frames, mut tap) = channel();
-        let source = pattern(33, 17);
+        let (frames, tap) = channel();
+        let source = pattern(34, 18);
         let next = tokio::spawn(async move { frames.next().await });
         while !next.is_finished() {
             tap.answer(&source);
             tokio::task::yield_now().await;
         }
-        let frame = next.await.unwrap().expect("a copy of the frame");
-        assert_eq!((frame.width(), frame.height()), (33, 17));
-        assert_eq!(frame.data(), source.data());
+        let frame = next.await.unwrap().expect("a handle to the frame");
+        assert_eq!((frame.captured().width, frame.captured().height), (34, 18));
+        assert_eq!(frame.captured().cpu_nv12(), source.cpu_nv12());
     }
 
     #[tokio::test]
     async fn an_unreadable_frame_answers_none() {
-        let (frames, mut tap) = channel();
-        // Not a VA-API surface, so only Jetson could map it.
-        let file = std::fs::File::open("/dev/null").unwrap();
-        let unreadable = NativeBuffer::from_dmabuf(
-            file.as_raw_fd(),
-            VideoResolution {
-                width: 64,
-                height: 64,
-            },
-            DmaBufPixelFormat::NV12,
-        );
+        let (frames, tap) = channel();
+        let unreadable = Arc::new(CapturedFrame {
+            width: 64,
+            height: 64,
+            data: FrameData::Cpu(Vec::new()),
+        });
         let next = tokio::spawn(async move { frames.next().await });
         while !next.is_finished() {
             tap.answer(&unreadable);

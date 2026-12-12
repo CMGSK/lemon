@@ -2,9 +2,8 @@
 
 use std::collections::HashMap;
 
-use livekit::prelude::ParticipantIdentity;
-
 use super::playback::StreamAudio;
+use super::types::ParticipantIdentity;
 
 #[derive(Default)]
 pub(super) struct StreamVolumes {

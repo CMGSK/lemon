@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result, anyhow};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle, RawWindowHandle};
 
 use super::dmabuf;
-use crate::voice::Nv12Frame;
+use crate::voice::{Colorimetry, Nv12Frame};
 
 /// The native surface to present to, and the display connection it lives on.
 #[derive(Debug, Clone, Copy)]
@@ -40,6 +40,8 @@ pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    color_buf: wgpu::Buffer,
+    colorimetry: Colorimetry,
     planes: Option<Planes>,
     /// Whether frames in video memory are sampled there, not copied.
     zero_copy: bool,
@@ -80,6 +82,7 @@ impl Renderer {
         let (device, queue) = pollster(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("stream_surface"),
             required_features: dmabuf::feature(&adapter),
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))?;
         let capabilities = surface.get_capabilities(&adapter);
@@ -153,6 +156,16 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -187,6 +200,14 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let colorimetry = Colorimetry::BT709_LIMITED;
+        let color_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nv12_color"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&color_buf, 0, &color_uniform_bytes(colorimetry));
         Ok(Self {
             surface,
             device,
@@ -196,28 +217,39 @@ impl Renderer {
             pipeline,
             layout,
             sampler,
+            color_buf,
+            colorimetry,
             planes: None,
             zero_copy,
         })
     }
 
     /// Matches the surface to its size on screen, in device pixels.
-    pub fn resize(&mut self, (width, height): (u32, u32)) {
+    /// Returns `true` when the surface configuration actually changed.
+    pub fn resize(&mut self, (width, height): (u32, u32)) -> bool {
         if width == 0 || height == 0 {
-            return;
+            return false;
         }
         if (width, height) == (self.config.width, self.config.height) && self.configured {
-            return;
+            return false;
         }
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.configured = true;
+        true
     }
 
     /// Makes `frame` the one to draw: sampled where the GPU decoded it when
     /// possible, else copied into the plane textures.
-    pub fn show(&mut self, frame: Arc<Nv12Frame>) {
+    /// NV12 payload bytes uploaded, or zero when both planes were imported.
+    pub fn show(&mut self, frame: Arc<Nv12Frame>) -> u64 {
+        let colorimetry = frame.colorimetry();
+        if colorimetry != self.colorimetry {
+            self.colorimetry = colorimetry;
+            self.queue
+                .write_buffer(&self.color_buf, 0, &color_uniform_bytes(colorimetry));
+        }
         if self.zero_copy
             && let Some(dmabuf) = frame.dmabuf()
         {
@@ -225,7 +257,7 @@ impl Renderer {
                 Ok([luma, chroma]) => {
                     let planes = self.bind(frame.size(), luma, chroma, Some(frame));
                     self.replace(planes);
-                    return;
+                    return 0;
                 }
                 Err(error) => {
                     eprintln!("stream surface: copying frames, as importing one failed: {error:#}");
@@ -234,6 +266,8 @@ impl Renderer {
             }
         }
         self.upload(&frame);
+        let (w, h) = frame.size();
+        u64::from(w) * u64::from(h) + 2 * u64::from(w.div_ceil(2)) * u64::from(h.div_ceil(2))
     }
 
     /// Holds an imported frame until the GPU has drawn it for the last time.
@@ -346,6 +380,10 @@ impl Renderer {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.color_buf.as_entire_binding(),
+                },
             ],
         });
         Planes {
@@ -396,6 +434,9 @@ impl Renderer {
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
+        // Reap finished `on_submitted_work_done` callbacks promptly so VA-API
+        // surfaces return to the decoder's buffer pool without waiting.
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 }
 
@@ -406,6 +447,16 @@ impl Drop for Renderer {
             eprintln!("stream surface: GPU not idle: {error}");
         }
     }
+}
+
+fn color_uniform_bytes(colorimetry: Colorimetry) -> [u8; 32] {
+    let [y_off, y_scale, rv, gu, gv, bu] = colorimetry.yuv_to_rgb_coeffs();
+    let floats = [y_off, y_scale, rv, gu, gv, bu, 0.0, 0.0];
+    let mut bytes = [0u8; 32];
+    for (chunk, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(floats) {
+        *chunk = f.to_le_bytes();
+    }
+    bytes
 }
 
 fn pollster<T, E: std::fmt::Display>(future: impl Future<Output = Result<T, E>>) -> Result<T> {
