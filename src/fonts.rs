@@ -2,6 +2,7 @@
 //! its UI in Plex too, renamed "Fluxer Sans", "Fluxer Sans SC" and so on.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use gpui_kit::base::{Root, RootPlugin};
 use gpui_kit::component::Theme;
@@ -24,13 +25,20 @@ const KR: &str = "IBM Plex Sans KR";
 /// `--font-sans` in its `packages/fonts/css/variables.css`.
 const FALLBACKS: [&str; 4] = [SC, TC, JP, KR];
 
-/// The weights the UI uses, plus italic.
-const FILES: [&[u8]; 22] = [
+/// Small Latin + Mono TTFs (~1.2 MB), loaded synchronously before opening the
+/// window so first paint uses IBM Plex immediately.
+const PRIMARY_FILES: [&[u8]; 6] = [
     include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Italic.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Bold.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
+];
+
+/// Large CJK OTF fallbacks (~64.8 MB), registered asynchronously off the main
+/// thread after the window opens.
+const CJK_FILES: [&[u8]; 16] = [
     include_bytes!("../assets/fonts/IBMPlexSansJP-Regular.otf"),
     include_bytes!("../assets/fonts/IBMPlexSansJP-Medium.otf"),
     include_bytes!("../assets/fonts/IBMPlexSansJP-SemiBold.otf"),
@@ -47,14 +55,17 @@ const FILES: [&[u8]; 22] = [
     include_bytes!("../assets/fonts/IBMPlexSansTC-Medium.otf"),
     include_bytes!("../assets/fonts/IBMPlexSansTC-SemiBold.otf"),
     include_bytes!("../assets/fonts/IBMPlexSansTC-Bold.otf"),
-    include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
 ];
 
-/// Call once the theme exists and before opening a window. A theme file
-/// that names its own fonts still overrides these.
+static CACHED_FALLBACKS: LazyLock<FontFallbacks> =
+    LazyLock::new(|| FontFallbacks::from_fonts(FALLBACKS.map(Into::into).to_vec()));
+
+/// Call once the theme exists and before opening a window. Loads the small
+/// primary Latin/Mono faces synchronously and registers the 65 MB CJK fallback
+/// faces asynchronously off the main thread.
 pub fn init(cx: &mut App) {
-    let fonts = FILES.into_iter().map(Cow::Borrowed).collect();
-    if let Err(error) = cx.text_system().add_fonts(fonts) {
+    let primary = PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect();
+    if let Err(error) = cx.text_system().add_fonts(primary) {
         eprintln!("fonts: couldn't load IBM Plex, using the system font: {error}");
         return;
     }
@@ -63,6 +74,21 @@ pub fn init(cx: &mut App) {
         theme.mono_font_family = MONO.into();
     });
     Root::register_plugin(cx, |_, _| Fallbacks);
+
+    let text_system = cx.text_system().clone();
+    let task = cx.background_executor().spawn(async move {
+        let cjk = CJK_FILES.into_iter().map(Cow::Borrowed).collect();
+        text_system.add_fonts(cjk)
+    });
+    cx.spawn(async move |cx| match task.await {
+        Ok(()) => {
+            cx.update(|cx| cx.refresh_windows());
+        }
+        Err(error) => {
+            eprintln!("fonts: couldn't load IBM Plex CJK fallbacks: {error}");
+        }
+    })
+    .detach();
 }
 
 /// Gives every window's text the CJK Plex fonts for the characters its own
@@ -78,9 +104,7 @@ impl Render for Fallbacks {
 
 impl RootPlugin for Fallbacks {
     fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, _: &mut App) {
-        surface.text_style().font_fallbacks = Some(FontFallbacks::from_fonts(
-            FALLBACKS.map(Into::into).to_vec(),
-        ));
+        surface.text_style().font_fallbacks = Some(CACHED_FALLBACKS.clone());
     }
 
     fn has_open_layers(&self, _: &App) -> bool {
@@ -95,7 +119,7 @@ mod tests {
     #[test]
     fn bundled_files_are_the_families_the_ui_names() {
         let mut fonts = fontdb::Database::new();
-        for file in FILES {
+        for file in PRIMARY_FILES.into_iter().chain(CJK_FILES) {
             fonts.load_font_data(file.to_vec());
         }
         let face = |family: &'static str, weight: u16, style: fontdb::Style| {
@@ -133,7 +157,7 @@ mod tests {
     #[test]
     fn cjk_comes_from_the_fallbacks() {
         let mut fonts = fontdb::Database::new();
-        for file in FILES {
+        for file in PRIMARY_FILES.into_iter().chain(CJK_FILES) {
             fonts.load_font_data(file.to_vec());
         }
         let covers = |family: &str, c: char| {

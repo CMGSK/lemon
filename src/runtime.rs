@@ -8,8 +8,14 @@ use gpui_kit::{Context, Task, Window};
 use crate::api;
 use crate::disk_cache::{self, DiskCache};
 
-pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> =
-    LazyLock::new(|| tokio::runtime::Runtime::new().expect("failed to start the tokio runtime"));
+pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8));
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()
+        .expect("failed to start the tokio runtime")
+});
 
 /// Dropping the returned task drops the result unseen, so a view that keeps
 /// only its latest task never applies a stale response.
@@ -41,7 +47,7 @@ pub struct ImageClient {
 impl ImageClient {
     pub fn new() -> Arc<Self> {
         let cache = dirs::cache_dir().and_then(|dir| {
-            DiskCache::open(dir.join("lemon").join("media"), disk_cache::BUDGET).ok()
+            DiskCache::open_async(dir.join("lemon").join("media"), disk_cache::BUDGET).ok()
         });
         Arc::new(Self {
             http: reqwest::Client::new(),
@@ -64,9 +70,10 @@ impl HttpClient for ImageClient {
         request: Request<AsyncBody>,
     ) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
         let (parts, body) = request.into_parts();
+        let url = parts.uri.to_string();
         let cache = match (&self.cache, &body.0) {
             (Some(cache), Inner::Empty) if parts.method == Method::GET => {
-                Some((cache.clone(), disk_cache::cache_key(&parts.uri.to_string())))
+                Some((cache.clone(), disk_cache::cache_key(&url)))
             }
             _ => None,
         };
@@ -79,11 +86,9 @@ impl HttpClient for ImageClient {
                 });
             }
         };
-        let request = self
-            .http
-            .request(parts.method, parts.uri.to_string())
-            .headers(parts.headers)
-            .body(body);
+        let http = self.http.clone();
+        let method = parts.method;
+        let headers = parts.headers;
         let response = RUNTIME.spawn(async move {
             if let Some((cache, key)) = &cache {
                 let (cache, key) = (cache.clone(), key.clone());
@@ -94,7 +99,12 @@ impl HttpClient for ImageClient {
                     );
                 }
             }
-            let response = request.send().await?;
+            let response = http
+                .request(method, url)
+                .headers(headers)
+                .body(body)
+                .send()
+                .await?;
             let status = response.status();
             let mut builder = Response::builder().status(status);
             if let Some(headers) = builder.headers_mut() {

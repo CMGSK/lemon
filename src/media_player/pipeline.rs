@@ -49,6 +49,14 @@ pub struct Pipeline {
     duration: OnceLock<Duration>,
 }
 
+/// Warms GStreamer initialization off the main thread during startup so the
+/// first window opens immediately without blocking on plugin scanning.
+pub fn warm() {
+    crate::runtime::RUNTIME.spawn_blocking(|| {
+        let _ = available();
+    });
+}
+
 /// Whether GStreamer and the elements every clip needs are installed.
 pub fn available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();

@@ -1,13 +1,17 @@
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
 pub const BUDGET: u64 = 1 << 30;
+
+/// Only refresh a file's mtime on cache hits once it is at least this old,
+/// eliminating `futimens` metadata writes on repeated reads during scrolling.
+const TOUCH_INTERVAL: Duration = Duration::from_secs(60);
 
 const SIGNED_PARAMS: [&str; 4] = ["ex", "is", "hm", "uc"];
 
@@ -40,31 +44,63 @@ pub fn cache_key(url: &str) -> String {
 }
 
 impl DiskCache {
+    #[cfg(test)]
     pub fn open(dir: PathBuf, budget: u64) -> io::Result<Arc<Self>> {
         fs::create_dir_all(&dir)?;
-        let mut used = 0;
-        for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy().ends_with(".tmp") {
-                fs::remove_file(entry.path())?;
-            } else {
-                used += entry.metadata()?.len();
-            }
-        }
-        Ok(Arc::new(Self {
+        let cache = Arc::new(Self {
             dir,
             budget,
-            used: AtomicU64::new(used),
+            used: AtomicU64::new(0),
             evicting: AtomicBool::new(false),
-        }))
+        });
+        cache.scan_existing()?;
+        Ok(cache)
+    }
+
+    /// Opens the cache directory immediately without blocking the caller on a
+    /// full directory scan, reconciling `.tmp` leftovers and byte usage on a
+    /// background worker thread.
+    pub fn open_async(dir: PathBuf, budget: u64) -> io::Result<Arc<Self>> {
+        fs::create_dir_all(&dir)?;
+        let cache = Arc::new(Self {
+            dir,
+            budget,
+            used: AtomicU64::new(0),
+            evicting: AtomicBool::new(false),
+        });
+        let bg = cache.clone();
+        crate::runtime::RUNTIME.spawn_blocking(move || {
+            let _ = bg.scan_existing();
+        });
+        Ok(cache)
+    }
+
+    fn scan_existing(&self) -> io::Result<()> {
+        let mut used = 0;
+        for entry in fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().ends_with(".tmp") {
+                let _ = fs::remove_file(entry.path());
+            } else if let Ok(meta) = entry.metadata() {
+                used += meta.len();
+            }
+        }
+        self.used.fetch_add(used, Ordering::Relaxed);
+        Ok(())
     }
 
     pub fn get(&self, key: &str) -> Option<Vec<u8>> {
         let path = self.path(key);
-        let bytes = fs::read(&path).ok()?;
-        File::open(&path)
-            .and_then(|file| file.set_modified(SystemTime::now()))
-            .ok();
+        let mut file = File::open(&path).ok()?;
+        let meta = file.metadata().ok();
+        let mut bytes = Vec::with_capacity(meta.as_ref().map_or(0, |m| m.len() as usize));
+        file.read_to_end(&mut bytes).ok()?;
+        if let Some(modified) = meta.and_then(|m| m.modified().ok()) {
+            let now = SystemTime::now();
+            if now.duration_since(modified).unwrap_or_default() >= TOUCH_INTERVAL {
+                let _ = file.set_modified(now);
+            }
+        }
         Some(bytes)
     }
 
@@ -119,8 +155,15 @@ impl DiskCache {
     }
 
     fn path(&self, key: &str) -> PathBuf {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let hash = Sha256::digest(key.as_bytes());
-        let name: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut buf = [0u8; 64];
+        for (i, &byte) in hash.iter().enumerate() {
+            buf[i * 2] = HEX[(byte >> 4) as usize];
+            buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+        }
+        // SAFETY: `HEX` contains only ASCII bytes.
+        let name = unsafe { std::str::from_utf8_unchecked(&buf) };
         self.dir.join(name)
     }
 }
@@ -228,5 +271,79 @@ mod tests {
         assert!(dir.path().join("kept").exists());
         cache.put("new", &[0; 10]).unwrap();
         assert!(!dir.path().join("kept").exists());
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use std::hint::black_box;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use gpui_kit::{HeadlessAppContext, assets, init, platform};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    #[ignore = "benchmark: measures DiskCache startup/read throughput, fonts::init, and EmojiFont::find"]
+    fn cold_startup_benchmark() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_count = 5_000usize;
+        let payload = [42u8; 256];
+        let keys: Vec<String> = (0..file_count)
+            .map(|i| format!("https://media.fluxer.app/avatars/{i}/hash.webp?size=64"))
+            .collect();
+
+        // Populate 5,000 cache entries before timing startup open + reads.
+        {
+            let seed = DiskCache::open(dir.path().into(), BUDGET).unwrap();
+            for key in &keys {
+                seed.put(key, &payload).unwrap();
+            }
+        }
+
+        // 1. Main-thread startup open latency (5,000 files on disk)
+        let t_open = Instant::now();
+        let cache = open_for_startup(dir.path().into(), BUDGET).unwrap();
+        let open_ms = t_open.elapsed().as_secs_f64() * 1e3;
+
+        // 2. 5,000 cache hit reads
+        let t_get = Instant::now();
+        for key in &keys {
+            let bytes = cache.get(black_box(key)).expect("cache hit");
+            black_box(bytes);
+        }
+        let get_5k_ms = t_get.elapsed().as_secs_f64() * 1e3;
+
+        // 3. `fonts::init(cx)` main-thread blocking latency
+        let mut cx = HeadlessAppContext::with_platform(
+            platform::current_platform(true).text_system(),
+            Arc::new(assets::AllAssets),
+            platform::current_headless_renderer,
+        );
+        cx.update(init);
+        let t_fonts = Instant::now();
+        cx.update(crate::fonts::init);
+        let fonts_init_ms = t_fonts.elapsed().as_secs_f64() * 1e3;
+
+        // 4. `EmojiFont::find()` latency
+        let t_emoji_font = Instant::now();
+        let found = crate::emoji::EmojiFont::find().is_some();
+        let emoji_font_ms = t_emoji_font.elapsed().as_secs_f64() * 1e3;
+
+        let report = json!({
+            "files": file_count,
+            "disk_cache_open_ms": (open_ms * 1000.0).round() / 1000.0,
+            "disk_cache_get_5k_ms": (get_5k_ms * 100.0).round() / 100.0,
+            "fonts_init_ms": (fonts_init_ms * 100.0).round() / 100.0,
+            "emoji_font_found": found,
+            "emoji_font_find_ms": (emoji_font_ms * 100.0).round() / 100.0,
+        });
+        println!("BENCH {report}");
+    }
+
+    fn open_for_startup(dir: PathBuf, budget: u64) -> io::Result<Arc<DiskCache>> {
+        DiskCache::open_async(dir, budget)
     }
 }
