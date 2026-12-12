@@ -381,7 +381,7 @@ impl SessionAudio {
         if let Some(old) = self.remote_audio.remove(&sid) {
             self.retire_audio(&sid, old);
         }
-        let (tx, mut rx) = tokio_mpsc::channel::<(Arc<[u8]>, u64, Instant)>(5);
+        let (tx, mut rx) = tokio_mpsc::channel::<(Arc<[u8]>, u64, Instant)>(16);
         let active = Arc::new(std::sync::Mutex::new(true));
         let running = active.clone();
         let audio = self.audio.as_ref().map(|engine| engine.playback());
@@ -389,47 +389,42 @@ impl SessionAudio {
         let conn_for_thread = connection_id.clone();
         let sid_for_thread = sid.clone();
 
+        let skip_when_deafened = connection_id.is_none();
+        let audio_check = audio.clone();
         RUNTIME.spawn(async move {
-            let opened = tokio::task::spawn_blocking(move || {
-                OpusDecoder::new(move |pcm| {
-                    let guard = running.lock().unwrap();
-                    if !*guard {
-                        return;
-                    }
-                    if let Some(conn) = &conn_for_thread {
-                        speaking.note_remote(conn, pcm);
-                    }
-                    if let Some(audio) = &audio {
-                        audio.push_remote_pcm(&sid_for_thread, pcm);
-                    }
-                })
-            })
-            .await;
-            let decoder = match opened {
-                Ok(Ok(decoder)) => decoder,
-                Ok(Err(error)) => {
+            let decoder = match OpusDecoder::new(move |pcm| {
+                let guard = running.lock().unwrap();
+                if !*guard {
+                    return;
+                }
+                if let Some(conn) = &conn_for_thread {
+                    speaking.note_remote(conn, pcm);
+                }
+                if let Some(audio) = &audio {
+                    audio.push_remote_pcm(&sid_for_thread, pcm);
+                }
+            }) {
+                Ok(decoder) => decoder,
+                Err(error) => {
                     eprintln!("voice: failed to open audio decoder: {error}");
                     return;
                 }
-                Err(error) => {
-                    eprintln!("voice: audio decoder task failed: {error}");
-                    return;
-                }
             };
-            let mut health=tokio::time::interval(Duration::from_secs(1));
-            loop {
-                tokio::select! {
-                    _=health.tick()=>if decoder.failed(){eprintln!("voice: Opus decoder pipeline stopped");break;},
-                    packet=rx.recv()=>{
-                        let Some((pkt,pts_ns,received))=packet else{break;};
-                        if received.elapsed()<=Duration::from_millis(100) && let Err(error)=decoder.push(pkt,pts_ns){
-                            eprintln!("voice: Opus decode failed: {error}");
-                            break;
-                        }
-                    }
+            while let Some((pkt, pts_ns, received)) = rx.recv().await {
+                if skip_when_deafened
+                    && audio_check
+                        .as_ref()
+                        .is_some_and(|audio| audio.is_deafened())
+                {
+                    continue;
+                }
+                if received.elapsed() <= Duration::from_millis(200)
+                    && let Err(error) = decoder.push(pkt, pts_ns)
+                {
+                    eprintln!("voice: Opus decode failed: {error}");
+                    break;
                 }
             }
-            tokio::task::spawn_blocking(move || drop(decoder));
         });
 
         self.remote_audio.insert(

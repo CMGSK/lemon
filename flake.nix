@@ -35,6 +35,8 @@
         freetype
         # str0m DTLS/SRTP crypto backend.
         openssl
+        # Direct libopus voice encoding and decoding.
+        libopus
       ]
       ++ gstPackages;
       # Plays videos and gifv embeds inline, and encodes/decodes voice Opus
