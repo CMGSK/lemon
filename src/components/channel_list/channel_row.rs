@@ -5,6 +5,7 @@ use gpui_kit::*;
 use super::channel_icon::channel_icon;
 use crate::api::ChannelKind;
 use crate::components::ClickHandler;
+use crate::components::context_menu::channel_menu;
 use crate::components::emoji_text::EmojiText;
 
 #[derive(IntoElement)]
@@ -45,7 +46,7 @@ impl RenderOnce for ChannelRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (accent, foreground) = (theme.sidebar_accent, theme.foreground);
-        div()
+        let row = div()
             .id(self.id)
             .mt(px(1.))
             .mx_2()
@@ -76,6 +77,7 @@ impl RenderOnce for ChannelRow {
             )
             .when_some(self.on_click, |row, handler| {
                 row.cursor_pointer().on_click(handler)
-            })
+            });
+        channel_menu(row, self.kind)
     }
 }

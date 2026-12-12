@@ -4,6 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::chat::Author;
+use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
@@ -23,6 +24,7 @@ pub struct VoiceMemberRow {
     speaking: bool,
     /// This session's own connection.
     current: bool,
+    show_watch_stream: bool,
 }
 
 impl VoiceMemberRow {
@@ -35,6 +37,7 @@ impl VoiceMemberRow {
             deafened: false,
             speaking: false,
             current: false,
+            show_watch_stream: false,
         }
     }
 
@@ -53,6 +56,11 @@ impl VoiceMemberRow {
         self.current = current;
         self
     }
+
+    pub fn show_watch_stream(mut self, show: bool) -> Self {
+        self.show_watch_stream = show;
+        self
+    }
 }
 
 impl RenderOnce for VoiceMemberRow {
@@ -65,7 +73,7 @@ impl RenderOnce for VoiceMemberRow {
         );
         let avatar =
             UserAvatar::new(self.author.name.clone(), self.author.avatar.clone()).size(px(AVATAR));
-        opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
+        let row = opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
             .flex()
             .items_center()
             .gap_1p5()
@@ -107,7 +115,7 @@ impl RenderOnce for VoiceMemberRow {
                     .text_sm()
                     .line_height(px(20.))
                     .font_medium()
-                    .child(EmojiText::new(self.author.name)),
+                    .child(EmojiText::new(self.author.name.clone())),
             )
             .when(self.muted || self.deafened, |row| {
                 row.child(
@@ -124,6 +132,7 @@ impl RenderOnce for VoiceMemberRow {
                             icons.child(Icon::new(IconName::HeadphoneOff).size_4())
                         }),
                 )
-            })
+            });
+        UserMenu::attach_with_stream(row, &self.author, self.show_watch_stream)
     }
 }

@@ -289,7 +289,7 @@ impl ChannelView {
             let continues_group = this.timeline.continues_group(index);
             // let callback refere to the view without keeping it alive
             let image_view = view.downgrade();
-            let mut row = MessageRow::new(index, entry, continues_group)
+            let mut row = MessageRow::new(entry, continues_group)
                 .mentioned(entry.mentions(&this.me.id))
                 .on_image_preview(move |preview, cx| {
                     image_view.update(cx, |_, cx| cx.emit(preview)).ok();

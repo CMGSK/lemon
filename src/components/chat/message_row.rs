@@ -16,6 +16,7 @@ use super::embed_card::EmbedCard;
 use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
 use crate::components::ClickHandler;
+use crate::components::context_menu::{UserMenu, message_menu};
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
@@ -28,6 +29,7 @@ pub struct MessageRow {
     author: Author,
     time: SharedString,
     body: Option<Body>,
+    source_text: SharedString,
     attachments: Vec<Attachment>,
     embeds: Vec<EmbedView>,
     status: Status,
@@ -47,17 +49,24 @@ enum Status {
 }
 
 impl MessageRow {
-    pub fn new(index: usize, entry: &Entry, continues_group: bool) -> Self {
-        let status = match &entry.delivery {
-            Delivery::Sent(_) => Status::Sent,
-            Delivery::Sending(_) => Status::Sending,
-            Delivery::Failed { error, .. } => Status::Failed(error.clone()),
+    pub fn new(entry: &Entry, continues_group: bool) -> Self {
+        // A row's index can change when history is loaded or another message is removed.
+        // Keep the open menu attached to the message that was right-clicked.
+        let (kind, key, status) = match &entry.delivery {
+            Delivery::Sent(id) => ("message", id.as_str(), Status::Sent),
+            Delivery::Sending(nonce) => ("pending-message", nonce.as_str(), Status::Sending),
+            Delivery::Failed { nonce, error } => (
+                "pending-message",
+                nonce.as_str(),
+                Status::Failed(error.clone()),
+            ),
         };
         Self {
-            id: ElementId::NamedInteger("message".into(), index as u64),
+            id: format!("{kind}-{key}").into(),
             author: entry.author.clone(),
             time: entry.time_label.clone(),
             body: entry.body.clone(),
+            source_text: entry.source_text.clone(),
             attachments: entry.attachments.clone(),
             embeds: entry.embeds.clone(),
             status,
@@ -122,8 +131,12 @@ impl RenderOnce for MessageRow {
                     .id("author-avatar")
                     .child(UserAvatar::new(name, avatar).playing(self.playing));
                 this.child(match self.on_profile.clone() {
-                    Some(on_profile) => opens_profile(avatar, self.author.clone(), on_profile),
-                    None => avatar,
+                    Some(on_profile) => UserMenu::attach(
+                        opens_profile(avatar, self.author.clone(), on_profile),
+                        &self.author,
+                    )
+                    .into_any_element(),
+                    None => avatar.into_any_element(),
                 })
             });
 
@@ -144,6 +157,7 @@ impl RenderOnce for MessageRow {
             PictureFrame::new(id, picture)
                 .playing(self.playing)
                 .on_preview(self.on_image_preview.clone())
+                .with_message_menu(self.source_text.clone())
                 .into_any_element()
         };
         let attachments = (!self.attachments.is_empty()).then(|| {
@@ -172,10 +186,12 @@ impl RenderOnce for MessageRow {
                         EmbedView::Clip(clip) => ClipFrame::new(("embed", index), clip)
                             .playing(self.playing)
                             .into_any_element(),
-                        EmbedView::Card(card) => EmbedCard::new(("embed", index), *card)
-                            .playing(self.playing)
-                            .on_preview(self.on_image_preview.clone())
-                            .into_any_element(),
+                        EmbedView::Card(card) => {
+                            EmbedCard::new(("embed", index), *card, self.source_text.clone())
+                                .playing(self.playing)
+                                .on_preview(self.on_image_preview.clone())
+                                .into_any_element()
+                        }
                     }),
             )
         });
@@ -215,7 +231,7 @@ impl RenderOnce for MessageRow {
                 .bg(mention)
         });
 
-        h_flex()
+        let row = h_flex()
             .id(self.id)
             .relative()
             .w_full()
@@ -238,7 +254,8 @@ impl RenderOnce for MessageRow {
                     .children(attachments)
                     .children(embeds)
                     .children(failure),
-            )
+            );
+        message_menu(row, self.source_text)
     }
 }
 

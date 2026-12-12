@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 use self::member_list::{MemberList, MemberRow, Row, viewport_ranges};
 use crate::api::{ChannelId, GuildId, MemberListUpdate, MemberRange, Session, UserId};
+use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::presence::Presence;
 use crate::components::presence_avatar::PresenceAvatar;
@@ -277,7 +278,7 @@ impl MemberListView {
                     .h(px(ROW_HEIGHT))
                     .w_full()
                     .justify_center()
-                    .child(row),
+                    .child(UserMenu::attach(row, &member.user)),
             )
             .into_any_element()
     }

@@ -193,6 +193,7 @@ impl ChannelList {
             return None;
         }
         let call = self.call.as_ref().map(|(call, _)| call.read(cx));
+        let joined = call.is_some_and(|call| call.channel_id() == channel);
         let on_profile = emit_from(cx.weak_entity());
         let rows = members.into_iter().map(|member| {
             let id = member.connection_id.as_ref();
@@ -206,6 +207,7 @@ impl ChannelList {
             .muted(member.muted, member.deafened)
             .speaking(speaking)
             .current(current)
+            .show_watch_stream(joined && !current)
         });
         // Fluxer indents the list 1.5rem, putting avatars 1rem past channel icons.
         let list = div()

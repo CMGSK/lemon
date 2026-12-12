@@ -18,15 +18,17 @@ const GROUP: &str = "embed-card";
 pub struct EmbedCard {
     id: ElementId,
     card: Card,
+    message_text: SharedString,
     playing: bool,
     on_preview: Option<ImagePreviewHandler>,
 }
 
 impl EmbedCard {
-    pub fn new(id: impl Into<ElementId>, card: Card) -> Self {
+    pub fn new(id: impl Into<ElementId>, card: Card, message_text: SharedString) -> Self {
         Self {
             id: id.into(),
             card,
+            message_text,
             playing: false,
             on_preview: None,
         }
@@ -98,6 +100,7 @@ impl RenderOnce for EmbedCard {
                             .radius(px(0.))
                             .playing(self.playing)
                             .on_preview(self.on_preview.clone())
+                            .with_message_menu(self.message_text.clone())
                     })),
             );
 
@@ -117,6 +120,7 @@ impl RenderOnce for EmbedCard {
                 media,
                 playing: self.playing,
                 on_preview: self.on_preview,
+                message_text: self.message_text,
                 border,
             }))
             .children(footer.map(|footer| {

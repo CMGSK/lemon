@@ -1,8 +1,8 @@
 use gpui_kit::component::{ActiveTheme as _, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::timeline::Author;
+use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 
@@ -54,20 +54,24 @@ impl RenderOnce for AuthorLine {
             line_height,
             window,
         );
+        let name = div()
+            .id("author-name")
+            .text_size(NAME_SIZE)
+            .font_weight(FontWeight::MEDIUM)
+            .child(EmojiText::new(self.author.name.clone()));
+        let name = match self.on_profile {
+            Some(on_profile) => UserMenu::attach(
+                opens_profile(name, self.author.clone(), on_profile).hover(|name| name.underline()),
+                &self.author,
+            )
+            .into_any_element(),
+            None => name.into_any_element(),
+        };
         h_flex()
             .items_start()
             .gap_2()
             .line_height(line_height)
-            .child(
-                div()
-                    .id("author-name")
-                    .text_size(NAME_SIZE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(EmojiText::new(self.author.name.clone()))
-                    .when_some(self.on_profile, |name, on_profile| {
-                        opens_profile(name, self.author, on_profile).hover(|name| name.underline())
-                    }),
-            )
+            .child(name)
             .child(
                 div()
                     .relative()

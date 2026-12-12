@@ -16,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::call_controls;
+use crate::components::context_menu::stream_menu;
 use crate::components::stream_stats;
 #[cfg(target_os = "linux")]
 use crate::components::stream_surface::stream_surface;
@@ -119,7 +120,8 @@ impl VoiceView {
             .map(|member| {
                 let connection_id = member.connection_id.clone();
                 let speaking = call.speaking().contains(connection_id.as_ref());
-                let card = VoiceMemberCard::new(member, speaking);
+                let current = call.connection_id() == Some(connection_id.as_ref());
+                let card = VoiceMemberCard::new(member, speaking, !current);
                 if call.live_share() == Some(connection_id.as_ref()) {
                     let paused = !self.focus.read(cx).is_focused();
                     if !paused {
@@ -202,6 +204,16 @@ impl VoiceView {
                     .child(stream_stats::panel(stats, &streamer, cx)),
             )
         });
+        // Native video covers hitboxes in the base layer. Put the menu's
+        // trigger above it without moving the video itself.
+        let menu_trigger = deferred(stream_menu(
+            div()
+                .id(("watched-stream", video.entity_id()))
+                .absolute()
+                .inset_0(),
+            &self.call,
+            &watching.streamer,
+        ));
         let screen = div()
             .relative()
             .size_full()
@@ -209,6 +221,7 @@ impl VoiceView {
             .items_center()
             .justify_center()
             .child(video.clone())
+            .child(menu_trigger)
             .child(deferred(div().absolute().top_2().left_2().child(
                 stream_stats::badge(stats.and_then(|s| s.video.as_ref()), cx),
             )))
