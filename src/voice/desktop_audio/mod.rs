@@ -26,6 +26,7 @@ const QUEUED_CHUNKS: usize = 16;
 
 /// Dropping it removes the capture stream and its links.
 pub struct DesktopAudio {
+    _worker: super::lifecycle::Worker,
     stop: pw::channel::Sender<()>,
 }
 
@@ -35,14 +36,19 @@ impl DesktopAudio {
         let (samples, received) = mpsc::channel(QUEUED_CHUNKS);
         let (stop, stopped) = pw::channel::channel();
         let (ready, started) = oneshot::channel();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("desktop-audio".into())
             .spawn(move || run(samples, stopped, ready))
             .map_err(|error| error.to_string())?;
+        // Own the stop signal even if startup is cancelled before PipeWire is ready.
+        let capture = Self {
+            stop,
+            _worker: super::lifecycle::Worker::new(thread),
+        };
         started
             .await
             .map_err(|_| "the PipeWire thread died".to_owned())??;
-        Ok((Self { stop }, received))
+        Ok((capture, received))
     }
 }
 

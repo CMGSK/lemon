@@ -101,13 +101,13 @@ pub(super) async fn run(
                         send_trickles(&signal, &[candidate], proto::SignalTarget::Publisher).await;
                     }
                     Some(PeerEvent::KeyframeRequest { mid }) => {
-                        let track = shared.publications.lock().unwrap().by_mid(mid);
+                        let track = shared.publisher.by_mid(mid);
                         if let Some(track) = track {
                             let _ = event_tx.send(RoomEvent::KeyframeRequested(track));
                         }
                     }
                     Some(PeerEvent::BweEstimate(bps)) => {
-                        shared.egress_estimate.store(bps, Ordering::Relaxed);
+                        shared.publisher.estimate(bps);
                     }
                     Some(_) => {}
                     None => break "publisher peer closed".to_owned(),
@@ -121,7 +121,7 @@ pub(super) async fn run(
                                 let reason = format!("{:?}", leave.reason());
                                 match leave_action(&leave) {
                                     Action::Disconnect => {
-                                        shared.cancel_negotiation().await;
+                                        shared.publisher.cancel();
                                         let _ = event_tx.send(RoomEvent::Disconnected(reason));
                                         return;
                                     }
@@ -165,7 +165,7 @@ pub(super) async fn run(
         if retrying {
             failures += 1;
         }
-        shared.cancel_negotiation().await;
+        shared.publisher.cancel();
         if failures >= 3 {
             let _ = event_tx.send(RoomEvent::Disconnected(reason));
             return;
@@ -180,7 +180,7 @@ pub(super) async fn run(
             st.signal.close().await;
         }
 
-        shared.egress_estimate.store(0, Ordering::Relaxed);
+        shared.publisher.estimate(0);
         let mut reconnected = None;
         for attempt in 0..8u32 {
             let backoff = Duration::from_millis(250 * (1u64 << (attempt + failures).min(4)));
@@ -218,28 +218,19 @@ pub(super) async fn run(
             return;
         };
 
-        // Serialize the entire swap with publication changes. The driver must
-        // keep polling signaling while the new SDP offers are outstanding.
-        let guard = tokio::select! {
-            _ = cancel.notified() => return,
-            lock = shared.publish_lock.clone().lock_owned() => lock,
+        let next = RoomState {
+            signal: sig,
+            publisher: new_pub,
+            subscriber: new_sub,
         };
-        let tracks = {
-            let mut st = shared.state.write().await;
+        restoring = Some(tokio::select! {
+            _ = cancel.notified() => return,
+            restore = shared.publisher.replace(next) => restore,
+        });
+        {
             let mut session = shared.session.lock().unwrap();
             *session = Session::joined(&join_resp, std::mem::take(&mut session.token));
-            st.signal = sig;
-            st.publisher = new_pub;
-            st.subscriber = new_sub;
-            shared.publications.lock().unwrap().unroute_all()
-        };
-        restoring = Some(Box::pin({
-            let shared = shared.clone();
-            async move {
-                let _guard = guard;
-                shared.republish(tracks).await
-            }
-        }));
+        }
         mid_to_pub.clear();
         {
             let mut participants = shared.participants.write().await;
@@ -356,11 +347,7 @@ async fn handle_signal(
                 Err(e) => eprintln!("voice: subscriber accept_offer failed: {e}"),
             }
         }
-        Message::Answer(desc) => {
-            if let Some(tx) = shared.pending_answer.lock().await.take() {
-                let _ = tx.send(desc.sdp);
-            }
-        }
+        Message::Answer(desc) => shared.publisher.answer(desc.sdp),
         Message::Trickle(trickle) => {
             if let Ok(init) = serde_json::from_str::<TrickleCandidateInit>(&trickle.candidate_init)
             {
@@ -376,13 +363,7 @@ async fn handle_signal(
                 }
             }
         }
-        Message::TrackPublished(resp) => {
-            if let Some(tx) = shared.pending_tracks.lock().await.remove(&resp.cid)
-                && let Some(track) = resp.track
-            {
-                let _ = tx.send(track);
-            }
-        }
+        Message::TrackPublished(resp) => shared.publisher.published(resp),
         Message::Update(update) => {
             handle_participant_update(shared, mid_to_pub, update.participants, event_tx).await;
         }

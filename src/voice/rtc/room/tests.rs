@@ -177,6 +177,18 @@ async fn failed_republication_retries_and_mute_targets_the_replacement_sid() {
             panic!("expected retry")
         };
         assert!(add.muted);
+        // A delayed reply for an unrelated CID must leave the retry pending.
+        send(
+            &mut retry,
+            Response::TrackPublished(proto::TrackPublishedResponse {
+                cid: format!("stale-{}", add.cid),
+                track: Some(proto::TrackInfo {
+                    sid: "stale".into(),
+                    ..Default::default()
+                }),
+            }),
+        )
+        .await;
         tokio::join!(
             room.set_track_muted(track, false),
             answer_publication(&mut retry, add, "replacement")

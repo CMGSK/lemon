@@ -12,6 +12,27 @@ The following checks need the local LiveKit server, OpenSSL, VA-API and EGL. The
 nix develop -c cargo test --locked --bin lemon -- --ignored --skip live_tests::bench --test-threads=1 voice::live_tests:: voice::screen_capture::gpu:: authenticated_turn_over_tls
 ```
 
+## Where to make changes
+
+The public entry point is `src/voice/connection.rs`. Keep UI requests there. The session owns network effects and audio and video workers own their respective media paths.
+
+| Responsibility | Owner under `src/voice` | Invariant to preserve |
+| --- | --- | --- |
+| Join, recover and leave | `connection/session.rs` | Closing is terminal. Mute and stop revoke transmission before queued commands run. Each failed restoration invalidates temporary routes again. |
+| Microphone and remote audio | `connection/audio.rs`, `audio_io/` | The session owns devices. Decoder callbacks can write only to registered mixer tracks. Retire the old callback before reusing a SID. |
+| Local tracks and SDP | `rtc/room/publisher.rs` | Serialize mutations and allow one pending reply. Match a track by CID. The room driver must keep servicing replies during restoration. |
+| Network input | `rtc/ice.rs`, `rtc/peer.rs` | The transport owns sockets, discovery and the disconnect deadline. Feed each input to str0m and drain its outputs before the next input. |
+| Screen publishing | `share.rs`, `share/` | The publisher owns track changes. Retune bitrate in place. Stop and join the previous video worker before replacing its track. Desktop audio has a separate lifetime. |
+| Codec and memory layout | `video/` | Use the same backend selection for VA capture planning and encoder startup. Validate the entire plane span before handing a DMA-BUF descriptor to the renderer. |
+| Watching | `screenshare.rs`, `forward/` | Keep viewing intent across peer changes. Each forwarder owns its recovery state, frame gate and stats. Reject late frames after the gate closes. |
+
+### Trace a failed reconnect
+
+1. Check whether signaling resumed the existing peers or the driver replaced them. A resume keeps the current routes. A replacement clears the old routes under the same lock that installs the peers.
+2. Follow the stable local track handle through its new SID, MID and payload type. A stale track acknowledgement must leave the current request pending. The room driver announces recovery after local restoration succeeds.
+3. Check that the selected participant resolves to the new remote publications. A reused SID can still require a new decoder. If frames arrive but playback stalls, compare the stage ages below.
+4. On leave, verify that transmission permission expires immediately. Thread joins run on the blocking pool. A closed gate must reject late decoder output while those joins finish.
+
 ## Reading stream statistics
 
 The four ages are measured on the viewer's monotonic clock. Compare them while a moving screen is visible. A hidden view stops its decoder and a still desktop intentionally sends fewer frames.

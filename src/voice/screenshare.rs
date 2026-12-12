@@ -155,20 +155,20 @@ impl Screenshare {
             return;
         };
         if video_sid == track_sid {
-            fwd.update_video_ingress(stats);
+            fwd.metrics.update_video_ingress(stats);
         } else if self
             .watched
             .as_ref()
             .and_then(|w| w.audio.as_ref())
             .is_some_and(|a| a.sid == *track_sid)
         {
-            fwd.update_audio_ingress(stats);
+            fwd.metrics.update_audio_ingress(stats);
         }
     }
 
     pub(super) fn update_peer_stats(&self, stats: &PeerStats, relayed: bool) {
         if let Some((_, fwd)) = &self.forwarder {
-            fwd.update_peer_stats(stats, relayed);
+            fwd.metrics.update_peer_stats(stats, relayed);
         }
     }
 

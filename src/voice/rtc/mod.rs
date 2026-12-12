@@ -2,6 +2,7 @@
 //! + RFC 5389 STUN + LiveKit SFrame E2EE.
 
 pub mod e2ee;
+mod ice;
 pub mod peer;
 mod publications;
 mod relay;

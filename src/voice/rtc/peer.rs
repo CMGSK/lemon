@@ -4,7 +4,7 @@
 //! is immediately followed by draining `poll_output()` until `Output::Timeout`.
 
 use crate::voice::lifecycle::Transmission;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -16,13 +16,13 @@ use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
 use str0m::media::{Direction, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Pt};
-use str0m::net::{Protocol, Receive};
+
 use str0m::stats::{MediaIngressStats, PeerStats};
 use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
-use tokio::net::UdpSocket;
+
 use tokio::sync::{mpsc, oneshot};
 
-use super::{relay::Relay, stun};
+use super::ice::{IceTransport, Incoming};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerRole {
@@ -173,34 +173,8 @@ fn media_budget_limits_bytes_and_small_packets_until_consumed() {
     assert!(MediaLease::acquire(&budget, 128 * 1024).is_some());
 }
 
-#[derive(Default)]
-struct IceHealth(Option<Instant>);
-impl IceHealth {
-    fn update(&mut self, state: str0m::IceConnectionState, now: Instant) {
-        if state.is_connected() {
-            self.0 = None;
-        } else if state.is_disconnected() {
-            self.0.get_or_insert(now + Duration::from_secs(5));
-        }
-    }
-}
-
-#[test]
-fn ice_grace_does_not_slide_and_recovery_clears_it() {
-    use str0m::IceConnectionState::*;
-    let mut ice = IceHealth::default();
-    let now = Instant::now();
-    ice.update(Disconnected, now);
-    ice.update(Disconnected, now + Duration::from_secs(4));
-    assert_eq!(ice.0, Some(now + Duration::from_secs(5)));
-    ice.update(Completed, now);
-    assert_eq!(ice.0, None);
-}
-
 struct PeerOutput {
-    ice: IceHealth,
     candidates: Arc<std::sync::Mutex<Vec<String>>>,
-    relay: Option<Relay>,
     events: mpsc::UnboundedSender<PeerEvent>,
     budget: Arc<tokio::sync::Semaphore>,
     lost: std::collections::HashSet<Mid>,
@@ -245,12 +219,7 @@ impl RtcPeer {
         servers: &[livekit_protocol::IceServer],
         initial_bwe_bps: Option<u64>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<PeerEvent>)> {
-        let socket = UdpSocket::bind(SocketAddr::new(bind_ip, 0))
-            .await
-            .context("bind UDP socket for str0m peer")?;
-        tune_udp_socket(&socket);
-        let local_addr = socket.local_addr()?;
-
+        let (transport, host_candidate) = IceTransport::bind(bind_ip, servers).await?;
         let mut cfg = RtcConfig::new()
             .set_stats_interval(Some(Duration::from_secs(1)))
             .set_reordering_size_video(512)
@@ -267,11 +236,7 @@ impl RtcPeer {
         }
 
         let mut rtc = cfg.build(Instant::now());
-        let mut local_candidates_sdp = Vec::new();
-
-        let host_candidate = Candidate::host(local_addr, Protocol::Udp)
-            .map_err(|e| anyhow!("host candidate: {e}"))?;
-        local_candidates_sdp.push(host_candidate.to_sdp_string());
+        let local_candidates_sdp = vec![host_candidate.to_sdp_string()];
         rtc.add_local_candidate(host_candidate);
 
         let local_candidates_sdp = Arc::new(std::sync::Mutex::new(local_candidates_sdp));
@@ -279,22 +244,12 @@ impl RtcPeer {
         let (events, event_rx) = mpsc::unbounded_channel();
         let event_tx = PeerOutput {
             events,
-            relay: None,
-            ice: Default::default(),
             candidates: local_candidates_sdp.clone(),
             budget: Arc::new(tokio::sync::Semaphore::new(16 * 1024 * 1024)),
             lost: Default::default(),
         };
 
-        tokio::spawn(run_peer_loop(
-            role,
-            rtc,
-            socket,
-            local_addr,
-            cmd_rx,
-            event_tx,
-            servers.to_vec(),
-        ));
+        tokio::spawn(run_peer_loop(role, rtc, transport, cmd_rx, event_tx));
 
         Ok((
             Self {
@@ -424,62 +379,17 @@ impl RtcPeer {
     }
 }
 
-/// Linux defaults UDP socket buffers to ~208 KiB, which can drop high-bitrate
-/// video keyframes during scheduling jitter. Asking for 2 MiB eliminates burst
-/// drops without exceeding `net.core.rmem_max`.
-#[cfg(target_os = "linux")]
-fn tune_udp_socket(socket: &UdpSocket) {
-    use std::os::fd::AsRawFd as _;
-    let fd = socket.as_raw_fd();
-    let size: libc::c_int = 2 * 1024 * 1024;
-    let len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-    // SAFETY: `fd` is a valid open UDP socket and `size` is a valid c_int.
-    unsafe {
-        libc::setsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_RCVBUF,
-            (&raw const size).cast(),
-            len,
-        );
-        libc::setsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_SNDBUF,
-            (&raw const size).cast(),
-            len,
-        );
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn tune_udp_socket(_socket: &UdpSocket) {}
-
 async fn drain_outputs(
     rtc: &mut Rtc,
-    socket: &UdpSocket,
+    transport: &mut IceTransport,
     event_tx: &mut PeerOutput,
 ) -> Result<Instant> {
     loop {
         match rtc.poll_output()? {
             Output::Timeout(t) => return Ok(t),
-            Output::Transmit(tx) => {
-                if let Some(relay) = &event_tx.relay
-                    && tx.source == relay.address
-                {
-                    relay.send(tx.contents.into(), tx.destination);
-                    continue;
-                }
-                if let Err(err) = socket.try_send_to(&tx.contents, tx.destination)
-                    && err.kind() == std::io::ErrorKind::WouldBlock
-                {
-                    let _ = socket.send_to(&tx.contents, tx.destination).await;
-                }
-            }
+            Output::Transmit(tx) => transport.send(tx).await,
             Output::Event(ev) => match ev {
-                Event::IceConnectionStateChange(state) => {
-                    event_tx.ice.update(state, Instant::now())
-                }
+                Event::IceConnectionStateChange(state) => transport.observe(state),
                 Event::Connected => {
                     event_tx.send(PeerEvent::Connected);
                 }
@@ -534,12 +444,10 @@ async fn drain_outputs(
                     event_tx.send(PeerEvent::IngressStats(s));
                 }
                 Event::PeerStats(s) => {
-                    let relayed = s.selected_candidate_pair.as_ref().is_some_and(|pair| {
-                        event_tx
-                            .relay
-                            .as_ref()
-                            .is_some_and(|relay| relay.address == pair.local.addr)
-                    });
+                    let relayed = s
+                        .selected_candidate_pair
+                        .as_ref()
+                        .is_some_and(|pair| transport.relayed(pair.local.addr));
                     event_tx.send(PeerEvent::PeerStats(s, relayed));
                 }
                 _ => {}
@@ -663,10 +571,10 @@ fn handle_cmd(rtc: &mut Rtc, pending_offer: &mut Option<SdpPendingOffer>, cmd: P
 async fn step_peer(
     role: PeerRole,
     rtc: &mut Rtc,
-    socket: &UdpSocket,
+    transport: &mut IceTransport,
     event_tx: &mut PeerOutput,
 ) -> Option<Instant> {
-    match drain_outputs(rtc, socket, event_tx).await {
+    match drain_outputs(rtc, transport, event_tx).await {
         Ok(t) if rtc.is_alive() => Some(t),
         Ok(_) => None,
         Err(e) => {
@@ -679,26 +587,14 @@ async fn step_peer(
 async fn run_peer_loop(
     role: PeerRole,
     mut rtc: Rtc,
-    socket: UdpSocket,
-    local_addr: SocketAddr,
+    mut transport: IceTransport,
     mut cmd_rx: mpsc::Receiver<PeerCmd>,
     mut event_tx: PeerOutput,
-    servers: Vec<livekit_protocol::IceServer>,
 ) {
-    let urls: Vec<_> = servers
-        .iter()
-        .flat_map(|s| s.urls.iter().cloned())
-        .collect();
-    let relay = Relay::gather(local_addr.ip(), &servers);
-    let probe = tokio::time::timeout(Duration::from_secs(1), stun::probe(&socket, &urls));
-    tokio::pin!(relay, probe);
-    let (mut gathering_relay, mut gathering_stun) = (true, true);
-    let mut response = None::<stun::Probe>;
     let mut pending_offer: Option<SdpPendingOffer> = None;
-    let mut buf = vec![0u8; 65_536];
-    let mut relay_buf = vec![0u8; 65_536];
 
-    let Some(mut next_timeout) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
+    let Some(mut next_timeout) = step_peer(role, &mut rtc, &mut transport, &mut event_tx).await
+    else {
         return;
     };
 
@@ -715,7 +611,7 @@ async fn run_peer_loop(
                 eprintln!("voice: str0m {role:?} timeout error: {e}");
                 return;
             }
-            let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
+            let Some(t) = step_peer(role, &mut rtc, &mut transport, &mut event_tx).await else {
                 return;
             };
             next_timeout = t;
@@ -729,79 +625,32 @@ async fn run_peer_loop(
             armed_timeout = next_timeout;
         }
 
-        let deadline = event_tx.ice.0;
         tokio::select! {
-            _ = async {
-                if let Some(t) = deadline {
-                    tokio::time::sleep_until(t.into()).await;
-                } else {
-                    std::future::pending().await
-                }
-            } => return,
-            result = &mut probe, if gathering_stun => {
-                gathering_stun = false;
-                response = result.ok().flatten();
-            }
-            result = &mut relay, if gathering_relay => {
-                gathering_relay = false;
-                if let Some(relay) = result
-                    && let Ok(candidate) = Candidate::relayed(relay.address, local_addr, Protocol::Udp)
-                {
-                    event_tx.relay = Some(relay);
-                    event_tx.add_candidate(&mut rtc, candidate);
-                    let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else { return };
-                    next_timeout = t;
-                }
-            }
-            received = async {
-                let Some(relay) = &event_tx.relay else { return std::future::pending().await };
-                relay.receive(&mut relay_buf).await.map(|(n, from)| (n, from, relay.address))
-            } => {
-                let Ok((n, source, destination)) = received else { return };
-                if let Ok(receive) = Receive::new(Protocol::Udp, source, destination, &relay_buf[..n]) {
-                    let _ = rtc.handle_input(Input::Receive(Instant::now(), receive));
-                    let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else { return };
-                    next_timeout = t;
-                }
-            }
-            recv = socket.recv_from(&mut buf) => {
-                let Ok((mut n, mut source)) = recv else {
-                    if let Err(e) = recv {
-                        eprintln!("voice: str0m {role:?} socket recv error: {e}");
-                    }
-                    return;
-                };
-                // Drain a burst of queued UDP packets without bouncing
-                // through tokio::select! on every single RTP packet.
+            input = transport.next() => {
+                // A bounded burst amortizes polling while still draining str0m
+                // immediately after each input and serving commands fairly.
+                let mut incoming = input;
                 for i in 0..64 {
-                    if i > 0 {
-                        match socket.try_recv_from(&mut buf) {
-                            Ok(next) => (n, source) = next,
-                            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
-                            Err(e) => {
-                                eprintln!("voice: str0m {role:?} socket recv error: {e}");
-                                return;
+                    match incoming {
+                        Ok(Incoming::Candidate(candidate)) => event_tx.add_candidate(&mut rtc, candidate),
+                        Ok(Incoming::Packet(packet)) => {
+                            if let Err(e) = rtc.handle_input(Input::Receive(Instant::now(), packet)) {
+                                eprintln!("voice: {role:?} receive: {e}");
                             }
                         }
-                    }
-                    let now = Instant::now();
-                    if let Some(mapped) = response.as_ref().and_then(|probe| probe.response(source, &buf[..n])) {
-                        response = None;
-                        if mapped != local_addr
-                            && let Ok(candidate) = Candidate::server_reflexive(mapped, local_addr, Protocol::Udp)
-                        {
-                            event_tx.add_candidate(&mut rtc, candidate);
+                        Ok(Incoming::Ignored) => break,
+                        Err(e) => {
+                            eprintln!("voice: {role:?} transport: {e}");
+                            return;
                         }
-                    } else if let Ok(receive) =
-                        Receive::new(Protocol::Udp, source, local_addr, &buf[..n])
-                        && let Err(e) = rtc.handle_input(Input::Receive(now, receive))
-                    {
-                        eprintln!("voice: str0m {role:?} handle_input error: {e}");
                     }
-                    let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
-                        return;
-                    };
+                    let Some(t) = step_peer(role, &mut rtc, &mut transport, &mut event_tx).await else { return };
                     next_timeout = t;
+                    if i == 63 { break; }
+                    match transport.try_direct().transpose() {
+                        Some(next) => incoming = next,
+                        None => break,
+                    }
                 }
             }
             cmd = cmd_rx.recv() => {
@@ -813,7 +662,7 @@ async fn run_peer_loop(
                     if !handle_cmd(&mut rtc, &mut pending_offer, next) {
                         return;
                     }
-                    let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
+                    let Some(t) = step_peer(role, &mut rtc, &mut transport, &mut event_tx).await else {
                         return;
                     };
                     next_timeout = t;
@@ -824,7 +673,7 @@ async fn run_peer_loop(
                     eprintln!("voice: str0m {role:?} timeout error: {e}");
                     return;
                 }
-                let Some(t) = step_peer(role, &mut rtc, &socket, &mut event_tx).await else {
+                let Some(t) = step_peer(role, &mut rtc, &mut transport, &mut event_tx).await else {
                     return;
                 };
                 next_timeout = t;

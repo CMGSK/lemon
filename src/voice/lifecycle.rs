@@ -48,6 +48,44 @@ impl Transmission {
     }
 }
 
+/// Join only after the owner has signalled shutdown. Keep blocking joins off
+/// the call loop, even if a pending stop future is cancelled during teardown.
+pub(super) struct Worker(Option<std::thread::JoinHandle<()>>);
+
+impl Worker {
+    pub(super) fn new(thread: std::thread::JoinHandle<()>) -> Self {
+        Self(Some(thread))
+    }
+
+    pub(super) fn is_finished(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(std::thread::JoinHandle::is_finished)
+    }
+
+    fn reap(&mut self) -> Option<tokio::task::JoinHandle<()>> {
+        let thread = self.0.take()?;
+        Some(crate::runtime::RUNTIME.spawn_blocking(move || {
+            let name = thread.thread().name().unwrap_or("voice worker").to_owned();
+            if thread.join().is_err() {
+                eprintln!("voice: {name} panicked");
+            }
+        }))
+    }
+
+    pub(super) async fn join(mut self) {
+        if let Some(task) = self.reap() {
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.reap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
