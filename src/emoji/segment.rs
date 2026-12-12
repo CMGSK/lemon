@@ -1,9 +1,41 @@
+use std::fmt::Write as _;
+
 use unicode_segmentation::UnicodeSegmentation as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Segment<'a> {
     Text(&'a str),
     Emoji(&'a str),
+}
+
+/// Fast-path check for whether `text` could contain any emoji segment.
+///
+/// Rejects ASCII, mention padding (`\u{2005}`, `\u{2060}`, `\u{00A0}`), Latin,
+/// Cyrillic, Arabic, and CJK text without running grapheme segmentation or
+/// querying the emoji table.
+#[inline]
+pub fn may_contain_emoji(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
+    text.chars().any(may_trigger_emoji)
+}
+
+#[inline]
+fn may_trigger_emoji(c: char) -> bool {
+    matches!(
+        c,
+        '\u{203C}'
+            | '\u{2049}'
+            | '\u{20E3}'
+            | '\u{2122}'..='\u{2B55}'
+            | '\u{3030}'
+            | '\u{303D}'
+            | '\u{3297}'
+            | '\u{3299}'
+            | '\u{FE0F}'
+            | '\u{1F000}'..
+    )
 }
 
 /// Emoji as the browser draws them in plain text: a text-default character
@@ -21,16 +53,24 @@ pub fn message_segments(text: &str) -> Vec<Segment<'_>> {
 /// by dashes, without U+FE0F unless the emoji is a ZWJ sequence.
 pub fn codepoints(emoji: &str) -> String {
     let keep_selectors = emoji.contains('\u{200D}');
-    emoji
-        .chars()
-        .filter(|&c| keep_selectors || c != '\u{FE0F}')
-        .map(|c| format!("{:x}", u32::from(c)))
-        .collect::<Vec<_>>()
-        .join("-")
+    let mut out = String::with_capacity(emoji.len() * 2);
+    for c in emoji.chars() {
+        if !keep_selectors && c == '\u{FE0F}' {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        let _ = write!(&mut out, "{:x}", u32::from(c));
+    }
+    out
 }
 
 fn split(text: &str, is_emoji: fn(&str) -> bool) -> Vec<Segment<'_>> {
-    if !text.is_empty() && text.is_ascii() {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if !may_contain_emoji(text) {
         return vec![Segment::Text(text)];
     }
     let mut segments = Vec::new();
@@ -145,5 +185,51 @@ mod tests {
         assert_eq!(codepoints("1\u{FE0F}\u{20E3}"), "31-20e3");
         assert_eq!(codepoints("👍🏽"), "1f44d-1f3fd");
         assert_eq!(codepoints("🏳\u{FE0F}\u{200D}🌈"), "1f3f3-fe0f-200d-1f308");
+    }
+
+    #[test]
+    fn fast_path_never_misses_any_unicode_emoji() {
+        for emoji in emojis::iter() {
+            let candidates = std::iter::once(emoji.as_str()).chain(
+                emoji
+                    .skin_tones()
+                    .into_iter()
+                    .flatten()
+                    .map(emojis::Emoji::as_str),
+            );
+            for s in candidates {
+                if is_fully_qualified(s) || is_message_emoji(s) {
+                    assert!(
+                        may_contain_emoji(s),
+                        "may_contain_emoji missed {s:?} ({:x?})",
+                        s.chars().map(u32::from).collect::<Vec<_>>()
+                    );
+                }
+                let stripped = s.replace('\u{FE0F}', "");
+                if is_fully_qualified(&stripped) || is_message_emoji(&stripped) {
+                    assert!(
+                        may_contain_emoji(&stripped),
+                        "may_contain_emoji missed stripped {stripped:?} ({:x?})",
+                        stripped.chars().map(u32::from).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fast_path_skips_mention_padding_and_non_emoji_scripts() {
+        for text in [
+            "general-chat",
+            "\u{2005}\u{2060}@Ame\u{a0}Chan\u{2005} hello!",
+            "café naïve résumé — “smart quotes”…",
+            "日本語のメッセージ",
+            "안녕하세요 반갑습니다",
+            "Привет мир",
+            "مرحبا بالعالم",
+            "© 2026 Fluxer",
+        ] {
+            assert!(!may_contain_emoji(text), "unexpected trigger in {text:?}");
+        }
     }
 }

@@ -1,5 +1,5 @@
 use image::imageops::{self, FilterType};
-use image::{Rgba, Rgba32FImage, RgbaImage};
+use image::{Rgba32FImage, RgbaImage};
 use swash::FontRef;
 use swash::scale::{ScaleContext, StrikeWith};
 use swash::shape::ShapeContext;
@@ -53,11 +53,35 @@ impl Glyph {
     /// Straight-alpha BGRA pixels, the layout `RenderImage` expects. Resizes
     /// with premultiplied alpha so the transparent edge doesn't darken it.
     pub fn rasterize(&self, width: u32, height: u32) -> RgbaImage {
-        let premultiplied =
-            Rgba32FImage::from_fn(self.pixels.width(), self.pixels.height(), |x, y| {
-                let [r, g, b, a] = self.pixels.get_pixel(x, y).0.map(|v| f32::from(v) / 255.0);
-                Rgba([r * a, g * a, b * a, a])
-            });
+        let width = width.max(1);
+        let height = height.max(1);
+        let (src_w, src_h) = self.pixels.dimensions();
+        let mut premultiplied_buf = Vec::with_capacity((src_w * src_h * 4) as usize);
+        let (src_pixels, _) = self.pixels.as_raw().as_chunks::<4>();
+        const INV_255: f32 = 1.0 / 255.0;
+        for &[r, g, b, a] in src_pixels {
+            if a == 0 {
+                premultiplied_buf.extend_from_slice(&[0.0, 0.0, 0.0, 0.0]);
+            } else if a == 255 {
+                premultiplied_buf.extend_from_slice(&[
+                    f32::from(r) * INV_255,
+                    f32::from(g) * INV_255,
+                    f32::from(b) * INV_255,
+                    1.0,
+                ]);
+            } else {
+                let af = f32::from(a) * INV_255;
+                let scale = af * INV_255;
+                premultiplied_buf.extend_from_slice(&[
+                    f32::from(r) * scale,
+                    f32::from(g) * scale,
+                    f32::from(b) * scale,
+                    af,
+                ]);
+            }
+        }
+        let premultiplied = Rgba32FImage::from_raw(src_w, src_h, premultiplied_buf)
+            .expect("premultiplied buffer matches source dimensions");
         let resized = imageops::resize(&premultiplied, width, height, FilterType::CatmullRom);
         pixels::bgra(width, height, resized.pixels().map(|pixel| pixel.0))
     }
