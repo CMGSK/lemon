@@ -1,5 +1,7 @@
 //! Pure subscription decisions. Commit requested routes before issuing effects.
 //! Only a confirmed MID may start a decoder. Visibility survives a peer change.
+use std::collections::HashMap;
+
 use super::*;
 /// How long a watched share may be missing while its streamer is still in the
 /// room, as when they republish after a codec change. Fluxer waits as long.
@@ -17,6 +19,9 @@ pub(super) struct SubscriptionController {
     video: Option<RemotePublication>,
     audio: Option<RemotePublication>,
     confirmed: Option<Mid>,
+    /// Tracks currently subscribed on the subscriber peer, so a `TrackSubscribed`
+    /// arriving before `reconcile` (or across a rapid unwatch/rewatch) is never lost.
+    available: HashMap<TrackSid, Mid>,
     deadline: Option<Instant>,
 }
 
@@ -65,6 +70,7 @@ impl SubscriptionController {
         self.video = None;
         self.audio = None;
         self.confirmed = None;
+        self.available.clear();
         self.deadline = None;
     }
 
@@ -126,7 +132,12 @@ impl SubscriptionController {
             self.deadline = None;
             self.video = Some(video.clone());
             effects.push(Effect::Subscribe(video.clone(), true));
-            effects.push(Effect::Enable(video.sid.clone(), self.shown));
+            if let Some(&mid) = self.available.get(&video.sid) {
+                self.confirmed = Some(mid);
+                effects.extend(self.visibility_effects());
+            } else {
+                effects.push(Effect::Enable(video.sid.clone(), self.shown));
+            }
         } else if lost || self.deadline.is_some() {
             let grace = if participant.is_some() {
                 REPUBLISH_GRACE
@@ -139,6 +150,10 @@ impl SubscriptionController {
     }
 
     pub(super) fn subscribed(&mut self, sid: &TrackSid, mid: Mid) -> Vec<Effect> {
+        if self.recovering {
+            return vec![];
+        }
+        self.available.insert(sid.clone(), mid);
         if self.video.as_ref().is_none_or(|p| &p.sid != sid) || self.confirmed == Some(mid) {
             return vec![];
         }
@@ -147,6 +162,7 @@ impl SubscriptionController {
     }
 
     pub(super) fn paused(&mut self, sid: &TrackSid) -> bool {
+        self.available.remove(sid);
         self.video.as_ref().is_some_and(|p| &p.sid == sid) && self.confirmed.take().is_some()
     }
 
@@ -362,6 +378,23 @@ mod tests {
         assert!(matches!(
             c.subscribed(&sid("next"), Mid::new()).last(),
             Some(Effect::Start(..))
+        ));
+    }
+
+    #[test]
+    fn early_subscription_confirmation_is_preserved_for_reconcile() {
+        let now = Instant::now();
+        let mut c = SubscriptionController::default();
+        let p = participant("alice");
+        let mid = Mid::new();
+        c.show(true);
+        // TrackSubscribed arrives before reconcile selects the video track.
+        assert!(c.subscribed(&sid("screen"), mid).is_empty());
+        c.select(Some(p.identity.clone()), now);
+        let effects = c.reconcile(&p.identity, Some(&p), now);
+        assert!(matches!(
+            effects.last(),
+            Some(Effect::Start(m, s, _)) if *m == mid && *s == sid("screen")
         ));
     }
 }

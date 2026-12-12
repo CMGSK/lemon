@@ -38,10 +38,9 @@ pub fn run(
     publisher: Publisher,
 ) {
     let fps = publisher.settings().frame_rate.fps();
-    let sink = publisher.sink();
     let state = Rc::new(RefCell::new(State {
         publisher,
-        gpu: GpuConverter::new(move |resolution, frame| sink.send(resolution, frame)),
+        gpu: GpuConverter::new(),
         cpu: CpuConverter::default(),
         format: None,
         fps,
@@ -301,11 +300,12 @@ impl State {
                 modifier: format.modifier?,
             };
             let want_gpu = crate::voice::video::will_encode_on_gpu(settings.encoder);
-            if !gpu.push(&image, resolution, want_gpu) {
+            let Some(frame) = gpu.convert(&image, resolution, want_gpu) else {
                 eprintln!("voice: the GPU could not convert the screen; using the CPU");
                 self.gpu = None;
                 return Some(Next::Reconnect);
-            }
+            };
+            self.publisher.send(resolution, frame);
         } else {
             let start = usize::try_from(offset).ok()?;
             let end = start.checked_add(usize::try_from(size).ok()?)?;

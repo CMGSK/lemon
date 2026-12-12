@@ -23,6 +23,7 @@ use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
 use tokio::sync::{mpsc, oneshot};
 
 use super::ice::{IceTransport, Incoming};
+use super::sdp::parse_offer_media_lines;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerRole {
@@ -276,22 +277,24 @@ impl RtcPeer {
     ) -> Result<(Mid, String)> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .try_send(PeerCmd::AddMediaAndOffer {
+            .send(PeerCmd::AddMediaAndOffer {
                 kind,
                 dir,
                 stream_id,
                 track_id,
                 reply: tx,
             })
-            .map_err(|_| anyhow!("peer command queue full or closed"))?;
+            .await
+            .map_err(|_| anyhow!("peer command queue closed"))?;
         rx.await.context("peer task dropped before offer reply")?
     }
 
     pub async fn deactivate_media_and_offer(&self, mid: Mid) -> Result<String> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .try_send(PeerCmd::DeactivateMediaAndOffer { mid, reply: tx })
-            .map_err(|_| anyhow!("peer command queue full or closed"))?;
+            .send(PeerCmd::DeactivateMediaAndOffer { mid, reply: tx })
+            .await
+            .map_err(|_| anyhow!("peer command queue closed"))?;
         rx.await
             .context("peer task dropped before deactivate offer reply")?
     }
@@ -299,16 +302,18 @@ impl RtcPeer {
     pub async fn accept_offer(&self, sdp: String) -> Result<String> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .try_send(PeerCmd::AcceptOffer { sdp, reply: tx })
-            .map_err(|_| anyhow!("peer command queue full or closed"))?;
+            .send(PeerCmd::AcceptOffer { sdp, reply: tx })
+            .await
+            .map_err(|_| anyhow!("peer command queue closed"))?;
         rx.await.context("peer task dropped before answer reply")?
     }
 
     pub async fn accept_answer(&self, sdp: String) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .try_send(PeerCmd::AcceptAnswer { sdp, reply: tx })
-            .map_err(|_| anyhow!("peer command queue full or closed"))?;
+            .send(PeerCmd::AcceptAnswer { sdp, reply: tx })
+            .await
+            .map_err(|_| anyhow!("peer command queue closed"))?;
         rx.await
             .context("peer task dropped before accept_answer reply")?
     }
@@ -365,11 +370,12 @@ impl RtcPeer {
     pub async fn negotiated_pt(&self, mid: Mid, codec: Codec) -> Option<Pt> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .try_send(PeerCmd::NegotiatedPt {
+            .send(PeerCmd::NegotiatedPt {
                 mid,
                 codec,
                 reply: tx,
             })
+            .await
             .ok()?;
         rx.await.ok().flatten()
     }
@@ -394,6 +400,7 @@ async fn drain_outputs(
                     event_tx.send(PeerEvent::Connected);
                 }
                 Event::MediaAdded(added) => {
+                    event_tx.lost.remove(&added.mid);
                     let (stream_id, track_id) = rtc
                         .media(added.mid)
                         .map(|media| (media.stream_id().to_owned(), media.track_id().to_owned()))
@@ -408,6 +415,7 @@ async fn drain_outputs(
                 Event::MediaChanged(changed) => {
                     let event = match rtc.media(changed.mid) {
                         Some(media) if changed.direction.is_receiving() => {
+                            event_tx.lost.remove(&changed.mid);
                             PeerEvent::MediaResumed(AddedMediaInfo {
                                 mid: changed.mid,
                                 kind: media.kind(),
@@ -416,6 +424,7 @@ async fn drain_outputs(
                             })
                         }
                         _ => {
+                            event_tx.lost.remove(&changed.mid);
                             // LiveKit can reuse the MID with a different SSRC. str0m's
                             // MID-only PLI lookup otherwise may select the old receiver.
                             let mut direct = rtc.direct_api();
@@ -457,7 +466,12 @@ async fn drain_outputs(
 }
 
 /// Returns `false` when the peer loop should shut down.
-fn handle_cmd(rtc: &mut Rtc, pending_offer: &mut Option<SdpPendingOffer>, cmd: PeerCmd) -> bool {
+fn handle_cmd(
+    rtc: &mut Rtc,
+    pending_offer: &mut Option<SdpPendingOffer>,
+    event_tx: &mut PeerOutput,
+    cmd: PeerCmd,
+) -> bool {
     match cmd {
         PeerCmd::AddMediaAndOffer {
             kind,
@@ -495,10 +509,49 @@ fn handle_cmd(rtc: &mut Rtc, pending_offer: &mut Option<SdpPendingOffer>, cmd: P
             let res = SdpOffer::from_sdp_string(&sdp)
                 .map_err(|e| anyhow!("parse remote offer: {e}"))
                 .and_then(|offer| {
-                    rtc.sdp_api()
+                    // str0m's in-place `update_media` keeps an existing m-line's
+                    // old `msid`, `remote_pts`, and depayloader `last_processed`
+                    // sequence number when the SFU reactivates or reassigns a MID
+                    // for a new track/SSRC. Removing the retired `Media` before
+                    // `accept_offer` lets str0m recreate it cleanly at the same
+                    // SDP m-line index with fresh state and emit `MediaAdded`.
+                    let mut replaced_active = Vec::new();
+                    for line in parse_offer_media_lines(&sdp) {
+                        if !line.receiving {
+                            continue;
+                        }
+                        let mid = Mid::from(line.mid.as_str());
+                        let Some(existing) = rtc.media(mid) else {
+                            continue;
+                        };
+                        let was_receiving = existing.direction().is_receiving();
+                        let msid_changed = line.msid.as_ref().is_some_and(|(stream, track)| {
+                            stream != existing.stream_id() || track != existing.track_id()
+                        });
+                        let ssrc_changed = !line.ssrcs.is_empty() && {
+                            let current_ssrc = rtc
+                                .direct_api()
+                                .stream_rx_by_mid(mid, None)
+                                .map(|s| *s.ssrc());
+                            current_ssrc.is_none_or(|ssrc| !line.ssrcs.contains(&ssrc))
+                        };
+                        if !was_receiving || msid_changed || ssrc_changed {
+                            if was_receiving {
+                                replaced_active.push(mid);
+                            }
+                            rtc.direct_api().remove_media(mid);
+                        }
+                    }
+                    let answer = rtc
+                        .sdp_api()
                         .accept_offer(offer)
                         .map(|ans| ans.to_sdp_string())
-                        .map_err(|e| anyhow!("accept_offer: {e}"))
+                        .map_err(|e| anyhow!("accept_offer: {e}"))?;
+                    for mid in replaced_active {
+                        event_tx.lost.remove(&mid);
+                        event_tx.send(PeerEvent::MediaPaused { mid });
+                    }
+                    Ok(answer)
                 });
             let _ = reply.send(res);
         }
@@ -659,7 +712,7 @@ async fn run_peer_loop(
                 // remains available for the next turn.
                 let pending = std::iter::once(first).chain(std::iter::from_fn(|| cmd_rx.try_recv().ok()));
                 for next in pending.take(16) {
-                    if !handle_cmd(&mut rtc, &mut pending_offer, next) {
+                    if !handle_cmd(&mut rtc, &mut pending_offer, &mut event_tx, next) {
                         return;
                     }
                     let Some(t) = step_peer(role, &mut rtc, &mut transport, &mut event_tx).await else {
@@ -726,4 +779,101 @@ fn saturated_video_reserves_audio_and_signals_recovery() {
     };
     continuity.synced(epoch);
     assert!(!peer.video_needs_sync());
+}
+
+#[test]
+fn reused_subscriber_mid_refreshes_msid_and_emits_media_added() {
+    let now = Instant::now();
+    let mut offerer = Rtc::new(now);
+    let mut change = offerer.sdp_api();
+    let mid = change.add_media(
+        MediaKind::Video,
+        Direction::SendOnly,
+        Some("PA_1|TR_first".into()),
+        Some("TR_first".into()),
+        None,
+    );
+    let (offer1, pending1) = change.apply().unwrap();
+    let offer1_sdp = offer1.to_sdp_string();
+
+    let mut subscriber = Rtc::new(now);
+    let mut pending = None;
+    let (events, mut event_rx) = mpsc::unbounded_channel();
+    let mut output = PeerOutput {
+        candidates: Default::default(),
+        events,
+        budget: Arc::new(tokio::sync::Semaphore::new(1024 * 1024)),
+        lost: Default::default(),
+    };
+
+    let (tx, mut rx) = oneshot::channel();
+    assert!(handle_cmd(
+        &mut subscriber,
+        &mut pending,
+        &mut output,
+        PeerCmd::AcceptOffer {
+            sdp: offer1_sdp.clone(),
+            reply: tx,
+        },
+    ));
+    let ans1 = rx.try_recv().unwrap().unwrap();
+    offerer
+        .sdp_api()
+        .accept_answer(pending1, SdpAnswer::from_sdp_string(&ans1).unwrap())
+        .unwrap();
+    assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_first");
+
+    // Simulate LiveKit reusing the same MID for a brand-new track (and SSRC)
+    // after pausing the previous one.
+    let paused_sdp = offer1_sdp.replace("a=sendonly", "a=inactive");
+    let (tx, mut rx) = oneshot::channel();
+    assert!(handle_cmd(
+        &mut subscriber,
+        &mut pending,
+        &mut output,
+        PeerCmd::AcceptOffer {
+            sdp: paused_sdp,
+            reply: tx,
+        },
+    ));
+    rx.try_recv().unwrap().unwrap();
+
+    let reused_sdp = offer1_sdp
+        .replace("PA_1|TR_first", "PA_1|TR_second")
+        .replace("TR_first", "TR_second");
+    let (tx, mut rx) = oneshot::channel();
+    assert!(handle_cmd(
+        &mut subscriber,
+        &mut pending,
+        &mut output,
+        PeerCmd::AcceptOffer {
+            sdp: reused_sdp,
+            reply: tx,
+        },
+    ));
+    rx.try_recv().unwrap().unwrap();
+    assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_second");
+    assert_eq!(subscriber.media(mid).unwrap().stream_id(), "PA_1|TR_second");
+
+    // Directly replacing an active track on the same MID emits MediaPaused first
+    // and refreshes msid on the recreated Media.
+    let direct_replace_sdp = offer1_sdp
+        .replace("PA_1|TR_first", "PA_1|TR_third")
+        .replace("TR_first", "TR_third");
+    let (tx, mut rx) = oneshot::channel();
+    assert!(handle_cmd(
+        &mut subscriber,
+        &mut pending,
+        &mut output,
+        PeerCmd::AcceptOffer {
+            sdp: direct_replace_sdp,
+            reply: tx,
+        },
+    ));
+    rx.try_recv().unwrap().unwrap();
+    assert!(matches!(
+        event_rx.try_recv().unwrap(),
+        PeerEvent::MediaPaused { mid: paused } if paused == mid
+    ));
+    assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_third");
 }

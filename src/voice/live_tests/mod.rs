@@ -329,15 +329,15 @@ struct Viewer {
 
 impl Viewer {
     fn join(server: &Server) -> Self {
-        Self::join_with_e2ee(server, None)
+        Self::join_as(server, "user_2_viewer", None)
     }
 
-    fn join_with_e2ee(server: &Server, e2ee_key: Option<String>) -> Self {
+    fn join_as(server: &Server, identity: &str, e2ee_key: Option<String>) -> Self {
         let (call, events, frames) = VoiceConnection::connect(
             &VoiceServer {
-                token: server.token("user_2_viewer"),
+                token: server.token(identity),
                 endpoint: server.url.clone(),
-                connection_id: "viewer".to_owned(),
+                connection_id: identity.to_owned(),
                 channel_id: None,
                 e2ee_key,
             },
@@ -628,5 +628,54 @@ fn watching_resumes_after_the_server_restarts() {
         viewer.watch_streamer().await;
 
         viewer.resumes_after(async { server.restart() }).await;
+    });
+}
+
+/// Repeatedly starting and stopping a share reuses subscriber transceivers with
+/// new track SIDs, SSRCs, and codecs, and must keep working for both existing and new viewers.
+#[test]
+#[ignore = "needs livekit-server"]
+fn a_stream_remains_viewable_after_repeated_restarts() {
+    let server = Server::start();
+    RUNTIME.block_on(async {
+        let mut streamer = Streamer::join(&server).await;
+        let mut viewer = Viewer::join(&server);
+        let codecs = [
+            Encoder::H264Gpu,
+            Encoder::Av1,
+            Encoder::H264Gpu,
+            Encoder::Vp9,
+        ];
+
+        for (round, encoder) in codecs.into_iter().enumerate() {
+            if round > 0 {
+                streamer.settings.encoder = encoder;
+                let mut page =
+                    content::ScrollingPage::new(streamer.size.width, streamer.size.height);
+                streamer.publish_with(move |_| page.next_frame()).await;
+            }
+            let _stream = viewer.watch_streamer().await;
+            let fps = viewer.frame_rate(Duration::from_secs(1)).await;
+            assert!(fps > 0.0, "round {round} ({encoder:?}): no frames shown");
+
+            // Also verify a brand-new viewer can still see the streamer after restarts.
+            if round == codecs.len() - 1 {
+                let mut late_viewer = Viewer::join_as(&server, "user_3_viewer", None);
+                late_viewer.watch_streamer().await;
+                let late_fps = late_viewer.frame_rate(Duration::from_secs(1)).await;
+                assert!(late_fps > 0.0, "late viewer saw no frames on round {round}");
+            }
+
+            streamer.unpublish().await;
+            if round % 2 == 0 {
+                // Viewer sees StreamEnded and drops watch before next start.
+                let _ = viewer.ended_after().await;
+                viewer.call.watch(None);
+            } else {
+                // Viewer explicitly stops watching before next start.
+                viewer.call.watch(None);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
     });
 }

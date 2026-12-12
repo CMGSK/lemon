@@ -48,7 +48,10 @@ pub(super) async fn run(
                         handle_subscriber_media_added(&shared, &mut mid_to_pub, info, &event_tx).await;
                     }
                     Some(PeerEvent::MediaResumed(info)) => {
-                        if !mid_to_pub.contains_key(&info.mid) {
+                        let same = mid_to_pub
+                            .get(&info.mid)
+                            .is_some_and(|p| !info.track_id.is_empty() && p.sid.as_str() == info.track_id);
+                        if !same {
                             handle_subscriber_media_added(&shared, &mut mid_to_pub, info, &event_tx).await;
                         }
                     }
@@ -297,7 +300,11 @@ async fn handle_subscriber_media_added(
         sub.request_keyframe(info.mid);
     }
 
-    mid_to_pub.insert(info.mid, publication.clone());
+    if let Some(previous) = mid_to_pub.insert(info.mid, publication.clone()) {
+        let _ = event_tx.send(RoomEvent::TrackUnsubscribed {
+            publication: previous,
+        });
+    }
 
     let _ = event_tx.send(RoomEvent::TrackSubscribed {
         mid: info.mid,

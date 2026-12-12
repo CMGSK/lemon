@@ -4,6 +4,7 @@
 use std::os::fd::{BorrowedFd, IntoRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -166,7 +167,9 @@ struct ActivePipeline {
     key: PipelineKey,
     pipeline: gst::Pipeline,
     appsrc: gst_app::AppSrc,
+    appsink: gst_app::AppSink,
     allocator: gst_alloc::DmaBufAllocator,
+    va_context: Arc<Mutex<Option<gst::Context>>>,
     failed: Arc<AtomicBool>,
 }
 
@@ -176,24 +179,18 @@ impl Drop for ActivePipeline {
     }
 }
 
-type FrameDeliver = Arc<dyn Fn(Resolution, CapturedFrame) + Send + Sync>;
-
 pub struct GpuConverter {
     backend: GpuBackend,
     active: Option<ActivePipeline>,
     layouts: Vec<(PixelFormat, Vec<u64>)>,
-    deliver: FrameDeliver,
 }
 
 impl GpuConverter {
     /// `None` when the GPU reads no DMA-BUF the screen could come in.
-    pub fn new(
-        deliver: impl Fn(Resolution, CapturedFrame) + Send + Sync + 'static,
-    ) -> Option<Self> {
+    pub fn new() -> Option<Self> {
         if !available() {
             return None;
         }
-        let deliver: FrameDeliver = Arc::new(deliver);
         if vaapi_available() {
             let layouts: Vec<_> = PixelFormat::GPU_ALL
                 .into_iter()
@@ -205,7 +202,6 @@ impl GpuConverter {
                     backend: GpuBackend::Vaapi,
                     active: None,
                     layouts,
-                    deliver,
                 });
             }
         }
@@ -216,7 +212,6 @@ impl GpuConverter {
                     backend: GpuBackend::OpenGl,
                     active: None,
                     layouts,
-                    deliver,
                 });
             }
         }
@@ -228,17 +223,23 @@ impl GpuConverter {
         &self.layouts
     }
 
-    /// Submits `image` to the GPU converter without blocking PipeWire's capture
-    /// callback; converted frames flow out of `appsink`'s `new_sample` callback.
-    /// Returns `false` if the GPU pipeline failed so the caller falls back to CPU.
-    pub fn push(&mut self, image: &DmaBufImage, resolution: Resolution, want_gpu: bool) -> bool {
+    /// Converts `image` to NV12 synchronously so the PipeWire DMA-BUF stays
+    /// owned by capture until the GPU pipeline has finished reading it,
+    /// preventing compositor buffer reuse from tearing or reordering frames.
+    /// Returns `None` if the GPU pipeline failed so the caller falls back to CPU.
+    pub fn convert(
+        &mut self,
+        image: &DmaBufImage,
+        resolution: Resolution,
+        want_gpu: bool,
+    ) -> Option<CapturedFrame> {
         if self
             .active
             .as_ref()
             .is_some_and(|a| a.failed.load(Ordering::Relaxed))
         {
             self.active = None;
-            return false;
+            return None;
         }
         let visible = image.visible;
         let (out_w, out_h) = resolution.fit(visible.width, visible.height);
@@ -261,39 +262,27 @@ impl GpuConverter {
         };
         if self.active.as_ref().is_none_or(|a| a.key != key) {
             self.active = None;
-            let Some(pipeline) = build_pipeline(key, self.deliver.clone()) else {
-                return false;
-            };
+            let pipeline = build_pipeline(key)?;
             self.active = Some(pipeline);
         }
-        let Some(active) = self.active.as_ref() else {
-            return false;
-        };
+        let active = self.active.as_ref()?;
 
         // Duplicate the PipeWire DMA-BUF fd so GStreamer's DmaBufAllocator owns it cleanly.
-        let Ok(cloned_fd) = unsafe { BorrowedFd::borrow_raw(image.fd) }.try_clone_to_owned() else {
-            return false;
-        };
+        let cloned_fd = unsafe { BorrowedFd::borrow_raw(image.fd) }
+            .try_clone_to_owned()
+            .ok()?;
         let dup = std::fs::File::from(cloned_fd);
         // Tiled layouts can need more than `stride * height` bytes.
-        let Ok(mem_size) = dup
+        let mem_size = dup
             .metadata()
             .ok()
-            .and_then(|m| usize::try_from(m.len()).ok())
-            .ok_or(())
-        else {
-            return false;
-        };
+            .and_then(|m| usize::try_from(m.len()).ok())?;
         let dup_fd = dup.into_raw_fd();
-        let Ok(mem) = (unsafe { active.allocator.alloc_dmabuf(dup_fd, mem_size) }) else {
-            return false;
-        };
+        let mem = unsafe { active.allocator.alloc_dmabuf(dup_fd, mem_size) }.ok()?;
 
         let mut buf = gst::Buffer::new();
         {
-            let Some(buf_mut) = buf.get_mut() else {
-                return false;
-            };
+            let buf_mut = buf.get_mut()?;
             buf_mut.append_memory(mem);
             let gst_fmt = gst_video_format(image.format);
             let _ = gst_video::VideoMeta::add_full(
@@ -313,7 +302,34 @@ impl GpuConverter {
             }
         }
 
-        active.appsrc.push_buffer(buf).is_ok()
+        if active.appsrc.push_buffer(buf).is_err() {
+            self.active = None;
+            return None;
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let sample = loop {
+            if let Some(sample) = active
+                .appsink
+                .try_pull_sample(gst::ClockTime::from_mseconds(10))
+            {
+                break sample;
+            }
+            if active.failed.load(Ordering::Relaxed) {
+                self.active = None;
+                return None;
+            }
+            if Instant::now() >= deadline {
+                eprintln!("voice: GPU capture pipeline timed out waiting for frame");
+                self.active = None;
+                return None;
+            }
+        };
+        let frame = sample_to_captured(sample, key, &active.va_context);
+        if frame.is_none() {
+            self.active = None;
+        }
+        frame
     }
 }
 
@@ -378,13 +394,11 @@ fn sample_to_captured(
     })
 }
 
-fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipeline> {
+fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
     let pipeline = gst::Pipeline::new();
     let appsrc = gst_app::AppSrc::builder()
         .format(gst::Format::Time)
         .is_live(true)
-        .max_buffers(2)
-        .leaky_type(gst_app::AppLeakyType::Downstream)
         .build();
 
     let drm_fmt = if key.modifier == 0 {
@@ -421,27 +435,13 @@ fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipel
     let appsink = gst_app::AppSink::builder()
         .caps(&sink_caps)
         .sync(false)
-        .drop(true)
-        .max_buffers(2)
+        .drop(false)
         .build();
     if key.gpu_out {
         add_video_meta_probe(&appsink);
     }
 
     let va_context: Arc<Mutex<Option<gst::Context>>> = Arc::new(Mutex::new(None));
-    let cb_va_ctx = va_context.clone();
-    appsink.set_callbacks(
-        gst_app::AppSinkCallbacks::builder()
-            .new_sample(move |sink| {
-                let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                if let Some(frame) = sample_to_captured(sample, key, &cb_va_ctx) {
-                    deliver(key.resolution, frame);
-                }
-                Ok(gst::FlowSuccess::Ok)
-            })
-            .build(),
-    );
-
     let failed = Arc::new(AtomicBool::new(false));
     if let Some(bus) = pipeline.bus() {
         let failed = failed.clone();
@@ -475,7 +475,7 @@ fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipel
         GpuBackend::Vaapi => {
             let vpp = gst::ElementFactory::make("vapostproc").build().ok()?;
             va_element = Some(vpp.clone());
-            vec![appsrc.clone().upcast(), vpp, appsink.upcast()]
+            vec![appsrc.clone().upcast(), vpp, appsink.clone().upcast()]
         }
         GpuBackend::OpenGl => {
             let upload = gst::ElementFactory::make("glupload").build().ok()?;
@@ -502,7 +502,7 @@ fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipel
                     download,
                     vcrop,
                     vscale,
-                    appsink.upcast(),
+                    appsink.clone().upcast(),
                 ]
             } else {
                 let scale = gst::ElementFactory::make("glcolorscale").build().ok()?;
@@ -512,7 +512,7 @@ fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipel
                     scale,
                     convert,
                     download,
-                    appsink.upcast(),
+                    appsink.clone().upcast(),
                 ]
             }
         }
@@ -534,7 +534,9 @@ fn build_pipeline(key: PipelineKey, deliver: FrameDeliver) -> Option<ActivePipel
         key,
         pipeline,
         appsrc,
+        appsink,
         allocator: gst_alloc::DmaBufAllocator::new(),
+        va_context,
         failed,
     })
 }
@@ -597,7 +599,7 @@ pub(crate) fn debug_probe() -> String {
             let _ = writeln!(out, "  opengl {fmt:?}: {} mods {:?}", mods.len(), hex);
         }
     }
-    match GpuConverter::new(|_, _| {}) {
+    match GpuConverter::new() {
         Some(gpu) => {
             let _ = writeln!(
                 out,

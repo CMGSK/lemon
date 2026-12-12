@@ -97,10 +97,6 @@ impl Publisher {
         }
     }
 
-    pub fn sink(&self) -> FrameSink {
-        self.sink.clone()
-    }
-
     pub fn settings(&self) -> ShareSettings {
         *self.settings.borrow()
     }

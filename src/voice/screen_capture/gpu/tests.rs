@@ -63,13 +63,8 @@ fn gpu_frame(pattern: &str) -> GpuFrame {
 }
 
 fn convert_sync(image: &DmaBufImage, resolution: Resolution, want_gpu: bool) -> CapturedFrame {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut gpu = GpuConverter::new(move |_, frame| {
-        let _ = tx.send(frame);
-    })
-    .expect("GPU converter available");
-    assert!(gpu.push(image, resolution, want_gpu));
-    rx.recv_timeout(std::time::Duration::from_secs(2))
+    let mut gpu = GpuConverter::new().expect("GPU converter available");
+    gpu.convert(image, resolution, want_gpu)
         .expect("GPU emitted frame")
 }
 
@@ -91,18 +86,13 @@ fn opengl_dmabuf_converter_converts_tiled_and_cropped_frames() {
     );
 
     let white = gpu_frame("white");
-    let (tx, rx) = std::sync::mpsc::channel();
     let mut gpu = GpuConverter {
         backend: GpuBackend::OpenGl,
         active: None,
         layouts,
-        deliver: Arc::new(move |_, frame| {
-            let _ = tx.send(frame);
-        }),
     };
-    assert!(gpu.push(&white.image, Resolution::Source, true));
-    let frame = rx
-        .recv_timeout(std::time::Duration::from_secs(3))
+    let frame = gpu
+        .convert(&white.image, Resolution::Source, true)
         .expect("OpenGL GPU converter emitted frame");
     assert_eq!((frame.width, frame.height), (WIDTH, HEIGHT));
     let luma = &frame.cpu_nv12().expect("CPU NV12 from gldownload")[..(WIDTH * HEIGHT) as usize];
@@ -120,9 +110,8 @@ fn opengl_dmabuf_converter_converts_tiled_and_cropped_frames() {
         width: 64,
         height: 240,
     };
-    assert!(gpu.push(&bars.image, Resolution::Source, false));
-    let cropped = rx
-        .recv_timeout(std::time::Duration::from_secs(3))
+    let cropped = gpu
+        .convert(&bars.image, Resolution::Source, false)
         .expect("OpenGL GPU converter emitted cropped frame");
     assert_eq!((cropped.width, cropped.height), (64, 240));
     let crop_luma = &cropped.cpu_nv12().unwrap()[..64 * 240];
@@ -177,11 +166,7 @@ fn zero_copy_gpu_encodes_with_hardware_encoders() {
     use crate::voice::video::{VideoEncoder, will_encode_on_gpu};
 
     let white = gpu_frame("smpte");
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut gpu = GpuConverter::new(move |_, frame| {
-        let _ = tx.send(frame);
-    })
-    .expect("GPU converter available");
+    let mut gpu = GpuConverter::new().expect("GPU converter available");
 
     for setting in [Encoder::H264Gpu, Encoder::Av1] {
         if !will_encode_on_gpu(setting) {
@@ -191,9 +176,8 @@ fn zero_copy_gpu_encodes_with_hardware_encoders() {
         // dynamic bitrate retuning, forced keyframes, and encoder restart
         // while GpuConverter stays alive on its own GstVaDisplay.
         for pass in 0..2 {
-            assert!(gpu.push(&white.image, Resolution::Source, true));
-            let first = rx
-                .recv_timeout(std::time::Duration::from_secs(2))
+            let first = gpu
+                .convert(&white.image, Resolution::Source, true)
                 .expect("GPU emitted frame");
             assert!(matches!(first.data, FrameData::Gpu { .. }));
             let mut enc = VideoEncoder::new_with_va_context(
@@ -211,9 +195,8 @@ fn zero_copy_gpu_encodes_with_hardware_encoders() {
                 let frame = if i == 0 {
                     last.clone()
                 } else if pass == 0 || i < 5 {
-                    assert!(gpu.push(&white.image, Resolution::Source, true));
-                    let f = rx
-                        .recv_timeout(std::time::Duration::from_secs(2))
+                    let f = gpu
+                        .convert(&white.image, Resolution::Source, true)
                         .expect("GPU emitted frame");
                     assert!(matches!(f.data, FrameData::Gpu { .. }));
                     last = f.clone();

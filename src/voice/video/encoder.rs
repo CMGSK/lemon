@@ -50,8 +50,14 @@ fn make_nv_encoder(factory: &str, bitrate_kbps: u32, gop: u32) -> Result<gst::El
     if enc.has_property("zerolatency") {
         enc.set_property_from_str("zerolatency", "true");
     }
+    if enc.has_property("zero-reorder-delay") {
+        enc.set_property_from_str("zero-reorder-delay", "true");
+    }
     if enc.has_property("b-frames") {
         enc.set_property_from_str("b-frames", "0");
+    }
+    if enc.has_property("bframes") {
+        enc.set_property_from_str("bframes", "0");
     }
     if enc.has_property("gop-size") {
         enc.set_property_from_str("gop-size", &gop.to_string());
@@ -164,6 +170,9 @@ impl VideoEncoder {
                     .property_from_str("rate-control", "cbr")
                     .build()
                     .context("create vah264enc")?;
+                if enc.has_property("b-pyramid") {
+                    enc.set_property("b-pyramid", false);
+                }
                 (enc, "VAAPI H264 (GStreamer)".to_owned())
             }
             // CBR: in VBR, AMD's encoder ignores the buffer size for keyframes and
@@ -181,6 +190,14 @@ impl VideoEncoder {
                     .property_from_str("rate-control", "cbr")
                     .build()
                     .context("create vaav1enc")?;
+                // Disable future references / golden-frame reordering so frames
+                // always leave the encoder in capture order.
+                if enc.has_property("hierarchical-level") {
+                    enc.set_property("hierarchical-level", 1u32);
+                }
+                if enc.has_property("gf-group-size") {
+                    enc.set_property("gf-group-size", 1u32);
+                }
                 (enc, "VAAPI AV1 (GStreamer)".to_owned())
             }
             Backend::VaVp9 => {
@@ -191,6 +208,15 @@ impl VideoEncoder {
                     .property("target-usage", 7u32)
                     .build()
                     .context("create vavp9enc")?;
+                if enc.has_property("ref-frames") {
+                    enc.set_property("ref-frames", 1u32);
+                }
+                if enc.has_property("hierarchical-level") {
+                    enc.set_property("hierarchical-level", 1u32);
+                }
+                if enc.has_property("gf-group-size") {
+                    enc.set_property("gf-group-size", 1u32);
+                }
                 (enc, "VAAPI VP9 (GStreamer)".to_owned())
             }
             Backend::NvH264(factory) => (
@@ -224,6 +250,9 @@ impl VideoEncoder {
                     .property_from_str("end-usage", "cbr")
                     .build()
                     .context("create vp9enc")?;
+                if enc.has_property("auto-alt-ref") {
+                    enc.set_property("auto-alt-ref", false);
+                }
                 (enc, "libvpx VP9 (GStreamer)".to_owned())
             }
             Backend::Av1Sw => {
