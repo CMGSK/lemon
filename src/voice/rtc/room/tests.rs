@@ -299,3 +299,14 @@ async fn resume_includes_subscription_and_visibility_edits_during_handshake() {
     .await
     .unwrap()
 }
+
+/// Keep the server socket alive while a worker test exercises a local peer.
+pub(in crate::voice) async fn loopback_room() -> (LiveKitRoom, Server) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let (connected, ws) = tokio::join!(
+        LiveKitRoom::connect(&url, "test", false, None),
+        join(&listener)
+    );
+    (connected.unwrap().0, ws)
+}

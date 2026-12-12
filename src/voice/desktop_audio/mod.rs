@@ -24,6 +24,11 @@ const CHANNELS: u32 = 2;
 /// encoder fell behind, and the newest audio is dropped rather than delayed.
 const QUEUED_CHUNKS: usize = 16;
 
+pub(super) struct Chunk {
+    pub captured: std::time::Instant,
+    pub samples: Vec<i16>,
+}
+
 /// Dropping it removes the capture stream and its links.
 pub struct DesktopAudio {
     _worker: super::lifecycle::Worker,
@@ -32,7 +37,7 @@ pub struct DesktopAudio {
 
 impl DesktopAudio {
     /// Fails without a PipeWire server. Returns `(handle, stereo_48khz_s16_pcm_receiver)`.
-    pub async fn start() -> Result<(Self, mpsc::Receiver<Vec<i16>>), String> {
+    pub async fn start() -> Result<(Self, mpsc::Receiver<Chunk>), String> {
         let (samples, received) = mpsc::channel(QUEUED_CHUNKS);
         let (stop, stopped) = pw::channel::channel();
         let (ready, started) = oneshot::channel();
@@ -60,7 +65,7 @@ impl Drop for DesktopAudio {
 
 /// Runs PipeWire on this thread until `stop` fires.
 fn run(
-    samples: mpsc::Sender<Vec<i16>>,
+    samples: mpsc::Sender<Chunk>,
     stop: pw::channel::Receiver<()>,
     ready: oneshot::Sender<Result<(), String>>,
 ) {
@@ -94,7 +99,7 @@ struct Capture {
 }
 
 impl Capture {
-    fn open(samples: mpsc::Sender<Vec<i16>>) -> Result<Self, pw::Error> {
+    fn open(samples: mpsc::Sender<Chunk>) -> Result<Self, pw::Error> {
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
         let core = context.connect_rc(None)?;
@@ -149,9 +154,25 @@ impl Capture {
         )?;
         let stream_listener = stream
             .add_local_listener::<()>()
+            .state_changed({
+                let mainloop = mainloop.clone();
+                move |_, _, _, state| {
+                    if matches!(
+                        state,
+                        pw::stream::StreamState::Error(_) | pw::stream::StreamState::Unconnected
+                    ) {
+                        mainloop.quit();
+                    }
+                }
+            })
             .process(move |stream, _| {
                 if let Some(chunk) = read_samples(stream) {
-                    samples.try_send(chunk).ok();
+                    samples
+                        .try_send(Chunk {
+                            captured: std::time::Instant::now(),
+                            samples: chunk,
+                        })
+                        .ok();
                 }
             })
             .register()?;
@@ -371,6 +392,7 @@ mod tests {
             None,
             100,
             crate::voice::lifecycle::MicrophoneGate::new(true),
+            Default::default(),
         )
         .expect("plays the call");
         let _other_app = Player(

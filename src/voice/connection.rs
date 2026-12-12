@@ -12,7 +12,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use str0m::media::{Frequency, MediaTime};
 use tokio::sync::{mpsc as tokio_mpsc, watch};
 
-use super::audio_io::AudioEngine;
+use super::audio_io::{AudioEngine, DeviceStatus, PlaybackMixer};
 use super::forward::Frame;
 use super::lifecycle::MicrophoneGate;
 use super::opus::{OpusDecoder, OpusEncoder};
@@ -47,6 +47,9 @@ pub enum VoiceEvent {
     /// Our share ended without being asked to: the picker was cancelled, the
     /// capture ended, or publishing failed.
     ShareEnded(ShareId),
+    ShareAudioUnavailable(ShareId, bool),
+    RemoteAudioUnavailable(bool),
+    Devices(DeviceStatus),
     Disconnected(String),
 }
 
@@ -102,7 +105,7 @@ impl VoiceConnection {
         let (events, received) = mpsc::unbounded();
         let (frames, latest) = watch::channel(None);
 
-        let control = Arc::new(SessionControl::new(muted || deafened));
+        let control = Arc::new(SessionControl::new(muted, deafened));
         let session = VoiceSession {
             control: control.clone(),
             events,
@@ -138,7 +141,7 @@ impl VoiceConnection {
 
     pub fn mute(&self, muted: bool, deafened: bool) {
         let muted = muted || deafened;
-        self.control.set_muted(muted);
+        self.control.set_muted(muted, deafened);
         self.requests
             .unbounded_send(Request::Mute { muted, deafened })
             .ok();

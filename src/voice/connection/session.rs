@@ -18,18 +18,25 @@ struct State {
 pub(super) struct SessionControl {
     state: std::sync::Mutex<State>,
     cancel: CancellationToken,
-    gate: MicrophoneGate,
+    pub(super) gate: MicrophoneGate,
+    pub(super) mixer: Arc<PlaybackMixer>,
 }
 impl SessionControl {
-    pub(super) fn new(muted: bool) -> Self {
+    pub(super) fn new(muted: bool, deafened: bool) -> Self {
+        let mixer = Arc::new(PlaybackMixer::default());
+        mixer.set_deafened(deafened);
         Self {
             state: std::sync::Mutex::new(State {
                 phase: Phase::Connecting,
                 share: None,
             }),
             cancel: CancellationToken::new(),
-            gate: MicrophoneGate::new(muted),
+            gate: MicrophoneGate::new(muted || deafened),
+            mixer,
         }
+    }
+    fn active(&self) -> bool {
+        self.state.lock().unwrap().phase == Phase::Active
     }
     fn transition(&self, next: Phase) -> bool {
         use Phase::*;
@@ -42,10 +49,11 @@ impl SessionControl {
             _ => false,
         }
     }
-    pub(super) fn set_muted(&self, muted: bool) {
+    pub(super) fn set_muted(&self, muted: bool, deafened: bool) {
         let state = self.state.lock().unwrap();
         if state.phase != Phase::Closed {
-            self.gate.set_muted(muted);
+            self.mixer.set_deafened(deafened);
+            self.gate.set_muted(muted || deafened);
         }
     }
     pub(super) fn start_share(&self) -> Option<CancellationToken> {
@@ -70,6 +78,7 @@ impl SessionControl {
     pub(super) fn close(&self) {
         let mut state = self.state.lock().unwrap();
         state.phase = Phase::Closed;
+        self.mixer.set_deafened(true);
         self.gate.set_muted(true);
         drop(state);
         self.cancel.cancel();
@@ -124,7 +133,7 @@ impl VoiceSession {
                 microphone,
                 server.connection_id,
                 settings,
-                self.control.gate.clone(),
+                &self.control,
                 deafened,
             )
             .await;
@@ -191,7 +200,7 @@ impl ActiveCall {
                     Some(Request::MicBitrate(bitrate)) => self.audio.set_bitrate(bitrate),
                     None => break,
                 },
-                _ = tick.tick() => self.audio.update_speaking(),
+                _ = tick.tick() => self.audio.tick(self.control.active()).await,
                 event = room_events.recv() => match event {
                     Some(event) => {
                         if !self.handle(event).await {
@@ -280,7 +289,7 @@ mod tests {
     use super::*;
     #[test]
     fn closing_is_terminal_even_if_a_late_rejoin_arrives() {
-        let call = SessionControl::new(false);
+        let call = SessionControl::new(false, false);
         assert!(call.transition(Phase::Active));
         let first = call.start_share().unwrap();
         let second = call.start_share().unwrap();
@@ -291,7 +300,7 @@ mod tests {
         assert!(call.transition(Phase::Active));
         assert!(!second.is_cancelled());
         call.close();
-        call.set_muted(false);
+        call.set_muted(false, false);
         assert!(call.gate.muted() && second.is_cancelled());
         assert!(!call.transition(Phase::Active));
         assert!(call.start_share().is_none());

@@ -85,6 +85,7 @@ pub(super) fn open_mic_stream(
     target_object: Option<String>,
     shared: Arc<MicrophoneInput>,
     mic_tx: mpsc::Sender<MicFrame>,
+    status: tokio::sync::watch::Sender<super::DeviceStatus>,
 ) -> Result<ActiveStream, pw::Error> {
     let mut props = properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
@@ -104,6 +105,9 @@ pub(super) fn open_mic_stream(
     let mut epoch = 0;
     let listener = stream
         .add_local_listener::<()>()
+        .state_changed(move |_, _, _, state| {
+            status.send_modify(|s| s.input = Some(super::devices::available(state)));
+        })
         .process(move |stream, _| {
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;

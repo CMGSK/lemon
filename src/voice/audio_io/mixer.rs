@@ -80,12 +80,21 @@ impl TrackPlayback {
 
 #[derive(Default)]
 pub(in crate::voice) struct PlaybackMixer {
+    deafened: AtomicBool,
     tracks: ArcSwap<HashMap<TrackSid, Arc<TrackPlayback>>>,
 }
 impl PlaybackMixer {
+    pub(in crate::voice) fn set_deafened(&self, deafened: bool) {
+        self.deafened.store(deafened, Ordering::Release);
+    }
     pub(super) fn mix(&self, output: &mut [f32]) {
         for track in self.tracks.load().values() {
             track.mix(output);
+        }
+        // Drain queued samples but silence the entire callback, even when
+        // signaling or a track-gain update is still in flight.
+        if self.deafened.load(Ordering::Acquire) {
+            output.fill(0.0);
         }
     }
     /// Configures playback gain and mute state for a remote audio track.
@@ -109,7 +118,9 @@ impl PlaybackMixer {
     }
 
     pub fn push_remote_pcm(&self, sid: &TrackSid, pcm: &[i16]) {
-        if let Some(track) = self.tracks.load().get(sid) {
+        if !self.deafened.load(Ordering::Acquire)
+            && let Some(track) = self.tracks.load().get(sid)
+        {
             track.push(pcm);
         }
     }
@@ -126,6 +137,25 @@ impl PlaybackMixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deafen_silences_queued_and_new_pcm_without_a_room() {
+        let mixer = PlaybackMixer::default();
+        let sid = TrackSid::from("voice");
+        mixer.set_track_gain(&sid, 1., true);
+        let pcm = vec![16384; JITTER_PREFILL_SAMPLES];
+        mixer.push_remote_pcm(&sid, &pcm);
+        mixer.set_deafened(true);
+        mixer.push_remote_pcm(&sid, &pcm);
+        let mut out = vec![0.; pcm.len()];
+        mixer.mix(&mut out);
+        assert!(out.iter().all(|v| *v == 0.));
+        mixer.set_deafened(false);
+        mixer.mix(&mut out);
+        assert!(out.iter().all(|v| *v == 0.));
+        mixer.push_remote_pcm(&sid, &pcm);
+        mixer.mix(&mut out);
+        assert_eq!(out[0], 0.5);
+    }
     #[test]
     fn playout_keeps_partial_blocks_across_pipewire_callbacks() {
         let track = TrackPlayback::new(1.);

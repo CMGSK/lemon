@@ -190,6 +190,13 @@ impl OpusDecoder {
         Ok(Self { pipeline, appsrc })
     }
 
+    pub fn failed(&self) -> bool {
+        self.pipeline
+            .bus()
+            .and_then(|bus| bus.pop_filtered(&[gst::MessageType::Error, gst::MessageType::Eos]))
+            .is_some()
+    }
+
     pub fn push(&self, packet: Arc<[u8]>, pts_ns: u64) -> Result<()> {
         let mut buffer = gst::Buffer::from_slice(packet);
         buffer

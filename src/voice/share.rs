@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use super::lifecycle::Transmission;
+use super::lifecycle::{AudioRetry, Transmission};
 use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
 use str0m::media::{Frequency, MediaTime};
@@ -70,6 +70,7 @@ impl Share {
             source: None,
             video: None,
             audio: None,
+            audio_retry: Default::default(),
         };
         RUNTIME.spawn(publisher.run());
         Self {
@@ -105,6 +106,7 @@ struct Publisher {
     source: Option<(Resolution, LocalVideoSource)>,
     video: Option<VideoWorker>,
     audio: Option<AudioWorker>,
+    audio_retry: AudioRetry,
 }
 
 impl Publisher {
@@ -116,6 +118,7 @@ impl Publisher {
                 _ = self.cancel.cancelled() => break,
                 _ = health.tick() => {
                     if self.video.as_ref().is_some_and(VideoWorker::is_finished) { break; }
+                    self.check_audio().await;
                     continue;
                 }
                 event = self.captured.recv() => match event {
@@ -229,7 +232,7 @@ impl Publisher {
                 return Err(error.into());
             }
         }
-        if self.audio.is_none() && !self.stopped() {
+        if self.audio.is_none() && !self.stopped() && self.audio_retry.can_start(Instant::now()) {
             self.publish_audio().await;
         }
         Ok(())
@@ -241,11 +244,32 @@ impl Publisher {
             let _ = self.room.unpublish_track(track).await;
         }
     }
+    async fn check_audio(&mut self) {
+        if self.audio.as_ref().is_some_and(AudioWorker::is_finished) {
+            self.audio_failed();
+            self.unpublish_audio().await;
+        } else if self.video.is_some()
+            && self.audio.is_none()
+            && self.audio_retry.ready(Instant::now())
+            && !self.stopped()
+        {
+            self.publish_audio().await;
+        }
+    }
+
+    fn audio_failed(&mut self) {
+        self.audio_retry.failed(Instant::now());
+        let _ = self
+            .events
+            .unbounded_send(VoiceEvent::ShareAudioUnavailable(self.id, true));
+    }
+
     async fn publish_audio(&mut self) {
         let input = match AudioInput::open(self.cancel.child_token()).await {
             Ok(input) => input,
             Err(error) => {
                 eprintln!("voice: sharing without audio: {error}");
+                self.audio_failed();
                 return;
             }
         };
@@ -266,6 +290,7 @@ impl Publisher {
             Ok(track) => track,
             Err(error) => {
                 eprintln!("voice: sharing without audio: {error}");
+                self.audio_failed();
                 return;
             }
         };
@@ -276,18 +301,27 @@ impl Publisher {
         }
 
         match input.start(self.room.clone(), track) {
-            Ok(worker) => self.audio = Some(worker),
+            Ok(worker) => {
+                self.audio = Some(worker);
+                let _ = self
+                    .events
+                    .unbounded_send(VoiceEvent::ShareAudioUnavailable(self.id, false));
+            }
             Err(error) => {
                 eprintln!("voice: desktop audio worker failed: {error}");
+                self.audio_failed();
                 let _ = self.room.unpublish_track(track).await;
             }
         }
     }
-    async fn unpublish(&mut self) {
+    async fn unpublish_audio(&mut self) {
         if let Some(audio) = self.audio.take() {
             let track = audio.stop().await;
             let _ = self.room.unpublish_track(track).await;
         }
+    }
+    async fn unpublish(&mut self) {
+        self.unpublish_audio().await;
         self.unpublish_video().await;
     }
 }

@@ -1,10 +1,8 @@
 //! Session audio owns the microphone publication and remote decoder lifetimes.
 use super::*;
-use crate::voice::lifecycle::Worker;
+use crate::voice::lifecycle::{AudioRetry, Worker};
 struct MicState {
     track: PublishedTrack,
-    connection_id: String,
-    bitrate: Arc<AtomicU64>,
 
     stop: Arc<AtomicBool>,
     _worker: Worker,
@@ -17,6 +15,8 @@ impl Drop for MicState {
 }
 
 pub(super) struct RemoteAudioDecoder {
+    publication: RemotePublication,
+    retry: AudioRetry,
     packet_tx: tokio_mpsc::Sender<(Arc<[u8]>, u64, Instant)>,
     active: Arc<std::sync::Mutex<bool>>,
     connection_id: Option<String>,
@@ -24,12 +24,11 @@ pub(super) struct RemoteAudioDecoder {
 
 async fn publish_microphone(
     room: &LiveKitRoom,
-    mic_pcm_rx: Option<tokio_mpsc::Receiver<crate::voice::audio_io::MicFrame>>,
+    mut pcm_rx: tokio_mpsc::Receiver<crate::voice::audio_io::MicFrame>,
     bitrate: &Arc<AtomicU64>,
     stop: &Arc<AtomicBool>,
     muted: bool,
 ) -> Option<(PublishedTrack, Worker)> {
-    let mut pcm_rx = mic_pcm_rx?;
     let track = match room
         .publish_audio_track(
             "microphone",
@@ -110,6 +109,13 @@ pub(super) struct SessionAudio {
     events: UnboundedSender<VoiceEvent>,
     gate: MicrophoneGate,
     mic: Option<MicState>,
+    me: String,
+    mic_bitrate: Arc<AtomicU64>,
+    pending_mic: Option<tokio_mpsc::Receiver<crate::voice::audio_io::MicFrame>>,
+    device_status: Option<DeviceStatus>,
+    device_warning_after: Instant,
+    pending_decoders: HashMap<TrackSid, (RemotePublication, AudioRetry)>,
+    decoder_warning: bool,
     remote_audio: HashMap<TrackSid, RemoteAudioDecoder>,
     speaking: Speaking,
     deafened: bool,
@@ -125,10 +131,12 @@ impl SessionAudio {
         microphone: Microphone,
         me: String,
         settings: AudioSettings,
-        gate: MicrophoneGate,
+        control: &SessionControl,
         deafened: bool,
     ) -> Self {
         let capture_mic = matches!(microphone, Microphone::Publish { .. });
+        let gate = control.gate.clone();
+        let mixer = control.mixer.clone();
         let capture_gate = gate.clone();
         let devices = settings.clone();
         let opened = tokio::task::spawn_blocking(move || {
@@ -138,6 +146,7 @@ impl SessionAudio {
                 devices.output.device,
                 devices.input.volume,
                 capture_gate,
+                mixer,
             )
         })
         .await;
@@ -157,24 +166,22 @@ impl SessionAudio {
             #[cfg(test)]
             Microphone::Off => 64_000,
         }));
-        let mic_stop = Arc::new(AtomicBool::new(false));
-
-        let mic_track = if capture_mic {
-            publish_microphone(&room, mic_pcm_rx, &mic_bitrate, &mic_stop, gate.muted()).await
-        } else {
-            None
-        };
+        if audio.is_none() {
+            let _ =
+                events.unbounded_send(VoiceEvent::Devices(DeviceStatus::unavailable(capture_mic)));
+        }
         Self {
             room,
             events,
             gate,
-            mic: mic_track.map(|(track, worker)| MicState {
-                _worker: worker,
-                track,
-                connection_id: me,
-                bitrate: mic_bitrate,
-                stop: mic_stop,
-            }),
+            mic: None,
+            me,
+            mic_bitrate,
+            pending_mic: if capture_mic { mic_pcm_rx } else { None },
+            device_status: None,
+            device_warning_after: Instant::now() + Duration::from_millis(500),
+            pending_decoders: Default::default(),
+            decoder_warning: false,
             remote_audio: HashMap::new(),
             speaking: Speaking::default(),
             deafened,
@@ -184,9 +191,7 @@ impl SessionAudio {
         }
     }
     pub(super) fn set_bitrate(&self, bitrate: u64) {
-        if let Some(mic) = &self.mic {
-            mic.bitrate.store(bitrate, Ordering::Relaxed);
-        }
+        self.mic_bitrate.store(bitrate, Ordering::Relaxed);
     }
     pub(super) async fn set_stream_audio(&mut self, audio: StreamAudio) {
         self.stream_audio = audio;
@@ -209,11 +214,13 @@ impl SessionAudio {
             }
             RoomEvent::TrackSubscribed { publication, .. } => {
                 if publication.kind == TrackKind::Audio {
-                    self.spawn_remote_audio(publication);
+                    self.pending_decoders.remove(&publication.sid);
+                    self.spawn_remote_audio(publication, AudioRetry::default());
                     self.play(publication).await;
                 }
             }
             RoomEvent::TrackUnsubscribed { publication, .. } => {
+                self.pending_decoders.remove(&publication.sid);
                 if let Some(removed) = self.remote_audio.remove(&publication.sid) {
                     self.retire_audio(&publication.sid, removed);
                 }
@@ -268,12 +275,77 @@ impl SessionAudio {
         self.update_playback().await;
     }
 
-    pub(super) fn update_speaking(&mut self) {
-        if let (Some(mic), Some(audio)) = (&self.mic, &self.audio)
+    pub(super) async fn tick(&mut self, active: bool) {
+        if let Some(engine) = &self.audio {
+            let status = engine.status();
+            // PipeWire reports Connecting before its first format negotiation.
+            // Avoid flashing an outage warning during ordinary startup.
+            if self.device_status != Some(status)
+                && (self.device_status.is_some()
+                    || status.output && status.input != Some(false)
+                    || Instant::now() >= self.device_warning_after)
+            {
+                self.device_status = Some(status);
+                let _ = self.events.unbounded_send(VoiceEvent::Devices(status));
+            }
+            if active
+                && status.input == Some(true)
+                && let Some(rx) = self.pending_mic.take()
+            {
+                let stop = Arc::new(AtomicBool::new(false));
+                self.mic =
+                    publish_microphone(&self.room, rx, &self.mic_bitrate, &stop, self.gate.muted())
+                        .await
+                        .map(|(track, worker)| MicState {
+                            track,
+                            stop,
+                            _worker: worker,
+                        });
+            }
+        }
+        self.recover_decoders(Instant::now()).await;
+        self.update_speaking();
+    }
+
+    async fn recover_decoders(&mut self, now: Instant) {
+        // A closed channel covers startup errors, panics and runtime failures.
+        // Never retire a replacement because an older worker for the SID exited.
+        let failed: Vec<_> = self
+            .remote_audio
+            .extract_if(|_, worker| worker.packet_tx.is_closed())
+            .collect();
+        for (sid, worker) in failed {
+            let mut retry = worker.retry;
+            retry.failed(now);
+            self.pending_decoders
+                .insert(sid.clone(), (worker.publication.clone(), retry));
+            self.retire_audio(&sid, worker);
+        }
+        let ready: Vec<_> = self
+            .pending_decoders
+            .extract_if(|_, (_, retry)| retry.ready(now))
+            .collect();
+        for (_, (publication, retry)) in ready {
+            self.spawn_remote_audio(&publication, retry);
+            self.play(&publication).await;
+        }
+        let failed = self
+            .pending_decoders
+            .values()
+            .any(|(_, retry)| retry.exhausted());
+        if self.decoder_warning != failed {
+            self.decoder_warning = failed;
+            let _ = self
+                .events
+                .unbounded_send(VoiceEvent::RemoteAudioUnavailable(failed));
+        }
+    }
+
+    fn update_speaking(&mut self) {
+        if let (Some(_), Some(audio)) = (&self.mic, &self.audio)
             && !self.gate.muted()
         {
-            self.speaking
-                .note_local_rms(&mic.connection_id, audio.mic_rms());
+            self.speaking.note_local_rms(&self.me, audio.mic_rms());
         }
         if let Some(speaking) = self.speaking.changed() {
             self.events
@@ -283,6 +355,7 @@ impl SessionAudio {
     }
 
     fn stop_remote_audio(&mut self) {
+        self.pending_decoders.clear();
         for (sid, worker) in std::mem::take(&mut self.remote_audio) {
             self.retire_audio(&sid, worker);
         }
@@ -298,7 +371,7 @@ impl SessionAudio {
         }
     }
 
-    fn spawn_remote_audio(&mut self, publication: &RemotePublication) {
+    fn spawn_remote_audio(&mut self, publication: &RemotePublication, retry: AudioRetry) {
         let sid = publication.sid.clone();
         let connection_id = if publication.source == TrackSource::Microphone {
             parse_identity(publication.participant_identity.as_str()).map(|(_, conn)| conn)
@@ -343,11 +416,17 @@ impl SessionAudio {
                     return;
                 }
             };
-            while let Some((pkt, pts_ns, received)) = rx.recv().await {
-                if received.elapsed() <= Duration::from_millis(100)
-                    && decoder.push(pkt, pts_ns).is_err()
-                {
-                    break;
+            let mut health=tokio::time::interval(Duration::from_secs(1));
+            loop {
+                tokio::select! {
+                    _=health.tick()=>if decoder.failed(){eprintln!("voice: Opus decoder pipeline stopped");break;},
+                    packet=rx.recv()=>{
+                        let Some((pkt,pts_ns,received))=packet else{break;};
+                        if received.elapsed()<=Duration::from_millis(100) && let Err(error)=decoder.push(pkt,pts_ns){
+                            eprintln!("voice: Opus decode failed: {error}");
+                            break;
+                        }
+                    }
                 }
             }
             tokio::task::spawn_blocking(move || drop(decoder));
@@ -356,6 +435,8 @@ impl SessionAudio {
         self.remote_audio.insert(
             sid,
             RemoteAudioDecoder {
+                publication: publication.clone(),
+                retry,
                 packet_tx: tx,
                 active,
                 connection_id,
@@ -374,4 +455,66 @@ impl RemoteAudioDecoder {
         let pts_ns = ((u128::from(data.time.numer()) * 1_000_000_000) / 48_000) as u64;
         let _ = self.packet_tx.try_send((data.data, pts_ns, received));
     }
+}
+
+#[tokio::test]
+async fn failed_decoder_retries_only_while_subscribed() {
+    let (room, _ws) = crate::voice::rtc::room::loopback_room().await;
+    let (events, _) = mpsc::unbounded();
+    let mut audio = SessionAudio {
+        room: room.clone(),
+        events,
+        gate: MicrophoneGate::new(true),
+        mic: None,
+        me: String::new(),
+        mic_bitrate: Default::default(),
+        pending_mic: None,
+        device_status: None,
+        device_warning_after: Instant::now(),
+        pending_decoders: Default::default(),
+        decoder_warning: false,
+        remote_audio: Default::default(),
+        speaking: Default::default(),
+        deafened: false,
+        stream_audio: Default::default(),
+        audio: None,
+        settings: Default::default(),
+    };
+    let sid = TrackSid::from("mic");
+    let publication = RemotePublication {
+        sid: sid.clone(),
+        participant_sid: "remote".into(),
+        participant_identity: ParticipantIdentity::from("user_42_remote"),
+        kind: TrackKind::Audio,
+        source: TrackSource::Microphone,
+    };
+    let now = Instant::now();
+    let (tx, rx) = tokio_mpsc::channel(1);
+    drop(rx);
+    let active = Arc::new(std::sync::Mutex::new(true));
+    audio.remote_audio.insert(
+        sid.clone(),
+        RemoteAudioDecoder {
+            packet_tx: tx,
+            active: active.clone(),
+            publication: publication.clone(),
+            connection_id: None,
+            retry: Default::default(),
+        },
+    );
+    audio.recover_decoders(now).await;
+    assert!(!*active.lock().unwrap());
+    assert!(audio.decoder(&sid).is_none());
+    audio.recover_decoders(now + Duration::from_secs(1)).await;
+    assert!(audio.decoder(&sid).is_some());
+    // Simulate another failed worker, then remove the track during backoff.
+    audio.remote_audio.get_mut(&sid).unwrap().packet_tx = tokio_mpsc::channel(1).0;
+    audio.recover_decoders(now + Duration::from_secs(2)).await;
+    assert!(audio.pending_decoders.contains_key(&sid));
+    audio
+        .handle(&RoomEvent::TrackUnsubscribed { publication })
+        .await;
+    audio.recover_decoders(now + Duration::from_secs(10)).await;
+    assert!(audio.decoder(&sid).is_none());
+    room.close().await;
 }

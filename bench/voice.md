@@ -12,6 +12,19 @@ The following checks need the local LiveKit server, OpenSSL, VA-API and EGL. The
 nix develop -c cargo test --locked --bin lemon -- --ignored --skip live_tests::bench --test-threads=1 voice::live_tests:: voice::screen_capture::gpu:: authenticated_turn_over_tls
 ```
 
+The restart test uses a temporary runtime directory and a private PipeWire server. It verifies input and output availability through an outage without connecting to the desktop's audio devices.
+
+```sh
+nix develop -c cargo test --locked --bin lemon devices_recover_after_pipewire_restart -- --ignored
+```
+
+## Audio failure checks
+
+- Deafen while signaling waits for an answer. The next local mix must be silent, including PCM already queued. Undeafening restores the user's separate mute setting.
+- Delay a desktop audio acknowledgement. The encoder must discard everything captured before publication and partial frames older than 100 ms.
+- Stop a remote decoder or the desktop audio capture worker. Recovery retries after 1, 2 and 4 seconds. Leaving the track cancels pending recovery. A screen share keeps its video when audio fails.
+- PipeWire retries failed streams every three seconds. The call bar shows device failures separately from a missing share audio track. A listen-only connection has no microphone requirement.
+
 ## Where to make changes
 
 The public entry point is `src/voice/connection.rs`. Keep UI requests there. The session owns network effects and audio and video workers own their respective media paths.
@@ -30,7 +43,7 @@ The public entry point is `src/voice/connection.rs`. Keep UI requests there. The
 
 ### Trace a failed reconnect
 
-1. Check whether signaling resumed the existing peers or the driver replaced them. A resume keeps the current routes. A replacement clears the old routes under the same lock that installs the peers.
+1. Check whether signaling resumed the existing peers or the driver replaced them. A resume keeps the current routes. Its first sync message must include subscription and visibility changes made during the handshake. A replacement clears the old routes under the same lock that installs the peers.
 2. Follow the stable local track handle through its new SID, MID and payload type. A stale track acknowledgement must leave the current request pending. The room driver announces recovery after local restoration succeeds.
 3. Check that the selected participant resolves to the new remote publications. A reused SID can still require a new decoder. If frames arrive but playback stalls, compare the stage ages below.
 4. On leave, verify that transmission permission expires immediately. Thread joins run on the blocking pool. A closed gate must reject late decoder output while those joins finish.

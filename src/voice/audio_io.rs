@@ -11,9 +11,10 @@ mod microphone;
 mod mixer;
 use super::{lifecycle::MicrophoneGate, opus::SAMPLE_RATE, types::TrackSid};
 use devices::DeviceManager;
+pub(super) use devices::DeviceStatus;
 pub(super) use microphone::MicFrame;
 use microphone::MicrophoneInput;
-use mixer::PlaybackMixer;
+pub(super) use mixer::PlaybackMixer;
 use pipewire::{self as pw, properties::properties, spa};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -37,10 +38,11 @@ impl AudioEngine {
         output_device: Option<String>,
         input_volume_percent: u8,
         gate: MicrophoneGate,
+        mixer: Arc<PlaybackMixer>,
     ) -> Result<(Self, mpsc::Receiver<MicFrame>), String> {
         let endpoints = Endpoints {
             input: Arc::new(MicrophoneInput::new(input_volume_percent, gate)),
-            mixer: Default::default(),
+            mixer,
         };
         let (mic_tx, mic_rx) = mpsc::channel(3);
         let devices = DeviceManager::start(
@@ -51,6 +53,9 @@ impl AudioEngine {
             mic_tx,
         )?;
         Ok((Self { devices, endpoints }, mic_rx))
+    }
+    pub(super) fn status(&self) -> DeviceStatus {
+        self.devices.status()
     }
     pub fn set_input_volume(&self, percent: u8) {
         self.endpoints.input.set_input_volume(percent);
@@ -84,6 +89,7 @@ fn open_playout_stream(
     core: &pw::core::CoreRc,
     target_object: Option<String>,
     mixer: Arc<PlaybackMixer>,
+    status: tokio::sync::watch::Sender<DeviceStatus>,
 ) -> Result<ActiveStream, pw::Error> {
     let mut props = properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
@@ -103,6 +109,9 @@ fn open_playout_stream(
 
     let listener = stream
         .add_local_listener::<()>()
+        .state_changed(move |_, _, _, state| {
+            status.send_modify(|s| s.output = devices::available(state));
+        })
         .process(move |stream, _| {
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;

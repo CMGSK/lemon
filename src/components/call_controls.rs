@@ -31,7 +31,17 @@ pub fn bar(call: &Entity<VoiceCall>, stream_volume: &Entity<StreamVolume>, cx: &
         .px_4()
         .border_t_1()
         .border_color(cx.theme().border)
-        .child(div().flex_1())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(cx.theme().danger)
+                .when_some(
+                    live.and_then(|live| live.audio_warning()),
+                    |this, warning| this.child(warning),
+                ),
+        )
         .child(controls)
         .child(
             h_flex()

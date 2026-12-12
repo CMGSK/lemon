@@ -86,6 +86,53 @@ impl Drop for Worker {
     }
 }
 
+/// Limit repeated audio startup failures while allowing a healthy worker
+/// to recover from a later, unrelated device or codec failure.
+#[derive(Clone, Copy, Default)]
+pub(super) struct AudioRetry {
+    attempts: u8,
+    next: Option<std::time::Instant>,
+}
+impl AudioRetry {
+    pub(super) fn failed(&mut self, now: std::time::Instant) {
+        if self.next.is_some_and(|at| {
+            now.saturating_duration_since(at) >= std::time::Duration::from_secs(30)
+        }) {
+            self.attempts = 0;
+        }
+        self.next =
+            (self.attempts < 3).then(|| now + std::time::Duration::from_secs(1 << self.attempts));
+        self.attempts = self.attempts.saturating_add(1);
+    }
+    pub(super) fn ready(&self, now: std::time::Instant) -> bool {
+        self.next.is_some_and(|at| now >= at)
+    }
+    pub(super) fn can_start(&self, now: std::time::Instant) -> bool {
+        self.attempts == 0 || self.ready(now)
+    }
+    pub(super) fn exhausted(&self) -> bool {
+        self.attempts > 0 && self.next.is_none()
+    }
+}
+
+#[test]
+fn repeated_audio_failures_back_off_and_stop() {
+    let mut retry = AudioRetry::default();
+    let mut now = std::time::Instant::now();
+    for seconds in [1, 2, 4] {
+        retry.failed(now);
+        assert!(!retry.ready(now));
+        now += std::time::Duration::from_secs(seconds);
+        assert!(retry.ready(now));
+    }
+    let mut stable = retry;
+    retry.failed(now);
+    assert!(retry.exhausted());
+    now += std::time::Duration::from_secs(30);
+    stable.failed(now);
+    assert!(stable.ready(now + std::time::Duration::from_secs(1)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

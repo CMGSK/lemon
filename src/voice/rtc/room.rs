@@ -449,3 +449,10 @@ fn participant_from_proto(p: &proto::ParticipantInfo) -> RemoteParticipant {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(in crate::voice) use tests::loopback_room;
+
+#[cfg(test)]
+pub(in crate::voice) fn test_track() -> PublishedTrack {
+    Publications::default().reserve()
+}
