@@ -187,6 +187,13 @@ impl LiveKitRoom {
         ))
     }
 
+    pub async fn remote_participant(
+        &self,
+        identity: &ParticipantIdentity,
+    ) -> Option<RemoteParticipant> {
+        self.shared.participants.read().await.get(identity).cloned()
+    }
+
     pub async fn remote_participants(&self) -> HashMap<ParticipantIdentity, RemoteParticipant> {
         self.shared.participants.read().await.clone()
     }
