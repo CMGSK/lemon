@@ -74,6 +74,7 @@ async fn play(
 /// Hands `signal` to `player`, and returns the frame it announced.
 fn deliver(player: &mut Player, signal: Signal) -> Option<Frame> {
     match signal {
+        Signal::Opened { result, size } => player.finish_open(result, size),
         Signal::Frame => return player.take_frame(),
         Signal::Settled => player.settled(),
         Signal::Event(event) => player.handle(event),
@@ -253,4 +254,51 @@ async fn a_resize_reaches_the_frames_playing_and_paused() {
         frame_of(&mut player, (320, 180), wait).await,
         "no resized frame while paused"
     );
+}
+
+#[tokio::test]
+async fn odd_dimensions_scale_and_convert_cleanly() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    assert!(super::available(), "GStreamer elements missing");
+    let odd = (201, 113);
+    let options = Options {
+        playback: Playback::Watch,
+        size: odd,
+        audio: AudioOut::Discard,
+    };
+    let (player, signals) = Player::new(clip(dir.path()), options, Sound::default());
+    let run = play(player, signals, Duration::from_secs(10), |states| {
+        states.last() == Some(&PlayerState::Ended)
+    })
+    .await;
+    let pixels = (odd.0 * odd.1 * 4) as usize;
+    assert!(!run.frames.is_empty());
+    assert!(
+        run.frames
+            .iter()
+            .all(|&frame| frame == (odd.0, odd.1, pixels))
+    );
+}
+
+#[tokio::test]
+async fn pausing_while_opening_holds_the_pipeline_once_ready() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut player, mut signals) = open(clip(dir.path()), Playback::Watch);
+    player.handle(Event::Play);
+    // Pause immediately before the background `Pipeline::open` finishes.
+    player.handle(Event::Pause);
+    assert!(matches!(player.state(), PlayerState::Paused(_)));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut opened = false;
+    while !opened && Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Ok(Some(signal)) = tokio::time::timeout(left, signals.next()).await else {
+            break;
+        };
+        opened |= matches!(signal, Signal::Opened { .. });
+        deliver(&mut player, signal);
+    }
+    assert!(opened, "pipeline did not finish opening");
+    assert!(matches!(player.state(), PlayerState::Paused(_)));
 }

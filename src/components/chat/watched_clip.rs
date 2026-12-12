@@ -5,7 +5,7 @@ use gpui_kit::*;
 use super::clip_controls::{ClipControls, ClipFailure};
 use super::play_button::{badge, centered, play_overlay};
 use super::theater::Stage;
-use crate::media_player::{self, PlayerState};
+use crate::media_player::{FrameCanvas, PlayerState};
 
 const GROUP: &str = "clip";
 
@@ -16,15 +16,22 @@ pub struct WatchedClip {
     id: ElementId,
     stage: Stage,
     size: Size<Pixels>,
+    canvas: Entity<FrameCanvas>,
     still: Option<SharedString>,
 }
 
 impl WatchedClip {
-    pub fn new(id: impl Into<ElementId>, stage: Stage, size: Size<Pixels>) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        stage: Stage,
+        size: Size<Pixels>,
+        canvas: Entity<FrameCanvas>,
+    ) -> Self {
         Self {
             id: id.into(),
             stage,
             size,
+            canvas,
             still: None,
         }
     }
@@ -44,9 +51,7 @@ impl RenderOnce for WatchedClip {
             (player.state().clone(), player.has_frame())
         };
         let picture = match (has_frame, self.still) {
-            (true, _) => media_player::frame(player.clone())
-                .size_full()
-                .into_any_element(),
+            (true, _) => self.canvas.into_any_element(),
             (false, Some(still)) => img(still)
                 .size_full()
                 .object_fit(ObjectFit::Cover)

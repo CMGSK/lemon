@@ -1,9 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Result;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use super::frame::{Frame, FrameSlot};
+#[cfg(test)]
+use super::frame::Frame;
+use super::frame::FrameSlot;
 use super::pipeline::{Options, Pipeline, Signal};
 use super::sound::Sound;
 use super::state::{Effect, Event, PlayerState, Progress};
@@ -74,14 +77,20 @@ impl Player {
     }
 
     /// Reads the position. While a seek runs, the pipeline still reports
-    /// where it was, so the requested spot stands until it lands.
-    pub fn poll(&mut self) {
+    /// where it was, so the requested spot stands until it lands. Returns
+    /// whether the state changed.
+    pub fn poll(&mut self) -> bool {
         if self.seeking.in_flight || self.seeking.next.is_some() {
-            return;
+            return false;
         }
-        if let Some(progress) = self.pipeline.as_ref().map(Pipeline::progress) {
+        let Some(progress) = self.pipeline.as_ref().map(Pipeline::progress) else {
+            return false;
+        };
+        let changed = self.state.progress() != Some(progress);
+        if changed {
             self.handle(Event::Progress(progress));
         }
+        changed
     }
 
     /// Seeks to `fraction` of the duration, once it is known.
@@ -137,6 +146,11 @@ impl Player {
         }
     }
 
+    pub fn frames(&self) -> Arc<FrameSlot> {
+        self.frames.clone()
+    }
+
+    #[cfg(test)]
     pub fn take_frame(&self) -> Option<Frame> {
         self.frames.take()
     }
@@ -149,15 +163,36 @@ impl Player {
     }
 
     fn open(&mut self) {
-        let opened = Pipeline::open(
-            &self.uri,
-            &self.options,
-            self.frames.clone(),
-            self.signals.clone(),
-        );
-        match opened {
+        let uri = self.uri.clone();
+        let size = self.options.size;
+        let options = Options {
+            playback: self.options.playback,
+            size,
+            audio: self.options.audio,
+        };
+        let frames = self.frames.clone();
+        let signals = self.signals.clone();
+        crate::runtime::RUNTIME.spawn_blocking(move || {
+            let result = Pipeline::open(&uri, &options, frames, signals.clone());
+            let _ = signals.unbounded_send(Signal::Opened { result, size });
+        });
+    }
+
+    /// Installs a pipeline opened on the background pool, reconciling any
+    /// sound, resize, or pause changes that arrived while it was opening.
+    pub fn finish_open(&mut self, result: Result<Pipeline>, opened_size: (u32, u32)) {
+        match result {
             Ok(pipeline) => {
+                if matches!(self.state, PlayerState::Failed(_)) {
+                    return;
+                }
                 pipeline.set_gain(self.sound.gain());
+                if opened_size != self.options.size {
+                    pipeline.set_size(self.options.size);
+                }
+                if matches!(self.state, PlayerState::Paused(_)) {
+                    pipeline.hold();
+                }
                 self.pipeline = Some(pipeline);
             }
             Err(error) => {
