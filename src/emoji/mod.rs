@@ -11,6 +11,8 @@ mod store;
 use gpui_kit::{App, Global};
 
 pub use cdn::{Svg, image as svg, set_cdn};
+#[cfg(test)]
+pub(crate) use font::EmojiFont;
 pub use glyph::Metrics;
 pub use segment::{Segment, may_contain_emoji, message_segments, segments};
 pub use store::{image, init, metrics, metrics_epoch, metrics_for_size};

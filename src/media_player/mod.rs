@@ -18,7 +18,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use gpui_kit::*;
 
-pub use pipeline::available;
+pub use pipeline::{available, warm};
 pub use sound::Sound;
 pub use state::{Playback, PlayerState};
 

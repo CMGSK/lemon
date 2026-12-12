@@ -29,7 +29,7 @@ fn main() {
             emoji::init(cx);
             settings::AppSettings::init(cx);
             fonts::init(cx);
-            media_player::available();
+            media_player::warm();
 
             open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Lemon::new(window, cx))
