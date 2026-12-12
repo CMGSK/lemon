@@ -60,9 +60,22 @@ fn push_block(blocks: &mut Vec<Block>, lines: &[&str], quote: bool) {
     });
 }
 
+/// Per-slice high-water marks that prevent quadratic/cubic backtracking when
+/// a delimiter (`*`, `**`, `_`, `[`) has no matching closer anywhere in the
+/// remaining text.
+#[derive(Default)]
+struct NoClose {
+    star: bool,
+    bold: bool,
+    underscore: bool,
+    /// Byte offset up to which `[` is known to have no closing `]` on the same line.
+    bracket_until: usize,
+}
+
 fn parse(src: &str, out: &mut RichBuilder, links: bool) {
     let mut index = 0;
     let mut previous: Option<char> = None;
+    let mut no_close = NoClose::default();
     while let Some(c) = src[index..].chars().next() {
         let rest = &src[index..];
         let word_start = !previous.is_some_and(char::is_alphanumeric);
@@ -74,18 +87,50 @@ fn parse(src: &str, out: &mut RichBuilder, links: bool) {
                 }
                 _ => 0,
             },
-            '*' if rest.starts_with("**") => emphasis(rest, "**", SpanKind::Bold, out, links),
-            '*' => emphasis(rest, "*", SpanKind::Italic, out, links),
-            '_' if word_start && !rest.starts_with("__") => underscore(rest, out, links),
-            '[' if links => match link::masked(rest) {
-                Some(masked) => {
-                    let start = out.len();
-                    parse(&rest[masked.label.clone()], out, false);
-                    out.span(start, SpanKind::Link(rest[masked.url].to_owned().into()));
-                    masked.len
+            '*' if rest.starts_with("**") => {
+                if no_close.bold {
+                    0
+                } else {
+                    emphasis(rest, "**", SpanKind::Bold, out, links, &mut no_close.bold)
                 }
-                None => 0,
-            },
+            }
+            '*' => {
+                if no_close.star {
+                    0
+                } else {
+                    emphasis(rest, "*", SpanKind::Italic, out, links, &mut no_close.star)
+                }
+            }
+            '_' if word_start && !rest.starts_with("__") => {
+                if no_close.underscore {
+                    0
+                } else {
+                    underscore(rest, out, links, &mut no_close.underscore)
+                }
+            }
+            '[' if links => {
+                if index < no_close.bracket_until {
+                    0
+                } else {
+                    match link::masked(rest) {
+                        Some(masked) => {
+                            let start = out.len();
+                            parse(&rest[masked.label.clone()], out, false);
+                            out.span(start, SpanKind::Link(rest[masked.url].to_owned().into()));
+                            masked.len
+                        }
+                        None => {
+                            // If there is no `]` before the next newline, no later `[`
+                            // on this line can form a masked link either.
+                            let line_end = rest.find('\n').unwrap_or(rest.len());
+                            if !rest[1..line_end].contains(']') {
+                                no_close.bracket_until = index + line_end;
+                            }
+                            0
+                        }
+                    }
+                }
+            }
             '<' if links => match link::angle(rest) {
                 Some((url, len)) => {
                     out.link(&rest[url.clone()], &rest[url]);
@@ -115,14 +160,25 @@ fn parse(src: &str, out: &mut RichBuilder, links: bool) {
 }
 
 /// `**bold**` or `*italic*`; returns how much of `rest` it took.
-fn emphasis(rest: &str, mark: &str, kind: SpanKind, out: &mut RichBuilder, links: bool) -> usize {
+fn emphasis(
+    rest: &str,
+    mark: &str,
+    kind: SpanKind,
+    out: &mut RichBuilder,
+    links: bool,
+    no_close: &mut bool,
+) -> usize {
     let inner = &rest[mark.len()..];
     if inner.starts_with(char::is_whitespace) {
         return 0;
     }
-    let Some(end) = closer(inner, mark).filter(|&end| end > 0) else {
+    let Some(end) = closer(inner, mark) else {
+        *no_close = true;
         return 0;
     };
+    if end == 0 {
+        return 0;
+    }
     let start = out.len();
     parse(&inner[..end], out, links);
     out.span(start, kind);
@@ -130,7 +186,7 @@ fn emphasis(rest: &str, mark: &str, kind: SpanKind, out: &mut RichBuilder, links
 }
 
 /// `_italic_`, which only closes before the end of a word.
-fn underscore(rest: &str, out: &mut RichBuilder, links: bool) -> usize {
+fn underscore(rest: &str, out: &mut RichBuilder, links: bool, no_close: &mut bool) -> usize {
     let inner = &rest[1..];
     if inner.starts_with(char::is_whitespace) {
         return 0;
@@ -146,6 +202,7 @@ fn underscore(rest: &str, out: &mut RichBuilder, links: bool) -> usize {
         }
         from = end + 1;
     }
+    *no_close = true;
     0
 }
 
@@ -153,22 +210,41 @@ fn underscore(rest: &str, out: &mut RichBuilder, links: bool) -> usize {
 /// emphasis mark (`*` skips over `**`).
 fn closer(text: &str, mark: &str) -> Option<usize> {
     let mut index = 0;
+    let mut no_bold = false;
+    let mut bracket_until = 0usize;
     while index < text.len() {
         let rest = &text[index..];
-        if let Some(escaped) = rest.strip_prefix('\\') {
-            index += 1 + escaped.chars().next().map_or(0, char::len_utf8);
+        let first = rest.as_bytes()[0];
+        if first == b'\\' {
+            index += 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
             continue;
         }
-        if mark == "*" && rest.starts_with("**") {
-            index += closer(&rest[2..], "**").map_or(2, |end| end + 4);
+        if mark == "*" && first == b'*' && rest.starts_with("**") {
+            if no_bold {
+                index += 2;
+            } else {
+                match closer(&rest[2..], "**") {
+                    Some(end) => index += end + 4,
+                    None => {
+                        no_bold = true;
+                        index += 2;
+                    }
+                }
+            }
             continue;
         }
         if rest.starts_with(mark) {
             return Some(index);
         }
-        if let Some(masked) = link::masked(rest) {
-            index += masked.len;
-            continue;
+        if first == b'[' && index >= bracket_until {
+            if let Some(masked) = link::masked(rest) {
+                index += masked.len;
+                continue;
+            }
+            let line_end = rest.find('\n').unwrap_or(rest.len());
+            if !rest[1..line_end].contains(']') {
+                bracket_until = index + line_end;
+            }
         }
         index += rest.chars().next().map_or(1, char::len_utf8);
     }

@@ -18,6 +18,14 @@ const AV1_KEY_INT_MAX: u32 = 1024;
 
 /// A quarter second of video bounds how far one frame (a keyframe, a scroll)
 /// can burst over the average before the pacer has to queue it.
+/// Worker thread count for software video encoders (VP9, AV1).
+/// Kept conservative so software fallback does not starve games or voice.
+fn sw_video_threads() -> u32 {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4) as u32)
+        .unwrap_or(2)
+}
+
 fn cpb_kbits(bitrate_kbps: u32) -> u32 {
     bitrate_kbps / 4
 }
@@ -239,6 +247,8 @@ impl VideoEncoder {
                 (enc, "OpenH264 (GStreamer)".to_owned())
             }
             Backend::Vp9Sw => {
+                let threads = sw_video_threads() as i32;
+                let tile_cols = if width >= 1280 { 2i32 } else { 1i32 };
                 let enc = gst::ElementFactory::make("vp9enc")
                     .name("vid_enc")
                     .property("target-bitrate", bitrate_bps.min(i32::MAX as u64) as i32)
@@ -250,12 +260,19 @@ impl VideoEncoder {
                     .property_from_str("end-usage", "cbr")
                     .build()
                     .context("create vp9enc")?;
+                if enc.has_property("threads") {
+                    enc.set_property("threads", threads);
+                }
+                if enc.has_property("tile-columns") {
+                    enc.set_property("tile-columns", tile_cols);
+                }
                 if enc.has_property("auto-alt-ref") {
                     enc.set_property("auto-alt-ref", false);
                 }
                 (enc, "libvpx VP9 (GStreamer)".to_owned())
             }
             Backend::Av1Sw => {
+                let threads = sw_video_threads();
                 let enc = gst::ElementFactory::make("av1enc")
                     .name("vid_enc")
                     .property("target-bitrate", bitrate_kbps)
@@ -264,6 +281,15 @@ impl VideoEncoder {
                     .property_from_str("usage-profile", "realtime")
                     .build()
                     .context("create av1enc")?;
+                if enc.has_property("threads") {
+                    enc.set_property("threads", threads);
+                }
+                if enc.has_property("row-mt") {
+                    enc.set_property("row-mt", true);
+                }
+                if enc.has_property("tile-columns") {
+                    enc.set_property("tile-columns", 2u32);
+                }
                 (enc, "libaom AV1 (GStreamer)".to_owned())
             }
         };

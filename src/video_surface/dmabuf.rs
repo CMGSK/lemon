@@ -58,7 +58,7 @@ fn plane(
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
+            usage: wgpu::TextureUses::RESOURCE,
             memory_flags: wgpu::hal::MemoryFlags::empty(),
             view_formats: Vec::new(),
         };
@@ -82,7 +82,7 @@ fn plane(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     };
     // SAFETY: `raw` was created on this device from a matching descriptor.

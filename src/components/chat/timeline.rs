@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
@@ -20,7 +20,10 @@ const ATTACHMENT: Frame = Frame::Fit(400, 300);
 
 #[derive(Default)]
 pub struct Timeline {
-    entries: Vec<Entry>,
+    entries: VecDeque<Entry>,
+    /// O(1) membership index for sent message IDs so `prepend` and `receive`
+    /// never rebuild a HashSet or scan the full timeline for new messages.
+    known_ids: HashSet<MessageId>,
     roles: Arc<Roles>,
 }
 
@@ -39,6 +42,9 @@ pub struct Entry {
     pub sent_at: Timestamp,
     pub time_label: SharedString,
     pub delivery: Delivery,
+    /// Precomputed on construction so rendering visible rows doesn't re-walk
+    /// attachments and embeds every frame.
+    animates: bool,
     /// Kept to relabel role mentions once the roles load.
     mentions_roles: Option<api::Message>,
 }
@@ -109,11 +115,12 @@ impl Entry {
         let mentions_roles = (matches!(body, Some(Body::Text(_)))
             && message.content.contains("<@&"))
         .then(|| message.clone());
-        let attachments = message
+        let attachments: Vec<Attachment> = message
             .attachments
             .into_iter()
             .map(Attachment::new)
             .collect();
+        let animates = compute_animates(&author, &attachments, &embeds);
         Self {
             author,
             by_webhook: message.webhook_id.is_some(),
@@ -126,12 +133,13 @@ impl Entry {
             sent_at: message.timestamp,
             time_label: time_label(message.timestamp),
             delivery: Delivery::Sent(message.id),
+            animates,
             mentions_roles,
         }
     }
 
     fn pending(author: Author, send: &Pending) -> Self {
-        let attachments = send
+        let attachments: Vec<Attachment> = send
             .submission
             .uploads
             .iter()
@@ -149,6 +157,7 @@ impl Entry {
             },
             None => Delivery::Sending(send.nonce.clone()),
         };
+        let animates = compute_animates(&author, &attachments, &[]);
         Self {
             author,
             by_webhook: false,
@@ -161,6 +170,7 @@ impl Entry {
             sent_at: send.submitted_at,
             time_label: time_label(send.submitted_at),
             delivery,
+            animates,
             mentions_roles: None,
         }
     }
@@ -170,18 +180,7 @@ impl Entry {
     }
 
     pub fn animates(&self) -> bool {
-        let avatar = self
-            .author
-            .avatar
-            .as_ref()
-            .is_some_and(|avatar| avatar.animated.is_some());
-        avatar
-            || self.attachments.iter().any(|attachment| match attachment {
-                Attachment::Image(picture) => picture.animated.is_some(),
-                Attachment::Clip(clip) => clip.mode == Playback::Loop,
-                Attachment::File { .. } => false,
-            })
-            || self.embeds.iter().any(EmbedView::animates)
+        self.animates
     }
 
     fn is_notice(&self) -> bool {
@@ -231,14 +230,17 @@ impl Timeline {
     }
 
     pub fn prepend(&mut self, page: Vec<api::Message>, media: &Media) -> usize {
-        let known: HashSet<&MessageId> = self.entries.iter().filter_map(Entry::id).collect();
-        let page: Vec<Entry> = page
-            .into_iter()
-            .filter(|message| !known.contains(&message.id))
-            .map(|message| Entry::new(message, media, &self.roles))
-            .collect();
-        let count = page.len();
-        self.entries.splice(0..0, page);
+        let mut fresh = Vec::with_capacity(page.len());
+        for message in page {
+            if self.known_ids.insert(message.id.clone()) {
+                fresh.push(Entry::new(message, media, &self.roles));
+            }
+        }
+        let count = fresh.len();
+        self.entries.reserve(count);
+        for entry in fresh.into_iter().rev() {
+            self.entries.push_front(entry);
+        }
         count
     }
 
@@ -251,7 +253,9 @@ impl Timeline {
         {
             return self.settle(index, message, media);
         }
-        if let Some(index) = self.find(&message.id) {
+        if self.known_ids.contains(&message.id)
+            && let Some(index) = self.find(&message.id)
+        {
             self.entries[index] = Entry::new(message, media, &self.roles);
             return Change::Replaced(index);
         }
@@ -260,25 +264,36 @@ impl Timeline {
             .iter()
             .rposition(|entry| entry.id().is_some())
             .map_or(0, |last_sent| last_sent + 1);
-        self.entries
-            .insert(index, Entry::new(message, media, &self.roles));
+        self.known_ids.insert(message.id.clone());
+        let entry = Entry::new(message, media, &self.roles);
+        if index == self.entries.len() {
+            self.entries.push_back(entry);
+        } else {
+            self.entries.insert(index, entry);
+        }
         Change::Inserted(index)
     }
 
     pub fn update(&mut self, message: api::Message, media: &Media) -> Option<Change> {
+        if !self.known_ids.contains(&message.id) {
+            return None;
+        }
         let index = self.find(&message.id)?;
         self.entries[index] = Entry::new(message, media, &self.roles);
         Some(Change::Replaced(index))
     }
 
     pub fn remove(&mut self, id: &MessageId) -> Option<Change> {
+        if !self.known_ids.remove(id) {
+            return None;
+        }
         let index = self.find(id)?;
         self.entries.remove(index);
         Some(Change::Removed(index))
     }
 
     pub fn push_pending(&mut self, author: Author, send: &Pending) {
-        self.entries.push(Entry::pending(author, send));
+        self.entries.push_back(Entry::pending(author, send));
     }
 
     pub fn confirm(
@@ -291,10 +306,11 @@ impl Timeline {
     }
 
     fn settle(&mut self, index: usize, message: api::Message, media: &Media) -> Change {
-        if self.find(&message.id).is_some() {
+        if self.known_ids.contains(&message.id) {
             self.entries.remove(index);
             return Change::Removed(index);
         }
+        self.known_ids.insert(message.id.clone());
         self.entries[index] = Entry::new(message, media, &self.roles);
         Change::Replaced(index)
     }
@@ -344,6 +360,29 @@ impl Timeline {
             .iter()
             .rposition(|entry| entry.nonce() == Some(nonce))
     }
+}
+
+#[cfg(test)]
+pub(crate) fn bench_prepend_pages(pages: Vec<Vec<api::Message>>, media: &Media) -> usize {
+    let mut timeline = Timeline::default();
+    let mut total = 0;
+    for page in pages {
+        total += timeline.prepend(page, media);
+    }
+    total
+}
+
+fn compute_animates(author: &Author, attachments: &[Attachment], embeds: &[EmbedView]) -> bool {
+    author
+        .avatar
+        .as_ref()
+        .is_some_and(|avatar| avatar.animated.is_some())
+        || attachments.iter().any(|attachment| match attachment {
+            Attachment::Image(picture) => picture.animated.is_some(),
+            Attachment::Clip(clip) => clip.mode == Playback::Loop,
+            Attachment::File { .. } => false,
+        })
+        || embeds.iter().any(EmbedView::animates)
 }
 
 impl Attachment {

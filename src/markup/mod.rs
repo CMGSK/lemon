@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod bench;
 mod inline;
 pub mod link;
 mod rich;

@@ -253,6 +253,9 @@ impl Renderer {
         if self.zero_copy
             && let Some(dmabuf) = frame.dmabuf()
         {
+            // Import each frame freshly so wgpu sees `TextureUses::UNINITIALIZED`
+            // and emits a Vulkan layout/cache-invalidation barrier before sampling
+            // a VA-API DPB surface overwritten on the video engine.
             match dmabuf::import(&self.device, dmabuf) {
                 Ok([luma, chroma]) => {
                     let planes = self.bind(frame.size(), luma, chroma, Some(frame));
@@ -356,25 +359,19 @@ impl Renderer {
         self.bind((width, height), luma, chroma, None)
     }
 
-    fn bind(
-        &self,
-        size: (u32, u32),
-        luma: wgpu::Texture,
-        chroma: wgpu::Texture,
-        imported: Option<Arc<Nv12Frame>>,
-    ) -> Planes {
+    fn create_bind_group(&self, luma: &wgpu::Texture, chroma: &wgpu::Texture) -> wgpu::BindGroup {
         let view = |texture: &wgpu::Texture| texture.create_view(&Default::default());
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("nv12"),
             layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view(&luma)),
+                    resource: wgpu::BindingResource::TextureView(&view(luma)),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view(&chroma)),
+                    resource: wgpu::BindingResource::TextureView(&view(chroma)),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -385,7 +382,17 @@ impl Renderer {
                     resource: self.color_buf.as_entire_binding(),
                 },
             ],
-        });
+        })
+    }
+
+    fn bind(
+        &self,
+        size: (u32, u32),
+        luma: wgpu::Texture,
+        chroma: wgpu::Texture,
+        imported: Option<Arc<Nv12Frame>>,
+    ) -> Planes {
+        let bind_group = self.create_bind_group(&luma, &chroma);
         Planes {
             size,
             luma,
@@ -419,7 +426,9 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        // The fullscreen triangle overwrites 100% of every
+                        // pixel; skip the redundant full-surface clear pass.
+                        load: wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

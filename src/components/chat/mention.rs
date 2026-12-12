@@ -30,7 +30,10 @@ fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
         }
     }
     let inner = text.strip_prefix('<')?;
-    let inner = &inner[..inner.find('>')?];
+    // A valid snowflake mention (`<@&12345678901234567890>`) is at most 24
+    // bytes between `<` and `>`; cap the scan to avoid O(N^2) on unmatched `<`.
+    let close = inner.bytes().take(24).position(|byte| byte == b'>')?;
+    let inner = &inner[..close];
     let (tag, id) = if let Some(id) = inner.strip_prefix("@&") {
         (Tag::Role(id), id)
     } else if let Some(id) = inner.strip_prefix("@!").or_else(|| inner.strip_prefix('@')) {
