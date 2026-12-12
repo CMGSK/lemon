@@ -16,6 +16,7 @@ use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Timeline};
 use crate::api::{AttachmentLimits, ChannelId, MemberSearch, MembersChunk, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
+use crate::components::context_menu::UserMenu;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::guild_roles::GuildRoles;
 use crate::image_lru::ImageLru;
@@ -36,6 +37,7 @@ pub struct ChannelView {
     history: History,
     hovered: Option<usize>,
     images: Entity<ImageLru>,
+    user_menu: UserMenu,
     _subscriptions: [Subscription; 3],
     _roles_loaded: Option<Subscription>,
 }
@@ -60,12 +62,17 @@ impl ChannelView {
         &self.name
     }
 
-    pub fn new(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "TODO: Fragment ChannelView structure to avoid too_many_arguments."
+    )]
+    pub(in crate::components) fn new(
         sends: Entity<SendQueue>,
         me: Author,
         channel: &ChannelSelected,
         images: Entity<ImageLru>,
         limits: AttachmentLimits,
+        user_menu: UserMenu,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -109,6 +116,7 @@ impl ChannelView {
             history: History::Idle,
             hovered: None,
             images,
+            user_menu,
             _subscriptions: subscriptions,
             _roles_loaded: None,
         };
@@ -289,7 +297,7 @@ impl ChannelView {
             let continues_group = this.timeline.continues_group(index);
             // let callback refere to the view without keeping it alive
             let image_view = view.downgrade();
-            let mut row = MessageRow::new(index, entry, continues_group)
+            let mut row = MessageRow::new(entry, continues_group, this.user_menu.clone())
                 .mentioned(entry.mentions(&this.me.id))
                 .on_image_preview(move |preview, cx| {
                     image_view.update(cx, |_, cx| cx.emit(preview)).ok();

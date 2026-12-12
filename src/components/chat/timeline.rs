@@ -30,6 +30,8 @@ pub struct Entry {
     pub by_webhook: bool,
     /// `None` only when there are attachments or embeds to show instead.
     pub body: Option<Body>,
+    /// Original text, including markup and links that may be replaced by an embed.
+    pub source_text: SharedString,
     pub attachments: Vec<Attachment>,
     pub embeds: Vec<EmbedView>,
     pub mentions: Vec<UserId>,
@@ -116,6 +118,7 @@ impl Entry {
             author,
             by_webhook: message.webhook_id.is_some(),
             body,
+            source_text: message.content.into(),
             attachments,
             embeds,
             mentions,
@@ -150,6 +153,7 @@ impl Entry {
             author,
             by_webhook: false,
             body: (!text.is_empty()).then(|| Body::Text(Rich::plain(text.clone()))),
+            source_text: text.clone(),
             attachments,
             embeds: Vec::new(),
             mentions: Vec::new(),
@@ -540,6 +544,7 @@ mod tests {
 
         assert!(entry.body.is_none());
         assert!(matches!(entry.embeds.as_slice(), [EmbedView::Media(_)]));
+        assert_eq!(entry.source_text, "https://tenor.test/view/cat-1");
         assert!(entry.animates());
     }
 

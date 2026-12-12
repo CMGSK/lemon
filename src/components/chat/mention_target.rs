@@ -70,7 +70,7 @@ impl MentionTarget {
     /// The text sent for this mention.
     pub fn wire(&self) -> String {
         match self {
-            Self::User { id, .. } => format!("<@{}>", id.as_str()),
+            Self::User { id, .. } => user_wire(id),
             Self::Role { id, .. } => format!("<@&{id}>"),
             Self::Everyone => "@everyone".to_owned(),
             Self::Here => "@here".to_owned(),
@@ -81,13 +81,23 @@ impl MentionTarget {
     /// @here already read as written, so they stay plain text.
     pub fn inline_token(&self) -> Option<InlineToken> {
         match self {
-            Self::User { .. } | Self::Role { .. } => {
-                let wire = self.wire();
-                Some(InlineToken::new(wire.clone(), wire).with_label(format!("@{}", self.name())))
-            }
+            Self::User { id, name, .. } => Some(user_token(id, name)),
+            Self::Role { .. } => Some(mention_token(self.wire(), self.name())),
             Self::Everyone | Self::Here => None,
         }
     }
+}
+
+pub(super) fn user_token(id: &UserId, name: &str) -> InlineToken {
+    mention_token(user_wire(id), name)
+}
+
+fn user_wire(id: &UserId) -> String {
+    format!("<@{}>", id.as_str())
+}
+
+fn mention_token(wire: String, name: &str) -> InlineToken {
+    InlineToken::new(wire.clone(), wire).with_label(format!("@{name}"))
 }
 
 #[cfg(test)]

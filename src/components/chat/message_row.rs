@@ -16,6 +16,7 @@ use super::embed_card::EmbedCard;
 use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
 use crate::components::ClickHandler;
+use crate::components::context_menu::{UserMenu, message_menu};
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
@@ -28,6 +29,7 @@ pub struct MessageRow {
     author: Author,
     time: SharedString,
     body: Option<Body>,
+    source_text: SharedString,
     attachments: Vec<Attachment>,
     embeds: Vec<EmbedView>,
     status: Status,
@@ -38,6 +40,7 @@ pub struct MessageRow {
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
     on_profile: Option<ProfileHandler>,
+    user_menu: UserMenu,
 }
 
 enum Status {
@@ -47,17 +50,24 @@ enum Status {
 }
 
 impl MessageRow {
-    pub fn new(index: usize, entry: &Entry, continues_group: bool) -> Self {
-        let status = match &entry.delivery {
-            Delivery::Sent(_) => Status::Sent,
-            Delivery::Sending(_) => Status::Sending,
-            Delivery::Failed { error, .. } => Status::Failed(error.clone()),
+    pub fn new(entry: &Entry, continues_group: bool, user_menu: UserMenu) -> Self {
+        // A row's index can change when history is loaded or another message is removed.
+        // Keep the open menu attached to the message that was right-clicked.
+        let (kind, key, status) = match &entry.delivery {
+            Delivery::Sent(id) => ("message", id.as_str(), Status::Sent),
+            Delivery::Sending(nonce) => ("pending-message", nonce.as_str(), Status::Sending),
+            Delivery::Failed { nonce, error } => (
+                "pending-message",
+                nonce.as_str(),
+                Status::Failed(error.clone()),
+            ),
         };
         Self {
-            id: ElementId::NamedInteger("message".into(), index as u64),
+            id: format!("{kind}-{key}").into(),
             author: entry.author.clone(),
             time: entry.time_label.clone(),
             body: entry.body.clone(),
+            source_text: entry.source_text.clone(),
             attachments: entry.attachments.clone(),
             embeds: entry.embeds.clone(),
             status,
@@ -68,6 +78,7 @@ impl MessageRow {
             on_hover: None,
             on_image_preview: None,
             on_profile: None,
+            user_menu,
         }
     }
 
@@ -122,12 +133,19 @@ impl RenderOnce for MessageRow {
                     .id("author-avatar")
                     .child(UserAvatar::new(name, avatar).playing(self.playing));
                 this.child(match self.on_profile.clone() {
-                    Some(on_profile) => opens_profile(avatar, self.author.clone(), on_profile),
-                    None => avatar,
+                    Some(on_profile) => self
+                        .user_menu
+                        .attach(
+                            opens_profile(avatar, self.author.clone(), on_profile),
+                            &self.author,
+                        )
+                        .into_any_element(),
+                    None => avatar.into_any_element(),
                 })
             });
 
-        let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile);
+        let header =
+            AuthorLine::new(self.author, self.time, self.user_menu).on_profile(self.on_profile);
 
         // Fluxer's `.messageText`: 1rem, with `.markup`'s 1.5 line height.
         let body_text = || div().text_base().line_height(relative(1.5)).pb(px(1.));
@@ -215,7 +233,7 @@ impl RenderOnce for MessageRow {
                 .bg(mention)
         });
 
-        h_flex()
+        let row = h_flex()
             .id(self.id)
             .relative()
             .w_full()
@@ -238,7 +256,8 @@ impl RenderOnce for MessageRow {
                     .children(attachments)
                     .children(embeds)
                     .children(failure),
-            )
+            );
+        message_menu(row, self.source_text)
     }
 }
 

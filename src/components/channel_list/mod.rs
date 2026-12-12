@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, Session};
 use crate::components::chat::Author;
+use crate::components::context_menu::UserMenu;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
@@ -28,6 +29,7 @@ pub struct ChannelList {
     me: Author,
     guild: Option<GuildView>,
     voice: Entity<VoiceMembers>,
+    user_menu: UserMenu,
     call: Option<(Entity<VoiceCall>, Subscription)>,
     _voice_observed: Subscription,
 }
@@ -58,10 +60,11 @@ impl EventEmitter<SettingsRequested> for ChannelList {}
 impl EventEmitter<ProfileRequested> for ChannelList {}
 
 impl ChannelList {
-    pub fn new(
+    pub(super) fn new(
         session: Session,
         me: Author,
         voice: Entity<VoiceMembers>,
+        user_menu: UserMenu,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -70,6 +73,7 @@ impl ChannelList {
             guild: None,
             _voice_observed: cx.observe(&voice, |_, _, cx| cx.notify()),
             voice,
+            user_menu,
             call: None,
         }
     }
@@ -202,6 +206,7 @@ impl ChannelList {
                 member.connection_id.clone(),
                 member.author,
                 on_profile.clone(),
+                self.user_menu.clone(),
             )
             .muted(member.muted, member.deafened)
             .speaking(speaking)
@@ -282,6 +287,7 @@ impl Render for ChannelList {
             .child(UserPanel::new(
                 self.me.clone(),
                 self.call.as_ref().map(|(call, _)| call.clone()),
+                self.user_menu.clone(),
                 cx.listener(|_, _, _, cx| cx.emit(SettingsRequested)),
             ))
     }

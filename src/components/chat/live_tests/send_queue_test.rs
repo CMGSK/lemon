@@ -171,9 +171,7 @@ fn select_channel(id: &str, name: &'static str, main: &Entity<MainView>, cx: &mu
 }
 
 fn active_chat<'a>(main: &Entity<MainView>, cx: &'a App) -> &'a Entity<ChannelView> {
-    main.read(cx)
-        .active_chat_for_test()
-        .expect("no active chat")
+    main.read(cx).active_chat().expect("no active chat")
 }
 
 fn submit(

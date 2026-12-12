@@ -4,6 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::chat::Author;
+use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
@@ -18,6 +19,7 @@ pub struct VoiceMemberRow {
     id: ElementId,
     author: Author,
     on_profile: ProfileHandler,
+    user_menu: UserMenu,
     muted: bool,
     deafened: bool,
     speaking: bool,
@@ -26,11 +28,17 @@ pub struct VoiceMemberRow {
 }
 
 impl VoiceMemberRow {
-    pub fn new(id: impl Into<ElementId>, author: Author, on_profile: ProfileHandler) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        author: Author,
+        on_profile: ProfileHandler,
+        user_menu: UserMenu,
+    ) -> Self {
         Self {
             id: id.into(),
             author,
             on_profile,
+            user_menu,
             muted: false,
             deafened: false,
             speaking: false,
@@ -65,7 +73,7 @@ impl RenderOnce for VoiceMemberRow {
         );
         let avatar =
             UserAvatar::new(self.author.name.clone(), self.author.avatar.clone()).size(px(AVATAR));
-        opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
+        let row = opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
             .flex()
             .items_center()
             .gap_1p5()
@@ -107,7 +115,7 @@ impl RenderOnce for VoiceMemberRow {
                     .text_sm()
                     .line_height(px(20.))
                     .font_medium()
-                    .child(EmojiText::new(self.author.name)),
+                    .child(EmojiText::new(self.author.name.clone())),
             )
             .when(self.muted || self.deafened, |row| {
                 row.child(
@@ -124,6 +132,7 @@ impl RenderOnce for VoiceMemberRow {
                             icons.child(Icon::new(IconName::HeadphoneOff).size_4())
                         }),
                 )
-            })
+            });
+        self.user_menu.attach(row, &self.author)
     }
 }

@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use crate::components::ClickHandler;
 use crate::components::chat::Author;
+use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::UserAvatar;
 use crate::components::voice_members::VoiceMember;
@@ -38,6 +39,7 @@ enum Stream {
 pub struct VoiceMemberCard {
     member: VoiceMember,
     speaking: bool,
+    user_menu: UserMenu,
     /// Set while they share their screen.
     stream: Option<Stream>,
     /// Their stream's latest still, drawn behind the button.
@@ -45,10 +47,11 @@ pub struct VoiceMemberCard {
 }
 
 impl VoiceMemberCard {
-    pub fn new(member: VoiceMember, speaking: bool) -> Self {
+    pub fn new(member: VoiceMember, speaking: bool, user_menu: UserMenu) -> Self {
         Self {
             member,
             speaking,
+            user_menu,
             stream: None,
             preview: None,
         }
@@ -135,9 +138,9 @@ impl RenderOnce for VoiceMemberCard {
                 .child(live_badge(cx))
                 .child(stream.action(ink))
             }
-            None => card.child(avatar(author, self.speaking, cx)),
+            None => card.child(avatar(&author, self.speaking, cx)),
         };
-        card.child(label)
+        self.user_menu.attach(card.child(label), &author)
     }
 }
 
@@ -225,11 +228,11 @@ fn paused_notice(ink: Hsla) -> Div {
 }
 
 /// Their avatar, ringed while they speak.
-fn avatar(author: Author, speaking: bool, cx: &App) -> Div {
+fn avatar(author: &Author, speaking: bool, cx: &App) -> Div {
     div()
         .relative()
         .size(px(AVATAR))
-        .child(UserAvatar::new(author.name, author.avatar).size(px(AVATAR)))
+        .child(UserAvatar::new(author.name.clone(), author.avatar.clone()).size(px(AVATAR)))
         .when(speaking, |avatar| {
             avatar.child(
                 div()
