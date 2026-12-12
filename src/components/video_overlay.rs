@@ -2,11 +2,13 @@ use gpui_kit::*;
 
 use crate::components::chat::{Stage, Theater, WatchedClip};
 use crate::components::modal_overlay::{self, OverlayCloseRequested};
+use crate::media_player::FrameCanvas;
 
 /// The fullscreen clip, as large as the window lets it be at its aspect.
 /// Closing it leaves the theater.
 pub(super) struct VideoOverlay {
     stage: Stage,
+    canvas: Entity<FrameCanvas>,
     focus: FocusHandle,
     /// The box frames were last sized for.
     fitted: Option<Size<Pixels>>,
@@ -24,10 +26,12 @@ impl VideoOverlay {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|_, cx| Theater::leave(cx)).detach();
+        let canvas = cx.new(|cx| FrameCanvas::new(&stage.player, cx));
         Self {
             _player: cx.observe(&stage.player, |_, _, cx| cx.notify()),
             _bounds: cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
             stage,
+            canvas,
             focus,
             fitted: None,
         }
@@ -55,6 +59,7 @@ impl Render for VideoOverlay {
             "video",
             self.stage.clone(),
             fitted,
+            self.canvas.clone(),
         ));
         modal_overlay::render(
             div().id("video-overlay").track_focus(&self.focus),

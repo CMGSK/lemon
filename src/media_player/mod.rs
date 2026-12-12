@@ -7,9 +7,12 @@ mod sound;
 mod state;
 
 #[cfg(test)]
+mod bench;
+#[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt as _;
@@ -19,23 +22,121 @@ pub use pipeline::available;
 pub use sound::Sound;
 pub use state::{Playback, PlayerState};
 
-use frame::Frame;
+use frame::{Frame, FrameSlot};
 use pipeline::{AudioOut, Options, Signal};
 use player::Player;
 use state::Event;
 
-const POLL: Duration = Duration::from_millis(250);
+const POLL: Duration = Duration::from_millis(100);
 /// The longest side a frame is scaled to. Each frame is copied on the CPU,
 /// and few clips carry more than this.
 const LONGEST: f32 = 1920.;
+
+/// Owns the latest decoded frame and GPU [`DynamicTexture`] independently of
+/// [`MediaPlayer`]. Updating this entity at 60 FPS only dirties [`FrameCanvas`]
+/// so `gpui-fast`'s retained renderer splices the single video quad without
+/// re-rendering controls, overlays, or the chat timeline.
+pub struct VideoSurface {
+    frame: Option<Frame>,
+    screen: Screen,
+}
+
+impl VideoSurface {
+    fn new(cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this, cx| this.clear_screen(cx)).detach();
+        Self {
+            frame: None,
+            screen: Screen::Blank,
+        }
+    }
+
+    fn stage(&mut self, frame: Frame, cx: &mut Context<Self>) {
+        self.frame = Some(frame);
+        cx.notify();
+    }
+
+    /// Paints the newest frame into `bounds`, uploading it first if it has
+    /// not been yet.
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        if let Some(frame) = self.frame.take() {
+            self.present(&frame, window, cx);
+        }
+        let painted = match &self.screen {
+            Screen::Blank => Ok(()),
+            Screen::Texture { texture, .. } => window.paint_dynamic_texture(bounds, *texture),
+            Screen::Image(image) => {
+                window.paint_image(bounds, bounds, Corners::default(), image.clone(), 0, false)
+            }
+        };
+        if let Err(error) = painted {
+            eprintln!("media player: paint: {error:#}");
+        }
+    }
+
+    fn present(&mut self, frame: &Frame, window: &mut Window, cx: &mut App) {
+        let Some((pixels, stride)) = frame.rows() else {
+            return;
+        };
+        let size = (frame.width(), frame.height());
+        let bounds = Bounds::new(
+            point(DevicePixels(0), DevicePixels(0)),
+            gpui_kit::size(DevicePixels(size.0 as i32), DevicePixels(size.1 as i32)),
+        );
+        match &self.screen {
+            // A refused update keeps the last frame up; the next one tries again.
+            Screen::Texture {
+                texture,
+                size: current,
+                ..
+            } if *current == size => {
+                window
+                    .update_dynamic_texture(*texture, bounds, pixels, stride)
+                    .ok();
+                return;
+            }
+            Screen::Image(_) => {}
+            Screen::Blank | Screen::Texture { .. } => {
+                self.clear_screen(cx);
+                if let Ok(texture) = window.create_dynamic_texture(bounds.size, pixels, stride) {
+                    self.screen = Screen::Texture {
+                        texture,
+                        size,
+                        window: window.window_handle(),
+                    };
+                    return;
+                }
+            }
+        }
+        if let Some(image) = frame.to_render_image() {
+            self.clear_screen(cx);
+            self.screen = Screen::Image(Arc::new(image));
+        }
+    }
+
+    /// Releases what the last frame was painted from.
+    fn clear_screen(&mut self, cx: &mut App) {
+        match std::mem::take(&mut self.screen) {
+            Screen::Blank => {}
+            // A clip is released while a window draws, so the texture goes
+            // once the window is free.
+            Screen::Texture {
+                texture, window, ..
+            } => cx.defer(move |cx| {
+                window
+                    .update(cx, |_, window, _| window.remove_dynamic_texture(texture))
+                    .ok();
+            }),
+            Screen::Image(image) => cx.drop_image(image, None),
+        }
+    }
+}
 
 /// One clip's player. Frames are sized for the display showing the clip.
 pub struct MediaPlayer {
     player: Player,
     playback: Playback,
-    /// The newest frame, until it is painted.
-    frame: Option<Frame>,
-    screen: Screen,
+    has_frame: bool,
+    surface: Entity<VideoSurface>,
     clock: Option<Task<()>>,
     /// Whether to play on once the seek track is let go.
     resume_after_scrub: bool,
@@ -78,26 +179,58 @@ impl MediaPlayer {
         };
         let sound = cx.try_global::<Sound>().copied().unwrap_or_default();
         let (player, mut signals) = Player::new(url.to_owned(), options, sound);
+        let frames: Arc<FrameSlot> = player.frames();
+        let surface = cx.new(VideoSurface::new);
+        let surface_weak = surface.downgrade();
+        let seen_first = Arc::new(AtomicBool::new(false));
         let receive = cx.spawn(async move |this, cx| {
             while let Some(signal) = signals.next().await {
-                if this
-                    .update(cx, |this, cx| this.receive(signal, cx))
-                    .is_err()
-                {
-                    break;
+                match signal {
+                    // Hot 60 FPS path: update ONLY `VideoSurface`, never
+                    // mutating `MediaPlayer` after frame #1 so `gpui-fast`
+                    // retains surrounding views untouched.
+                    Signal::Frame => {
+                        let Some(frame) = frames.take() else {
+                            continue;
+                        };
+                        if surface_weak
+                            .update(cx, |surface, cx| surface.stage(frame, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        if !seen_first.swap(true, Ordering::AcqRel)
+                            && this
+                                .update(cx, |this, cx| {
+                                    this.has_frame = true;
+                                    cx.notify();
+                                })
+                                .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    other => {
+                        if this.update(cx, |this, cx| this.receive(other, cx)).is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         });
-        cx.on_release(|this, cx| this.clear_screen(cx)).detach();
         Self {
             player,
             playback,
-            frame: None,
-            screen: Screen::Blank,
+            has_frame: false,
+            surface,
             clock: None,
             resume_after_scrub: false,
             _signals: receive,
         }
+    }
+
+    pub fn surface(&self) -> &Entity<VideoSurface> {
+        &self.surface
     }
 
     pub fn state(&self) -> &PlayerState {
@@ -105,7 +238,7 @@ impl MediaPlayer {
     }
 
     pub fn has_frame(&self) -> bool {
-        self.frame.is_some() || !matches!(self.screen, Screen::Blank)
+        self.has_frame
     }
 
     pub fn sound(&self) -> Sound {
@@ -198,19 +331,11 @@ impl MediaPlayer {
 
     fn receive(&mut self, signal: Signal, cx: &mut Context<Self>) {
         match signal {
-            Signal::Frame => {
-                if let Some(frame) = self.player.take_frame() {
-                    self.frame = Some(frame);
-                    // Each frame moves the position, so the seek bar glides
-                    // at the clip's own rate. A loop shows no seek bar.
-                    if self.playback == Playback::Watch
-                        && matches!(self.state(), PlayerState::Playing(_))
-                    {
-                        self.player.poll();
-                    }
-                    cx.notify();
-                }
+            Signal::Opened { result, size } => {
+                self.player.finish_open(result, size);
+                cx.notify();
             }
+            Signal::Frame => {}
             Signal::Settled => {
                 self.player.settled();
                 cx.notify();
@@ -231,87 +356,13 @@ impl MediaPlayer {
         cx.notify();
     }
 
-    /// Paints the newest frame into `bounds`, uploading it first if it has
-    /// not been yet.
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        if let Some(frame) = self.frame.take() {
-            self.present(&frame, window, cx);
-        }
-        let painted = match &self.screen {
-            Screen::Blank => Ok(()),
-            Screen::Texture { texture, .. } => window.paint_dynamic_texture(bounds, *texture),
-            Screen::Image(image) => {
-                window.paint_image(bounds, bounds, Corners::default(), image.clone(), 0, false)
-            }
-        };
-        if let Err(error) = painted {
-            eprintln!("media player: paint: {error:#}");
-        }
-    }
-
-    fn present(&mut self, frame: &Frame, window: &mut Window, cx: &mut App) {
-        let Some((pixels, stride)) = frame.rows() else {
-            return;
-        };
-        let size = (frame.width(), frame.height());
-        let bounds = Bounds::new(
-            point(DevicePixels(0), DevicePixels(0)),
-            gpui_kit::size(DevicePixels(size.0 as i32), DevicePixels(size.1 as i32)),
-        );
-        match &self.screen {
-            // A refused update keeps the last frame up; the next one tries again.
-            Screen::Texture {
-                texture,
-                size: current,
-                ..
-            } if *current == size => {
-                window
-                    .update_dynamic_texture(*texture, bounds, pixels, stride)
-                    .ok();
-                return;
-            }
-            Screen::Image(_) => {}
-            Screen::Blank | Screen::Texture { .. } => {
-                self.clear_screen(cx);
-                if let Ok(texture) = window.create_dynamic_texture(bounds.size, pixels, stride) {
-                    self.screen = Screen::Texture {
-                        texture,
-                        size,
-                        window: window.window_handle(),
-                    };
-                    return;
-                }
-            }
-        }
-        if let Some(image) = frame.to_render_image() {
-            self.clear_screen(cx);
-            self.screen = Screen::Image(Arc::new(image));
-        }
-    }
-
-    /// Releases what the last frame was painted from.
-    fn clear_screen(&mut self, cx: &mut App) {
-        match std::mem::take(&mut self.screen) {
-            Screen::Blank => {}
-            // A clip is released while a window draws, so the texture goes
-            // once the window is free.
-            Screen::Texture {
-                texture, window, ..
-            } => cx.defer(move |cx| {
-                window
-                    .update(cx, |_, window, _| window.remove_dynamic_texture(texture))
-                    .ok();
-            }),
-            Screen::Image(image) => cx.drop_image(image, None),
-        }
-    }
-
     async fn tick(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
             cx.background_executor().timer(POLL).await;
             let polled = this.update(cx, |this, cx| {
-                this.player.poll();
-                cx.notify();
+                if this.player.poll() {
+                    cx.notify();
+                }
             });
             if polled.is_err() {
                 break;
@@ -328,12 +379,36 @@ fn frame_size(shown: Size<Pixels>, scale: f32) -> (u32, u32) {
     (pixels(width), pixels(height))
 }
 
-/// The clip's newest frame, filling its box.
-pub fn frame(player: Entity<MediaPlayer>) -> Canvas<()> {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, cx| {
-            player.update(cx, |player, cx| player.paint(bounds, window, cx));
-        },
-    )
+/// Dedicated GPUI view for painting video frames at 60 FPS without touching
+/// [`MediaPlayer`] or dirtying surrounding controls, overlays, or the chat
+/// timeline.
+pub struct FrameCanvas {
+    surface: WeakEntity<VideoSurface>,
+    _subscription: Subscription,
+}
+
+impl FrameCanvas {
+    pub fn new(player: &Entity<MediaPlayer>, cx: &mut Context<Self>) -> Self {
+        let surface = player.read(cx).surface().clone();
+        let _subscription = cx.observe(&surface, |_, _, cx| cx.notify());
+        Self {
+            surface: surface.downgrade(),
+            _subscription,
+        }
+    }
+}
+
+impl Render for FrameCanvas {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let surface = self.surface.clone();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                if let Some(surface) = surface.upgrade() {
+                    surface.update(cx, |surface, cx| surface.paint(bounds, window, cx));
+                }
+            },
+        )
+        .size_full()
+    }
 }

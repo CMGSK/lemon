@@ -33,3 +33,10 @@ pub use send_queue::SendQueue;
 pub use theater::{Stage, Theater};
 pub use timeline::Author;
 pub use watched_clip::WatchedClip;
+
+#[cfg(test)]
+pub(crate) use clip::Clip;
+#[cfg(test)]
+pub(crate) use clip_frame::ClipFrame;
+#[cfg(test)]
+pub(crate) use picture::Picture;

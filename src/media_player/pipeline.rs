@@ -15,6 +15,11 @@ const ELEMENTS: [&str; 4] = ["playbin", "appsink", "videoconvert", "videoscale"]
 
 /// What a running pipeline tells its owner.
 pub enum Signal {
+    /// Background `Pipeline::open` completed for `size`.
+    Opened {
+        result: Result<Pipeline>,
+        size: (u32, u32),
+    },
     /// A new frame waits in the slot.
     Frame,
     /// A seek, or the first preroll, settled; the position reads true again.
@@ -81,9 +86,13 @@ impl Pipeline {
         playbin.set_property("video-sink", video);
         // `download` keeps what was fetched on disk, so seeking back and
         // looping replay it instead of asking the network again.
+        // `native-video` disables `playbin`'s internal single-threaded CPU
+        // `playsink` converter/scaler so hardware decoders feed `vapostproc`
+        // directly in VRAM (or our multi-threaded CPU sink when VA-API is
+        // unavailable). Progressive web clips need no software deinterlacer.
         let flags = match options.playback {
-            Playback::Loop => "video+deinterlace+download",
-            Playback::Watch => "video+audio+soft-volume+deinterlace+download",
+            Playback::Loop => "video+native-video+download",
+            Playback::Watch => "video+audio+soft-volume+native-video+download",
         };
         playbin.set_property_from_str("flags", flags);
         if options.playback == Playback::Watch && options.audio == AudioOut::Discard {
@@ -162,12 +171,40 @@ impl Pipeline {
 
 impl Drop for Pipeline {
     fn drop(&mut self) {
-        let _ = self.playbin.set_state(gst::State::Null);
+        // Silence callbacks immediately so nothing fires after drop, then
+        // tear down GStreamer streaming threads off the UI thread.
+        if let Some(bus) = self.playbin.bus() {
+            bus.unset_sync_handler();
+        }
+        self.sink
+            .set_callbacks(gst_app::AppSinkCallbacks::builder().build());
+        let playbin = self.playbin.clone();
+        crate::runtime::RUNTIME.spawn_blocking(move || {
+            let _ = playbin.set_state(gst::State::Null);
+        });
     }
 }
 
-/// `videoconvert ! videoscale ! appsink`, emitting BGRA at `size`, and the
-/// appsink to resize it by.
+/// Whether VA-API post-processing (`vapostproc`) is installed and can open a
+/// DRM render device for zero-copy GPU scaling and YUV->BGRA conversion.
+fn va_postproc_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        if std::env::var_os("LK_DISABLE_VAAPI_DECODER").is_some() {
+            return false;
+        }
+        let Ok(vpp) = gst::ElementFactory::make("vapostproc").build() else {
+            return false;
+        };
+        let ok = vpp.set_state(gst::State::Ready).is_ok();
+        let _ = vpp.set_state(gst::State::Null);
+        ok
+    })
+}
+
+/// GPU `vapostproc ! appsink` when VA-API is available (scales and converts
+/// `memory:VAMemory` frames in VRAM before readback), falling back to
+/// multi-threaded `videoscale ! videoconvert ! appsink`.
 fn video_sink(
     (width, height): (u32, u32),
     frames: Arc<FrameSlot>,
@@ -193,14 +230,26 @@ fn video_sink(
             .new_preroll(move |sink| preroll(sink.pull_preroll().map_err(|_| gst::FlowError::Eos)?))
             .build(),
     );
-    let convert = gst::ElementFactory::make("videoconvert").build()?;
-    let scale = gst::ElementFactory::make("videoscale").build()?;
     let bin = gst::Bin::new();
-    bin.add_many([&convert, &scale, appsink.upcast_ref()])?;
-    gst::Element::link_many([&convert, &scale, appsink.upcast_ref()])?;
-    let pad = convert
-        .static_pad("sink")
-        .context("videoconvert sink pad")?;
+    if va_postproc_available()
+        && let Ok(vpp) = gst::ElementFactory::make("vapostproc").build()
+    {
+        bin.add_many([&vpp, appsink.upcast_ref()])?;
+        gst::Element::link_many([&vpp, appsink.upcast_ref()])?;
+        let pad = vpp.static_pad("sink").context("vapostproc sink pad")?;
+        bin.add_pad(&gst::GhostPad::with_target(&pad)?)?;
+        return Ok((bin.upcast(), appsink));
+    }
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4)) as u32;
+    let scale = gst::ElementFactory::make("videoscale")
+        .property("n-threads", threads)
+        .build()?;
+    let convert = gst::ElementFactory::make("videoconvert")
+        .property("n-threads", threads)
+        .build()?;
+    bin.add_many([&scale, &convert, appsink.upcast_ref()])?;
+    gst::Element::link_many([&scale, &convert, appsink.upcast_ref()])?;
+    let pad = scale.static_pad("sink").context("videoscale sink pad")?;
     bin.add_pad(&gst::GhostPad::with_target(&pad)?)?;
     Ok((bin.upcast(), appsink))
 }
