@@ -33,8 +33,12 @@ pub struct VoiceCall {
     session: Session,
     voice: VoiceSession,
     state: CallState,
-    /// The voice connection ids talking right now. Empty unless live.
-    speaking: HashSet<String>,
+    /// The voice connection ids talking right now. Isolated in its own entity
+    /// so 5–20 Hz speaking toggles never invalidate `VoiceCall` observers.
+    speaking: Entity<SpeakingState>,
+    /// Live stats for the watched stream. Isolated in its own entity so 1 Hz
+    /// stats ticks only re-render the stats overlay.
+    stream_stats: Entity<StreamStatsState>,
     /// Kept apart from deafened, so undeafening restores it.
     muted: bool,
     deafened: bool,
@@ -80,7 +84,55 @@ pub struct Live {
 
 pub struct Watching {
     pub streamer: ParticipantIdentity,
-    pub stats: Option<Box<StreamStats>>,
+}
+
+/// Who is currently speaking in a voice call.
+#[derive(Default)]
+pub struct SpeakingState {
+    active: HashSet<String>,
+}
+
+impl SpeakingState {
+    pub fn contains(&self, connection_id: &str) -> bool {
+        self.active.contains(connection_id)
+    }
+
+    pub fn set(&mut self, active: HashSet<String>, cx: &mut Context<Self>) {
+        if self.active != active {
+            self.active = active;
+            cx.notify();
+        }
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if !self.active.is_empty() {
+            self.active.clear();
+            cx.notify();
+        }
+    }
+}
+
+/// Live WebRTC stats for the currently watched stream.
+#[derive(Default)]
+pub struct StreamStatsState {
+    stats: Option<Box<StreamStats>>,
+}
+
+impl StreamStatsState {
+    pub fn get(&self) -> Option<&StreamStats> {
+        self.stats.as_deref()
+    }
+
+    pub fn set(&mut self, stats: Option<Box<StreamStats>>, cx: &mut Context<Self>) {
+        self.stats = stats;
+        cx.notify();
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if self.stats.take().is_some() {
+            cx.notify();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,7 +223,8 @@ impl VoiceCall {
             channel,
             name,
             state: CallState::Joining,
-            speaking: HashSet::new(),
+            speaking: cx.new(|_| SpeakingState::default()),
+            stream_stats: cx.new(|_| StreamStatsState::default()),
             muted: false,
             deafened: false,
             share_settings: ShareSettings::new(limits.share),
@@ -198,8 +251,12 @@ impl VoiceCall {
         &self.state
     }
 
-    pub fn speaking(&self) -> &HashSet<String> {
+    pub fn speaking_state(&self) -> &Entity<SpeakingState> {
         &self.speaking
+    }
+
+    pub fn stream_stats(&self) -> &Entity<StreamStatsState> {
+        &self.stream_stats
     }
 
     pub fn self_view(&self) -> &Entity<SelfView> {
@@ -347,6 +404,7 @@ impl VoiceCall {
         self.voice.watch(connection);
         live.connection.watch(streamer.clone());
         live.watching = streamer.map(Watching::new);
+        self.stream_stats.update(cx, |stats, cx| stats.clear(cx));
         // The newly watched stream plays at its own volume.
         self.sync_stream_audio();
         cx.notify();
@@ -499,17 +557,29 @@ impl VoiceCall {
                 self.sync_share_views(cx);
             }
             VoiceEvent::Stats(streamer, stats) => {
-                // Stats of a stream watched before are stale.
-                let Some(watching) = live.watching.as_mut().filter(|w| w.streamer == streamer)
-                else {
-                    return;
-                };
-                watching.stats = Some(stats);
+                // Stats of a stream watched before are stale. Updating the
+                // child `StreamStatsState` entity avoids notifying `VoiceCall`
+                // observers (such as the 300-channel sidebar) every second.
+                if live
+                    .watching
+                    .as_ref()
+                    .is_some_and(|w| w.streamer == streamer)
+                {
+                    self.stream_stats
+                        .update(cx, |state, cx| state.set(Some(stats), cx));
+                }
+                return;
             }
             VoiceEvent::ShareAudioUnavailable(_, failed) => live.share_audio_failed = failed,
             VoiceEvent::RemoteAudioUnavailable(failed) => live.remote_audio_failed = failed,
             VoiceEvent::Devices(status) => live.devices = Some(status),
-            VoiceEvent::Speaking(speaking) => self.speaking = speaking,
+            VoiceEvent::Speaking(speaking) => {
+                // Updating the child `SpeakingState` entity avoids notifying
+                // `VoiceCall` observers on 5–20 Hz speaking activity changes.
+                self.speaking
+                    .update(cx, |state, cx| state.set(speaking, cx));
+                return;
+            }
             VoiceEvent::Disconnected(reason) => {
                 self.set_state(
                     CallState::Failed(format!("Disconnected: {reason}").into()),
@@ -526,19 +596,20 @@ impl VoiceCall {
             return;
         };
         let gone = live.frame_size().is_none();
-        let Some(watching) = &mut live.watching else {
+        if live.watching.is_none() {
             return;
-        };
+        }
         // The stream is gone for now, so its stats are stale.
-        if gone && watching.stats.take().is_some() {
-            cx.notify();
+        if gone {
+            self.stream_stats.update(cx, |state, cx| state.clear(cx));
         }
         cx.emit(StreamFrameChanged);
     }
 
     fn set_state(&mut self, state: CallState, cx: &mut Context<Self>) {
         if let CallState::Live(live) = &mut self.state {
-            self.speaking.clear();
+            self.speaking.update(cx, |state, cx| state.clear(cx));
+            self.stream_stats.update(cx, |state, cx| state.clear(cx));
             if live.watching.is_some() {
                 self.voice.watch(None);
             }
@@ -586,9 +657,6 @@ fn set_sharing(voice: &mut VoiceSession, live: &mut Live, sharing: Sharing) {
 
 impl Watching {
     fn new(streamer: ParticipantIdentity) -> Self {
-        Self {
-            streamer,
-            stats: None,
-        }
+        Self { streamer }
     }
 }

@@ -34,7 +34,10 @@ pub mod types;
 mod video;
 mod viewers;
 
-pub use call::{CallEvent, CallState, Sharing, StreamFrameChanged, VoiceCall, Watching};
+pub use call::{
+    CallEvent, CallState, Sharing, SpeakingState, StreamFrameChanged, StreamStatsState, VoiceCall,
+    Watching,
+};
 pub use devices::AudioDevices;
 pub use forward::Frame;
 pub use nv12_frame::Nv12Frame;

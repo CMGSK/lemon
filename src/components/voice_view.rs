@@ -22,13 +22,13 @@ use crate::components::stream_stats;
 use crate::components::stream_surface::stream_surface;
 use crate::components::stream_volume::StreamVolume;
 use crate::components::voice_member_card::{self, VoiceMemberCard};
-use crate::components::voice_members::VoiceMembers;
+use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use crate::components::window_focus::WindowFocus;
 #[cfg(target_os = "linux")]
 use crate::video_surface::StreamSurface;
 use crate::voice::{
-    CallState, Frame, LiveStream, Nv12Frame, ParticipantIdentity, StreamFrameChanged, StreamViewer,
-    VoiceCall, Watching,
+    CallState, Frame, LiveStream, Nv12Frame, ParticipantIdentity, SpeakingState,
+    StreamFrameChanged, StreamStatsState, StreamViewer, VoiceCall, Watching,
 };
 
 const TILE_GAP: f32 = 12.;
@@ -56,13 +56,15 @@ fn tile_layout(count: usize, area: Size<Pixels>) -> (usize, f32) {
 pub struct VoiceView {
     call: Entity<VoiceCall>,
     voice: Entity<VoiceMembers>,
+    speaking: Entity<SpeakingState>,
     stream_volume: Entity<StreamVolume>,
     /// Kept while switching streams.
     show_stats: bool,
+    stats_overlay: Entity<StreamStatsOverlay>,
     video: Option<Entity<StreamVideo>>,
     /// Our tile pauses a moment after the window goes to the background.
     focus: Entity<WindowFocus>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl VoiceView {
@@ -74,23 +76,68 @@ impl VoiceView {
     ) -> Self {
         let previews = call.read(cx).previews().clone();
         let self_view = call.read(cx).self_view().clone();
+        let speaking = call.read(cx).speaking_state().clone();
+        let stream_stats = call.read(cx).stream_stats().clone();
         let focus = cx.new(|cx| WindowFocus::new(window, cx));
+        let stats_overlay = cx.new(|cx| StreamStatsOverlay::new(stream_stats, cx));
         let subscriptions = [
-            cx.observe(&call, |_, _, cx| cx.notify()),
-            cx.observe(&voice, |_, _, cx| cx.notify()),
-            cx.observe(&previews, |_, _, cx| cx.notify()),
-            cx.observe(&self_view, |_, _, cx| cx.notify()),
-            cx.observe(&focus, |_, _, cx| cx.notify()),
+            cx.observe(&call, |this, _, cx| {
+                this.sync_stats_streamer(cx);
+                cx.notify();
+            }),
+            cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
+                let channel = this.call.read(cx).channel_id();
+                if !event.affects_channel(channel) {
+                    return;
+                }
+                if this.show_stats {
+                    this.sync_stats_streamer(cx);
+                }
+                if !this.is_watching(cx) {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&speaking, |this, _, cx| {
+                // While watching a stream, member tiles aren't drawn so 10 Hz
+                // speaking updates need no `VoiceView` re-render.
+                if !this.is_watching(cx) {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&previews, |this, _, cx| {
+                if !this.is_watching(cx) {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&self_view, |this, _, cx| {
+                if !this.is_watching(cx) {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&focus, |this, _, cx| {
+                if !this.is_watching(cx) {
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             stream_volume: cx.new(|cx| StreamVolume::new(call.clone(), window, cx)),
             call,
             voice,
+            speaking,
             show_stats: false,
+            stats_overlay,
             video: None,
             focus,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn is_watching(&self, cx: &App) -> bool {
+        matches!(
+            self.call.read(cx).state(),
+            CallState::Live(live) if live.watching().is_some()
+        )
     }
 
     /// Lets go of the stream while the pane shows something else; it comes
@@ -101,27 +148,42 @@ impl VoiceView {
 
     fn member_name(&self, connection_id: &str, cx: &App) -> Option<SharedString> {
         let channel = self.call.read(cx).channel_id();
-        let members = self.voice.read(cx).in_channel(channel);
-        members
-            .into_iter()
-            .find(|member| *member.connection_id == *connection_id)
-            .map(|member| member.author.name)
+        self.voice.read(cx).member_name(channel, connection_id)
+    }
+
+    fn sync_stats_streamer(&self, cx: &mut Context<Self>) {
+        if !self.show_stats {
+            return;
+        }
+        let streamer = match self.call.read(cx).state() {
+            CallState::Live(live) => live.watching().and_then(|watching| {
+                live.streams()
+                    .iter()
+                    .find(|stream| stream.streamer == watching.streamer)
+                    .and_then(|stream| self.member_name(&stream.connection_id, cx))
+            }),
+            _ => None,
+        }
+        .unwrap_or_default();
+        self.stats_overlay
+            .update(cx, |overlay, cx| overlay.set_streamer(streamer, cx));
     }
 
     /// A card for everyone in the call, as large as the pane allows, with a
     /// short last row centered.
     fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
         let call = self.call.read(cx);
+        let speaking = self.speaking.read(cx);
         let members = self.voice.read(cx).in_channel(call.channel_id());
         let previews = call.previews().read(cx);
         let self_view = call.self_view().read(cx);
         let cards = members
-            .into_iter()
+            .iter()
             .map(|member| {
                 let connection_id = member.connection_id.clone();
-                let speaking = call.speaking().contains(connection_id.as_ref());
+                let is_speaking = speaking.contains(connection_id.as_ref());
                 let current = call.connection_id() == Some(connection_id.as_ref());
-                let card = VoiceMemberCard::new(member, speaking, !current);
+                let card = VoiceMemberCard::new(member.clone(), is_speaking, !current);
                 if call.live_share() == Some(connection_id.as_ref()) {
                     let paused = !self.focus.read(cx).is_focused();
                     if !paused {
@@ -165,12 +227,10 @@ impl VoiceView {
     /// panel when it is toggled on.
     fn render_watching(
         &self,
-        streams: &[LiveStream],
         watching: &Watching,
         video: &Entity<StreamVideo>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let stats = watching.stats.as_deref();
         let toggle = Button::new("stats-for-nerds-toggle")
             .ghost()
             .xsmall()
@@ -179,6 +239,10 @@ impl VoiceView {
             .selected(self.show_stats)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_stats = !this.show_stats;
+                let show = this.show_stats;
+                this.stats_overlay
+                    .update(cx, |overlay, cx| overlay.set_show_panel(show, cx));
+                this.sync_stats_streamer(cx);
                 cx.notify();
             }));
         let stop = Button::new("stop-watching")
@@ -189,21 +253,6 @@ impl VoiceView {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.call.update(cx, |call, cx| call.watch(None, cx));
             }));
-        let panel = self.show_stats.then(|| {
-            let streamer = streams
-                .iter()
-                .find(|stream| stream.streamer == watching.streamer)
-                .and_then(|stream| self.member_name(&stream.connection_id, cx))
-                .unwrap_or_default();
-            deferred(
-                div()
-                    .absolute()
-                    .top_10()
-                    .right_2()
-                    .bottom_2()
-                    .child(stream_stats::panel(stats, &streamer, cx)),
-            )
-        });
         // Native video covers hitboxes in the base layer. Put the menu's
         // trigger above it without moving the video itself.
         let menu_trigger = deferred(stream_menu(
@@ -222,9 +271,7 @@ impl VoiceView {
             .justify_center()
             .child(video.clone())
             .child(menu_trigger)
-            .child(deferred(div().absolute().top_2().left_2().child(
-                stream_stats::badge(stats.and_then(|s| s.video.as_ref()), cx),
-            )))
+            .child(self.stats_overlay.clone())
             .child(deferred(
                 h_flex()
                     .absolute()
@@ -234,9 +281,67 @@ impl VoiceView {
                     .bg(cx.theme().background.opacity(0.8))
                     .child(toggle)
                     .child(stop),
-            ))
-            .children(panel);
+            ));
         div().size_full().p_4().child(screen).into_any_element()
+    }
+}
+
+/// Isolated overlay view for the decoder badge and "Stats for nerds" panel.
+/// Observes `Entity<StreamStatsState>` directly so 1 Hz stats updates never
+/// re-render `VoiceView`, `StreamVideo`, or `ChannelList`.
+struct StreamStatsOverlay {
+    stats: Entity<StreamStatsState>,
+    streamer: SharedString,
+    show_panel: bool,
+    _stats: Subscription,
+}
+
+impl StreamStatsOverlay {
+    fn new(stats: Entity<StreamStatsState>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.observe(&stats, |_, _, cx| cx.notify());
+        Self {
+            stats,
+            streamer: SharedString::default(),
+            show_panel: false,
+            _stats: subscription,
+        }
+    }
+
+    fn set_show_panel(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_panel != show {
+            self.show_panel = show;
+            cx.notify();
+        }
+    }
+
+    fn set_streamer(&mut self, streamer: SharedString, cx: &mut Context<Self>) {
+        if self.streamer != streamer {
+            self.streamer = streamer;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for StreamStatsOverlay {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let stats = self.stats.read(cx).get();
+        let panel = self.show_panel.then(|| {
+            deferred(
+                div()
+                    .absolute()
+                    .top_10()
+                    .right_2()
+                    .bottom_2()
+                    .child(stream_stats::panel(stats, self.streamer.as_ref(), cx)),
+            )
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .child(deferred(div().absolute().top_2().left_2().child(
+                stream_stats::badge(stats.and_then(|s| s.video.as_ref()), cx),
+            )))
+            .children(panel)
     }
 }
 
@@ -290,9 +395,7 @@ impl Render for VoiceView {
                     .into_any_element(),
             ),
             CallState::Live(live) => match (live.watching(), &self.video) {
-                (Some(watching), Some(video)) => {
-                    self.render_watching(live.streams(), watching, video, cx)
-                }
+                (Some(watching), Some(video)) => self.render_watching(watching, video, cx),
                 _ => self.render_members(live.streams(), cx),
             },
         };
