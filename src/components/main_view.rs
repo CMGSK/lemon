@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
+    UserId,
 };
 use crate::components::channel_list::{
     ChannelList, ChannelSelected, FriendsSelected, SettingsRequested,
@@ -191,6 +192,10 @@ impl MainView {
             _live: live,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(super) fn friends_for(&self, user: &UserId) -> Option<Entity<FriendsView>> {
+        (user != &self.me.id).then(|| self.friends.clone())
     }
 
     fn show_home(&mut self, window: &Window, cx: &mut Context<Self>) {

@@ -34,6 +34,15 @@ enum Screen {
 }
 
 impl Lemon {
+    pub(crate) fn main_view(window: &Window, cx: &App) -> Option<Entity<MainView>> {
+        let root = window.root::<gpui_kit::base::Root>()??;
+        let lemon = root.read(cx).view().clone().downcast::<Self>().ok()?;
+        match &lemon.read(cx).screen {
+            Screen::Main { view, .. } => Some(view.clone()),
+            _ => None,
+        }
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let startup = spawn_request(
             window,

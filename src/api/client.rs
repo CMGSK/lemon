@@ -391,6 +391,12 @@ impl Session {
             .await
     }
 
+    pub async fn send_friend_request(&self, user: &UserId) -> Result<Relationship> {
+        let path = format!("/users/@me/relationships/{}", user.as_str());
+        self.send(self.request(Method::POST, &path).json(&json!({})))
+            .await
+    }
+
     pub async fn remove_relationship(&self, user: &UserId) -> Result<()> {
         let path = format!("/users/@me/relationships/{}", user.as_str());
         self.send_expecting_nothing(self.request(Method::DELETE, &path))
@@ -589,7 +595,7 @@ async fn parse<T: DeserializeOwned>(response: Response) -> Result<T> {
 mod tests {
     use futures::TryStreamExt as _;
     use serde_json::json;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
     use super::*;
@@ -745,6 +751,62 @@ mod tests {
                 resolve(auth.session.refresh_limits().await.unwrap()),
                 12_000_000
             );
+        });
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_friend_request_from_a_user_menu_targets_the_user_id() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let responses = [
+            (
+                "GET /.well-known/fluxer HTTP/1.1",
+                json!({
+                    "api_code_version": 1,
+                    "endpoints": {"api": origin, "media": origin, "gateway": origin},
+                }),
+            ),
+            (
+                "POST /v1/users/@me/relationships/42 HTTP/1.1",
+                json!({"id": "42", "type": 4, "user": {"id": "42", "username": "aria"}}),
+            ),
+        ];
+        let server = std::thread::spawn(move || {
+            for (request, body) in responses {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut lines = (&mut reader).lines().map(|line| line.unwrap());
+                assert_eq!(lines.next().unwrap(), request);
+                let headers: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+                let authenticated = headers
+                    .iter()
+                    .any(|line| line.eq_ignore_ascii_case("authorization: local-test"));
+                assert_eq!(authenticated, request.starts_with("POST "));
+                if authenticated {
+                    let mut request_body = [0; 2];
+                    reader.read_exact(&mut request_body).unwrap();
+                    assert_eq!(&request_body, b"{}");
+                }
+                let body = body.to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        crate::runtime::RUNTIME.block_on(async {
+            let client = Client::connect(&origin).await.unwrap();
+            let session = client.session("local-test").unwrap();
+            let target = UserId::new("42");
+            let relationship = session.send_friend_request(&target).await.unwrap();
+            assert_eq!(relationship.id, target);
+            assert!(matches!(
+                relationship.kind,
+                crate::api::RelationshipKind::Outgoing
+            ));
         });
         server.join().unwrap();
     }

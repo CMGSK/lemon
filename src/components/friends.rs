@@ -3,10 +3,11 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
+    notification::Notification,
     spinner::Spinner,
     v_flex,
 };
@@ -76,8 +77,15 @@ impl Tab {
 
 enum Action {
     Add(String, Option<String>),
+    Request(UserId),
     Accept(UserId),
     Remove(UserId),
+}
+
+#[derive(Clone, Copy)]
+enum Feedback {
+    Inline,
+    Toast,
 }
 
 enum ActionResult {
@@ -239,6 +247,25 @@ impl FriendsView {
             .unwrap_or(Presence::Offline)
     }
 
+    pub fn relationship_kind(&self, user: &UserId) -> Option<RelationshipKind> {
+        self.relationships
+            .get(user)
+            .map(|relationship| relationship.kind)
+    }
+
+    pub fn action_pending(&self) -> bool {
+        self.action.is_some()
+    }
+
+    pub fn request_friend(&mut self, user: &UserId, window: &Window, cx: &mut Context<Self>) {
+        let action = match self.relationship_kind(user) {
+            None => Action::Request(user.clone()),
+            Some(RelationshipKind::Incoming) => Action::Accept(user.clone()),
+            _ => return,
+        };
+        self.run(action, Feedback::Toast, window, cx);
+    }
+
     fn add(&mut self, window: &Window, cx: &mut Context<Self>) {
         let tag = self.tag.read(cx).value();
         let name = tag.trim();
@@ -260,14 +287,19 @@ impl FriendsView {
             }
             None => (name, None),
         };
-        self.run(Action::Add(username.to_owned(), discriminator), window, cx);
+        self.run(
+            Action::Add(username.to_owned(), discriminator),
+            Feedback::Inline,
+            window,
+            cx,
+        );
     }
 
-    fn run(&mut self, action: Action, window: &Window, cx: &mut Context<Self>) {
-        if self.action.is_some() {
+    fn run(&mut self, action: Action, feedback: Feedback, window: &Window, cx: &mut Context<Self>) {
+        if self.action_pending() {
             return;
         }
-        let adding = matches!(action, Action::Add(..));
+        let from_tag = matches!(action, Action::Add(..));
         self.notice = None;
         let session = self.session.clone();
         self.action = Some(spawn_request(
@@ -277,6 +309,10 @@ impl FriendsView {
                 match action {
                     Action::Add(username, discriminator) => session
                         .add_friend(&username, discriminator.as_deref())
+                        .await
+                        .map(ActionResult::Changed),
+                    Action::Request(user) => session
+                        .send_friend_request(&user)
                         .await
                         .map(ActionResult::Changed),
                     Action::Accept(user) => session
@@ -292,29 +328,44 @@ impl FriendsView {
             move |this, result, window, cx| {
                 this.action = None;
                 let changed = std::mem::take(&mut this.changed_during_action);
-                match result {
+                let notice = match result {
                     Ok(ActionResult::Changed(relationship)) => {
                         let friends = relationship.kind == RelationshipKind::Friend;
                         if !changed.contains(&relationship.id) {
                             this.relationship_changed(relationship, cx);
                         }
-                        if adding {
+                        if from_tag {
                             this.tag
                                 .update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                        if from_tag || matches!(feedback, Feedback::Toast) {
                             let message = if friends {
                                 "Friend added."
                             } else {
                                 "Friend request sent."
                             };
-                            this.notice = Some((false, message.into()));
+                            Some((false, message.into()))
+                        } else {
+                            None
                         }
                     }
                     Ok(ActionResult::Removed(user)) => {
                         if !changed.contains(&user) {
                             this.relationship_removed(user, cx);
                         }
+                        None
                     }
-                    Err(error) => this.notice = Some((true, error.to_string().into())),
+                    Err(error) => Some((true, error.to_string().into())),
+                };
+                match (feedback, notice) {
+                    (Feedback::Toast, Some((true, message))) => {
+                        window.push_notification(Notification::error(message), cx);
+                    }
+                    (Feedback::Toast, Some((false, message))) => {
+                        window.push_notification(Notification::success(message), cx);
+                    }
+                    (Feedback::Inline, notice) => this.notice = notice,
+                    (Feedback::Toast, None) => {}
                 }
                 cx.notify();
             },
@@ -480,7 +531,7 @@ impl FriendsView {
                     .on_click(cx.listener({
                         let user = user.id.clone();
                         move |this, _, window, cx| {
-                            this.run(Action::Accept(user.clone()), window, cx)
+                            this.run(Action::Accept(user.clone()), Feedback::Inline, window, cx)
                         }
                     })),
             ),
@@ -539,7 +590,7 @@ impl FriendsView {
                             .accessibility_label(remove_label)
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.run(Action::Remove(id.clone()), window, cx);
+                                this.run(Action::Remove(id.clone()), Feedback::Inline, window, cx);
                             })),
                     )
                     .child(profile),
