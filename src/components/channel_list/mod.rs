@@ -10,7 +10,8 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gpui_kit::component::{ActiveTheme as _, spinner::Spinner};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, h_flex, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -32,6 +33,7 @@ pub struct ChannelList {
     session: Session,
     me: Author,
     guild: Option<GuildView>,
+    home: bool,
     voice: Entity<VoiceMembers>,
     call: Option<(Entity<VoiceCall>, Subscription)>,
     /// Isolated leaf views for members in our currently joined voice channel so
@@ -92,6 +94,10 @@ pub(super) struct SettingsRequested;
 
 impl EventEmitter<SettingsRequested> for ChannelList {}
 
+pub(super) struct FriendsSelected;
+
+impl EventEmitter<FriendsSelected> for ChannelList {}
+
 impl EventEmitter<ProfileRequested> for ChannelList {}
 
 impl ChannelList {
@@ -115,6 +121,7 @@ impl ChannelList {
             session,
             me,
             guild: None,
+            home: false,
             _voice_subscribed: voice_subscribed,
             voice,
             call: None,
@@ -138,6 +145,7 @@ impl ChannelList {
     }
 
     pub fn show_guild(&mut self, guild: &GuildSelected, window: &Window, cx: &mut Context<Self>) {
+        self.home = false;
         let (session, id) = (self.session.clone(), guild.id.clone());
         let load = spawn_request(
             window,
@@ -164,6 +172,45 @@ impl ChannelList {
             _load: load,
         });
         cx.notify();
+    }
+
+    pub(super) fn show_home(&mut self, cx: &mut Context<Self>) {
+        self.guild = None;
+        self.home = true;
+        cx.notify();
+    }
+
+    fn home_sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_2()
+            .py_2()
+            .child(
+                h_flex()
+                    .id("friends")
+                    .h_9()
+                    .px_2()
+                    .gap_2()
+                    .rounded_md()
+                    .bg(theme.sidebar_accent)
+                    .text_color(theme.sidebar_foreground)
+                    .text_sm()
+                    .font_semibold()
+                    .cursor_pointer()
+                    .child(Icon::new(IconName::Users))
+                    .child("Friends")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FriendsSelected))),
+            )
+            .child(
+                div()
+                    .mt_3()
+                    .px_2()
+                    .py_2()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(theme.muted_foreground)
+                    .child("Direct Messages"),
+            )
     }
 
     fn select(&mut self, channel: ChannelSelected, cx: &mut Context<Self>) {
@@ -449,6 +496,7 @@ impl Render for ChannelList {
                 Some(GuildHeader::new(guild.name.clone(), guild.banner.clone())),
                 Some(self.render_body(guild, cx)),
             ),
+            None if self.home => (None, Some(self.home_sidebar(cx).into_any_element())),
             None => (None, None),
         };
         div()

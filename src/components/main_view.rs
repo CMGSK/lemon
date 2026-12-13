@@ -11,10 +11,13 @@ use std::time::Duration;
 use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
 };
-use crate::components::channel_list::{ChannelList, ChannelSelected, SettingsRequested};
+use crate::components::channel_list::{
+    ChannelList, ChannelSelected, FriendsSelected, SettingsRequested,
+};
 use crate::components::chat::{Author, ChannelView, ImagePreview, SendQueue, Stage, Theater};
 use crate::components::emoji_text::EmojiText;
-use crate::components::guild_rail::{GuildRail, GuildSelected};
+use crate::components::friends::FriendsView;
+use crate::components::guild_rail::{GuildRail, GuildSelected, HomeSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::modal_overlay::OverlayCloseRequested;
@@ -38,6 +41,7 @@ pub struct MainView {
     gateway: Gateway,
     servers: Entity<GuildRail>,
     channels: Entity<ChannelList>,
+    friends: Entity<FriendsView>,
     voice: Entity<VoiceMembers>,
     guild: Option<GuildSelected>,
     roles: Option<Entity<GuildRoles>>,
@@ -52,10 +56,11 @@ pub struct MainView {
     call: Option<Call>,
     images: Entity<ImageLru>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 8],
 }
 
 enum Pane {
+    Friends,
     Chat {
         view: Entity<ChannelView>,
         _subscriptions: [Subscription; 2],
@@ -106,6 +111,7 @@ impl MainView {
         let voice = cx.new(|_| VoiceMembers::new(me.clone()));
         let channels =
             cx.new(|cx| ChannelList::new(auth.session.clone(), me.clone(), voice.clone(), cx));
+        let friends = cx.new(|cx| FriendsView::new(auth.session.clone(), window, cx));
         let subscriptions = [
             cx.subscribe_in(
                 &servers,
@@ -134,6 +140,17 @@ impl MainView {
                 |this, _, _: &SettingsRequested, window, cx| this.open_settings(window, cx),
             ),
             cx.subscribe_in(&channels, window, Self::open_profile),
+            cx.subscribe_in(&servers, window, |this, _, _: &HomeSelected, window, cx| {
+                this.show_home(window, cx);
+            }),
+            cx.subscribe_in(
+                &channels,
+                window,
+                |this, _, _: &FriendsSelected, window, cx| {
+                    this.show_friends(window, cx);
+                },
+            ),
+            cx.subscribe_in(&friends, window, Self::open_profile),
             cx.observe_global_in::<Theater>(window, |this, window, cx| {
                 this.theater_changed(window, cx)
             }),
@@ -159,6 +176,7 @@ impl MainView {
             gateway,
             servers,
             channels,
+            friends,
             voice,
             guild: None,
             roles: None,
@@ -173,6 +191,26 @@ impl MainView {
             _live: live,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn show_home(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.hide_members(cx);
+        self.guild = None;
+        self.roles = None;
+        self.members = None;
+        self.channels
+            .update(cx, |channels, cx| channels.show_home(cx));
+        self.show_friends(window, cx);
+    }
+
+    fn show_friends(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.friends
+            .update(cx, |friends, cx| friends.load(window, cx));
+        if let Some(call) = &self.call {
+            call.view.update(cx, |view, _| view.hide_stream());
+        }
+        self.pane = Some(Pane::Friends);
+        cx.notify();
     }
 
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
@@ -369,6 +407,25 @@ impl MainView {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
                 }
             }
+            GatewayEvent::SocialReady(ready) => {
+                self.friends.update(cx, |friends, cx| {
+                    if let Some(relationships) = ready.relationships {
+                        friends.replace(relationships, ready.users, cx);
+                    }
+                    friends.replace_presences(ready.presences, cx);
+                });
+            }
+            GatewayEvent::RelationshipChanged(relationship) => {
+                self.friends.update(cx, |friends, cx| {
+                    friends.relationship_changed(relationship, cx);
+                })
+            }
+            GatewayEvent::RelationshipRemoved(user) => self.friends.update(cx, |friends, cx| {
+                friends.relationship_removed(user, cx);
+            }),
+            GatewayEvent::PresenceChanged(presence) => self.friends.update(cx, |friends, cx| {
+                friends.presence_changed(presence, cx);
+            }),
             GatewayEvent::MembersChunk(chunk) => {
                 if let Some(Pane::Chat { view: chat, .. }) = &self.pane {
                     chat.update(cx, |chat, cx| chat.members_found(chunk, cx));
@@ -518,17 +575,19 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((guild, roles)) = self.guild.as_ref().zip(self.roles.clone()) else {
-            return;
-        };
-        let (session, guild) = (self.session.clone(), guild.id.clone());
-        let presence = self
-            .members
+        let guild = self
+            .guild
             .as_ref()
-            .and_then(|members| members.view.read(cx).presence(&request.user.id));
+            .map(|guild| guild.id.clone())
+            .zip(self.roles.clone());
+        let session = self.session.clone();
+        let presence = match &self.members {
+            Some(members) => members.view.read(cx).presence(&request.user.id),
+            None => Some(self.friends.read(cx).presence(&request.user.id)),
+        };
         self.show_overlay(window, cx, |focus, window, cx| {
             let request = request.clone();
-            ProfileCard::new(request, session, guild, roles, focus, window, cx).presence(presence)
+            ProfileCard::new(request, session, guild, focus, window, cx).presence(presence)
         });
     }
 
@@ -632,6 +691,7 @@ impl MainView {
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.pane.as_ref().and_then(|pane| match pane {
+            Pane::Friends => Some(self.friends.clone().into_any_element()),
             Pane::Chat { view: chat, .. } => {
                 let name = chat.read(cx).name().clone();
                 let members = self.members.as_ref().filter(|_| self.members_open);

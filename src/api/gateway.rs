@@ -12,7 +12,9 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use super::models::{ChannelId, GuildId, Message, MessageId, StreamKey, UserId, VoiceState};
-use super::{MemberListUpdate, MemberRange, MembersChunk, Session};
+use super::{
+    MemberListUpdate, MemberRange, MembersChunk, Relationship, Session, User, UserPresence,
+};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
@@ -27,6 +29,10 @@ pub enum GatewayEvent {
     UserTraits(UserTraits),
     GuildFeatures(GuildFeatures),
     Message(MessageEvent),
+    SocialReady(SocialReady),
+    RelationshipChanged(Relationship),
+    RelationshipRemoved(UserId),
+    PresenceChanged(UserPresence),
     MemberList(MemberListUpdate),
     /// Members found by a [`MemberSearch`].
     MembersChunk(MembersChunk),
@@ -318,6 +324,20 @@ struct ReadyPayload {
 }
 
 #[derive(Deserialize)]
+pub struct SocialReady {
+    pub relationships: Option<Vec<Relationship>>,
+    #[serde(default)]
+    pub presences: Vec<UserPresence>,
+    #[serde(default)]
+    pub users: Vec<User>,
+}
+
+#[derive(Deserialize)]
+struct Removed<Id> {
+    id: Id,
+}
+
+#[derive(Deserialize)]
 pub struct UserTraits {
     pub id: UserId,
     pub traits: Option<Vec<String>>,
@@ -563,6 +583,13 @@ impl Connection {
                     }
                     Err(error) => eprintln!("gateway: skipped malformed READY: {error}"),
                 }
+                match serde_json::from_str::<SocialReady>(raw_d) {
+                    Ok(ready) => self
+                        .events
+                        .unbounded_send(GatewayEvent::SocialReady(ready))
+                        .map_err(|_| Disconnect::Stop)?,
+                    Err(error) => eprintln!("gateway: skipped READY friends: {error}"),
+                }
                 // The voice connection ended with the previous session.
                 if let Some(voice) = &mut self.voice {
                     voice.connection_id = None;
@@ -572,6 +599,15 @@ impl Connection {
             }
             Some("RESUMED") => return self.session_started(socket, backoff).await,
             Some("USER_UPDATE") => serde_json::from_str(raw_d).map(GatewayEvent::UserTraits),
+            Some("RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE") => {
+                serde_json::from_str(raw_d).map(GatewayEvent::RelationshipChanged)
+            }
+            Some("RELATIONSHIP_REMOVE") => serde_json::from_str(raw_d)
+                .map(|Removed { id }| GatewayEvent::RelationshipRemoved(id)),
+            Some("PRESENCE_UPDATE") => match serde_json::from_str::<UserPresence>(raw_d) {
+                Ok(presence) if presence.guild_id.is_some() => return Ok(()),
+                result => result.map(GatewayEvent::PresenceChanged),
+            },
             Some("GUILD_UPDATE") => serde_json::from_str(raw_d).map(GatewayEvent::GuildFeatures),
             Some("MESSAGE_CREATE") => serde_json::from_str(raw_d)
                 .map(|message| GatewayEvent::Message(MessageEvent::Created(message))),
@@ -825,6 +861,28 @@ async fn next_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::RelationshipKind;
+
+    #[test]
+    fn ready_carries_relationships_and_account_presence() {
+        let ready: SocialReady = serde_json::from_value(json!({
+            "relationships": [
+                {"id": "10", "type": 1, "user": {"id": "10", "username": "aria"}},
+                {"id": "11", "type": 3},
+                {"id": "12", "type": 4}
+            ],
+            "users": [{"id": "11", "username": "finn"}, {"id": "12", "username": "river"}],
+            "presences": [{"user": {"id": "10"}, "status": "idle"}]
+        }))
+        .unwrap();
+        let relationships = ready.relationships.unwrap();
+        assert!(matches!(relationships[0].kind, RelationshipKind::Friend));
+        assert!(matches!(relationships[1].kind, RelationshipKind::Incoming));
+        assert!(matches!(relationships[2].kind, RelationshipKind::Outgoing));
+        assert_eq!(relationships[1].id, ready.users[0].id);
+        assert_eq!(ready.presences[0].user.id, relationships[0].id);
+        assert_eq!(ready.presences[0].status.as_deref(), Some("idle"));
+    }
 
     #[test]
     fn switching_channels_and_hiding_unsubscribe_the_previous_channel() {

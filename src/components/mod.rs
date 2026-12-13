@@ -3,6 +3,7 @@ pub mod channel_list;
 pub mod chat;
 mod context_menu;
 pub mod emoji_text;
+mod friends;
 pub mod guild_rail;
 mod image_preview_overlay;
 pub mod link_color;

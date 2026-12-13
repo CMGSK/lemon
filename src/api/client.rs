@@ -19,7 +19,7 @@ use super::models::{
     GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
     TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
-use super::{ApiError, Error, GuildRole, Profile, ProfileBanner, Result};
+use super::{ApiError, Error, GuildRole, Profile, ProfileBanner, Relationship, Result};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -88,12 +88,12 @@ impl Media {
         ))
     }
 
-    pub fn profile_banner(&self, profile: &Profile, guild: &GuildId) -> Option<String> {
+    pub fn profile_banner(&self, profile: &Profile, guild: Option<&GuildId>) -> Option<String> {
         let (media, user) = (&self.0, profile.user.id.as_str());
         let path = match profile.banner()? {
             ProfileBanner::User(hash) => format!("{media}/banners/{user}/{hash}"),
             ProfileBanner::Guild(hash) => {
-                let guild = guild.as_str();
+                let guild = guild?.as_str();
                 format!("{media}/guilds/{guild}/users/{user}/banners/{hash}")
             }
         };
@@ -357,10 +357,43 @@ impl Session {
         self.get(&format!("/guilds/{}/roles", guild.as_str())).await
     }
 
-    /// Someone's profile as `guild` sees it.
-    pub async fn profile(&self, guild: &GuildId, user: &UserId) -> Result<Profile> {
-        let (user, guild) = (user.as_str(), guild.as_str());
-        self.get(&format!("/users/{user}/profile?guild_id={guild}"))
+    pub async fn profile(&self, guild: Option<&GuildId>, user: &UserId) -> Result<Profile> {
+        let mut request = self.request(Method::GET, &format!("/users/{}/profile", user.as_str()));
+        if let Some(guild) = guild {
+            request = request.query(&[("guild_id", guild.as_str())]);
+        }
+        self.send(request).await
+    }
+
+    pub async fn relationships(&self) -> Result<Vec<Relationship>> {
+        self.get("/users/@me/relationships").await
+    }
+
+    pub async fn add_friend(
+        &self,
+        username: &str,
+        discriminator: Option<&str>,
+    ) -> Result<Relationship> {
+        let mut body = json!({"username": username});
+        if let Some(discriminator) = discriminator {
+            body["discriminator"] = json!(discriminator);
+        }
+        self.send(
+            self.request(Method::POST, "/users/@me/relationships")
+                .json(&body),
+        )
+        .await
+    }
+
+    pub async fn accept_friend(&self, user: &UserId) -> Result<Relationship> {
+        let path = format!("/users/@me/relationships/{}", user.as_str());
+        self.send(self.request(Method::PUT, &path).json(&json!({"type": 1})))
+            .await
+    }
+
+    pub async fn remove_relationship(&self, user: &UserId) -> Result<()> {
+        let path = format!("/users/@me/relationships/{}", user.as_str());
+        self.send_expecting_nothing(self.request(Method::DELETE, &path))
             .await
     }
 

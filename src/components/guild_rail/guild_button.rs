@@ -1,4 +1,5 @@
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, tooltip::Tooltip};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -11,6 +12,7 @@ pub struct GuildButton {
     id: ElementId,
     name: SharedString,
     icon: Option<SharedString>,
+    symbol: Option<IconName>,
     selected: bool,
     on_click: Option<ClickHandler>,
 }
@@ -21,9 +23,15 @@ impl GuildButton {
             id: id.into(),
             name,
             icon,
+            symbol: None,
             selected: false,
             on_click: None,
         }
+    }
+
+    pub fn symbol(mut self, symbol: IconName) -> Self {
+        self.symbol = Some(symbol);
+        self
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
@@ -49,12 +57,13 @@ impl RenderOnce for GuildButton {
         } else {
             (theme.secondary, theme.secondary_foreground)
         };
-        let picture = match self.icon {
-            Some(url) => img(url)
+        let picture = match (self.icon, self.symbol) {
+            (_, Some(symbol)) => Icon::new(symbol).size(px(24.)).into_any_element(),
+            (Some(url), None) => img(url)
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
-            None => div()
+            (None, None) => div()
                 .size_full()
                 .flex()
                 .items_center()
@@ -73,6 +82,9 @@ impl RenderOnce for GuildButton {
         });
         let tile = div()
             .size(px(SIZE))
+            .flex()
+            .items_center()
+            .justify_center()
             .overflow_hidden()
             .bg(background)
             .text_color(foreground)
@@ -92,6 +104,7 @@ impl RenderOnce for GuildButton {
             .group(group)
             .relative()
             .w_full()
+            .flex_none()
             .flex()
             .justify_center()
             .cursor_pointer()
