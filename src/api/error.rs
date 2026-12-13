@@ -70,6 +70,7 @@ impl Error {
 
 #[derive(Debug, Deserialize, thiserror::Error)]
 pub struct ApiError {
+    code: Option<String>,
     pub message: String,
     #[serde(default)]
     pub errors: Vec<FieldError>,
@@ -95,6 +96,10 @@ impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.has_field_code("INVALID_LOGIN_OR_PASSWORD") {
             return f.write_str("Wrong username or password.");
+        }
+        // Thank you, Fluxer, not misleading at all (ref. https://docs.fluxer.com/http-api/errors/)
+        if self.code.as_deref() == Some("NO_USERS_WITH_FLUXERTAG_EXIST") {
+            return f.write_str("No user found with that username or tag.");
         }
         match self.errors.as_slice() {
             [] => f.write_str(&self.message),
@@ -132,6 +137,18 @@ mod tests {
             ],
         }));
         assert_eq!(error.to_string(), "Wrong username or password.");
+    }
+
+    #[test]
+    fn a_missing_friend_target_does_not_report_too_many_users() {
+        let error = api_error(json!({
+            "code": "NO_USERS_WITH_FLUXERTAG_EXIST",
+            "message": "There are too many users with this username",
+        }));
+        assert_eq!(
+            error.to_string(),
+            "No user found with that username or tag."
+        );
     }
 
     #[test]
