@@ -17,6 +17,7 @@ use gpui_kit::*;
 
 use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Session};
 use crate::components::chat::Author;
+use crate::components::context_menu::UserMenu;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
@@ -32,6 +33,7 @@ use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 pub struct ChannelList {
     session: Session,
     me: Author,
+    user_menu: UserMenu,
     guild: Option<GuildView>,
     home: bool,
     voice: Entity<VoiceMembers>,
@@ -101,10 +103,11 @@ impl EventEmitter<FriendsSelected> for ChannelList {}
 impl EventEmitter<ProfileRequested> for ChannelList {}
 
 impl ChannelList {
-    pub fn new(
+    pub(super) fn new(
         session: Session,
         me: Author,
         voice: Entity<VoiceMembers>,
+        user_menu: UserMenu,
         cx: &mut Context<Self>,
     ) -> Self {
         let voice_subscribed = cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
@@ -120,6 +123,7 @@ impl ChannelList {
         Self {
             session,
             me,
+            user_menu,
             guild: None,
             home: false,
             _voice_subscribed: voice_subscribed,
@@ -327,6 +331,7 @@ impl ChannelList {
                             LiveVoiceMemberRow::new(
                                 m,
                                 on_profile,
+                                self.user_menu.clone(),
                                 current,
                                 show_watch_stream,
                                 speaking_state,
@@ -447,6 +452,7 @@ impl ChannelList {
                                     member.connection_id.clone(),
                                     member.author.clone(),
                                     on_profile,
+                                    self.user_menu.clone(),
                                 )
                                 .muted(member.muted, member.deafened),
                             )
@@ -514,6 +520,7 @@ impl Render for ChannelList {
             .child(UserPanel::new(
                 self.me.clone(),
                 self.call.as_ref().map(|(call, _)| call.clone()),
+                self.user_menu.clone(),
                 cx.listener(|_, _, _, cx| cx.emit(SettingsRequested)),
             ))
     }
@@ -698,9 +705,14 @@ mod bench {
                         ..Default::default()
                     },
                     cx,
-                    move |_window, cx| {
+                    move |window, cx| {
+                        let friends = cx.new(|cx| {
+                            crate::components::friends::FriendsView::new(session.clone(), window, cx)
+                        });
+                        let user_menu = super::UserMenu::new(me.id.clone(), friends.downgrade());
                         let entity = cx.new(|cx| {
-                            let mut list = ChannelList::new(session, me, voice_clone, cx);
+                            let mut list =
+                                ChannelList::new(session, me, voice_clone, user_menu.clone(), cx);
                             list.render_count = Some(renders_view);
                             list.guild = Some(GuildView {
                                 id: guild_id("g0"),
@@ -725,7 +737,13 @@ mod bench {
                                         let op = on_profile.clone();
                                         *live = Some(cx.new(|cx| {
                                             super::LiveVoiceMemberRow::new(
-                                                m, op, false, true, &sp, cx,
+                                                m,
+                                                op,
+                                                user_menu.clone(),
+                                                false,
+                                                true,
+                                                &sp,
+                                                cx,
                                             )
                                         }));
                                         break;

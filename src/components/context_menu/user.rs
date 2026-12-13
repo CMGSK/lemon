@@ -1,40 +1,51 @@
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{App, Div, Stateful, Window};
+use gpui_kit::{App, Div, Stateful, WeakEntity};
 
 use crate::api::{RelationshipKind, UserId};
-use crate::app::Lemon;
 use crate::components::chat::Author;
+use crate::components::friends::FriendsView;
 
-pub(in crate::components) struct UserMenu;
+#[derive(Clone)]
+pub(in crate::components) struct UserMenu {
+    me: UserId,
+    friends: WeakEntity<FriendsView>,
+}
 
 impl UserMenu {
-    pub fn attach(element: Stateful<Div>, user: &Author) -> ContextMenu<Stateful<Div>> {
-        Self::attach_with_stream(element, user, false)
+    pub fn new(me: UserId, friends: WeakEntity<FriendsView>) -> Self {
+        Self { me, friends }
+    }
+
+    pub fn attach(&self, element: Stateful<Div>, user: &Author) -> ContextMenu<Stateful<Div>> {
+        self.attach_with_stream(element, user, false)
     }
 
     pub fn attach_with_stream(
+        &self,
         element: Stateful<Div>,
         user: &Author,
         show_watch_stream: bool,
     ) -> ContextMenu<Stateful<Div>> {
+        let actions = self.clone();
         let user = user.id.clone();
-        element.context_menu(move |menu, window, cx| {
+        element.context_menu(move |menu, _, cx| {
             menu.when(show_watch_stream, |menu| {
                 menu.item(PopupMenuItem::new("Watch Stream").disabled(true))
             })
             .item(PopupMenuItem::new("View Profile").disabled(true))
             .item(PopupMenuItem::new("Message").disabled(true))
-            .when_some(Self::friend_item(&user, window, cx), |menu, item| {
-                menu.item(item)
-            })
+            .when_some(actions.friend_item(&user, cx), |menu, item| menu.item(item))
         })
     }
 
-    fn friend_item(user: &UserId, window: &Window, cx: &App) -> Option<PopupMenuItem> {
-        let main = Lemon::main_view(window, cx)?;
-        let friends = main.read(cx).friends_for(user)?;
-        let label = match friends.read(cx).relationship_kind(user) {
+    fn friend_item(&self, user: &UserId, cx: &App) -> Option<PopupMenuItem> {
+        if user == &self.me {
+            return None;
+        }
+        let friends = self.friends.upgrade()?;
+        let friends = friends.read(cx);
+        let label = match friends.relationship_kind(user) {
             Some(RelationshipKind::Friend) => {
                 return Some(PopupMenuItem::new("Already Friends").disabled(true));
             }
@@ -45,8 +56,8 @@ impl UserMenu {
             Some(RelationshipKind::Other) => return None,
             None => "Add Friend",
         };
-        let busy = friends.read(cx).action_pending();
-        let friends = friends.downgrade();
+        let busy = friends.action_pending();
+        let friends = self.friends.clone();
         let user = user.clone();
         Some(
             PopupMenuItem::new(label)

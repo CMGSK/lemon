@@ -40,6 +40,7 @@ pub struct VoiceMemberCard {
     member: VoiceMember,
     speaking: bool,
     show_watch_stream: bool,
+    user_menu: UserMenu,
     /// Set while they share their screen.
     stream: Option<Stream>,
     /// Their stream's latest still, drawn behind the button.
@@ -47,11 +48,17 @@ pub struct VoiceMemberCard {
 }
 
 impl VoiceMemberCard {
-    pub fn new(member: VoiceMember, speaking: bool, show_watch_stream: bool) -> Self {
+    pub fn new(
+        member: VoiceMember,
+        speaking: bool,
+        show_watch_stream: bool,
+        user_menu: UserMenu,
+    ) -> Self {
         Self {
             member,
             speaking,
             show_watch_stream,
+            user_menu,
             stream: None,
             preview: None,
         }
@@ -140,7 +147,8 @@ impl RenderOnce for VoiceMemberCard {
             }
             None => card.child(avatar(&author, self.speaking, cx)),
         };
-        UserMenu::attach_with_stream(card.child(label), &author, self.show_watch_stream)
+        self.user_menu
+            .attach_with_stream(card.child(label), &author, self.show_watch_stream)
     }
 }
 

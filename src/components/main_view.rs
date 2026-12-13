@@ -10,12 +10,12 @@ use std::time::Duration;
 
 use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
-    UserId,
 };
 use crate::components::channel_list::{
     ChannelList, ChannelSelected, FriendsSelected, SettingsRequested,
 };
 use crate::components::chat::{Author, ChannelView, ImagePreview, SendQueue, Stage, Theater};
+use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::friends::FriendsView;
 use crate::components::guild_rail::{GuildRail, GuildSelected, HomeSelected};
@@ -43,6 +43,7 @@ pub struct MainView {
     servers: Entity<GuildRail>,
     channels: Entity<ChannelList>,
     friends: Entity<FriendsView>,
+    user_menu: UserMenu,
     voice: Entity<VoiceMembers>,
     guild: Option<GuildSelected>,
     roles: Option<Entity<GuildRoles>>,
@@ -110,9 +111,17 @@ impl MainView {
         let me = Author::new(&auth.user, auth.session.media());
         let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), window, cx));
         let voice = cx.new(|_| VoiceMembers::new(me.clone()));
-        let channels =
-            cx.new(|cx| ChannelList::new(auth.session.clone(), me.clone(), voice.clone(), cx));
         let friends = cx.new(|cx| FriendsView::new(auth.session.clone(), window, cx));
+        let user_menu = UserMenu::new(me.id.clone(), friends.downgrade());
+        let channels = cx.new(|cx| {
+            ChannelList::new(
+                auth.session.clone(),
+                me.clone(),
+                voice.clone(),
+                user_menu.clone(),
+                cx,
+            )
+        });
         let subscriptions = [
             cx.subscribe_in(
                 &servers,
@@ -178,6 +187,7 @@ impl MainView {
             servers,
             channels,
             friends,
+            user_menu,
             voice,
             guild: None,
             roles: None,
@@ -192,10 +202,6 @@ impl MainView {
             _live: live,
             _subscriptions: subscriptions,
         }
-    }
-
-    pub(super) fn friends_for(&self, user: &UserId) -> Option<Entity<FriendsView>> {
-        (user != &self.me.id).then(|| self.friends.clone())
     }
 
     fn show_home(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -230,7 +236,16 @@ impl MainView {
                 .zip(self.roles.clone())
                 .map(|(guild, roles)| (roles, self.gateway.member_search(guild.id.clone())));
             let view = cx.new(|cx| {
-                let view = ChannelView::new(sends, me, channel, images, limits, window, cx);
+                let view = ChannelView::new(
+                    sends,
+                    me,
+                    channel,
+                    images,
+                    limits,
+                    self.user_menu.clone(),
+                    window,
+                    cx,
+                );
                 match guild {
                     Some((roles, search)) => view.in_guild(roles, search, cx),
                     None => view,
@@ -270,7 +285,8 @@ impl MainView {
             let call =
                 cx.new(|cx| VoiceCall::new(gateway, session, guild.clone(), id, name, limits, cx));
             let voice = self.voice.clone();
-            let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
+            let view = cx
+                .new(|cx| VoiceView::new(call.clone(), voice, self.user_menu.clone(), window, cx));
             let events = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
@@ -484,7 +500,16 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> GuildMembers {
         let (session, images) = (self.session.clone(), self.images.clone());
-        let view = cx.new(|cx| MemberListView::new(session, guild.clone(), roles, images, cx));
+        let view = cx.new(|cx| {
+            MemberListView::new(
+                session,
+                guild.clone(),
+                roles,
+                images,
+                self.user_menu.clone(),
+                cx,
+            )
+        });
         let ranges = cx.subscribe(&view, |this, _, event: &MemberRangesChanged, cx| {
             if this.members_open
                 && let Some(Pane::Chat { view: chat, .. }) = &this.pane

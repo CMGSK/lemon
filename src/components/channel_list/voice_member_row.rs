@@ -21,6 +21,7 @@ pub struct VoiceMemberRow {
     id: ElementId,
     author: Author,
     on_profile: ProfileHandler,
+    user_menu: UserMenu,
     muted: bool,
     deafened: bool,
     speaking: bool,
@@ -30,11 +31,17 @@ pub struct VoiceMemberRow {
 }
 
 impl VoiceMemberRow {
-    pub fn new(id: impl Into<ElementId>, author: Author, on_profile: ProfileHandler) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        author: Author,
+        on_profile: ProfileHandler,
+        user_menu: UserMenu,
+    ) -> Self {
         Self {
             id: id.into(),
             author,
             on_profile,
+            user_menu,
             muted: false,
             deafened: false,
             speaking: false,
@@ -135,7 +142,8 @@ impl RenderOnce for VoiceMemberRow {
                         }),
                 )
             });
-        UserMenu::attach_with_stream(row, &self.author, self.show_watch_stream)
+        self.user_menu
+            .attach_with_stream(row, &self.author, self.show_watch_stream)
     }
 }
 
@@ -147,6 +155,7 @@ impl RenderOnce for VoiceMemberRow {
 pub(super) struct LiveVoiceMemberRow {
     member: VoiceMember,
     on_profile: ProfileHandler,
+    user_menu: UserMenu,
     current: bool,
     show_watch_stream: bool,
     speaking: bool,
@@ -157,6 +166,7 @@ impl LiveVoiceMemberRow {
     pub(super) fn new(
         member: VoiceMember,
         on_profile: ProfileHandler,
+        user_menu: UserMenu,
         current: bool,
         show_watch_stream: bool,
         speaking_state: &Entity<SpeakingState>,
@@ -175,6 +185,7 @@ impl LiveVoiceMemberRow {
         Self {
             member,
             on_profile,
+            user_menu,
             current,
             show_watch_stream,
             speaking: initial,
@@ -209,6 +220,7 @@ impl Render for LiveVoiceMemberRow {
             self.member.connection_id.clone(),
             self.member.author.clone(),
             self.on_profile.clone(),
+            self.user_menu.clone(),
         )
         .muted(self.member.muted, self.member.deafened)
         .speaking(self.speaking)
