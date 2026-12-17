@@ -87,6 +87,30 @@ pub fn masked(text: &str) -> Option<Masked> {
     })
 }
 
+/// Every link in `text` as the byte range of its source: the bare URL, the
+/// `<…>` with its brackets, or the whole `[label](…)`.
+pub fn ranges(text: &str) -> Vec<Range<usize>> {
+    let mut links = Vec::new();
+    let mut index = 0;
+    let mut previous: Option<char> = None;
+    while let Some(c) = text[index..].chars().next() {
+        let rest = &text[index..];
+        let len = match c {
+            '<' => angle(rest).map(|(_, len)| len),
+            '[' => masked(rest).map(|link| link.len),
+            'h' if !previous.is_some_and(char::is_alphanumeric) => bare(rest, previous),
+            _ => None,
+        };
+        if let Some(len) = len {
+            links.push(index..index + len);
+        }
+        let consumed = len.unwrap_or(c.len_utf8());
+        previous = text[..index + consumed].chars().next_back();
+        index += consumed;
+    }
+    links
+}
+
 fn scheme(text: &str) -> Option<usize> {
     SCHEMES
         .iter()
@@ -196,5 +220,20 @@ mod tests {
         assert_eq!(masked("[](https://a.test)"), None);
         assert_eq!(masked("[x](javascript:alert(1))"), None);
         assert_eq!(masked("[x] (https://a.test)"), None);
+    }
+
+    #[test]
+    fn ranges_cover_each_link_as_written() {
+        let text = "see https://a.test/x, <https://b.test> and [docs](https://c.test). \
+                    nothttps://d.test <@1>";
+        let found: Vec<_> = ranges(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(
+            found,
+            [
+                "https://a.test/x",
+                "<https://b.test>",
+                "[docs](https://c.test)"
+            ]
+        );
     }
 }

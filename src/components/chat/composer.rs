@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
-    MoveDown, MoveUp, Paste, Textarea, TextareaState,
+    MoveDown, MoveUp, Paste, TextDecoration, Textarea, TextareaState,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, FocusableExt as _, IconName, Sizable as _, h_flex, v_flex,
@@ -25,6 +25,7 @@ use crate::api::{AttachmentLimits, AttachmentUpload, Media, MembersChunk};
 use crate::design::surface::{Tip as _, icon_button, plain_button};
 use crate::design::tokens::{BAR_HEIGHT, GUTTER, Tokens};
 use crate::link_rewrite::rewrite;
+use crate::markup::link;
 use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
 
@@ -121,6 +122,7 @@ impl Composer {
                         cx.notify();
                     }
                     this.find_mention_query(cx);
+                    this.color_links(cx);
                 }
                 _ => {}
             },
@@ -181,6 +183,21 @@ impl Composer {
             .completion
             .update(cx, |completion, cx| completion.query_changed(query, cx));
         mentions.reveal_selected(cx);
+    }
+
+    /// Tints the draft's links the color they take once sent.
+    fn color_links(&self, cx: &mut Context<Self>) {
+        let style = HighlightStyle {
+            color: Some(Tokens::get(cx).link),
+            ..Default::default()
+        };
+        self.input.update(cx, |input, cx| {
+            let links = link::ranges(&input.value())
+                .into_iter()
+                .map(|range| TextDecoration::new(range, style))
+                .collect();
+            input.set_decorations(links, cx);
+        });
     }
 
     /// The open picker, which takes the keys it handles from the input.
