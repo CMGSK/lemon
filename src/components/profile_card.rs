@@ -25,13 +25,13 @@ use crate::markup::inline;
 use crate::prefetch;
 
 // Fluxer's `PROFILE_POPOUT_GEOMETRY`.
-const WIDTH: f32 = 304.;
+const WIDTH: f32 = 300.;
 const MAX_HEIGHT: f32 = 520.;
-const BANNER_HEIGHT: f32 = 104.;
+const BANNER_HEIGHT: f32 = 105.;
 const AVATAR: f32 = 80.;
 const AVATAR_RING: f32 = 6.;
-const AVATAR_LEFT: f32 = 12.;
-const AVATAR_TOP: f32 = 54.;
+const AVATAR_LEFT: f32 = 10.;
+const AVATAR_TOP: f32 = 55.;
 const HEADER_HEIGHT: f32 = AVATAR_TOP + AVATAR + AVATAR_RING * 2.;
 const PRESENCE_DOT: f32 = 22.;
 
@@ -123,6 +123,7 @@ impl ProfileCard {
                             img(url)
                                 .absolute()
                                 .inset_0()
+                                .size_full()
                                 .rounded_t(card_r)
                                 .object_fit(ObjectFit::Cover)
                         };
