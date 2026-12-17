@@ -3,8 +3,14 @@
 //! complete the exchange while the publisher awaits it.
 use super::*;
 enum Pending {
-    Track(String, oneshot::Sender<proto::TrackInfo>),
+    Track(String, oneshot::Sender<Result<proto::TrackInfo>>),
     Answer(oneshot::Sender<String>),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("timed out waiting for LiveKit to publish {name}")]
+pub(in crate::voice) struct TrackPublishTimeout {
+    name: String,
 }
 
 #[derive(Default)]
@@ -37,12 +43,37 @@ impl Negotiation {
         }
     }
     pub(super) fn published(&self, resp: proto::TrackPublishedResponse) {
+        self.finish_track(
+            &resp.cid,
+            resp.track
+                .context("TrackPublished did not include track info"),
+        );
+    }
+
+    pub(super) fn request_response(&self, resp: proto::RequestResponse) {
+        use proto::request_response::{Reason, Request};
+        let Some(Request::AddTrack(request)) = resp.request else {
+            return;
+        };
+        let reason = match Reason::try_from(resp.reason) {
+            Ok(Reason::Ok | Reason::Queued) => return,
+            Ok(reason) => reason.as_str_name().to_owned(),
+            Err(_) => resp.reason.to_string(),
+        };
+        let error = if resp.message.is_empty() {
+            anyhow!("LiveKit rejected AddTrack ({reason})")
+        } else {
+            anyhow!("LiveKit rejected AddTrack ({reason}): {}", resp.message)
+        };
+        self.finish_track(&request.cid, Err(error));
+    }
+
+    fn finish_track(&self, cid: &str, result: Result<proto::TrackInfo>) {
         let mut pending = self.pending.lock().unwrap();
-        if matches!(&*pending, Some(Pending::Track(cid, _)) if *cid == resp.cid)
+        if matches!(&*pending, Some(Pending::Track(expected, _)) if expected == cid)
             && let Some(Pending::Track(_, tx)) = pending.take()
-            && let Some(track) = resp.track
         {
-            let _ = tx.send(track);
+            let _ = tx.send(result);
         }
     }
     pub(super) async fn add_track(
@@ -81,9 +112,10 @@ impl Negotiation {
             .await?;
         let track_info = tokio::time::timeout(Duration::from_secs(10), track_rx)
             .await
-            .inspect_err(|_| signal.abort())
-            .context("timed out waiting for TrackPublished")?
-            .context("TrackPublished channel closed")?;
+            .map_err(|_| TrackPublishTimeout {
+                name: request.name().to_owned(),
+            })?
+            .context("publication reply channel closed")??;
 
         drop(exchange);
         self.negotiate_publisher_offer(&signal, &publisher, offer_sdp)
@@ -189,9 +221,15 @@ fn replies_are_scoped_to_the_current_exchange() {
         cid: "old".into(),
         track: Some(Default::default()),
     });
-    assert_eq!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
     drop(guard);
-    assert_eq!(rx.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    ));
     let (tx, mut rx) = oneshot::channel();
     let _guard = negotiation.begin(Pending::Answer(tx));
     negotiation.published(proto::TrackPublishedResponse {

@@ -338,6 +338,7 @@ async fn handle_signal(
             }
         }
         Message::TrackPublished(resp) => shared.publisher.negotiation.published(resp),
+        Message::RequestResponse(resp) => shared.publisher.negotiation.request_response(resp),
         Message::Update(update) => {
             handle_participant_update(shared, mid_to_pub, update.participants, event_tx).await;
         }

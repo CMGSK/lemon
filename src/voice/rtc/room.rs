@@ -30,6 +30,7 @@ mod publisher;
 mod reconnect;
 use super::stun;
 use crate::voice::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource, VideoResolution};
+pub(in crate::voice) use negotiation::TrackPublishTimeout;
 use publisher::PublicationManager;
 
 #[derive(Debug, Clone)]

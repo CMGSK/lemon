@@ -1,6 +1,22 @@
 //! Session audio owns the microphone publication and remote decoder lifetimes.
 use super::*;
 use crate::voice::lifecycle::{AudioRetry, Worker};
+use crate::voice::rtc::room::TrackPublishTimeout;
+use futures::future::BoxFuture;
+
+type MicReceiver = tokio_mpsc::Receiver<crate::voice::audio_io::MicFrame>;
+
+struct PendingMicrophone {
+    pcm: MicReceiver,
+    can_retry: bool,
+}
+
+pub(super) struct MicrophonePublication {
+    microphone: PendingMicrophone,
+    muted: bool,
+    result: anyhow::Result<PublishedTrack>,
+}
+
 struct MicState {
     track: PublishedTrack,
 
@@ -22,30 +38,17 @@ pub(super) struct RemoteAudioDecoder {
     connection_id: Option<String>,
 }
 
-async fn publish_microphone(
+async fn start_microphone(
     room: &LiveKitRoom,
-    mut pcm_rx: tokio_mpsc::Receiver<crate::voice::audio_io::MicFrame>,
+    track: PublishedTrack,
+    mut pcm_rx: MicReceiver,
     bitrate: &Arc<AtomicU64>,
-    stop: &Arc<AtomicBool>,
-    muted: bool,
-) -> Option<(PublishedTrack, Worker)> {
-    let track = match room
-        .publish_audio_track(
-            "microphone",
-            TrackSource::Microphone,
-            true,
-            "microphone",
-            muted,
-        )
-        .await
-    {
-        Ok(track) => track,
-        Err(error) => {
-            eprintln!("voice: listening only: {error}");
-            return None;
-        }
-    };
-
+) -> Option<MicState> {
+    // Drop audio captured while publishing was pending.
+    for _ in 0..pcm_rx.len() {
+        let _ = pcm_rx.try_recv();
+    }
+    let stop = Arc::new(AtomicBool::new(false));
     let enc_room = room.clone();
     let enc_track = track;
     let enc_bitrate = bitrate.clone();
@@ -88,7 +91,11 @@ async fn publish_microphone(
                 }
             }
         }) {
-        Ok(thread) => Some((track, Worker::new(thread))),
+        Ok(thread) => Some(MicState {
+            track,
+            stop,
+            _worker: Worker::new(thread),
+        }),
         Err(error) => {
             eprintln!("voice: starting microphone thread: {error}");
             let _ = room.unpublish_track(track).await;
@@ -111,7 +118,8 @@ pub(super) struct SessionAudio {
     mic: Option<MicState>,
     me: String,
     mic_bitrate: Arc<AtomicU64>,
-    pending_mic: Option<tokio_mpsc::Receiver<crate::voice::audio_io::MicFrame>>,
+    pending_mic: Option<PendingMicrophone>,
+    mic_publication: Option<BoxFuture<'static, MicrophonePublication>>,
     device_status: Option<DeviceStatus>,
     device_warning_after: Instant,
     pending_decoders: HashMap<TrackSid, (RemotePublication, AudioRetry)>,
@@ -177,7 +185,15 @@ impl SessionAudio {
             mic: None,
             me,
             mic_bitrate,
-            pending_mic: if capture_mic { mic_pcm_rx } else { None },
+            pending_mic: if capture_mic {
+                mic_pcm_rx.map(|pcm| PendingMicrophone {
+                    pcm,
+                    can_retry: true,
+                })
+            } else {
+                None
+            },
+            mic_publication: None,
             device_status: None,
             device_warning_after: Instant::now() + Duration::from_millis(500),
             pending_decoders: Default::default(),
@@ -243,7 +259,7 @@ impl SessionAudio {
         self.update_playback().await;
     }
 
-    async fn update_playback(&self) {
+    async fn update_playback(&mut self) {
         for participant in self.room.remote_participants().await.values() {
             for publication in participant.publications.values() {
                 if publication.kind == TrackKind::Audio
@@ -255,7 +271,7 @@ impl SessionAudio {
         }
     }
 
-    async fn play(&self, publication: &RemotePublication) {
+    async fn play(&mut self, publication: &RemotePublication) {
         playback::apply(
             &self.room,
             self.audio.as_ref(),
@@ -288,23 +304,67 @@ impl SessionAudio {
                 self.device_status = Some(status);
                 let _ = self.events.unbounded_send(VoiceEvent::Devices(status));
             }
-            if active
-                && status.input == Some(true)
-                && let Some(rx) = self.pending_mic.take()
-            {
-                let stop = Arc::new(AtomicBool::new(false));
-                self.mic =
-                    publish_microphone(&self.room, rx, &self.mic_bitrate, &stop, self.gate.muted())
-                        .await
-                        .map(|(track, worker)| MicState {
-                            track,
-                            stop,
-                            _worker: worker,
-                        });
+            if active && status.input == Some(true) {
+                self.publish_pending_microphone();
             }
         }
         self.recover_decoders(Instant::now()).await;
         self.update_speaking();
+    }
+
+    fn publish_pending_microphone(&mut self) {
+        let Some(microphone) = self.pending_mic.take() else {
+            return;
+        };
+        let room = self.room.clone();
+        let muted = self.gate.muted();
+        self.mic_publication = Some(Box::pin(async move {
+            let result = room
+                .publish_audio_track(
+                    "microphone",
+                    TrackSource::Microphone,
+                    true,
+                    "microphone",
+                    muted,
+                )
+                .await;
+            MicrophonePublication {
+                microphone,
+                muted,
+                result,
+            }
+        }));
+    }
+
+    pub(super) async fn microphone_published(&mut self) -> MicrophonePublication {
+        match self.mic_publication.as_mut() {
+            Some(publication) => publication.await,
+            None => std::future::pending().await,
+        }
+    }
+
+    pub(super) async fn finish_microphone(&mut self, publication: MicrophonePublication) {
+        self.mic_publication = None;
+        let MicrophonePublication {
+            mut microphone,
+            muted,
+            result,
+        } = publication;
+        match result {
+            Ok(track) => {
+                let current_mute = self.gate.muted();
+                if current_mute != muted {
+                    self.room.set_track_muted(track, current_mute).await;
+                }
+                self.mic =
+                    start_microphone(&self.room, track, microphone.pcm, &self.mic_bitrate).await;
+            }
+            Err(error) if microphone.can_retry && error.is::<TrackPublishTimeout>() => {
+                microphone.can_retry = false;
+                self.pending_mic = Some(microphone);
+            }
+            Err(error) => eprintln!("voice: listening only: {error}"),
+        }
     }
 
     async fn recover_decoders(&mut self, now: Instant) {
@@ -465,6 +525,7 @@ async fn failed_decoder_retries_only_while_subscribed() {
         me: String::new(),
         mic_bitrate: Default::default(),
         pending_mic: None,
+        mic_publication: None,
         device_status: None,
         device_warning_after: Instant::now(),
         pending_decoders: Default::default(),

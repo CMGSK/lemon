@@ -103,7 +103,7 @@ impl MainView {
         emoji::set_cdn(auth.session.static_cdn(), cx);
         let me = Author::new(&auth.user, auth.session.media());
         let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), window, cx));
-        let voice = cx.new(|_| VoiceMembers::default());
+        let voice = cx.new(|_| VoiceMembers::new(me.clone()));
         let channels =
             cx.new(|cx| ChannelList::new(auth.session.clone(), me.clone(), voice.clone(), cx));
         let subscriptions = [

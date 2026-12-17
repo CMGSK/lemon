@@ -124,6 +124,7 @@ impl VoiceSession {
         if matches!(microphone, Microphone::Publish { .. }) {
             crate::voice::denoise::enable();
         }
+        let _ = self.events.unbounded_send(VoiceEvent::Connected);
         // Cancelling setup or a slow command drops all local workers before
         // the bounded network close. No request has to wait for negotiation.
         let run = async {
@@ -201,6 +202,9 @@ impl ActiveCall {
                     None => break,
                 },
                 _ = tick.tick() => self.audio.tick(self.control.active()).await,
+                publication = self.audio.microphone_published() => {
+                    self.audio.finish_microphone(publication).await;
+                }
                 event = room_events.recv() => match event {
                     Some(event) => {
                         if !self.handle(event).await {

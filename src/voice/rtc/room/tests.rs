@@ -27,8 +27,10 @@ async fn next(ws: &mut Server) -> Request {
             .unwrap()
             .message
             .unwrap();
-        if !matches!(msg, Request::Trickle(_)) {
-            return msg;
+        match msg {
+            Request::Trickle(_) => {}
+            Request::PingReq(ping) => send(ws, Response::Pong(ping.timestamp)).await,
+            _ => return msg,
         }
     }
 }
@@ -202,6 +204,95 @@ async fn failed_republication_retries_and_mute_targets_the_replacement_sid() {
             assert!(matches!(events.recv().await, Some(RoomEvent::Reconnecting)));
         }
         assert!(matches!(events.recv().await, Some(RoomEvent::Reconnected)));
+        room.close().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn add_track_rejection_reports_the_server_reason_and_keeps_signaling_open() {
+    timeout(Duration::from_secs(5), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connected, mut ws) = tokio::join!(
+            LiveKitRoom::connect(&url, "token", false, None),
+            join(&listener)
+        );
+        let (room, _events) = connected.unwrap();
+        let (result, ()) = tokio::join!(
+            room.publish_audio_track("microphone", TrackSource::Microphone, true, "mic", false),
+            async {
+                let Request::AddTrack(add) = next(&mut ws).await else {
+                    panic!("expected microphone AddTrack");
+                };
+                send(
+                    &mut ws,
+                    Response::RequestResponse(proto::RequestResponse {
+                        reason: proto::request_response::Reason::LimitExceeded as i32,
+                        message: "track limit reached".into(),
+                        request: Some(proto::request_response::Request::AddTrack(add)),
+                        ..Default::default()
+                    }),
+                )
+                .await;
+            }
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "LiveKit rejected AddTrack (LIMIT_EXCEEDED): track limit reached"
+        );
+        room.set_subscribed("remote", &TrackSid::from("mic"), true)
+            .await;
+        assert!(matches!(next(&mut ws).await, Request::Subscription(_)));
+        room.close().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn missing_track_ack_keeps_subscriptions_and_allows_microphone_retry() {
+    timeout(Duration::from_secs(15), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connected, mut ws) = tokio::join!(
+            LiveKitRoom::connect(&url, "token", false, None),
+            join(&listener)
+        );
+        let (room, _events) = connected.unwrap();
+        let publish_mic =
+            || room.publish_audio_track("microphone", TrackSource::Microphone, true, "mic", false);
+        let (result, first_cid) = tokio::join!(publish_mic(), async {
+            let Request::AddTrack(add) = next(&mut ws).await else {
+                panic!("expected first microphone request");
+            };
+            room.set_subscribed("remote", &TrackSid::from("remote-mic"), true)
+                .await;
+            assert!(matches!(next(&mut ws).await, Request::Subscription(_)));
+            add.cid
+        });
+        assert!(result.unwrap_err().is::<TrackPublishTimeout>());
+        let (result, ()) = tokio::join!(publish_mic(), async {
+            let Request::AddTrack(retry) = next(&mut ws).await else {
+                panic!("expected microphone retry");
+            };
+            assert_ne!(retry.cid, first_cid);
+            send(
+                &mut ws,
+                Response::TrackPublished(proto::TrackPublishedResponse {
+                    cid: first_cid,
+                    track: Some(proto::TrackInfo {
+                        sid: "late".into(),
+                        ..Default::default()
+                    }),
+                }),
+            )
+            .await;
+            answer_publication(&mut ws, retry, "microphone").await;
+        });
+        room.set_track_muted(result.unwrap(), true).await;
+        assert!(matches!(next(&mut ws).await, Request::Mute(mute) if mute.sid == "microphone"));
         room.close().await;
     })
     .await

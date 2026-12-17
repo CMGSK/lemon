@@ -62,6 +62,7 @@ pub enum CallState {
 
 pub struct Live {
     connection: VoiceConnection,
+    connected: bool,
     /// Ours, among everyone's in the channel.
     connection_id: String,
     streams: Vec<LiveStream>,
@@ -282,6 +283,13 @@ impl VoiceCall {
         }
     }
 
+    pub fn connected_connection_id(&self) -> Option<&str> {
+        match &self.state {
+            CallState::Live(live) if live.connected => Some(&live.connection_id),
+            _ => None,
+        }
+    }
+
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         cx.emit(CallEvent::Left);
     }
@@ -364,6 +372,7 @@ impl VoiceCall {
         self.set_state(
             CallState::Live(Live {
                 connection,
+                connected: false,
                 connection_id: server.connection_id,
                 streams: Vec::new(),
                 watching: None,
@@ -510,6 +519,7 @@ impl VoiceCall {
             return;
         };
         match event {
+            VoiceEvent::Connected => live.connected = true,
             // Events of a share stopped before, which already shows as off.
             VoiceEvent::ShareStarted(id, _)
             | VoiceEvent::ShareEnded(id)

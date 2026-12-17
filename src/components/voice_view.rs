@@ -174,7 +174,7 @@ impl VoiceView {
     fn render_members(&self, streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
         let call = self.call.read(cx);
         let speaking = self.speaking.read(cx);
-        let members = self.voice.read(cx).in_channel(call.channel_id());
+        let members = self.voice.read(cx).in_call(call);
         let previews = call.previews().read(cx);
         let self_view = call.self_view().read(cx);
         let cards = members
