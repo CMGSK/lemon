@@ -194,6 +194,49 @@ mod tests {
         assert_eq!(emoji, ["😳general"]);
     }
 
+    /// Typed accents such as ` and ´ are letters of their own and sit after
+    /// the one before them; only combining marks stack on it. Plex Sans ships
+    /// its spacing accents in the mark-attachment lookup, which drew a`l` as
+    /// "à l̀", so the bundled files are patched to leave them out.
+    #[test]
+    fn spacing_accents_sit_after_the_letter() {
+        let text_system = gpui_kit::platform::current_platform(true).text_system();
+        text_system
+            .add_fonts(PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect())
+            .unwrap();
+        for weight in [400, 500, 600, 700] {
+            let mut plex = gpui_kit::font(SANS);
+            plex.weight = gpui_kit::FontWeight(weight as f32);
+            let font_id = text_system.font_id(&plex).unwrap();
+            let layout = |text: &str| {
+                text_system.layout_line(
+                    text,
+                    gpui_kit::px(14.),
+                    &[gpui_kit::FontRun {
+                        len: text.len(),
+                        font_id,
+                    }],
+                )
+            };
+            // Whether the accent is drawn past the middle of the letter.
+            let stands_apart = |letter: char, accent: char| {
+                let line = layout(&format!("{letter}{accent}"));
+                let accent_x = line.runs.iter().flat_map(|run| &run.glyphs).nth(1).unwrap();
+                accent_x.position.x > layout(&letter.to_string()).width / 2.
+            };
+            for (letter, accent) in [('a', '`'), ('l', '`'), ('e', '´'), ('u', '¨')] {
+                assert!(
+                    stands_apart(letter, accent),
+                    "{letter}{accent} at weight {weight}"
+                );
+            }
+            assert!(
+                !stands_apart('q', '\u{301}'),
+                "q + U+0301 at weight {weight}"
+            );
+        }
+    }
+
     #[test]
     fn cjk_comes_from_the_fallbacks() {
         let mut fonts = fontdb::Database::new();
