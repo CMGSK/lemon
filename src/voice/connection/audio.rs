@@ -65,11 +65,14 @@ async fn publish_microphone(
                     return;
                 }
             };
+            let mut processor = crate::voice::audio_io::MicProcessor::new();
             while !enc_stop.load(Ordering::Relaxed) {
                 let Some(mut frame) = pcm_rx.blocking_recv() else {
                     break;
                 };
-                let Some(pcm) = frame.process() else { continue };
+                let Some(pcm) = frame.process(&mut processor) else {
+                    continue;
+                };
                 let want_br = enc_bitrate.load(Ordering::Relaxed);
                 if want_br != applied_br {
                     encoder.set_bitrate(want_br);

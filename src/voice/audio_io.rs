@@ -1,7 +1,8 @@
 //! PipeWire voice audio engine:
-//! - Captures the microphone via PipeWire (`48 kHz` mono F32LE), applies input
-//!   volume, runs Lemon's `Dpdfnet` denoiser in 10 ms hops, measures local
-//!   speaking RMS, and emits 20 ms S16LE frames for Opus encoding.
+//! - Captures the microphone via PipeWire (`48 kHz` mono F32LE), runs Lemon's
+//!   `Dpdfnet` denoiser and make-up gain in 10 ms hops, applies input volume
+//!   with soft limiting, measures local speaking RMS, and emits 20 ms F32LE
+//!   frames for Opus encoding.
 //! - Mixes all subscribed remote audio tracks (microphones + watched screen
 //!   share audio) with per-track volume/mute/deafen, and plays them via
 //!   PipeWire (`48 kHz` stereo F32LE).
@@ -12,8 +13,8 @@ mod mixer;
 use super::{lifecycle::MicrophoneGate, opus::SAMPLE_RATE, types::TrackSid};
 use devices::DeviceManager;
 pub(super) use devices::DeviceStatus;
-pub(super) use microphone::MicFrame;
 use microphone::MicrophoneInput;
+pub(super) use microphone::{MicFrame, MicProcessor};
 pub(super) use mixer::PlaybackMixer;
 use pipewire::{self as pw, properties::properties, spa};
 use std::sync::Arc;
@@ -64,7 +65,7 @@ impl AudioEngine {
         self.endpoints.input.mic_rms()
     }
     pub fn set_input_device(&self, device: Option<String>) {
-        self.endpoints.input.invalidate();
+        self.endpoints.input.switch_device();
         self.devices.set_input_device(device);
     }
     pub fn set_output_device(&self, device: Option<String>) {
