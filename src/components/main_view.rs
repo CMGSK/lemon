@@ -931,13 +931,6 @@ impl Render for MainView {
                 .flex_none()
                 .w(px(MEMBERS_WIDTH))
                 .ml(px(GUTTER))
-                // The window controls sit here, so it's a bare drag strip: the
-                // list's "Online" and "Offline" sections already say what it is.
-                .child(
-                    drag_region(div().id("members-header"))
-                        .flex_none()
-                        .h(px(64.)),
-                )
                 .child(div().flex_1().min_h_0().child(members.view.clone()))
         });
         // `div().image_cache(...)` keeps the image cache active across
