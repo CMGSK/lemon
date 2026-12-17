@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]
 pub enum VoiceEvent {
+    Connected,
     /// Sent again when a streamer republishes.
     StreamStarted(LiveStream),
     /// A watched stream only ends once it has had time to come back.

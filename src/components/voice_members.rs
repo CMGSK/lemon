@@ -1,9 +1,11 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::*;
 
 use crate::api::{ChannelId, GuildId, Media, VoiceState};
 use crate::components::chat::Author;
+use crate::voice::VoiceCall;
 
 /// Who is in which voice channel. Keyed by voice connection, since one user
 /// can connect more than once, and indexed by channel so per-channel lookups
@@ -204,6 +206,43 @@ impl VoiceMembers {
             .unwrap_or(&[])
     }
 
+    pub fn in_call(&self, call: &VoiceCall) -> Cow<'_, [VoiceMember]> {
+        self.with_local_connection(
+            call.channel_id(),
+            call.connected_connection_id(),
+            call.muted(),
+            call.deafened(),
+        )
+    }
+
+    fn with_local_connection(
+        &self,
+        channel: &ChannelId,
+        connection: Option<&str>,
+        muted: bool,
+        deafened: bool,
+    ) -> Cow<'_, [VoiceMember]> {
+        let members = self.in_channel(channel);
+        let (Some(connection), Some(author)) = (connection, &self.local_author) else {
+            return Cow::Borrowed(members);
+        };
+        if members
+            .iter()
+            .any(|member| member.connection_id.as_ref() == connection)
+        {
+            return Cow::Borrowed(members);
+        }
+        let mut members = members.to_vec();
+        members.push(VoiceMember {
+            connection_id: connection.to_owned().into(),
+            author: author.clone(),
+            muted,
+            deafened,
+        });
+        sort_members(&mut members);
+        Cow::Owned(members)
+    }
+
     pub fn member_name(&self, channel: &ChannelId, connection_id: &str) -> Option<SharedString> {
         self.in_channel(channel)
             .iter()
@@ -252,6 +291,37 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    #[core::prelude::v1::test]
+    fn confirmed_local_connection_fills_missing_roster_entry_until_gateway_update() {
+        let media = media();
+        let profile = state("g1", Some("vc1"), "other-client", "Blur")
+            .member
+            .unwrap();
+        let mut vm = VoiceMembers::new(Author::new(&profile.user, &media));
+        vm.update_connection(
+            state("g1", Some("vc1"), "other-client", "Blur"),
+            &media,
+            true,
+        );
+        let vc2 = channel_id("vc2");
+        assert!(
+            vm.with_local_connection(&vc2, None, false, false)
+                .is_empty()
+        );
+        let fallback = vm.with_local_connection(&vc2, Some("lemon"), true, false);
+        assert_eq!(fallback[0].connection_id.as_ref(), "lemon");
+        assert_eq!(fallback[0].author.name.as_ref(), "Blur");
+        assert!(fallback[0].muted);
+        drop(fallback);
+
+        vm.update_connection(state("g1", Some("vc2"), "lemon", "Blur"), &media, true);
+        let confirmed = vm.with_local_connection(&vc2, Some("lemon"), true, false);
+        assert!(matches!(confirmed, Cow::Borrowed(_)));
+        assert_eq!(confirmed.len(), 1);
+        assert!(!confirmed[0].muted);
+        assert_eq!(vm.in_channel(&channel_id("vc1")).len(), 1);
     }
 
     #[core::prelude::v1::test]

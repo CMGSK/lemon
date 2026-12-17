@@ -254,10 +254,16 @@ impl ChannelList {
             if channel.kind != ChannelKind::Voice {
                 return;
             }
-            let members: Vec<VoiceMember> = self.voice.read(cx).in_channel(&channel.id).to_vec();
             let joined = call_info
                 .as_ref()
                 .is_some_and(|(call_ch, _, _)| *call_ch == channel.id);
+            let voice = self.voice.read(cx);
+            let members: Vec<VoiceMember> = if joined {
+                let (call, _) = self.call.as_ref().unwrap();
+                voice.in_call(call.read(cx)).into_owned()
+            } else {
+                voice.in_channel(&channel.id).to_vec()
+            };
             for (idx, member) in members.into_iter().enumerate() {
                 let live = if joined {
                     let (_, current_conn, speaking_state) = call_info.as_ref().unwrap();

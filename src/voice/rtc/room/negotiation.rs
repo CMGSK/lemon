@@ -188,6 +188,9 @@ impl Negotiation {
 }
 
 pub(super) async fn accept_offer(shared: &RoomShared, desc: proto::SessionDescription) {
+    if crate::voice::voice_debug() {
+        eprintln!("voice: received subscriber SDP offer");
+    }
     let (signal, subscriber) = {
         let st = shared.state.read().await;
         (st.signal.clone(), st.subscriber.clone())
