@@ -386,7 +386,6 @@ impl RtcPeer {
 }
 
 async fn drain_outputs(
-    role: PeerRole,
     rtc: &mut Rtc,
     transport: &mut IceTransport,
     event_tx: &mut PeerOutput,
@@ -396,12 +395,7 @@ async fn drain_outputs(
             Output::Timeout(t) => return Ok(t),
             Output::Transmit(tx) => transport.send(tx).await,
             Output::Event(ev) => match ev {
-                Event::IceConnectionStateChange(state) => {
-                    if super::signal::voice_debug() {
-                        eprintln!("voice: {role:?} ICE state {state:?}");
-                    }
-                    transport.observe(state);
-                }
+                Event::IceConnectionStateChange(state) => transport.observe(state),
                 Event::Connected => {
                     event_tx.send(PeerEvent::Connected);
                 }
@@ -633,7 +627,7 @@ async fn step_peer(
     transport: &mut IceTransport,
     event_tx: &mut PeerOutput,
 ) -> Option<Instant> {
-    match drain_outputs(role, rtc, transport, event_tx).await {
+    match drain_outputs(rtc, transport, event_tx).await {
         Ok(t) if rtc.is_alive() => Some(t),
         Ok(_) => None,
         Err(e) => {

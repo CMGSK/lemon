@@ -360,7 +360,6 @@ impl SessionAudio {
                     start_microphone(&self.room, track, microphone.pcm, &self.mic_bitrate).await;
             }
             Err(error) if microphone.can_retry && error.is::<TrackPublishTimeout>() => {
-                eprintln!("voice: {error}; retrying microphone");
                 microphone.can_retry = false;
                 self.pending_mic = Some(microphone);
             }

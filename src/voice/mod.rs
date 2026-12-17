@@ -22,7 +22,6 @@ mod preview_schedule;
 mod preview_uploader;
 mod rate_controller;
 mod rtc;
-pub(crate) use rtc::voice_debug;
 mod screen_capture;
 mod screenshare;
 mod self_view;

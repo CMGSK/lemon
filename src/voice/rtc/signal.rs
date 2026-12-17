@@ -1,7 +1,7 @@
 //! Lightweight LiveKit dual-PC WebSocket signaling client over
 //! `tokio-tungstenite` and `livekit-protocol` (`prost`).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -18,11 +18,6 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(10);
 const DEFAULT_PING_TIMEOUT: Duration = Duration::from_secs(20);
 const PROTOCOL_VERSION: u32 = 15;
-
-pub(crate) fn voice_debug() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("LEMON_VOICE_DEBUG").as_deref() == Ok("1"))
-}
 
 pub type SignalEvents = mpsc::Receiver<SignalEvent>;
 
@@ -55,12 +50,6 @@ impl SignalClient {
         let join = tokio::time::timeout(JOIN_TIMEOUT, read_handshake(&mut ws, false))
             .await
             .context("LiveKit join timeout")??;
-        if voice_debug() {
-            eprintln!(
-                "voice: received LiveKit JoinResponse ({} ICE servers)",
-                join.ice_servers.len()
-            );
-        }
         let (client, events) = Self::start(ws, join.ping_interval, join.ping_timeout);
         Ok((client, join, events))
     }
@@ -213,18 +202,9 @@ async fn run_loop(
         tokio::select! {
             outgoing = rx.recv() => match outgoing {
                 Some(Outgoing::Signal(msg)) => {
-                    let add_track = match msg.as_ref() {
-                        proto::signal_request::Message::AddTrack(track) if voice_debug() => {
-                            Some(track.cid.clone())
-                        }
-                        _ => None,
-                    };
                     let bytes = proto::SignalRequest { message: Some(*msg) }.encode_to_vec();
                     if let Err(e) = write(&mut ws, WsMessage::Binary(bytes.into())).await {
                         break format!("signal write error: {e}");
-                    }
-                    if let Some(cid) = add_track {
-                        eprintln!("voice: sent AddTrack (CID {cid})");
                     }
                 }
                 Some(Outgoing::Close(done)) => {
@@ -248,14 +228,8 @@ async fn run_loop(
             },
             incoming = ws.next() => match incoming {
                 Some(Ok(WsMessage::Binary(bytes))) => {
-                    let resp = match proto::SignalResponse::decode(bytes.as_ref()) {
-                        Ok(resp) => resp,
-                        Err(error) => {
-                            if voice_debug() {
-                                eprintln!("voice: could not decode LiveKit SignalResponse: {error}");
-                            }
-                            continue;
-                        }
+                    let Ok(resp) = proto::SignalResponse::decode(bytes.as_ref()) else {
+                        continue;
                     };
                     match resp.message {
                         Some(
@@ -268,13 +242,7 @@ async fn run_loop(
                             }
                         }
                         Some(msg) => {
-                            if voice_debug() && let proto::signal_response::Message::TrackPublished(track) = &msg {
-                                eprintln!("voice: received TrackPublished (CID {}, has track info: {})", track.cid, track.track.is_some());
-                            }
                             if events_tx.try_send(SignalEvent::Message(Box::new(msg))).is_err() {
-                                if voice_debug() {
-                                    eprintln!("voice: LiveKit signal event queue full or closed");
-                                }
                                 return;
                             }
                         }

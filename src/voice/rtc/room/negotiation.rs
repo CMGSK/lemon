@@ -8,10 +8,9 @@ enum Pending {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("timed out waiting for TrackPublished for {name} (CID {cid})")]
+#[error("timed out waiting for LiveKit to publish {name}")]
 pub(in crate::voice) struct TrackPublishTimeout {
     name: String,
-    cid: String,
 }
 
 #[derive(Default)]
@@ -56,12 +55,6 @@ impl Negotiation {
         let Some(Request::AddTrack(request)) = resp.request else {
             return;
         };
-        if crate::voice::rtc::signal::voice_debug() {
-            eprintln!(
-                "voice: received AddTrack response (CID {}, reason {})",
-                request.cid, resp.reason
-            );
-        }
         let reason = match Reason::try_from(resp.reason) {
             Ok(Reason::Ok | Reason::Queued) => return,
             Ok(reason) => reason.as_str_name().to_owned(),
@@ -121,7 +114,6 @@ impl Negotiation {
             .await
             .map_err(|_| TrackPublishTimeout {
                 name: request.name().to_owned(),
-                cid: cid.to_owned(),
             })?
             .context("publication reply channel closed")??;
 
@@ -188,9 +180,6 @@ impl Negotiation {
 }
 
 pub(super) async fn accept_offer(shared: &RoomShared, desc: proto::SessionDescription) {
-    if crate::voice::voice_debug() {
-        eprintln!("voice: received subscriber SDP offer");
-    }
     let (signal, subscriber) = {
         let st = shared.state.read().await;
         (st.signal.clone(), st.subscriber.clone())

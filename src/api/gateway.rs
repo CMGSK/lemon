@@ -606,18 +606,7 @@ impl Connection {
             self.voice_assigned(server, socket).await?;
         }
         let moved = match &event {
-            GatewayEvent::VoiceState(state) => {
-                if crate::voice::voice_debug() {
-                    eprintln!(
-                        "voice: gateway state (channel {:?}, connection {:?}, has member: {}, has user ID: {})",
-                        state.channel_id,
-                        state.connection_id,
-                        state.member.is_some(),
-                        state.user_id.is_some()
-                    );
-                }
-                follow_move(&mut self.voice, state)
-            }
+            GatewayEvent::VoiceState(state) => follow_move(&mut self.voice, state),
             _ => None,
         };
         self.events
@@ -660,13 +649,6 @@ impl Connection {
             return Ok(());
         }
         let first = voice.connection_id.is_none();
-        if crate::voice::voice_debug() {
-            eprintln!(
-                "voice: gateway assigned connection {} to channel {}",
-                server.connection_id,
-                voice.join.channel.as_str()
-            );
-        }
         voice.connection_id = Some(server.connection_id.clone());
         if first && voice.join.flags != VoiceFlags::default() {
             send(socket, voice_state(voice)).await?;

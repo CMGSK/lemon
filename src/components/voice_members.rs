@@ -154,21 +154,7 @@ impl VoiceMembers {
         let author = match (state.member, known) {
             (Some(member), _) => Author::new(&member.user, media),
             (None, Some(known)) => known.author,
-            (None, None) => {
-                let user_id = state.user_id.as_ref()?;
-                let author = self
-                    .local_author
-                    .as_ref()
-                    .filter(|author| &author.id == user_id);
-                author
-                    .or_else(|| {
-                        self.connections
-                            .values()
-                            .map(|connection| &connection.author)
-                            .find(|author| &author.id == user_id)
-                    })?
-                    .clone()
-            }
+            (None, None) => return None,
         };
         let guild = state.guild_id.or(old_guild);
         let member = VoiceMember {
@@ -322,34 +308,6 @@ mod tests {
         assert_eq!(confirmed.len(), 1);
         assert!(!confirmed[0].muted);
         assert_eq!(vm.in_channel(&channel_id("vc1")).len(), 1);
-    }
-
-    #[core::prelude::v1::test]
-    fn memberless_update_keeps_a_second_connection_in_its_own_channel() {
-        let mut vm = VoiceMembers::default();
-        let media = media();
-        vm.update_connection(
-            state("g1", Some("vc1"), "other-client", "Blur"),
-            &media,
-            true,
-        );
-        let lemon: VoiceState = serde_json::from_value(json!({
-            "guild_id": "g1",
-            "channel_id": "vc2",
-            "connection_id": "lemon",
-            "user_id": "u_other-client",
-            "self_mute": true
-        }))
-        .unwrap();
-
-        assert!(vm.update_connection(lemon, &media, true).is_some());
-        let other = &vm.in_channel(&channel_id("vc1"))[0];
-        let lemon = &vm.in_channel(&channel_id("vc2"))[0];
-        assert_eq!(other.connection_id.as_ref(), "other-client");
-        assert_eq!(lemon.connection_id.as_ref(), "lemon");
-        assert_eq!(lemon.author.id, other.author.id);
-        assert_eq!(lemon.author.name.as_ref(), "Blur");
-        assert!(lemon.muted);
     }
 
     #[core::prelude::v1::test]

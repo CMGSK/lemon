@@ -10,5 +10,4 @@ pub mod room;
 mod sdp;
 mod session;
 mod signal;
-pub(crate) use signal::voice_debug;
 pub mod stun;
