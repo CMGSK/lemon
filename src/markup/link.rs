@@ -87,16 +87,6 @@ pub fn masked(text: &str) -> Option<Masked> {
     })
 }
 
-/// The URL's host without `www.`, as sites are named when they give no name.
-pub fn host(url: &str) -> Option<&str> {
-    let rest = &url[scheme(url)?..];
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    let host = authority.rsplit('@').next()?;
-    let host = host.split(':').next()?;
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    (!host.is_empty()).then_some(host)
-}
-
 fn scheme(text: &str) -> Option<usize> {
     SCHEMES
         .iter()
@@ -206,16 +196,5 @@ mod tests {
         assert_eq!(masked("[](https://a.test)"), None);
         assert_eq!(masked("[x](javascript:alert(1))"), None);
         assert_eq!(masked("[x] (https://a.test)"), None);
-    }
-
-    #[test]
-    fn hosts_drop_www_ports_and_users() {
-        assert_eq!(
-            host("https://www.youtube.com/watch?v=1"),
-            Some("youtube.com")
-        );
-        assert_eq!(host("http://me@a.test:8080/x"), Some("a.test"));
-        assert_eq!(host("https://x.com"), Some("x.com"));
-        assert_eq!(host("mailto:x"), None);
     }
 }

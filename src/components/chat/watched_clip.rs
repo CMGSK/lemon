@@ -62,7 +62,7 @@ impl RenderOnce for WatchedClip {
         let page = self.stage.page.clone();
         let controls = ClipControls::new(self.stage);
         let overlay = match &state {
-            PlayerState::Idle | PlayerState::Ended => play_overlay().into_any_element(),
+            PlayerState::Idle | PlayerState::Ended => play_overlay(cx).into_any_element(),
             PlayerState::Loading(None) => loading().into_any_element(),
             // A refill mid-play keeps the controls, so a drag along them goes on.
             PlayerState::Loading(Some(_)) => div()

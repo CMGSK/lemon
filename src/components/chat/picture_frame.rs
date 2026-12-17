@@ -69,7 +69,18 @@ impl RenderOnce for PictureFrame {
             full,
         } = self.picture;
         let muted = cx.theme().muted_foreground;
-        let frame = move |url: SharedString| img(url).size_full().object_fit(ObjectFit::Cover);
+        let radius = if Tokens::get(cx).look.rounded_edges {
+            self.radius
+        } else {
+            px(0.)
+        };
+        // `overflow_hidden` clips to a rectangle, so the image rounds itself.
+        let frame = move |url: SharedString| {
+            img(url)
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .rounded(radius)
+        };
         // The animation plays over the still, which shows through while it
         // loads: `img` draws nothing for its first moments.
         let playing = self.playing.then_some(animated).flatten().map(|animated| {
@@ -85,11 +96,6 @@ impl RenderOnce for PictureFrame {
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| preview.clone());
         let image_name = name.clone();
-        let radius = if Tokens::get(cx).look.rounded_edges {
-            self.radius
-        } else {
-            px(0.)
-        };
         let frame = div()
             .id(self.id)
             .w(size.width)

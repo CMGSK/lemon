@@ -5,23 +5,23 @@ use super::clip_frame::ClipFrame;
 use super::embed::CardMedia;
 use super::external_video::ExternalVideo;
 use super::picture_frame::{ImagePreviewHandler, PictureFrame};
+use crate::design::tokens::Tokens;
 
 /// Matches the 2px the gallery cells leave between them.
 const GAP: Pixels = px(2.);
 
-/// A card's picture, video still or gallery, run edge to edge, under a
-/// hairline of `border` that parts it from the text above.
+/// A card's picture, video or gallery, inset in the card with rounded
+/// corners.
 #[derive(IntoElement)]
 pub struct EmbedMedia {
     pub media: CardMedia,
     pub playing: bool,
     pub on_preview: Option<ImagePreviewHandler>,
     pub message_text: SharedString,
-    pub border: Hsla,
 }
 
 impl RenderOnce for EmbedMedia {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let frame = |id: ElementId, picture| {
             PictureFrame::new(id, picture)
                 .radius(px(0.))
@@ -32,7 +32,6 @@ impl RenderOnce for EmbedMedia {
         let content = match self.media {
             CardMedia::Picture(picture) => frame("media".into(), picture).into_any_element(),
             CardMedia::Gallery(pictures) => h_flex()
-                .w_full()
                 .flex_wrap()
                 .gap(GAP)
                 .children(
@@ -49,12 +48,30 @@ impl RenderOnce for EmbedMedia {
                 ExternalVideo::new("video", still, url).into_any_element()
             }
         };
-        h_flex()
-            .w_full()
-            .justify_center()
-            .bg(black().opacity(0.12))
-            .border_t_1()
-            .border_color(self.border)
+        let t = Tokens::get(cx);
+        div()
+            .relative()
+            .flex_none()
             .child(content)
+            .child(corners(t.control_radius(), t.raised))
     }
+}
+
+/// Rounds whatever sits under it, by covering its corners in the card's
+/// `color`. A video frame is a texture that can't round itself, so a gallery,
+/// a still and the video playing over it are rounded the same way.
+///
+/// It is a ring whose inner edge is the media's rounded outline. It has to
+/// reach the media's square corner, `radius * (√2 - 1)` beyond the curve.
+fn corners(radius: Pixels, color: Hsla) -> Div {
+    let ring = radius * 0.5 + px(1.);
+    div()
+        .absolute()
+        .top(-ring)
+        .left(-ring)
+        .right(-ring)
+        .bottom(-ring)
+        .rounded(radius + ring)
+        .border(ring)
+        .border_color(color)
 }

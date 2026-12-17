@@ -11,9 +11,11 @@ use crate::design::tokens::Tokens;
 use crate::markup::Block;
 
 const MAX_WIDTH: Pixels = px(432.);
+const PADDING: Pixels = px(12.);
 const GROUP: &str = "embed-card";
 
-/// A link preview: the site, who wrote it, what it says and shows.
+/// A link preview: the site, who wrote it, what it says and shows, in a
+/// card no wider than it needs.
 #[derive(IntoElement)]
 pub struct EmbedCard {
     id: ElementId,
@@ -48,7 +50,6 @@ impl EmbedCard {
 impl RenderOnce for EmbedCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let (border, surface, shadow) = (t.hairline, t.raised, t.card_shadow());
         let Card {
             url,
             site,
@@ -61,6 +62,8 @@ impl RenderOnce for EmbedCard {
             footer,
         } = self.card;
 
+        let has_text =
+            author.is_some() || title.is_some() || !description.is_empty() || !fields.is_empty();
         let text = v_flex()
             .flex_1()
             .min_w_0()
@@ -80,50 +83,41 @@ impl RenderOnce for EmbedCard {
             .when(!fields.is_empty(), |this| {
                 this.child(render_fields(fields, cx))
             });
+        let thumbnail = thumbnail.map(|thumbnail| {
+            PictureFrame::new("thumbnail", thumbnail)
+                .radius(t.control_radius())
+                .playing(self.playing)
+                .on_preview(self.on_preview.clone())
+                .with_message_menu(self.message_text.clone())
+        });
 
-        let body = v_flex()
-            .p(px(14.))
-            .gap(px(6.))
-            .children(site.map(|site| render_site(site, url, cx)))
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_4()
-                    .child(text)
-                    .children(thumbnail.map(|thumbnail| {
-                        PictureFrame::new("thumbnail", thumbnail)
-                            .radius(px(0.))
-                            .playing(self.playing)
-                            .on_preview(self.on_preview.clone())
-                            .with_message_menu(self.message_text.clone())
-                    })),
-            );
-
-        let has_media = media.is_some();
         v_flex()
             .id(self.id)
             .group(GROUP)
-            .w_full()
             .max_w(MAX_WIDTH)
-            .overflow_hidden()
+            .min_w_0()
+            .p(PADDING)
+            .gap(px(8.))
             .rounded(t.card_radius())
-            .bg(surface)
-            .shadow(shadow)
-            .child(body)
+            .bg(t.raised)
+            .shadow(t.card_shadow())
+            .children(site.map(|site| render_site(site, url, cx)))
+            .when(has_text || thumbnail.is_some(), |this| {
+                this.child(
+                    h_flex()
+                        .items_start()
+                        .gap_3()
+                        .child(text)
+                        .children(thumbnail),
+                )
+            })
             .children(media.map(|media| EmbedMedia {
                 media,
                 playing: self.playing,
                 on_preview: self.on_preview,
                 message_text: self.message_text,
-                border,
             }))
-            .children(footer.map(|footer| {
-                div()
-                    .px(px(14.))
-                    .pb(px(12.))
-                    .when(has_media, |this| this.pt(px(12.)))
-                    .child(render_footer(footer, cx))
-            }))
+            .children(footer.map(|footer| render_footer(footer, cx)))
     }
 }
 
@@ -163,7 +157,7 @@ fn render_author(author: Byline, cx: &App) -> impl IntoElement {
         .children(
             author
                 .icon
-                .map(|icon| PictureFrame::new("avatar", icon).radius(px(0.))),
+                .map(|icon| PictureFrame::new("avatar", icon).radius(Tokens::get(cx).radius(10.))),
         )
         .child(
             div()
@@ -260,9 +254,9 @@ fn render_footer(footer: Footer, cx: &App) -> impl IntoElement {
         .text_size(px(11.5))
         .text_color(faint)
         .children(
-            footer
-                .icon
-                .map(|icon| PictureFrame::new("footer-icon", icon).radius(px(0.))),
+            footer.icon.map(|icon| {
+                PictureFrame::new("footer-icon", icon).radius(Tokens::get(cx).radius(4.))
+            }),
         )
         .child(div().min_w_0().truncate().child(EmojiText::new(text)))
 }

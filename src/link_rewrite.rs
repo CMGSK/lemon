@@ -194,7 +194,10 @@ mod tests {
         };
         let text = "https://x.com/a/status/1 ".repeat(20);
         for url in rewrite(&text, &random).split_whitespace() {
-            let host = link::host(url).expect("a host");
+            let host = url
+                .strip_prefix("https://")
+                .and_then(|rest| rest.split('/').next());
+            let host = host.expect("a host");
             assert!(Site::Twitter.presets().contains(&host), "{url}");
             assert!(url.ends_with("/a/status/1"), "{url}");
         }

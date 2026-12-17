@@ -8,8 +8,9 @@ use crate::markup::{Block, Rich, blocks, inline, link};
 
 /// The attachment box, so a link to a picture shows like the picture.
 const MEDIA: Frame = Frame::Fit(400, 300);
-/// The card's 432px less its border: media runs edge to edge.
-const CARD_WIDTH: u32 = 430;
+/// The card's 432px less 12px of padding each side: media sits inside the
+/// padding.
+const CARD_WIDTH: u32 = 408;
 const CARD_MEDIA: Frame = Frame::Fit(CARD_WIDTH, 340);
 /// Gallery cells sit 2px apart.
 const GALLERY_CELL: Frame = Frame::Fill((CARD_WIDTH - 2) / 2, 160);
@@ -184,12 +185,6 @@ fn card<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Card
         .map(|provider| Site {
             name: provider.name.clone().into(),
             url: provider.url.clone().map(Into::into),
-        })
-        .or_else(|| {
-            url.and_then(link::host).map(|host| Site {
-                name: host.to_owned().into(),
-                url: None,
-            })
         });
     let author = embed
         .author
@@ -439,10 +434,8 @@ mod tests {
         assert_eq!(views.len(), 1);
         let card = card(&views[0]);
         assert_eq!(card.url.as_deref(), Some("https://x.com/ann/status/1"));
-        assert_eq!(
-            card.site.as_ref().map(|site| site.name.as_ref()),
-            Some("x.com")
-        );
+        // No provider: the link above the card already names the site.
+        assert_eq!(card.site, None);
         let author = card.author.as_ref().expect("author");
         assert_eq!(
             (author.name.as_ref(), author.url.as_deref()),
@@ -479,7 +472,7 @@ mod tests {
             stills,
             [
                 "https://media.test/1.jpg?format=webp&width=480&height=320&animated=false",
-                "https://media.test/2.jpg?format=webp&width=428&height=428&animated=false",
+                "https://media.test/2.jpg?format=webp&width=406&height=406&animated=false",
             ]
         );
         assert_eq!(card.thumbnail, None);
@@ -588,7 +581,7 @@ mod tests {
         assert_eq!(clip.page.as_deref(), Some(post));
         assert_eq!(
             clip.still.still,
-            "https://media.test/2.jpg?format=webp&width=860&height=484&animated=false"
+            "https://media.test/2.jpg?format=webp&width=816&height=458&animated=false"
         );
         assert!(!views[0].animates());
     }

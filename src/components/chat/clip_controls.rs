@@ -9,8 +9,8 @@ use super::scrub_track::ScrubTrack;
 use super::theater::{Stage, Theater};
 use crate::media_player::{MediaPlayer, PlayerState, Sound};
 
-const HEIGHT: Pixels = px(32.);
-const BUTTON: Pixels = px(24.);
+const HEIGHT: Pixels = px(36.);
+const BUTTON: Pixels = px(28.);
 /// The seek track's row: thin to see, tall enough to grab.
 const SEEK_HEIGHT: Pixels = px(16.);
 const VOLUME: Pixels = px(56.);
@@ -95,7 +95,7 @@ impl RenderOnce for ClipControls {
             .child(control("mute", volume_icon(sound), move |cx| {
                 mute.update(cx, |player, cx| player.toggle_muted(cx))
             }))
-            .child(div().flex_none().w(VOLUME).h_full().child(track(
+            .child(div().flex_none().w(VOLUME).h_full().mx_1().child(track(
                 "volume",
                 &self.stage.player,
                 &held,
@@ -103,7 +103,13 @@ impl RenderOnce for ClipControls {
                 |player, level, cx| player.set_level(level, cx),
                 |_, _, _| {},
             )))
-            .child(div().flex_none().ml_1().child(time))
+            .child(
+                div()
+                    .flex_none()
+                    .ml_2()
+                    .text_color(white().opacity(0.85))
+                    .child(time),
+            )
             .child(div().flex_1())
             .child(fullscreen(self.stage.clone(), cx))
             .when_some(self.stage.page, |this, page| this.child(open(page)));
@@ -112,7 +118,7 @@ impl RenderOnce for ClipControls {
             .when_some(self.group.filter(|_| !holding), |this, group| {
                 this.invisible().group_hover(group, |this| this.visible())
             })
-            .child(div().h(SEEK_HEIGHT).px_2().child(seek))
+            .child(div().h(SEEK_HEIGHT).px_3().child(seek))
             .child(controls)
     }
 }
@@ -128,22 +134,28 @@ impl RenderOnce for ClipFailure {
     }
 }
 
-/// The dim strip along the clip's bottom edge. Clicks on it stay off the
-/// clip beneath.
+/// A shade rising from the clip's bottom edge, dark enough under the
+/// controls to read them over any frame. Clicks on it stay off the clip
+/// beneath.
 fn panel() -> Div {
     v_flex()
         .absolute()
         .bottom_0()
         .left_0()
         .right_0()
-        .bg(black().opacity(0.6))
+        .pt_4()
+        .bg(linear_gradient(
+            0.,
+            linear_color_stop(black().opacity(0.75), 0.),
+            linear_color_stop(black().opacity(0.), 1.),
+        ))
         .text_xs()
         .text_color(white())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 fn row() -> Div {
-    h_flex().h(HEIGHT).px_1().pb_0p5().gap_1()
+    h_flex().h(HEIGHT).px_1p5().pb_1().gap_0p5()
 }
 
 fn control(
@@ -158,8 +170,9 @@ fn control(
         .flex()
         .items_center()
         .justify_center()
+        .rounded_full()
         .cursor_pointer()
-        .hover(|this| this.bg(white().opacity(0.12)))
+        .hover(|this| this.bg(white().opacity(0.16)))
         .on_click(move |_, _, cx| on_click(cx))
         .child(Icon::new(icon).size_4().text_color(white()))
 }
