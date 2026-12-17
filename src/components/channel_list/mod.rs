@@ -221,14 +221,7 @@ impl ChannelList {
             return;
         };
 
-        let call_info = self.call.as_ref().map(|(call, _)| {
-            let c = call.read(cx);
-            (
-                c.channel_id().clone(),
-                c.connection_id().map(str::to_owned),
-                c.speaking_state().clone(),
-            )
-        });
+        let call = self.call.as_ref().map(|(call, _)| call.clone());
         let on_profile = emit_from(cx.weak_entity());
         let selected = guild.selected.as_ref();
 
@@ -254,19 +247,24 @@ impl ChannelList {
             if channel.kind != ChannelKind::Voice {
                 return;
             }
-            let joined = call_info
+            let joined_call = call
                 .as_ref()
-                .is_some_and(|(call_ch, _, _)| *call_ch == channel.id);
+                .map(|call| call.read(cx))
+                .filter(|call| call.channel_id() == &channel.id);
             let voice = self.voice.read(cx);
-            let members: Vec<VoiceMember> = if joined {
-                let (call, _) = self.call.as_ref().unwrap();
-                voice.in_call(call.read(cx)).into_owned()
+            let members: Vec<VoiceMember> = if let Some(call) = joined_call {
+                voice.in_call(call).into_owned()
             } else {
                 voice.in_channel(&channel.id).to_vec()
             };
+            let call_info = joined_call.map(|call| {
+                (
+                    call.connection_id().map(str::to_owned),
+                    call.speaking_state().clone(),
+                )
+            });
             for (idx, member) in members.into_iter().enumerate() {
-                let live = if joined {
-                    let (_, current_conn, speaking_state) = call_info.as_ref().unwrap();
+                let live = if let Some((current_conn, speaking_state)) = &call_info {
                     let current = current_conn.as_deref() == Some(member.connection_id.as_ref());
                     let show_watch_stream = !current;
                     active_live_ids.insert(member.connection_id.clone());
