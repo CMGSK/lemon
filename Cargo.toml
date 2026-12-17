@@ -71,6 +71,11 @@ gstreamer-video = "0.24"
 gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "test-support"] }
 tempfile = "=3.27.0"
 
+# Dependencies do the per-frame work (layout, text shaping, rendering), so
+# optimize them even in dev builds; lemon itself stays fast to rebuild.
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
