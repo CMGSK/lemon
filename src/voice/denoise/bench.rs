@@ -35,7 +35,7 @@ fn denoise_and_mixer_benchmark() {
     let t_gain = Instant::now();
     for _ in 0..50_000 {
         hop.copy_from_slice(&base_hop);
-        gain.apply(&mut hop);
+        gain.apply(&mut hop, true);
         black_box(&hop);
     }
     let gain_50k_ms = t_gain.elapsed().as_secs_f64() * 1e3;

@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 
 use denoiser::Denoiser;
+pub(in crate::voice) use gain::MakeUpGain;
 use model::Dpdfnet;
 
 use crate::runtime::RUNTIME;
@@ -45,15 +46,17 @@ pub fn enable() {
 
 /// Processes one 10 ms hop (`480` normalized `f32` samples in `[-1.0, 1.0]`)
 /// in place if the model is loaded and noise suppression is active.
-pub fn process_mic_frame(samples: &mut [f32], sample_rate: u32) {
+/// Returns `true` if DPDFNet processed the hop.
+pub fn process_mic_frame(samples: &mut [f32], sample_rate: u32) -> bool {
     if !active() {
-        return;
+        return false;
     }
     if let Some(denoiser) = DENOISER.get()
         && let Ok(mut guard) = denoiser.lock()
     {
-        guard.process(samples, sample_rate);
+        return guard.process(samples, sample_rate);
     }
+    false
 }
 
 async fn install() -> anyhow::Result<()> {

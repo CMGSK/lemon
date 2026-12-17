@@ -1,7 +1,6 @@
 //! Runs the microphone through DPDFNet, 10 ms at a time, directly on
 //! normalized `[-1.0, 1.0]` `f32` samples.
 
-use super::gain::MakeUpGain;
 use super::model::Dpdfnet;
 use super::stft::Stft;
 
@@ -15,7 +14,6 @@ const SILENCE_TAIL_HOPS: u32 = 12;
 pub struct Denoiser {
     model: Dpdfnet,
     stft: Stft,
-    gain: MakeUpGain,
     silent_hops: u32,
     /// Set once something stops it, so it says why only once.
     stopped: bool,
@@ -24,22 +22,20 @@ pub struct Denoiser {
 impl Denoiser {
     pub fn new(model: Dpdfnet) -> Self {
         let stft = Stft::new(model.window);
-        let gain = MakeUpGain::new(stft.hop(), model.sample_rate);
         Self {
             model,
             stft,
-            gain,
             silent_hops: 0,
             stopped: false,
         }
     }
 
     /// Processes one 10 ms hop of normalized `[-1.0, 1.0]` audio in place.
-    /// Leaves audio it can't take as it is: another sample rate or block
-    /// size, or after the model failed.
-    pub fn process(&mut self, samples: &mut [f32], sample_rate: u32) {
+    /// Returns `true` if DPDFNet processed the hop, or `false` if it passed
+    /// through untouched (another sample rate/block size, or after a failure).
+    pub fn process(&mut self, samples: &mut [f32], sample_rate: u32) -> bool {
         if self.stopped {
-            return;
+            return false;
         }
         if sample_rate != self.model.sample_rate || samples.len() != self.stft.hop() {
             eprintln!(
@@ -50,13 +46,13 @@ impl Denoiser {
                 self.model.sample_rate,
             );
             self.stopped = true;
-            return;
+            return false;
         }
         let energy = samples.iter().map(|&s| s * s).sum::<f32>() / samples.len() as f32;
         if energy <= SILENCE_ENERGY {
             if self.silent_hops >= SILENCE_TAIL_HOPS {
                 samples.fill(0.0);
-                return;
+                return true;
             }
             self.silent_hops += 1;
         } else {
@@ -67,10 +63,11 @@ impl Denoiser {
         self.stft.process(samples, |spectrum| {
             failed = self.model.enhance(spectrum).err();
         });
-        self.gain.apply(samples);
         if let Some(error) = failed {
             eprintln!("voice: noise suppression off: {error}");
             self.stopped = true;
+            return false;
         }
+        true
     }
 }
