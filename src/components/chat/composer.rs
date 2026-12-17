@@ -7,10 +7,10 @@ use anyhow::Context as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
-    InputGroupButton, MoveDown, MoveUp, Paste, Textarea, TextareaState,
+    MoveDown, MoveUp, Paste, Textarea, TextareaState,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, FocusableExt as _, IconName, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -21,6 +21,8 @@ use super::mention_picker::MentionPicker;
 use super::mention_query::{Query, active_query};
 use super::mention_target::MentionTarget;
 use crate::api::{AttachmentLimits, AttachmentUpload, Media, MembersChunk};
+use crate::design::surface::{Tip as _, icon_button, plain_button};
+use crate::design::tokens::{BAR_HEIGHT, GUTTER, Tokens};
 use crate::link_rewrite::rewrite;
 use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
@@ -34,6 +36,8 @@ pub struct Composer {
     checking_attachments: Option<Task<()>>,
     attachment_error: Option<SharedString>,
     mentions: Option<Mentions>,
+    /// Whether there is text to send, which lights the send button.
+    filled: bool,
     _input_events: Subscription,
 }
 
@@ -108,7 +112,9 @@ impl Composer {
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                 InputEvent::Change => {
-                    if this.attachment_error.take().is_some() {
+                    let filled = !this.input.read(cx).value().trim().is_empty();
+                    let filled_changed = std::mem::replace(&mut this.filled, filled) != filled;
+                    if this.attachment_error.take().is_some() || filled_changed {
                         cx.notify();
                     }
                     this.find_mention_query(cx);
@@ -131,6 +137,7 @@ impl Composer {
             checking_attachments: None,
             attachment_error: None,
             mentions: None,
+            filled: false,
             _input_events: input_events,
         }
     }
@@ -294,6 +301,21 @@ impl Composer {
         cx.notify();
     }
 
+    fn picker_button(&self, picker: AttachmentPicker, cx: &mut Context<Self>) -> Stateful<Div> {
+        let icon = match picker {
+            AttachmentPicker::Media => gpui_kit::assets::IconName::Image,
+            AttachmentPicker::Files => gpui_kit::assets::IconName::CirclePlus,
+        };
+        icon_button(picker.id(), icon, cx)
+            .tip(picker.label())
+            .when(self.attachment_task_pending(), |button| button.opacity(0.4))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if !this.attachment_task_pending() {
+                    this.add_attachments(AttachmentSelection::Picker(picker), window, cx);
+                }
+            }))
+    }
+
     fn attachment_task_pending(&self) -> bool {
         self.adding_attachments.is_some() || self.checking_attachments.is_some()
     }
@@ -405,7 +427,7 @@ impl Composer {
                             .flex_none()
                             .size(px(72.))
                             .overflow_hidden()
-                            .rounded_md()
+                            .rounded(Tokens::get(cx).radius(6.))
                             .bg(cx.theme().muted)
                             .child(file.preview())
                             .when(file.error.is_some(), |tile| {
@@ -413,7 +435,7 @@ impl Composer {
                                     div()
                                         .absolute()
                                         .inset_0()
-                                        .rounded_md()
+                                        .rounded(Tokens::get(cx).radius(6.))
                                         .border_2()
                                         .border_color(cx.theme().danger),
                                 )
@@ -439,36 +461,55 @@ impl Composer {
 
 impl Render for Composer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tokens::get(cx);
+        let (raised, shadow) = (t.raised, t.float_shadow());
+        let (accent, accent_ink) = (t.accent, t.accent_ink);
+        let (card_r, ctrl_r) = (t.card_radius(), t.control_radius());
+        let ready = self.filled || !self.attachments.is_empty();
         let input = InputGroup::new("composer-input")
+            .rounded(card_r)
+            .border_0()
+            .focus_ring(false)
+            .min_h(px(BAR_HEIGHT))
+            .justify_center()
+            .px(px(12.))
+            .py(px(6.))
+            .bg(raised)
+            .shadow(shadow)
             .readonly(self.checking_attachments.is_some())
             .input(Textarea::new(&self.input).min_h_0())
             .addon(
+                InputGroupAddon::new("composer-attach")
+                    .align(InputGroupAddonAlignment::InlineStart)
+                    .child(self.picker_button(AttachmentPicker::Files, cx)),
+            )
+            .addon(
                 InputGroupAddon::new("composer-actions")
                     .align(InputGroupAddonAlignment::InlineEnd)
-                    .children(
-                        [AttachmentPicker::Media, AttachmentPicker::Files].map(|picker| {
-                            let (id, icon) = match picker {
-                                AttachmentPicker::Media => {
-                                    ("attach-media", Icon::new(gpui_kit::assets::IconName::Image))
-                                }
-                                AttachmentPicker::Files => {
-                                    ("attach-files", Icon::new(IconName::File))
-                                }
-                            };
-                            InputGroupButton::new(id)
-                                .icon(icon)
-                                .accessibility_label(picker.label())
-                                .tooltip(picker.label())
-                                .disabled(self.attachment_task_pending())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.add_attachments(
-                                        AttachmentSelection::Picker(picker),
-                                        window,
-                                        cx,
-                                    );
-                                }))
-                        }),
-                    ),
+                    .child(self.picker_button(AttachmentPicker::Media, cx))
+                    .child(
+                        icon_button("mention", gpui_kit::assets::IconName::AtSign, cx)
+                            .tip("Mention someone")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.input
+                                    .update(cx, |input, cx| input.insert("@", window, cx));
+                                this.focus(window, cx);
+                            })),
+                    )
+                    // Only there when there is something to send; Enter sends too.
+                    .when(ready, |actions| {
+                        actions.child(
+                            plain_button("send", gpui_kit::assets::IconName::ArrowUp, cx)
+                                .ml(px(2.))
+                                .rounded(ctrl_r)
+                                .bg(accent)
+                                .text_color(accent_ink)
+                                .tip("Send")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.submit(window, cx)),
+                                ),
+                        )
+                    }),
             )
             .when(!self.attachments.is_empty(), |input| {
                 input.addon(self.render_attachments(cx))
@@ -488,6 +529,14 @@ impl Render for Composer {
         });
         let input = div()
             .relative()
+            // GPUI leaves focus where it was when a click lands on something
+            // that can't take it, so let go of it ourselves. A click on the
+            // mention picker lands outside too, and accepting refocuses.
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                if this.input.read(cx).focus_handle(cx).is_focused(window) {
+                    window.blur(cx);
+                }
+            }))
             .capture_action(cx.listener(|this, _: &Paste, window, cx| {
                 this.paste_attachments(window, cx);
             }))
@@ -510,8 +559,8 @@ impl Render for Composer {
             .children(picker);
         v_flex()
             .w_full()
-            .px_4()
-            .pb_4()
+            .px(px(GUTTER))
+            .pb(px(GUTTER))
             .gap_1()
             .child(input)
             .when_some(self.attachment_error.clone(), |this, error| {
@@ -548,6 +597,13 @@ fn insert_mention(
 }
 
 impl AttachmentPicker {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Media => "attach-media",
+            Self::Files => "attach-files",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Media => "Attach media",

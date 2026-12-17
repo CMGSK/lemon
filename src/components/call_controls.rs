@@ -1,42 +1,51 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
-    h_flex,
-};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::share_settings_menu;
 use crate::components::stream_volume::StreamVolume;
+use crate::design::surface::{Tip as _, plain_button, raised};
+use crate::design::tokens::{BAR_HEIGHT, GUTTER, Tokens};
 use crate::voice::{CallState, Sharing, VoiceCall};
 
 pub fn bar(call: &Entity<VoiceCall>, stream_volume: &Entity<StreamVolume>, cx: &App) -> Div {
+    let t = Tokens::get(cx);
     let state = call.read(cx);
     let live = match state.state() {
         CallState::Live(live) => Some(live),
         _ => None,
     };
     let watching = live.is_some_and(|live| live.watching().is_some());
-    let controls = h_flex()
-        .gap_2()
-        .child(mute_button(call, state.muted()))
-        .child(deafen_button(call, state.deafened()))
-        .child(share_button(call, live.map(|live| live.sharing())))
-        .child(div().w_px().h_6().mx_1().bg(cx.theme().border))
-        .child(leave_button(call));
+    let has_stream_audio = watching && state.stream_audio().is_some();
+    let controls = raised(cx)
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(BAR_HEIGHT))
+        .px(px(10.))
+        .gap(px(6.))
+        .child(mute_button(call, state.muted(), cx))
+        .child(deafen_button(call, state.deafened(), cx))
+        .child(share_button(call, live.map(|live| live.sharing()), cx))
+        .child(div().w(px(1.)).h(px(22.)).mx(px(4.)).bg(t.hairline))
+        .child(leave_button(call, cx))
+        .when(watching, |bar| bar.child(stop_watching_button(call, cx)));
+
     h_flex()
         .flex_none()
-        .h_16()
-        .px_4()
-        .border_t_1()
-        .border_color(cx.theme().border)
+        .items_center()
+        .px(px(GUTTER))
+        .pb(px(GUTTER))
+        .pt(px(2.))
+        .gap(px(GUTTER))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .px(px(6.))
                 .text_xs()
-                .text_color(cx.theme().danger)
+                .text_color(t.danger)
                 .when_some(
                     live.and_then(|live| live.audio_warning()),
                     |this, warning| this.child(warning),
@@ -46,72 +55,97 @@ pub fn bar(call: &Entity<VoiceCall>, stream_volume: &Entity<StreamVolume>, cx: &
         .child(
             h_flex()
                 .flex_1()
+                .min_w_0()
                 .justify_end()
-                .gap_2()
-                .when(watching, |this| {
-                    this.child(stream_volume.clone())
-                        .child(stop_watching_button(call))
+                .when(has_stream_audio, |this| {
+                    this.child(
+                        raised(cx)
+                            .flex()
+                            .items_center()
+                            .h(px(BAR_HEIGHT))
+                            .pl(px(9.))
+                            .pr(px(14.))
+                            .child(stream_volume.clone()),
+                    )
                 }),
         )
 }
 
-fn mute_button(call: &Entity<VoiceCall>, muted: bool) -> Button {
-    let call = call.clone();
-    Button::new("mute")
-        .with_variant(variant(muted))
-        .icon(if muted {
-            IconName::MicOff
-        } else {
-            IconName::Mic
-        })
-        .tooltip(if muted { "Unmute" } else { "Mute" })
-        .on_click(move |_, _, cx| call.update(cx, |call, cx| call.toggle_mute(cx)))
-}
-
-fn deafen_button(call: &Entity<VoiceCall>, deafened: bool) -> Button {
-    let call = call.clone();
-    Button::new("deafen")
-        .with_variant(variant(deafened))
-        .icon(if deafened {
-            IconName::HeadphoneOff
-        } else {
-            IconName::Headphones
-        })
-        .tooltip(if deafened { "Undeafen" } else { "Deafen" })
-        .on_click(move |_, _, cx| call.update(cx, |call, cx| call.toggle_deafen(cx)))
-}
-
-fn variant(off: bool) -> ButtonVariant {
-    if off {
-        ButtonVariant::Danger
-    } else {
-        ButtonVariant::Secondary
+/// A call-bar control matching the floating `CallBar` and dock language.
+fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Stateful<Div> {
+    let t = Tokens::get(cx);
+    let (hover, ink, well) = (t.hover, t.ink, t.well);
+    let button = plain_button(id, icon, cx)
+        .size(px(36.))
+        .rounded(t.control_radius());
+    match lit {
+        Some(color) => button
+            .bg(color.opacity(0.16))
+            .text_color(color)
+            .hover(move |s| s.bg(color.opacity(0.24))),
+        None => button.bg(well).hover(move |s| s.bg(hover).text_color(ink)),
     }
 }
 
+fn mute_button(call: &Entity<VoiceCall>, muted: bool, cx: &App) -> impl IntoElement {
+    let t = Tokens::get(cx);
+    let call = call.clone();
+    control(
+        "mute",
+        if muted {
+            IconName::MicOff
+        } else {
+            IconName::Mic
+        },
+        muted.then_some(t.danger),
+        cx,
+    )
+    .tip(if muted { "Unmute" } else { "Mute" })
+    .on_click(move |_, _, cx| call.update(cx, |call, cx| call.toggle_mute(cx)))
+}
+
+fn deafen_button(call: &Entity<VoiceCall>, deafened: bool, cx: &App) -> impl IntoElement {
+    let t = Tokens::get(cx);
+    let call = call.clone();
+    control(
+        "deafen",
+        if deafened {
+            IconName::HeadphoneOff
+        } else {
+            IconName::Headphones
+        },
+        deafened.then_some(t.danger),
+        cx,
+    )
+    .tip(if deafened { "Undeafen" } else { "Deafen" })
+    .on_click(move |_, _, cx| call.update(cx, |call, cx| call.toggle_deafen(cx)))
+}
+
 /// `sharing` is `None` while the call is not live, which can't share yet.
-fn share_button(call: &Entity<VoiceCall>, sharing: Option<Sharing>) -> Div {
+fn share_button(call: &Entity<VoiceCall>, sharing: Option<Sharing>, cx: &App) -> Div {
+    let t = Tokens::get(cx);
     let on = sharing.is_some_and(|sharing| sharing != Sharing::Off);
+    let ready = sharing.is_some();
     let toggle = {
         let call = call.clone();
-        Button::new("share-screen")
-            .with_variant(if on {
-                ButtonVariant::Success
-            } else {
-                ButtonVariant::Secondary
-            })
-            .icon(if on {
+        control(
+            "share-screen",
+            if on {
                 IconName::ScreenShareOff
             } else {
                 IconName::ScreenShare
-            })
-            .tooltip(match sharing {
-                Some(Sharing::Live) => "Stop sharing",
-                Some(Sharing::Starting) => "Cancel sharing",
-                _ => "Share screen",
-            })
-            .disabled(sharing.is_none())
-            .on_click(move |_, _, cx| {
+            },
+            on.then_some(t.online),
+            cx,
+        )
+        .tip(match sharing {
+            Some(Sharing::Live) => "Stop sharing",
+            Some(Sharing::Starting) => "Cancel sharing",
+            _ => "Share screen",
+        })
+        .when(!ready, |btn| btn.opacity(0.45).cursor_default())
+        .when(ready, |btn| {
+            btn.on_click(move |_, _, cx| {
                 call.update(cx, |call, cx| {
                     if on {
                         call.stop_sharing(cx);
@@ -120,27 +154,33 @@ fn share_button(call: &Entity<VoiceCall>, sharing: Option<Sharing>) -> Div {
                     }
                 });
             })
+        })
     };
     h_flex()
+        .items_center()
+        .gap(px(2.))
         .child(toggle)
         .child(share_settings_menu::button(call))
 }
 
-fn leave_button(call: &Entity<VoiceCall>) -> Button {
+fn leave_button(call: &Entity<VoiceCall>, cx: &App) -> impl IntoElement {
+    let t = Tokens::get(cx);
     let call = call.clone();
-    Button::new("leave-voice")
-        .danger()
-        .icon(IconName::PhoneOff)
-        .tooltip("Disconnect")
+    plain_button("leave-voice", IconName::PhoneOff, cx)
+        .w(px(48.))
+        .h(px(36.))
+        .rounded(t.control_radius())
+        .bg(t.danger)
+        .text_color(white())
+        .hover(|s| s.opacity(0.88))
+        .tip("Disconnect")
         .on_click(move |_, _, cx| call.update(cx, |call, cx| call.leave(cx)))
 }
 
-fn stop_watching_button(call: &Entity<VoiceCall>) -> Button {
+fn stop_watching_button(call: &Entity<VoiceCall>, cx: &App) -> impl IntoElement {
+    let t = Tokens::get(cx);
     let call = call.clone();
-    Button::new("stop-watching")
-        .ghost()
-        .small()
-        .icon(IconName::EyeOff)
-        .tooltip("Stop watching")
+    control("stop-watching", IconName::EyeOff, Some(t.danger), cx)
+        .tip("Stop watching stream")
         .on_click(move |_, _, cx| call.update(cx, |call, cx| call.watch(None, cx)))
 }

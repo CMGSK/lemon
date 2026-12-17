@@ -1,5 +1,5 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -7,7 +7,7 @@ use super::embed::{Byline, Card, Field, Footer, Site};
 use super::embed_media::EmbedMedia;
 use super::picture_frame::{ImagePreviewHandler, PictureFrame};
 use crate::components::emoji_text::EmojiText;
-use crate::components::link_color::link_color;
+use crate::design::tokens::Tokens;
 use crate::markup::Block;
 
 const MAX_WIDTH: Pixels = px(432.);
@@ -47,11 +47,8 @@ impl EmbedCard {
 
 impl RenderOnce for EmbedCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        // A touch lighter than the theme's border, so the card stands off the chat.
-        let border = theme.border.blend(theme.foreground.opacity(0.1));
-        let hovered_border = theme.foreground.opacity(0.24);
-        let surface = theme.background.blend(theme.foreground.opacity(0.025));
+        let t = Tokens::get(cx);
+        let (border, surface, shadow) = (t.hairline, t.raised, t.card_shadow());
         let Card {
             url,
             site,
@@ -85,10 +82,8 @@ impl RenderOnce for EmbedCard {
             });
 
         let body = v_flex()
-            .px_3p5()
-            .pt_3()
-            .pb_3()
-            .gap_2p5()
+            .p(px(14.))
+            .gap(px(6.))
             .children(site.map(|site| render_site(site, url, cx)))
             .child(
                 h_flex()
@@ -111,10 +106,9 @@ impl RenderOnce for EmbedCard {
             .w_full()
             .max_w(MAX_WIDTH)
             .overflow_hidden()
+            .rounded(t.card_radius())
             .bg(surface)
-            .border_1()
-            .border_color(border)
-            .hover(move |this| this.border_color(hovered_border))
+            .shadow(shadow)
             .child(body)
             .children(media.map(|media| EmbedMedia {
                 media,
@@ -125,24 +119,23 @@ impl RenderOnce for EmbedCard {
             }))
             .children(footer.map(|footer| {
                 div()
-                    .px_3p5()
-                    .pb_3()
-                    .when(has_media, |this| this.pt_3())
+                    .px(px(14.))
+                    .pb(px(12.))
+                    .when(has_media, |this| this.pt(px(12.)))
                     .child(render_footer(footer, cx))
             }))
     }
 }
 
 fn render_site(site: Site, card_url: Option<SharedString>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (muted, foreground) = (theme.muted_foreground, theme.foreground);
+    let t = Tokens::get(cx);
+    let (muted, foreground) = (t.ink_faint, t.ink_muted);
     let target = site.url.or(card_url);
     h_flex()
         .id("site")
-        .gap_2()
+        .gap(px(6.))
         .items_center()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(11.5))
         .text_color(muted)
         .child(div().flex_1().min_w_0().truncate().child(site.name))
         .when_some(target, |this, url| {
@@ -160,14 +153,13 @@ fn render_site(site: Site, card_url: Option<SharedString>, cx: &App) -> impl Int
 }
 
 fn render_author(author: Byline, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
     h_flex()
         .id("author")
         .gap_2()
         .items_center()
-        .text_sm()
+        .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.foreground)
+        .text_color(Tokens::get(cx).ink_muted)
         .children(
             author
                 .icon
@@ -187,44 +179,41 @@ fn render_author(author: Byline, cx: &App) -> impl IntoElement {
 }
 
 fn render_title(title: SharedString, url: Option<SharedString>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let link = link_color(cx);
     div()
         .id("title")
-        .text_base()
+        .text_size(px(14.5))
         .line_height(relative(1.35))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.foreground)
+        .text_color(Tokens::get(cx).ink)
         .child(EmojiText::new(title))
         .when_some(url, |this, url| {
-            this.text_color(link)
-                .cursor_pointer()
+            this.cursor_pointer()
                 .hover(|this| this.underline())
                 .on_click(move |_, _, cx| cx.open_url(&url))
         })
 }
 
 fn render_block(index: usize, block: Block, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let prose = || div().text_sm().line_height(relative(1.5));
+    let t = Tokens::get(cx);
+    let prose = || div().text_size(px(13.)).line_height(relative(1.45));
     match block {
         Block::Paragraph(rich) => prose()
-            .text_color(theme.foreground.opacity(0.85))
+            .text_color(t.ink_muted)
             .child(EmojiText::rich(("paragraph", index), rich))
             .into_any_element(),
         Block::Quote(rich) => prose()
             .pl_3()
             .border_l_2()
-            .border_color(theme.foreground.opacity(0.12))
-            .text_color(theme.muted_foreground)
+            .border_color(t.hairline)
+            .text_color(t.ink_faint)
             .child(EmojiText::rich(("quote", index), rich))
             .into_any_element(),
     }
 }
 
 fn render_fields(rows: Vec<Vec<Field>>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (label, value) = (theme.muted_foreground, theme.foreground.opacity(0.85));
+    let t = Tokens::get(cx);
+    let (label, value) = (t.ink_faint, t.ink_muted);
     v_flex()
         .pt_1()
         .gap_2p5()
@@ -256,7 +245,7 @@ fn render_fields(rows: Vec<Vec<Field>>, cx: &App) -> impl IntoElement {
 }
 
 fn render_footer(footer: Footer, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
+    let faint = Tokens::get(cx).ink_faint;
     let text = [
         Some(footer.text).filter(|text| !text.is_empty()),
         footer.time,
@@ -268,8 +257,8 @@ fn render_footer(footer: Footer, cx: &App) -> impl IntoElement {
     h_flex()
         .gap_2()
         .items_center()
-        .text_xs()
-        .text_color(theme.muted_foreground)
+        .text_size(px(11.5))
+        .text_color(faint)
         .children(
             footer
                 .icon

@@ -140,7 +140,7 @@ impl Render for ImagePreviewOverlay {
                 }
             }
             Some(Err(_)) => content
-                .rounded_md()
+                .rounded(crate::design::tokens::Tokens::get(cx).control_radius())
                 .bg(rgb(0x202020))
                 .p_4()
                 .child("Couldn't load this image."),

@@ -1,20 +1,47 @@
 use std::time::Duration;
 
-use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::component::ThemeMode;
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, task::JoinHandle};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
+use crate::design::{
+    self,
+    tokens::{DarkTheme, LightTheme, Look, Palette},
+};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) theme: ThemeMode,
+    pub(crate) dark_theme: DarkTheme,
+    pub(crate) light_theme: LightTheme,
+    /// Lets the compositor's blur through the window. Off, every surface is
+    /// opaque, for compositors that don't blur or for legibility.
+    pub(crate) glass: bool,
+    /// Rounds the window's outer corners. Off, edges are square.
+    pub(crate) rounded_edges: bool,
+    /// Glides smoothly on discrete mouse-wheel ticks. Off, scrolling snaps immediately.
+    pub(crate) smooth_scroll: bool,
+    /// Shows the live FPS and frame-time metrics HUD.
+    pub(crate) metrics: bool,
     pub(crate) audio: AudioSettings,
     pub(crate) links: LinkSettings,
+    /// The chat open when the user last left, restored on the next launch.
+    pub(crate) last_chat: Option<LastChat>,
+}
+
+/// Which server and chat channel to reopen when the app starts again.
+/// Scoped to the instance and user so another account won't inherit it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct LastChat {
+    pub(crate) instance: String,
+    pub(crate) user_id: String,
+    pub(crate) guild_id: String,
+    pub(crate) channel_id: String,
 }
 
 /// What calls record from and play on.
@@ -47,12 +74,32 @@ impl Default for DeviceSettings {
     }
 }
 
+impl Settings {
+    pub(crate) fn look(&self) -> Look {
+        Look {
+            palette: match self.theme {
+                ThemeMode::Dark => Palette::Dark(self.dark_theme),
+                ThemeMode::Light => Palette::Light(self.light_theme),
+            },
+            glass: self.glass,
+            rounded_edges: self.rounded_edges,
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Dark,
+            dark_theme: DarkTheme::default(),
+            light_theme: LightTheme::default(),
+            glass: true,
+            rounded_edges: true,
+            smooth_scroll: true,
+            metrics: false,
             audio: AudioSettings::default(),
             links: LinkSettings::default(),
+            last_chat: None,
         }
     }
 }
@@ -68,7 +115,6 @@ impl Global for AppSettings {}
 impl AppSettings {
     pub(crate) fn init(cx: &mut App) {
         Self::default().install(cx);
-        Theme::global_mut(cx).focus_ring = false;
         cx.on_app_quit(|cx| {
             let writer = cx.global_mut::<Self>().writer.take();
             async move {
@@ -111,7 +157,7 @@ impl AppSettings {
     }
 
     pub(crate) fn install(self, cx: &mut App) {
-        Theme::change(self.current.theme, None, cx);
+        design::install(self.current.look(), cx);
         cx.set_global(self);
     }
 
@@ -119,17 +165,21 @@ impl AppSettings {
         &cx.global::<Self>().current
     }
 
+    pub(crate) fn try_get(cx: &App) -> Option<&Settings> {
+        cx.try_global::<Self>().map(|settings| &settings.current)
+    }
+
     /// Saves and applies a change. A running call follows it too.
     pub(crate) fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         let settings = cx.global_mut::<Self>();
-        let old_theme = settings.current.theme;
+        let old_look = settings.current.look();
         change(&mut settings.current);
-        let theme = settings.current.theme;
+        let look = settings.current.look();
         if let Some((pending, _)) = &settings.writer {
             pending.send_replace(settings.current.clone());
         }
-        if theme != old_theme {
-            Theme::change(theme, None, cx);
+        if look != old_look {
+            design::install(look, cx);
         }
     }
 }

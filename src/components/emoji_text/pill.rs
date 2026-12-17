@@ -3,6 +3,8 @@ use std::ops::Range;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
+use crate::design::tokens::Tokens;
+
 const HEIGHT: f32 = 0.9 * 1.375;
 const RADIUS: Rems = Rems(0.25);
 
@@ -19,15 +21,11 @@ impl PillColors {
     }
 
     pub fn new(cx: &App) -> Self {
-        let (lightness, border_alpha) = match Self::is_dark(cx) {
-            true => (0.70, 0.3),
-            false => (0.45, 0.4),
-        };
-        let text = hsla(198. / 360., 0.92, lightness, 1.);
+        let t = Tokens::get(cx);
         Self {
-            text,
-            fill: text.opacity(0.2),
-            border: text.opacity(border_alpha * 0.75),
+            text: t.accent_text,
+            fill: t.accent.opacity(0.16),
+            border: t.accent.opacity(0.12),
         }
     }
 

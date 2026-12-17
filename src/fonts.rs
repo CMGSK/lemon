@@ -21,9 +21,14 @@ const JP: &str = "IBM Plex Sans JP";
 /// Hangul.
 const KR: &str = "IBM Plex Sans KR";
 
-/// What Plex Sans lacks comes from these, in Fluxer's default order:
-/// `--font-sans` in its `packages/fonts/css/variables.css`.
-const FALLBACKS: [&str; 4] = [SC, TC, JP, KR];
+/// What Plex Sans lacks comes from these. The CJK faces follow Fluxer's
+/// order, `--font-sans` in its `packages/fonts/css/variables.css`.
+///
+/// Emoji come first. GPUI paints a glyph in colour only when it comes from
+/// the color emoji font; without it in the chain, the system fallback picks
+/// a font like DejaVu Sans and draws 😳 as a flat outline in the text colour.
+/// That is what plain text, such as the composer's placeholder, showed.
+const FALLBACKS: [&str; 5] = [crate::emoji::FONT_FAMILY, SC, TC, JP, KR];
 
 /// Small Latin + Mono TTFs (~1.2 MB), loaded synchronously before opening the
 /// window so first paint uses IBM Plex immediately.
@@ -91,8 +96,8 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// Gives every window's text the CJK Plex fonts for the characters its own
-/// font lacks, before the system's fonts. Dialogs and toasts are inside the
+/// Gives every window's text the color emoji font and the CJK Plex fonts for
+/// the characters its own font lacks, before the system's fonts. Dialogs and toasts are inside the
 /// root surface too.
 struct Fallbacks;
 
@@ -136,6 +141,7 @@ mod tests {
         use fontdb::Style::{Italic, Normal};
         let cjk = FALLBACKS
             .into_iter()
+            .filter(|family| *family != crate::emoji::FONT_FAMILY)
             .flat_map(|family| [400, 500, 600, 700].map(|weight| (family, weight, Normal)));
         let latin = [
             (SANS, 400, Normal),
@@ -152,6 +158,40 @@ mod tests {
                 "{family} {weight} {style:?}"
             );
         }
+    }
+
+    /// Plain text, such as the composer's placeholder, shapes emoji with the
+    /// color font so GPUI paints them in colour. Skipped where the system has
+    /// no color emoji font.
+    #[test]
+    fn plain_text_emoji_come_from_the_color_font() {
+        if crate::emoji::EmojiFont::find().is_none() {
+            return;
+        }
+        let text_system = gpui_kit::platform::current_platform(true).text_system();
+        text_system
+            .add_fonts(PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect())
+            .unwrap();
+        let mut plex = gpui_kit::font(SANS);
+        plex.fallbacks = Some(CACHED_FALLBACKS.clone());
+        let font_id = text_system.font_id(&plex).unwrap();
+        let text = "Message #😳general";
+        let layout = text_system.layout_line(
+            text,
+            gpui_kit::px(14.),
+            &[gpui_kit::FontRun {
+                len: text.len(),
+                font_id,
+            }],
+        );
+        let emoji: Vec<_> = layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .filter(|glyph| glyph.is_emoji)
+            .map(|glyph| &text[glyph.index..])
+            .collect();
+        assert_eq!(emoji, ["😳general"]);
     }
 
     #[test]

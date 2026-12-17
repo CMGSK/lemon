@@ -132,8 +132,9 @@ mod tests {
     use gpui_kit::component::ThemeMode;
 
     use super::*;
+    use crate::design::tokens::{DarkTheme, LightTheme};
     use crate::link_rewrite::{LinkSettings, Replacement};
-    use crate::settings::{AudioSettings, DeviceSettings};
+    use crate::settings::{AudioSettings, DeviceSettings, LastChat};
 
     fn run<T>(future: impl Future<Output = T>) -> T {
         tokio::runtime::Runtime::new()
@@ -197,6 +198,12 @@ mod tests {
 
             let settings = Settings {
                 theme: ThemeMode::Light,
+                dark_theme: DarkTheme::GruvboxHard,
+                light_theme: LightTheme::GruvboxSoft,
+                glass: false,
+                rounded_edges: false,
+                smooth_scroll: false,
+                metrics: true,
                 audio: AudioSettings {
                     input: DeviceSettings {
                         device: Some("Headset".into()),
@@ -208,6 +215,12 @@ mod tests {
                     twitter: Replacement::Preset("fxtwitter.com".into()),
                     tiktok: Replacement::Custom("tnktok.com".into()),
                 },
+                last_chat: Some(LastChat {
+                    instance: "https://chat.example".into(),
+                    user_id: "u1".into(),
+                    guild_id: "g1".into(),
+                    channel_id: "c1".into(),
+                }),
             };
             store.save_settings(&settings).await.expect("save settings");
             let saved = session("flx_a");

@@ -4,19 +4,13 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    spinner::Spinner,
-    v_flex,
-};
+use gpui_kit::component::{h_flex, spinner::Spinner, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::call_controls;
-use crate::components::context_menu::{UserMenu, stream_menu};
+use crate::components::context_menu::stream_menu;
+use crate::components::pane_header::PaneHeader;
 use crate::components::stream_stats;
 #[cfg(target_os = "linux")]
 use crate::components::stream_surface::stream_surface;
@@ -24,6 +18,8 @@ use crate::components::stream_volume::StreamVolume;
 use crate::components::voice_member_card::{self, VoiceMemberCard};
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use crate::components::window_focus::WindowFocus;
+use crate::design::surface::{Tip as _, capsule, icon_button};
+use crate::design::tokens::Tokens;
 #[cfg(target_os = "linux")]
 use crate::video_surface::StreamSurface;
 use crate::voice::{
@@ -81,7 +77,16 @@ impl VoiceView {
         let speaking = call.read(cx).speaking_state().clone();
         let stream_stats = call.read(cx).stream_stats().clone();
         let focus = cx.new(|cx| WindowFocus::new(window, cx));
-        let stats_overlay = cx.new(|cx| StreamStatsOverlay::new(stream_stats, cx));
+        let weak = cx.weak_entity();
+        let stats_overlay = cx.new(|cx| {
+            StreamStatsOverlay::new(
+                stream_stats,
+                Rc::new(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.toggle_stats(cx));
+                }),
+                cx,
+            )
+        });
         let subscriptions = [
             cx.observe(&call, |this, _, cx| {
                 this.sync_stats_streamer(cx);
@@ -141,6 +146,15 @@ impl VoiceView {
             self.call.read(cx).state(),
             CallState::Live(live) if live.watching().is_some()
         )
+    }
+
+    fn toggle_stats(&mut self, cx: &mut Context<Self>) {
+        self.show_stats = !self.show_stats;
+        let show = self.show_stats;
+        self.stats_overlay
+            .update(cx, |overlay, cx| overlay.set_show_panel(show, cx));
+        self.sync_stats_streamer(cx);
+        cx.notify();
     }
 
     /// Lets go of the stream while the pane shows something else; it comes
@@ -231,36 +245,14 @@ impl VoiceView {
         div().size_full().p_4().child(grid).into_any_element()
     }
 
-    /// The watched stream with its decoder badge, and the stats for nerds
-    /// panel when it is toggled on.
+    /// The watched stream with its clickable decoder badge and optional stats
+    /// for nerds HUD.
     fn render_watching(
         &self,
         watching: &Watching,
         video: &Entity<StreamVideo>,
-        cx: &Context<Self>,
+        _cx: &Context<Self>,
     ) -> AnyElement {
-        let toggle = Button::new("stats-for-nerds-toggle")
-            .ghost()
-            .xsmall()
-            .icon(IconName::ChartColumn)
-            .tooltip("Stats for nerds")
-            .selected(self.show_stats)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_stats = !this.show_stats;
-                let show = this.show_stats;
-                this.stats_overlay
-                    .update(cx, |overlay, cx| overlay.set_show_panel(show, cx));
-                this.sync_stats_streamer(cx);
-                cx.notify();
-            }));
-        let stop = Button::new("stop-watching")
-            .ghost()
-            .xsmall()
-            .icon(IconName::Close)
-            .tooltip("Stop watching")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.call.update(cx, |call, cx| call.watch(None, cx));
-            }));
         // Native video covers hitboxes in the base layer. Put the menu's
         // trigger above it without moving the video itself.
         let menu_trigger = deferred(stream_menu(
@@ -279,38 +271,45 @@ impl VoiceView {
             .justify_center()
             .child(video.clone())
             .child(menu_trigger)
-            .child(self.stats_overlay.clone())
-            .child(deferred(
-                h_flex()
-                    .absolute()
-                    .top_2()
-                    .right_2()
-                    .rounded_md()
-                    .bg(cx.theme().background.opacity(0.8))
-                    .child(toggle)
-                    .child(stop),
-            ));
+            .child(self.stats_overlay.clone());
         div().size_full().p_4().child(screen).into_any_element()
     }
 }
+
+type ToggleStatsFn = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// Isolated overlay view for the decoder badge and "Stats for nerds" panel.
 /// Observes `Entity<StreamStatsState>` directly so 1 Hz stats updates never
 /// re-render `VoiceView`, `StreamVideo`, or `ChannelList`.
 struct StreamStatsOverlay {
     stats: Entity<StreamStatsState>,
+    history: stream_stats::StatsHistory,
+    scroll: ScrollHandle,
     streamer: SharedString,
     show_panel: bool,
+    on_toggle: ToggleStatsFn,
     _stats: Subscription,
 }
 
 impl StreamStatsOverlay {
-    fn new(stats: Entity<StreamStatsState>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&stats, |_, _, cx| cx.notify());
+    fn new(
+        stats: Entity<StreamStatsState>,
+        on_toggle: ToggleStatsFn,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut history = stream_stats::StatsHistory::default();
+        history.record(stats.read(cx).get());
+        let subscription = cx.observe(&stats, |this, stats, cx| {
+            this.history.record(stats.read(cx).get());
+            cx.notify();
+        });
         Self {
             stats,
+            history,
+            scroll: ScrollHandle::new(),
             streamer: SharedString::default(),
             show_panel: false,
+            on_toggle,
             _stats: subscription,
         }
     }
@@ -333,21 +332,35 @@ impl StreamStatsOverlay {
 impl Render for StreamStatsOverlay {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stats = self.stats.read(cx).get();
+        let on_badge = self.on_toggle.clone();
+        let on_close = self.on_toggle.clone();
         let panel = self.show_panel.then(|| {
             deferred(
                 div()
                     .absolute()
-                    .top_10()
+                    .top_2()
                     .right_2()
                     .bottom_2()
-                    .child(stream_stats::panel(stats, self.streamer.as_ref(), cx)),
+                    .child(stream_stats::panel(
+                        stats,
+                        &self.history,
+                        self.streamer.as_ref(),
+                        &self.scroll,
+                        move |event, window, cx| on_close(event, window, cx),
+                        cx,
+                    )),
             )
         });
         div()
             .absolute()
             .inset_0()
             .child(deferred(div().absolute().top_2().left_2().child(
-                stream_stats::badge(stats.and_then(|s| s.video.as_ref()), cx),
+                stream_stats::badge(
+                    stats.and_then(|s| s.video.as_ref()),
+                    self.show_panel,
+                    move |event, window, cx| on_badge(event, window, cx),
+                    cx,
+                ),
             )))
             .children(panel)
     }
@@ -365,17 +378,22 @@ impl Render for VoiceView {
                 cx.new(|cx| StreamVideo::new(self.call.clone(), streamer, window, cx))
             });
         }
+        let t = Tokens::get(cx);
+        let watching = self.is_watching(cx);
         let call = self.call.read(cx);
-        let muted = cx.theme().muted_foreground;
-        let header = h_flex()
-            .h_12()
-            .flex_none()
-            .px_4()
-            .gap_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(Icon::new(IconName::Volume2).text_color(muted))
-            .child(div().font_semibold().child(call.name().clone()));
+        let muted = t.ink_muted;
+        let stats_toggle = icon_button("stats-for-nerds-toggle", IconName::ChartColumn, cx)
+            .when(self.show_stats, |button| {
+                capsule(button, cx).text_color(t.ink)
+            })
+            .tip(if self.show_stats {
+                "Hide stats for nerds"
+            } else {
+                "Stats for nerds"
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_stats(cx)));
+        let header = PaneHeader::new(IconName::Volume2, call.name().clone())
+            .when(watching, |header| header.tool(stats_toggle));
 
         let centered = |content: AnyElement| {
             v_flex()
@@ -398,7 +416,7 @@ impl Render for VoiceView {
             CallState::Failed(error) => centered(
                 div()
                     .text_sm()
-                    .text_color(cx.theme().danger)
+                    .text_color(t.danger)
                     .child(error.clone())
                     .into_any_element(),
             ),

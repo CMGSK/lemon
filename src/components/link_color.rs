@@ -1,11 +1,8 @@
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, Hsla, hsla};
+use gpui_kit::{App, Hsla};
 
-/// Fluxer's `--text-link`.
+use crate::design::tokens::Tokens;
+
+/// Hyperlink colour from the active theme tokens.
 pub fn link_color(cx: &App) -> Hsla {
-    let lightness = match cx.theme().is_dark() {
-        true => 0.70,
-        false => 0.40,
-    };
-    hsla(210. / 360., 1., lightness, 1.)
+    Tokens::get(cx).link
 }

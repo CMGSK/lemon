@@ -5,7 +5,9 @@ edition = "2024"
 
 [dependencies]
 # gpui-fast: retained rendering, and native window composition for stream video.
-gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads"] }
+gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler"] }
+# Pure-Rust smooth scroll physics (zero gpui dep so it works with gpui-fast).
+gpui-scroll = { version = "1.0", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess = "2"
 bytes = "1"
@@ -66,7 +68,7 @@ gstreamer-app = { version = "0.24", features = ["v1_20"] }
 gstreamer-video = "0.24"
 
 [dev-dependencies]
-gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "test-support"] }
+gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "test-support"] }
 tempfile = "=3.27.0"
 
 [profile.release]

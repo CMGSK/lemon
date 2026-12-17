@@ -1,14 +1,13 @@
 use std::cmp::Reverse;
+use std::sync::Arc;
 
 use gpui_kit::base::{Align, Placement, Positioner};
-use gpui_kit::component::{
-    ActiveTheme as _, StyledExt as _, ThemeStyled as _, h_flex, skeleton::Skeleton, v_flex,
-};
+use gpui_kit::component::{h_flex, skeleton::Skeleton, v_flex};
 use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::api::{GuildId, GuildRole, Profile, ProfileMember, Session};
+use crate::api::{GuildId, GuildRole, Media, Profile, ProfileMember};
 use crate::components::chat::Author;
 use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
@@ -16,19 +15,22 @@ use crate::components::modal_overlay::{OverlayCloseRequested, close_on_escape, d
 use crate::components::presence::Presence;
 use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_trigger::ProfileRequested;
-use crate::components::user_avatar::UserAvatar;
+use crate::components::smooth_scroll::SmoothScroll;
+use crate::components::user_avatar::{UserAvatar, corner};
+use crate::design::surface::raised;
+use crate::design::tokens::Tokens;
 use crate::guild_roles::GuildRoles;
 use crate::markup::inline;
-use crate::runtime::spawn_request;
+use crate::prefetch;
 
 // Fluxer's `PROFILE_POPOUT_GEOMETRY`.
-const WIDTH: f32 = 300.;
+const WIDTH: f32 = 304.;
 const MAX_HEIGHT: f32 = 520.;
-const BANNER_HEIGHT: f32 = 105.;
+const BANNER_HEIGHT: f32 = 104.;
 const AVATAR: f32 = 80.;
 const AVATAR_RING: f32 = 6.;
-const AVATAR_LEFT: f32 = 10.;
-const AVATAR_TOP: f32 = 55.;
+const AVATAR_LEFT: f32 = 12.;
+const AVATAR_TOP: f32 = 54.;
 const HEADER_HEIGHT: f32 = AVATAR_TOP + AVATAR + AVATAR_RING * 2.;
 const PRESENCE_DOT: f32 = 22.;
 
@@ -43,12 +45,13 @@ pub(super) struct ProfileCard {
     beside: Bounds<Pixels>,
     /// `None` when it isn't known.
     presence: Option<Presence>,
-    profile: Loadable<Profile>,
+    profile: Loadable<Arc<Profile>>,
     banner: Option<SharedString>,
     roles: Option<Entity<GuildRoles>>,
     focus: FocusHandle,
-    _load: Task<()>,
-    _roles_loaded: Option<Subscription>,
+    scroll: ScrollHandle,
+    _load: Option<Task<()>>,
+    _roles_loaded: Subscription,
 }
 
 impl EventEmitter<OverlayCloseRequested> for ProfileCard {}
@@ -56,37 +59,16 @@ impl EventEmitter<OverlayCloseRequested> for ProfileCard {}
 impl ProfileCard {
     pub(super) fn new(
         request: ProfileRequested,
-        session: Session,
-        guild: Option<(GuildId, Entity<GuildRoles>)>,
+        profile: prefetch::Pending<Arc<Profile>>,
+        media: Media,
+        guild: GuildId,
+        roles: Entity<GuildRoles>,
         focus: FocusHandle,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let ProfileRequested { user, beside } = request;
-        let (guild, roles) = guild.unzip();
-        let roles_loaded = roles.as_ref().map(|roles| {
-            roles.update(cx, |roles, cx| roles.load(cx));
-            cx.observe(roles, |_, _, cx| cx.notify())
-        });
-        let media = session.media().clone();
-        let load = spawn_request(
-            window,
-            cx,
-            {
-                let (guild, user) = (guild.clone(), user.id.clone());
-                async move { session.profile(guild.as_ref(), &user).await }
-            },
-            move |this, result, _, cx| {
-                if let Ok(profile) = &result {
-                    this.banner = media
-                        .profile_banner(profile, guild.as_ref())
-                        .map(Into::into);
-                }
-                this.profile = result.into();
-                cx.notify();
-            },
-        );
-        Self {
+        let ProfileRequested { user, beside, .. } = request;
+        roles.update(cx, |roles, cx| roles.load(cx));
+        let mut this = Self {
             user,
             beside,
             presence: None,
@@ -95,8 +77,17 @@ impl ProfileCard {
             _roles_loaded: roles_loaded,
             roles,
             focus,
-            _load: load,
-        }
+            scroll: ScrollHandle::new(),
+            _load: None,
+        };
+        this._load = prefetch::deliver(&mut this, profile, cx, move |this, result, cx| {
+            if let Ok(profile) = &result {
+                this.banner = media.profile_banner(profile, &guild).map(Into::into);
+            }
+            this.profile = result.into();
+            cx.notify();
+        });
+        this
     }
 
     pub(super) fn presence(mut self, presence: Option<Presence>) -> Self {
@@ -105,7 +96,9 @@ impl ProfileCard {
     }
 
     fn render_header(&self, cx: &App) -> impl IntoElement {
-        let theme = cx.theme();
+        let t = Tokens::get(cx);
+        let card_r = t.card_radius();
+        let cutout = Hsla { a: 1., ..t.raised };
         let color = match &self.profile {
             Loadable::Loaded(profile) => profile.color(),
             Loadable::Loading | Loadable::Failed(_) => None,
@@ -120,13 +113,14 @@ impl ProfileCard {
             .child(
                 div()
                     .h(px(BANNER_HEIGHT))
-                    .rounded_t(theme.radius)
-                    .bg(color.map_or(theme.muted, |color| rgb(color).into()))
+                    .rounded_t(card_r)
+                    .overflow_hidden()
+                    .bg(color.map_or(t.well, |color| rgb(color).into()))
                     .children(self.banner.clone().map(|banner| {
                         img(banner)
                             .id("banner")
                             .size_full()
-                            .rounded_t(theme.radius)
+                            .rounded_t(card_r)
                             .object_fit(ObjectFit::Cover)
                     })),
             )
@@ -136,11 +130,11 @@ impl ProfileCard {
                     .top(px(AVATAR_TOP))
                     .left(px(AVATAR_LEFT))
                     .p(px(AVATAR_RING))
-                    .rounded_full()
-                    .bg(theme.popover)
+                    .rounded(corner(px(AVATAR + 2. * AVATAR_RING), cx))
+                    .bg(cutout)
                     .child(avatar)
                     .children(self.presence.map(|presence| {
-                        presence_dot(presence, px(PRESENCE_DOT), theme.popover, cx)
+                        presence_dot(presence, px(PRESENCE_DOT), cutout, cx)
                             .bottom(px(AVATAR_RING))
                             .right(px(AVATAR_RING))
                     })),
@@ -148,50 +142,73 @@ impl ProfileCard {
     }
 
     fn render_names(&self, cx: &App) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
+        let t = Tokens::get(cx);
+        let (ink, muted, faint) = (t.ink, t.ink_muted, t.ink_faint);
         let profile = match &self.profile {
-            Loadable::Loaded(profile) => Some(profile),
+            Loadable::Loaded(profile) => Some(&**profile),
             Loadable::Loading | Loadable::Failed(_) => None,
         };
         let name = match profile {
             Some(profile) => profile.display_name().to_owned().into(),
             None => self.user.name.clone(),
         };
-        let line = |text: &str| div().text_sm().text_color(muted).child(text.to_owned());
         v_flex()
+            .gap(px(2.))
             .child(
                 div()
                     .w_full()
                     .truncate()
-                    .text_xl()
-                    .line_height(rems(1.5))
-                    .font_medium()
+                    .text_size(px(18.))
+                    .line_height(px(24.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
                     .child(EmojiText::new(name)),
             )
-            .children(profile.map(|profile| line(&profile.user.username)))
-            .children(profile.and_then(Profile::pronouns).map(line))
+            .children(profile.map(|profile| {
+                div()
+                    .text_size(px(13.))
+                    .text_color(muted)
+                    .child(profile.user.username.clone())
+            }))
+            .children(profile.and_then(Profile::pronouns).map(|pronouns| {
+                div()
+                    .text_size(px(12.5))
+                    .text_color(faint)
+                    .child(pronouns.to_owned())
+            }))
     }
 
     fn render_details(&self, cx: &App) -> AnyElement {
+        let t = Tokens::get(cx);
         match &self.profile {
             Loadable::Loading => v_flex()
-                .gap_2()
-                .child(Skeleton::new().w_24().rounded_md())
-                .child(Skeleton::new().rounded_md())
+                .gap(px(8.))
+                .child(
+                    Skeleton::new()
+                        .w_24()
+                        .h(px(14.))
+                        .rounded(t.control_radius()),
+                )
+                .child(Skeleton::new().h(px(14.)).rounded(t.control_radius()))
                 .into_any_element(),
             Loadable::Failed(error) => div()
-                .text_sm()
-                .text_color(cx.theme().danger)
+                .text_size(px(13.))
+                .text_color(t.danger)
                 .child(format!("Couldn't load their profile. {error}"))
                 .into_any_element(),
             Loadable::Loaded(profile) => {
-                let bio = profile
-                    .bio()
-                    .map(|bio| div().text_sm().child(EmojiText::rich("bio", inline(bio))));
+                let bio = profile.bio().map(|bio| {
+                    div()
+                        .text_size(px(13.5))
+                        .line_height(relative(1.45))
+                        .text_color(t.ink.opacity(0.9))
+                        .child(EmojiText::rich("bio", inline(bio)))
+                });
                 v_flex()
-                    .gap_3()
+                    .gap(px(12.))
+                    .child(div().h(px(1.)).bg(t.hairline))
                     .children(bio)
-                    .child(self.render_dates(profile))
+                    .child(self.render_dates(profile, cx))
                     .children(
                         profile
                             .member
@@ -203,43 +220,55 @@ impl ProfileCard {
         }
     }
 
-    fn render_dates(&self, profile: &Profile) -> impl IntoElement {
+    fn render_dates(&self, profile: &Profile, cx: &App) -> impl IntoElement {
+        let t = Tokens::get(cx);
         let joined = profile.member.as_ref().map(|member| member.joined_at);
         let dates = [
             ("Member since", joined),
             ("Account created", self.user.id.created_at()),
         ];
-        h_flex().gap_6().children(
-            dates
-                .into_iter()
-                .filter_map(|(title, date)| Some(section(title).child(date_label(date?)))),
-        )
+        h_flex()
+            .gap(px(20.))
+            .children(dates.into_iter().filter_map(|(title, date)| {
+                let date = date?;
+                Some(
+                    section(title, cx).child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(t.ink)
+                            .child(date_label(date)),
+                    ),
+                )
+            }))
     }
 
     fn render_roles(&self, member: &ProfileMember, cx: &App) -> Option<AnyElement> {
-        let theme = cx.theme();
-        let roles = self.roles.as_ref()?.read(cx).roles();
+        let t = Tokens::get(cx);
+        let (well, ink, muted, edge, pill_r) = (t.well, t.ink, t.ink_muted, t.edge(), t.radius(6.));
+        let roles = self.roles.read(cx).roles();
         let mut roles: Vec<&GuildRole> =
             member.roles.iter().filter_map(|id| roles.get(id)).collect();
         if roles.is_empty() {
             return None;
         }
         roles.sort_by_key(|role| Reverse(role.position));
-        let pills = roles.into_iter().map(|role| {
+        let pills = roles.into_iter().map(move |role| {
             let color = match role.color {
-                0 => theme.muted_foreground,
+                0 => muted,
                 color => rgb(color).into(),
             };
             h_flex()
                 .max_w_full()
-                .gap_1()
-                .px_1p5()
-                .py_0p5()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .text_xs()
-                .child(div().size_2p5().flex_none().rounded_full().bg(color))
+                .items_center()
+                .gap(px(6.))
+                .px(px(7.))
+                .py(px(3.))
+                .rounded(pill_r)
+                .bg(well)
+                .shadow(vec![edge.clone()])
+                .text_size(px(12.))
+                .text_color(ink)
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
                 .child(
                     div()
                         .min_w_0()
@@ -248,8 +277,8 @@ impl ProfileCard {
                 )
         });
         Some(
-            section("Roles")
-                .child(h_flex().flex_wrap().gap_1().children(pills))
+            section("Roles", cx)
+                .child(h_flex().flex_wrap().gap(px(5.)).children(pills))
                 .into_any_element(),
         )
     }
@@ -257,29 +286,35 @@ impl ProfileCard {
 
 impl Render for ProfileCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tokens::get(cx);
         let height = px(MAX_HEIGHT).min(window.viewport_size().height - GAP * 2.);
-        let card = v_flex()
+        let card = raised(cx)
             .id("profile-card")
+            .flex()
+            .flex_col()
             .track_focus(&self.focus)
             .on_key_down(close_on_escape(cx))
             .on_mouse_down_out(dismiss_listener(cx))
             .occlude()
+            .overflow_hidden()
             .w(px(WIDTH))
             .max_h(height)
-            .popover_style(cx)
+            .text_color(t.ink)
             .child(self.render_header(cx))
-            .child(
+            .child(SmoothScroll::new(
+                "profile-details-smooth",
+                &self.scroll,
                 v_flex()
                     .id("profile-details")
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px_4()
-                    .pb_4()
-                    .gap_3()
-                    .line_height(rems(1.25))
+                    .track_scroll(&self.scroll)
+                    .px(px(16.))
+                    .pb(px(16.))
+                    .gap(px(12.))
                     .child(self.render_names(cx))
                     .child(self.render_details(cx)),
-            );
+            ));
         Positioner::side(self.beside)
             .placement(Placement::Right)
             .align(Align::Start)
@@ -289,11 +324,14 @@ impl Render for ProfileCard {
     }
 }
 
-fn section(title: &'static str) -> Div {
-    v_flex()
-        .gap_1()
-        .text_sm()
-        .child(div().font_semibold().child(title))
+fn section(title: &'static str, cx: &App) -> Div {
+    v_flex().gap(px(4.)).child(
+        div()
+            .text_size(px(11.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(Tokens::get(cx).ink_faint)
+            .child(title),
+    )
 }
 
 fn date_label(date: Timestamp) -> SharedString {

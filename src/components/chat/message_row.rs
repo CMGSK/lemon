@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _,
+    Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -14,18 +14,25 @@ use super::clip_frame::ClipFrame;
 use super::embed::EmbedView;
 use super::embed_card::EmbedCard;
 use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
+use super::timeline::stamp;
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
-use crate::components::ClickHandler;
 use crate::components::context_menu::{UserMenu, message_menu};
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
+use crate::components::{ClickHandler, HoverHandler};
+use crate::design::tokens::{CONTROL_RADIUS, Tokens};
 
-type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+/// The avatar, and the gutter follow-ups keep free under it.
+const AVATAR: f32 = 38.;
+/// Horizontal content inset inside the full-width row.
+const PAD_X: f32 = 22.;
 
 #[derive(IntoElement)]
 pub struct MessageRow {
     id: ElementId,
+    /// Names the row for its children's hover styles.
+    group: SharedString,
     author: Author,
     time: SharedString,
     body: Option<Body>,
@@ -62,10 +69,17 @@ impl MessageRow {
                 Status::Failed(error.clone()),
             ),
         };
+        let group: SharedString = format!("{kind}-{key}").into();
         Self {
-            id: format!("{kind}-{key}").into(),
+            id: group.clone().into(),
+            group,
             author: entry.author.clone(),
-            time: entry.time_label.clone(),
+            // A follow-up shows its time beside a header that names the day.
+            time: if continues_group {
+                entry.clock.clone()
+            } else {
+                stamp(entry.day, &entry.clock)
+            },
             body: entry.body.clone(),
             source_text: entry.source_text.clone(),
             attachments: entry.attachments.clone(),
@@ -119,40 +133,47 @@ impl MessageRow {
 
 impl RenderOnce for MessageRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
+        let t = Tokens::get(cx);
+        let (ink, faint, muted, danger) = (t.ink, t.ink_faint, t.ink_muted, t.danger);
+        let (hover, wash, accent) = (t.hover, t.accent_wash, t.accent);
+        let group = self.group.clone();
 
-        let gutter = div()
-            .w_10()
-            .flex_none()
-            // `--message-avatar-align-offset`: centred on the first two lines.
-            .mt(px(2.))
-            .when(!self.continues_group, |this| {
-                let Author { name, avatar, .. } = self.author.clone();
-                let avatar = div()
-                    .id("author-avatar")
-                    .child(UserAvatar::new(name, avatar).playing(self.playing));
-                this.child(match self.on_profile.clone() {
-                    Some(on_profile) => self
-                        .user_menu
-                        .attach(
-                            opens_profile(avatar, self.author.clone(), on_profile),
-                            &self.author,
-                        )
-                        .into_any_element(),
-                    None => avatar.into_any_element(),
-                })
-            });
+        let gutter = div().w(px(AVATAR)).flex_none().map(|gutter| {
+            if self.continues_group {
+                // A follow-up shows its time where the avatar would be, on hover.
+                return gutter
+                    .pt(px(4.))
+                    .text_size(px(10.5))
+                    .text_color(faint)
+                    .opacity(0.)
+                    .group_hover(group.clone(), |time| time.opacity(1.))
+                    .child(self.time.clone());
+            }
+            let Author { name, avatar, .. } = self.author.clone();
+            let avatar = div().id("author-avatar").child(
+                UserAvatar::new(name, avatar)
+                    .size(px(AVATAR))
+                    .playing(self.playing),
+            );
+            gutter.pt(px(2.)).child(match self.on_profile.clone() {
+                Some(on_profile) => UserMenu::attach(
+                    opens_profile(avatar, self.author.clone(), on_profile),
+                    &self.author,
+                )
+                .into_any_element(),
+                None => avatar.into_any_element(),
+            })
+        });
 
         let header =
             AuthorLine::new(self.author, self.time, self.user_menu).on_profile(self.on_profile);
 
-        // Fluxer's `.messageText`: 1rem, with `.markup`'s 1.5 line height.
-        let body_text = || div().text_base().line_height(relative(1.5)).pb(px(1.));
+        let body_text = || div().text_size(px(14.5)).line_height(relative(1.5));
         let body = self.body.map(|body| match body {
             Body::Text(content) => body_text()
-                .when(matches!(self.status, Status::Sending), |this| {
-                    this.text_color(muted)
+                .text_color(match self.status {
+                    Status::Sending => faint,
+                    Status::Sent | Status::Failed(_) => ink.opacity(0.88),
                 })
                 .child(EmojiText::message("content", content)),
             Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
@@ -206,7 +227,7 @@ impl RenderOnce for MessageRow {
                 h_flex()
                     .gap_2()
                     .text_xs()
-                    .text_color(theme.danger)
+                    .text_color(danger)
                     .child(format!("Couldn't send. {error}"))
                     .when_some(self.on_retry, |this, on_retry| {
                         this.child(
@@ -221,46 +242,47 @@ impl RenderOnce for MessageRow {
             Status::Sent | Status::Sending => None,
         };
 
-        let mention = Hsla::from(rgb(0xeac532));
-        let (background, hovered) = match self.mentioned {
-            true => (mention.opacity(0.1), mention.opacity(0.14)),
-            false => (transparent_black(), theme.muted.opacity(0.4)),
-        };
-        let bar = self.mentioned.then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(rems(0.125))
-                .bg(mention)
-        });
-
         let row = h_flex()
             .id(self.id)
+            .group(group)
             .relative()
             .w_full()
             .items_start()
-            .gap_3()
-            .px_4()
-            .py_0p5()
-            .when(!self.continues_group, |this| this.mt_4())
-            .bg(background)
-            .hover(|this| this.bg(hovered))
-            .children(bar)
+            .gap(px(14.))
+            .px(px(PAD_X))
+            .py(px(3.))
+            .when(!self.continues_group, |this| this.pt(px(6.)))
+            .map(|this| match self.mentioned {
+                true => this
+                    .bg(wash)
+                    .hover(move |this| this.bg(accent.opacity(0.18)))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .w(px(2.))
+                            .bg(accent),
+                    ),
+                false => this.hover(move |this| this.bg(hover)),
+            })
             .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
             .child(gutter)
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap(px(2.))
                     .when(!self.continues_group, |this| this.child(header))
                     .children(body)
                     .children(attachments)
                     .children(embeds)
                     .children(failure),
             );
-        message_menu(row, self.source_text)
+        div()
+            .when(!self.continues_group, |this| this.mt(px(12.)))
+            .child(message_menu(row, self.source_text))
     }
 }
 
@@ -271,26 +293,27 @@ fn render_file(
     url: Option<SharedString>,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
+    let t = Tokens::get(cx);
+    let hover = t.hover;
     h_flex()
         .id(("attachment", index))
-        .gap_2()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.muted.opacity(0.4))
-        .child(Icon::new(IconName::File).text_color(theme.muted_foreground))
-        .child(div().text_sm().child(name))
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(t.radius(CONTROL_RADIUS + 3.))
+        .bg(t.well)
+        .shadow(vec![t.edge()])
+        .child(Icon::new(IconName::File).text_color(t.ink_faint))
+        .child(div().text_size(px(13.)).text_color(t.ink).child(name))
         .child(
             div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
+                .text_size(px(11.5))
+                .text_color(t.ink_faint)
                 .child(size),
         )
         .when_some(url, |this, url| {
             this.cursor_pointer()
+                .hover(move |this| this.bg(hover))
                 .on_click(move |_, _, cx| cx.open_url(&url))
         })
         .into_any_element()

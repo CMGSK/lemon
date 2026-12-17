@@ -1,11 +1,13 @@
 mod author_line;
 mod channel_view;
+mod channel_welcome;
 mod clip;
 mod clip_controls;
 mod clip_frame;
 pub(super) mod clipboard;
 mod composer;
 mod content;
+mod day_divider;
 mod embed;
 mod embed_card;
 mod embed_media;
@@ -27,7 +29,7 @@ mod theater;
 mod timeline;
 mod watched_clip;
 
-pub use channel_view::ChannelView;
+pub use channel_view::{ChannelView, NewestPage, newest_page};
 pub use picture_frame::ImagePreview;
 pub use send_queue::SendQueue;
 pub use theater::{Stage, Theater};

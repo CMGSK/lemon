@@ -1,12 +1,13 @@
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::channel_icon::channel_icon;
 use crate::api::ChannelKind;
-use crate::components::ClickHandler;
 use crate::components::context_menu::channel_menu;
 use crate::components::emoji_text::EmojiText;
+use crate::components::{ClickHandler, HoverHandler};
+use crate::design::surface::capsule;
+use crate::design::tokens::Tokens;
 
 #[derive(IntoElement)]
 pub struct ChannelRow {
@@ -15,6 +16,7 @@ pub struct ChannelRow {
     name: EmojiText,
     selected: bool,
     on_click: Option<ClickHandler>,
+    on_hover: Option<HoverHandler>,
 }
 
 impl ChannelRow {
@@ -25,6 +27,7 @@ impl ChannelRow {
             name: EmojiText::new(name),
             selected: false,
             on_click: None,
+            on_hover: None,
         }
     }
 
@@ -40,45 +43,63 @@ impl ChannelRow {
         self.on_click = Some(Box::new(handler));
         self
     }
+
+    pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Box::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for ChannelRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let (accent, foreground) = (theme.sidebar_accent, theme.foreground);
+        let t = Tokens::get(cx);
+        let (hover, ink) = (t.hover, t.ink);
         let row = div()
             .id(self.id)
-            .px_2()
-            .h_8()
+            .px(px(10.))
+            .h(px(32.))
             .flex()
             .items_center()
-            .gap_1p5()
-            .rounded_md()
-            .text_color(theme.muted_foreground)
+            .gap(px(10.))
+            .rounded(t.control_radius())
+            .text_color(t.ink_muted)
             .map(|row| {
                 if self.selected {
-                    row.bg(accent).text_color(foreground)
+                    capsule(row, cx).text_color(ink)
                 } else {
-                    row.hover(|row| row.bg(accent.opacity(0.5)).text_color(foreground))
+                    row.hover(move |row| row.bg(hover).text_color(ink))
                 }
             })
-            .child(channel_icon(self.kind).size_5().flex_none())
+            .child(
+                channel_icon(self.kind)
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(if self.selected { t.ink } else { t.ink_faint }),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_base()
+                    .text_size(px(14.))
                     .line_height(px(20.))
-                    .font_medium()
+                    .font_weight(if self.selected {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
                     .child(self.name),
             )
             .when_some(self.on_click, |row, handler| {
                 row.cursor_pointer().on_click(handler)
-            });
+            })
+            .when_some(self.on_hover, |row, handler| row.on_hover(handler));
         // `list()` lays each row out as a root: a flex root shrinks to its
         // content and drops its own margins, so a block wrapper carries the
         // spacing and stretches the row to the sidebar's width.
-        div().pt(px(1.)).px_2().child(channel_menu(row, self.kind))
+        div()
+            .pt(px(2.))
+            .px(px(6.))
+            .child(channel_menu(row, self.kind))
     }
 }

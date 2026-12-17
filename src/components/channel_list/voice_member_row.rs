@@ -1,5 +1,5 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -7,17 +7,22 @@ use crate::components::chat::Author;
 use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
-use crate::components::user_avatar::UserAvatar;
+use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
+use crate::design::tokens::Tokens;
 use crate::voice::SpeakingState;
 
-const AVATAR: f32 = 24.;
-/// Fluxer's speaking outline, `min(0.1875rem, 10cqi)` around the avatar.
-const OUTLINE: f32 = 2.4;
+const AVATAR: f32 = 20.;
+const OUTLINE: f32 = 2.;
+/// Lines the avatar up with the channel name above it: the channel row's
+/// own padding, icon and gap.
+const INDENT: f32 = 36.;
 
-/// Someone in a voice channel, under the channel's row.
+/// Someone in a voice channel, listed under its channel. No fill of its own:
+/// the name brightens and the face rings green while they talk, and a `LIVE`
+/// pill marks when they are streaming.
 #[derive(IntoElement)]
-pub struct VoiceMemberRow {
+pub(super) struct VoiceMemberRow {
     id: ElementId,
     author: Author,
     on_profile: ProfileHandler,
@@ -25,78 +30,42 @@ pub struct VoiceMemberRow {
     muted: bool,
     deafened: bool,
     speaking: bool,
-    /// This session's own connection.
-    current: bool,
+    streaming: bool,
     show_watch_stream: bool,
 }
 
 impl VoiceMemberRow {
-    pub fn new(
-        id: impl Into<ElementId>,
-        author: Author,
-        on_profile: ProfileHandler,
-        user_menu: UserMenu,
-    ) -> Self {
+    pub(super) fn from_member(member: VoiceMember, on_profile: ProfileHandler) -> Self {
         Self {
-            id: id.into(),
-            author,
+            id: member.connection_id.into(),
+            author: member.author,
             on_profile,
-            user_menu,
-            muted: false,
-            deafened: false,
+            muted: member.muted,
+            deafened: member.deafened,
             speaking: false,
-            current: false,
+            streaming: member.streaming,
             show_watch_stream: false,
         }
-    }
-
-    pub fn muted(mut self, muted: bool, deafened: bool) -> Self {
-        self.muted = muted;
-        self.deafened = deafened;
-        self
-    }
-
-    pub fn speaking(mut self, speaking: bool) -> Self {
-        self.speaking = speaking;
-        self
-    }
-
-    pub fn current(mut self, current: bool) -> Self {
-        self.current = current;
-        self
-    }
-
-    pub fn show_watch_stream(mut self, show: bool) -> Self {
-        self.show_watch_stream = show;
-        self
     }
 }
 
 impl RenderOnce for VoiceMemberRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let (hover, foreground, muted) = (
-            theme.sidebar_accent.opacity(0.5),
-            theme.foreground,
-            theme.muted_foreground,
-        );
+        let t = Tokens::get(cx);
+        let (hover, ink, faint, online, danger) = (t.hover, t.ink, t.ink_faint, t.online, t.danger);
+        let ring = px(AVATAR + 2. * OUTLINE);
         let avatar =
             UserAvatar::new(self.author.name.clone(), self.author.avatar.clone()).size(px(AVATAR));
         let row = opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
             .flex()
             .items_center()
-            .gap_1p5()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .text_color(muted)
-            .map(|row| {
-                if self.speaking || self.current {
-                    row.bg(hover).text_color(foreground)
-                } else {
-                    row.hover(|row| row.bg(hover).text_color(foreground))
-                }
-            })
+            .gap(px(8.))
+            .h(px(28.))
+            .pl(px(INDENT))
+            .pr(px(8.))
+            .rounded(t.control_radius())
+            .text_color(if self.speaking { ink } else { t.ink_muted })
+            .hover(move |row| row.bg(hover).text_color(ink))
             .child(
                 div()
                     .relative()
@@ -109,10 +78,10 @@ impl RenderOnce for VoiceMemberRow {
                                 .absolute()
                                 .top(px(-OUTLINE))
                                 .left(px(-OUTLINE))
-                                .size(px(AVATAR + 2. * OUTLINE))
-                                .rounded_full()
+                                .size(ring)
+                                .rounded(corner(ring, cx))
                                 .border(px(OUTLINE))
-                                .border_color(theme.success),
+                                .border_color(online),
                         )
                     }),
             )
@@ -121,9 +90,8 @@ impl RenderOnce for VoiceMemberRow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_sm()
-                    .line_height(px(20.))
-                    .font_medium()
+                    .text_size(px(13.5))
+                    .line_height(px(18.))
                     .child(EmojiText::new(self.author.name.clone())),
             )
             .when(self.muted || self.deafened, |row| {
@@ -133,13 +101,31 @@ impl RenderOnce for VoiceMemberRow {
                         .flex_none()
                         .items_center()
                         .gap_1()
-                        .text_color(muted)
+                        .text_color(faint)
                         .when(self.muted, |icons| {
-                            icons.child(Icon::new(IconName::MicOff).size_4())
+                            icons.child(Icon::new(IconName::MicOff).size(px(14.)))
                         })
                         .when(self.deafened, |icons| {
-                            icons.child(Icon::new(IconName::HeadphoneOff).size_4())
+                            icons.child(Icon::new(IconName::HeadphoneOff).size(px(14.)))
                         }),
+                )
+            })
+            .when(self.streaming, |row| {
+                row.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .h(px(16.))
+                        .px(px(6.))
+                        .rounded(t.radius(999.))
+                        .bg(danger)
+                        .text_color(white())
+                        .text_size(px(10.))
+                        .line_height(px(12.))
+                        .font_weight(FontWeight::BOLD)
+                        .child("LIVE"),
                 )
             });
         self.user_menu
@@ -155,8 +141,7 @@ impl RenderOnce for VoiceMemberRow {
 pub(super) struct LiveVoiceMemberRow {
     member: VoiceMember,
     on_profile: ProfileHandler,
-    user_menu: UserMenu,
-    current: bool,
+    streaming: bool,
     show_watch_stream: bool,
     speaking: bool,
     _speaking: Subscription,
@@ -166,8 +151,7 @@ impl LiveVoiceMemberRow {
     pub(super) fn new(
         member: VoiceMember,
         on_profile: ProfileHandler,
-        user_menu: UserMenu,
-        current: bool,
+        streaming: bool,
         show_watch_stream: bool,
         speaking_state: &Entity<SpeakingState>,
         cx: &mut Context<Self>,
@@ -185,8 +169,7 @@ impl LiveVoiceMemberRow {
         Self {
             member,
             on_profile,
-            user_menu,
-            current,
+            streaming,
             show_watch_stream,
             speaking: initial,
             _speaking: subscription,
@@ -196,17 +179,18 @@ impl LiveVoiceMemberRow {
     pub(super) fn sync(
         &mut self,
         member: VoiceMember,
-        current: bool,
+        streaming: bool,
         show_watch_stream: bool,
         cx: &mut Context<Self>,
     ) {
         let changed = self.member.muted != member.muted
             || self.member.deafened != member.deafened
             || self.member.author.name != member.author.name
-            || self.current != current
+            || self.member.author.avatar != member.author.avatar
+            || self.streaming != streaming
             || self.show_watch_stream != show_watch_stream;
         self.member = member;
-        self.current = current;
+        self.streaming = streaming;
         self.show_watch_stream = show_watch_stream;
         if changed {
             cx.notify();
@@ -216,15 +200,15 @@ impl LiveVoiceMemberRow {
 
 impl Render for LiveVoiceMemberRow {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        VoiceMemberRow::new(
-            self.member.connection_id.clone(),
-            self.member.author.clone(),
-            self.on_profile.clone(),
-            self.user_menu.clone(),
-        )
-        .muted(self.member.muted, self.member.deafened)
-        .speaking(self.speaking)
-        .current(self.current)
-        .show_watch_stream(self.show_watch_stream)
+        VoiceMemberRow {
+            id: self.member.connection_id.clone().into(),
+            author: self.member.author.clone(),
+            on_profile: self.on_profile.clone(),
+            muted: self.member.muted,
+            deafened: self.member.deafened,
+            speaking: self.speaking,
+            streaming: self.streaming,
+            show_watch_stream: self.show_watch_stream,
+        }
     }
 }

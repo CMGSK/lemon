@@ -17,6 +17,10 @@ const FLUXER_EPOCH: i64 = 1_420_070_400_000;
 pub struct GuildId(String);
 
 impl GuildId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -27,6 +31,10 @@ impl GuildId {
 pub struct ChannelId(String);
 
 impl ChannelId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -319,6 +327,8 @@ pub struct VoiceState {
     pub self_mute: bool,
     #[serde(default)]
     pub self_deaf: bool,
+    #[serde(default)]
+    pub self_stream: bool,
 }
 
 #[derive(Debug, Deserialize)]

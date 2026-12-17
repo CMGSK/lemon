@@ -1,9 +1,5 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
-    v_flex,
-};
+use gpui_kit::component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::sync::Arc;
 
@@ -13,8 +9,9 @@ use crate::components::ClickHandler;
 use crate::components::chat::Author;
 use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
-use crate::components::user_avatar::UserAvatar;
+use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
+use crate::design::tokens::Tokens;
 
 /// Width over height.
 pub const ASPECT_RATIO: f32 = 16. / 9.;
@@ -88,14 +85,16 @@ impl VoiceMemberCard {
 
 impl RenderOnce for VoiceMemberCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
+        let t = Tokens::get(cx);
+        let card_r = t.card_radius();
         let VoiceMember {
             connection_id,
             author,
             muted,
             deafened,
+            streaming: _,
         } = self.member;
-        let status_icon = |icon: IconName| Icon::new(icon).size_3p5().text_color(theme.danger);
+        let status_icon = |icon: IconName| Icon::new(icon).size_3p5().text_color(t.danger);
         let label = div()
             .absolute()
             .bottom_2()
@@ -105,9 +104,11 @@ impl RenderOnce for VoiceMemberCard {
             .items_center()
             .gap_1()
             .px_2()
-            .py_0p5()
-            .rounded_md()
-            .bg(theme.background.opacity(0.6))
+            .py(px(3.))
+            .rounded(t.control_radius())
+            .bg(t.raised.opacity(0.84))
+            .text_color(t.ink)
+            .shadow(vec![t.edge()])
             .text_xs()
             .font_medium()
             .child(
@@ -128,8 +129,9 @@ impl RenderOnce for VoiceMemberCard {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_lg()
-            .bg(theme.secondary);
+            .rounded(card_r)
+            .bg(t.well)
+            .shadow(vec![t.edge()]);
         let card = match self.stream {
             // Fluxer shows the button where the avatar was.
             Some(stream) => {
@@ -137,13 +139,13 @@ impl RenderOnce for VoiceMemberCard {
                 let ink = if self.preview.is_some() {
                     white()
                 } else {
-                    theme.foreground
+                    t.ink
                 };
                 card.when_some(self.preview, |card, preview| {
-                    card.children(backdrop(preview, stream.scrim()))
+                    card.children(backdrop(preview, stream.scrim(), card_r))
                 })
                 .child(live_badge(cx))
-                .child(stream.action(ink))
+                .child(stream.action(ink, cx))
             }
             None => card.child(avatar(&author, self.speaking, cx)),
         };
@@ -163,15 +165,30 @@ impl Stream {
     }
 
     /// What sits in the middle of the tile.
-    fn action(self, ink: Hsla) -> AnyElement {
+    fn action(self, ink: Hsla, cx: &App) -> AnyElement {
         match self {
-            Stream::Theirs(on_watch) => Button::new("watch-stream")
-                .primary()
-                .small()
-                .icon(IconName::ScreenShare)
-                .label("Watch stream")
-                .on_click(on_watch)
-                .into_any_element(),
+            Stream::Theirs(on_watch) => {
+                let t = Tokens::get(cx);
+                h_flex()
+                    .id("watch-stream")
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(32.))
+                    .px(px(12.))
+                    .rounded(t.control_radius())
+                    .bg(t.accent)
+                    .text_color(t.accent_ink)
+                    .shadow(t.float_shadow())
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.9))
+                    .active(|s| s.opacity(0.8))
+                    .on_click(on_watch)
+                    .child(Icon::new(IconName::ScreenShare).size(px(15.)))
+                    .child("Watch stream")
+                    .into_any_element()
+            }
             Stream::Ours { paused: false } => Empty.into_any_element(),
             Stream::Ours { paused: true } => paused_notice(ink).into_any_element(),
         }
@@ -179,36 +196,41 @@ impl Stream {
 }
 
 /// The preview filling the tile, darkened by `scrim`.
-fn backdrop(preview: Arc<RenderImage>, scrim: f32) -> [AnyElement; 2] {
+fn backdrop(preview: Arc<RenderImage>, scrim: f32, radius: Pixels) -> [AnyElement; 2] {
     [
         img(preview)
             .absolute()
             .inset_0()
             .size_full()
             .object_fit(ObjectFit::Cover)
-            .rounded_lg()
+            .rounded(radius)
             .into_any_element(),
         div()
             .absolute()
             .inset_0()
-            .rounded_lg()
+            .rounded(radius)
             .bg(black().opacity(scrim))
             .into_any_element(),
     ]
 }
 
 fn live_badge(cx: &App) -> Div {
-    let theme = cx.theme();
+    let t = Tokens::get(cx);
     div()
         .absolute()
         .top_2()
         .right_2()
-        .px_1p5()
-        .rounded_sm()
-        .bg(theme.danger)
-        .text_color(theme.danger_foreground)
-        .text_xs()
-        .font_bold()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(18.))
+        .px(px(7.))
+        .rounded(t.radius(999.))
+        .bg(t.danger)
+        .text_color(white())
+        .text_size(px(10.5))
+        .line_height(px(12.))
+        .font_weight(FontWeight::BOLD)
         .whitespace_nowrap()
         .child("LIVE")
 }
@@ -248,9 +270,9 @@ fn avatar(author: &Author, speaking: bool, cx: &App) -> Div {
                     .top(px(-OUTLINE))
                     .left(px(-OUTLINE))
                     .size(px(AVATAR + 2. * OUTLINE))
-                    .rounded_full()
+                    .rounded(corner(px(AVATAR + 2. * OUTLINE), cx))
                     .border(px(OUTLINE))
-                    .border_color(cx.theme().success),
+                    .border_color(Tokens::get(cx).online),
             )
         })
 }

@@ -1,45 +1,68 @@
-use gpui_kit::component::{
-    Sizable as _, StyledExt as _,
-    button::Button,
-    h_flex,
-    setting::{SettingGroup, SettingItem, SettingPage},
-};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
+use super::layout::{matches_query, row, section};
 use crate::components::chat::Author;
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::user_avatar::UserAvatar;
+use crate::design::tokens::Tokens;
 
-const TITLE: &str = "Account";
-
-pub(super) fn page(user: Author, sign_out: Entity<SignOutButton>) -> SettingPage {
-    SettingPage::new(TITLE).group(
-        SettingGroup::new()
-            .item(SettingItem::render(move |_, _, _| profile(&user)).keywords([TITLE, "Profile"]))
-            .item(
-                SettingItem::render(move |_, _, _| sign_out.clone())
-                    .keywords([TITLE, "Sign Out", "Log Out"]),
-            ),
-    )
+pub(super) fn sections(
+    user: &Author,
+    sign_out: &Entity<SignOutButton>,
+    query: &str,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if matches_query(query, &["account", "profile", user.name.as_ref()]) {
+        out.push(section(None, vec![profile(user, cx)], cx));
+    }
+    if matches_query(query, &["account", "session", "sign out", "log out"]) {
+        out.push(section(
+            Some("Session"),
+            vec![
+                row(
+                    "Sign out",
+                    Some("Disconnect this device and return to the login screen."),
+                    sign_out.clone(),
+                    cx,
+                )
+                .into_any_element(),
+            ],
+            cx,
+        ));
+    }
+    out
 }
 
-fn profile(user: &Author) -> Div {
+fn profile(user: &Author, cx: &App) -> AnyElement {
+    let t = Tokens::get(cx);
     h_flex()
-        .gap_3()
-        .child(UserAvatar::new(user.name.clone(), user.avatar.clone()))
+        .w_full()
+        .px(px(18.))
+        .py(px(16.))
+        .gap(px(14.))
+        .items_center()
+        .child(UserAvatar::new(user.name.clone(), user.avatar.clone()).size(px(48.)))
         .child(
-            div()
+            v_flex()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .font_semibold()
-                .child(user.name.clone()),
+                .gap(px(2.))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.ink)
+                        .child(user.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(t.ink_muted)
+                        .child("Signed in on this device"),
+                ),
         )
-        .child(
-            Button::new("edit-settings-profile")
-                .outline()
-                .small()
-                .label("Edit")
-                .tab_stop(false),
-        )
+        .into_any_element()
 }

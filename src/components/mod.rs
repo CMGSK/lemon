@@ -1,7 +1,9 @@
+mod call_bar;
 mod call_controls;
 pub mod channel_list;
 pub mod chat;
 mod context_menu;
+mod dock;
 pub mod emoji_text;
 mod friends;
 pub mod guild_rail;
@@ -12,8 +14,8 @@ pub mod login;
 pub mod main_view;
 mod member_list;
 mod modal_overlay;
-mod mute_buttons;
-mod noise_suppression_button;
+mod pane_header;
+pub(crate) mod perf_hud;
 mod presence;
 mod presence_avatar;
 mod profile_card;
@@ -21,19 +23,21 @@ mod profile_trigger;
 mod settings_overlay;
 mod share_settings_menu;
 pub(crate) mod sign_out_button;
+pub(crate) mod smooth_scroll;
 mod stream_stats;
 #[cfg(target_os = "linux")]
 mod stream_surface;
 mod stream_volume;
-pub mod theme_toggle;
 pub mod user_avatar;
-mod user_panel;
+mod user_dock;
 mod video_overlay;
 mod voice_member_card;
 mod voice_members;
+mod voice_panel;
 pub mod voice_view;
 mod window_focus;
 
 use gpui_kit::{App, ClickEvent, Window};
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;

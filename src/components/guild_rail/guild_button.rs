@@ -1,31 +1,36 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, tooltip::Tooltip};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::ClickHandler;
+use crate::components::{ClickHandler, HoverHandler};
+use crate::design::tokens::Tokens;
 
-const SIZE: f32 = 48.;
+pub const TILE: f32 = 42.;
+pub const RADIUS: f32 = 13.;
 
+/// A server as a glass squircle: its icon, or its initials on its own tint,
+/// with a marker pill that springs open while the server is open.
 #[derive(IntoElement)]
 pub struct GuildButton {
-    id: ElementId,
+    index: usize,
     name: SharedString,
     icon: Option<SharedString>,
-    symbol: Option<IconName>,
+    hue: f32,
     selected: bool,
     on_click: Option<ClickHandler>,
+    on_hover: Option<HoverHandler>,
 }
 
 impl GuildButton {
-    pub fn new(id: impl Into<ElementId>, name: SharedString, icon: Option<SharedString>) -> Self {
+    pub fn new(index: usize, name: SharedString, icon: Option<SharedString>, hue: f32) -> Self {
         Self {
-            id: id.into(),
+            index,
             name,
             icon,
-            symbol: None,
+            hue,
             selected: false,
             on_click: None,
+            on_hover: None,
         }
     }
 
@@ -46,21 +51,23 @@ impl GuildButton {
         self.on_click = Some(Box::new(handler));
         self
     }
+
+    pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Box::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for GuildButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let group = SharedString::from(format!("guild-button-{}", self.id));
-        let (background, foreground) = if self.selected {
-            (theme.primary, theme.primary_foreground)
-        } else {
-            (theme.secondary, theme.secondary_foreground)
-        };
-        let picture = match (self.icon, self.symbol) {
-            (_, Some(symbol)) => Icon::new(symbol).size(px(24.)).into_any_element(),
-            (Some(url), None) => img(url)
+        let t = Tokens::get(cx);
+        let radius = t.radius(RADIUS);
+        let (fill, ink) = t.tint(self.hue);
+        let picture = match self.icon {
+            Some(url) => img(url)
+                .id(("guild-icon", self.index))
                 .size_full()
+                .rounded(radius)
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             (None, None) => div()
@@ -68,46 +75,34 @@ impl RenderOnce for GuildButton {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_sm()
-                .font_semibold()
+                .bg(fill)
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(ink)
                 .child(initials(&self.name))
                 .into_any_element(),
         };
-        let pill = div().w_1().rounded_r_md().bg(theme.foreground).map(|pill| {
-            if self.selected {
-                pill.h_10()
-            } else {
-                pill.h_0().group_hover(group.clone(), |pill| pill.h_5())
-            }
-        });
+        let marker = if self.selected { 24. } else { 0. };
         let tile = div()
-            .size(px(SIZE))
-            .flex()
-            .items_center()
-            .justify_center()
+            .size_full()
+            .rounded(radius)
             .overflow_hidden()
-            .bg(background)
-            .text_color(foreground)
-            .map(|tile| {
-                if self.selected {
-                    tile.rounded_xl()
-                } else {
-                    tile.rounded_full()
-                        .group_hover(group.clone(), |tile| tile.rounded_xl())
-                }
-            })
-            .child(picture);
+            .child(picture)
+            // Drawn over the picture, so the bevel sits on icons too.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .shadow(vec![t.bevel(), t.edge()]),
+            );
         let name = self.name;
-
         div()
-            .id(self.id)
-            .group(group)
             .relative()
             .w_full()
             .flex_none()
             .flex()
             .justify_center()
-            .cursor_pointer()
             .child(
                 div()
                     .absolute()
@@ -116,11 +111,34 @@ impl RenderOnce for GuildButton {
                     .bottom_0()
                     .flex()
                     .items_center()
-                    .child(pill),
+                    .child(
+                        div()
+                            .w(px(4.))
+                            .h(px(marker))
+                            .rounded_r(t.radius(4.))
+                            .bg(t.ink)
+                            .with_spring(
+                                ("guild-marker", self.index),
+                                SpringAnimation::new(SpringConfig::new(520., 32., 1.))
+                                    .to(px(marker)),
+                                |pill, height| pill.h(height),
+                            ),
+                    ),
             )
-            .child(tile)
-            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-            .when_some(self.on_click, |this, handler| this.on_click(handler))
+            .child(
+                div()
+                    .id(("guild", self.index))
+                    .relative()
+                    .size(px(TILE))
+                    .cursor_pointer()
+                    .when(!self.selected, |tile| {
+                        tile.opacity(0.85).hover(|tile| tile.opacity(1.))
+                    })
+                    .child(tile)
+                    .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                    .when_some(self.on_click, |this, handler| this.on_click(handler))
+                    .when_some(self.on_hover, |this, handler| this.on_hover(handler)),
+            )
     }
 }
 

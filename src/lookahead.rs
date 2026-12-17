@@ -1,0 +1,68 @@
+//! What the app fetches before it is asked to show it: a channel's newest
+//! messages, a guild's channels and someone's profile, each kept briefly so
+//! that pointing at something and then opening it sends one request.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::api::{ChannelId, ChannelTree, GuildId, Profile, Session, UserId};
+use crate::components::chat::{NewestPage, newest_page};
+use crate::prefetch::{self, Pending, Prefetch};
+
+/// Messages go stale fast, but each live event for a channel also drops
+/// its page.
+const PAGES: (usize, Duration) = (16, Duration::from_secs(30));
+const TREES: (usize, Duration) = (16, Duration::from_secs(60));
+const PROFILES: (usize, Duration) = (64, Duration::from_secs(120));
+
+pub struct Lookahead {
+    session: Session,
+    pages: Prefetch<ChannelId, Vec<crate::api::Message>>,
+    trees: Prefetch<GuildId, Arc<ChannelTree>>,
+    profiles: Prefetch<(GuildId, UserId), Arc<Profile>>,
+}
+
+impl Lookahead {
+    pub fn new(session: Session) -> Self {
+        Self {
+            session,
+            pages: Prefetch::new(PAGES.0, PAGES.1),
+            trees: Prefetch::new(TREES.0, TREES.1),
+            profiles: Prefetch::new(PROFILES.0, PROFILES.1),
+        }
+    }
+
+    pub fn newest(&mut self, channel: &ChannelId) -> NewestPage {
+        let session = &self.session;
+        self.pages
+            .get(channel.clone(), || newest_page(session, channel))
+    }
+
+    /// A message in `channel` was sent, edited or deleted, so the page
+    /// fetched for it no longer shows it as it is.
+    pub fn channel_changed(&mut self, channel: &ChannelId) {
+        self.pages.forget(channel);
+    }
+
+    /// `guild`'s channels, and the last ones known to show until they land.
+    pub fn tree(
+        &mut self,
+        guild: &GuildId,
+    ) -> (Pending<Arc<ChannelTree>>, Option<Arc<ChannelTree>>) {
+        let session = self.session.clone();
+        let id = guild.clone();
+        let tree = self.trees.get(guild.clone(), move || {
+            prefetch::request(async move { session.channels(&id).await.map(Arc::new) })
+        });
+        let stale = tree.peek().is_none().then(|| self.trees.last(guild));
+        (tree, stale.flatten())
+    }
+
+    pub fn profile(&mut self, guild: &GuildId, user: &UserId) -> Pending<Arc<Profile>> {
+        let session = self.session.clone();
+        let (guild, user) = (guild.clone(), user.clone());
+        self.profiles.get((guild.clone(), user.clone()), move || {
+            prefetch::request(async move { session.profile(&guild, &user).await.map(Arc::new) })
+        })
+    }
+}

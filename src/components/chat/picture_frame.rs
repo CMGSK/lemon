@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use super::picture::Picture;
 use crate::components::context_menu::image_menu;
+use crate::design::tokens::Tokens;
 
 pub type ImagePreviewHandler = Rc<dyn Fn(ImagePreview, &mut App)>;
 
@@ -31,7 +32,7 @@ impl PictureFrame {
             id: id.into(),
             picture,
             playing: false,
-            radius: px(6.),
+            radius: px(12.),
             on_preview: None,
             message_text: None,
         }
@@ -69,23 +70,34 @@ impl RenderOnce for PictureFrame {
         } = self.picture;
         let muted = cx.theme().muted_foreground;
         let frame = move |url: SharedString| img(url).size_full().object_fit(ObjectFit::Cover);
-        let url = match (self.playing, animated) {
-            (true, Some(animated)) => animated,
-            _ => still.clone(),
-        };
+        // The animation plays over the still, which shows through while it
+        // loads: `img` draws nothing for its first moments.
+        let playing = self.playing.then_some(animated).flatten().map(|animated| {
+            frame(animated)
+                // `img` keeps its current frame in element state, which needs an id.
+                .id("playing")
+                .absolute()
+                .inset_0()
+        });
         let preview = still.clone();
         let original = full
             .clone()
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| preview.clone());
         let image_name = name.clone();
+        let radius = if Tokens::get(cx).look.rounded_edges {
+            self.radius
+        } else {
+            px(0.)
+        };
         let frame = div()
             .id(self.id)
             .w(size.width)
             .h(size.height)
             .flex_none()
+            .relative()
             .overflow_hidden()
-            .rounded(self.radius)
+            .rounded(radius)
             .bg(cx.theme().muted)
             .when_some(
                 full.zip(self.on_preview),
@@ -96,26 +108,21 @@ impl RenderOnce for PictureFrame {
                     })
                 },
             )
-            .when(!url.is_empty(), |this| {
-                this.child(
-                    frame(url)
-                        // `img` keeps its current frame in element state, which needs an id.
-                        .id("picture")
-                        .with_loading(move || frame(still.clone()).into_any_element())
-                        .with_fallback(move || {
-                            div()
-                                .size_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .p_2()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(name.clone())
-                                .into_any_element()
-                        }),
-                )
-            });
+            .when(!still.is_empty(), |this| {
+                this.child(frame(still).id("picture").with_fallback(move || {
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_2()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(name.clone())
+                        .into_any_element()
+                }))
+            })
+            .children(playing);
         match self.message_text {
             Some(text) => image_menu(frame, text, image_name, original, preview).into_any_element(),
             None => frame.into_any_element(),

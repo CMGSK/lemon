@@ -1,19 +1,17 @@
-use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use super::timeline::Author;
 use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
+use crate::design::tokens::Tokens;
 
-/// `--message-line-height`, 1.375rem.
-const LINE_HEIGHT: Rems = Rems(1.375);
-const NAME_SIZE: Rems = Rems(1.);
-/// `--message-timestamp-font-size`.
-const TIME_SIZE: Rems = Rems(0.75);
+const LINE_HEIGHT: Pixels = px(22.);
+const NAME_SIZE: Pixels = px(14.5);
+const TIME_SIZE: Pixels = px(11.5);
 
-/// A message group's author and time, sharing a baseline as Fluxer's
-/// `align-items: baseline` puts them.
+/// A message group's author and time, sharing a baseline.
 #[derive(IntoElement)]
 pub struct AuthorLine {
     author: Author,
@@ -43,23 +41,16 @@ impl RenderOnce for AuthorLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // gpui gives flex no text baselines, so `items_baseline` would line up
         // the boxes' bottoms; the time moves down to the name's baseline.
-        let rem = window.rem_size();
-        let line_height = LINE_HEIGHT.to_pixels(rem);
-        let shift = baseline(
-            FontWeight::MEDIUM,
-            NAME_SIZE.to_pixels(rem),
-            line_height,
-            window,
-        ) - baseline(
-            FontWeight::NORMAL,
-            TIME_SIZE.to_pixels(rem),
-            line_height,
-            window,
-        );
+        let t = Tokens::get(cx);
+        let (ink, faint) = (t.ink, t.ink_faint);
+        let line_height = LINE_HEIGHT;
+        let shift = baseline(FontWeight::SEMIBOLD, NAME_SIZE, line_height, window)
+            - baseline(FontWeight::NORMAL, TIME_SIZE, line_height, window);
         let name = div()
             .id("author-name")
             .text_size(NAME_SIZE)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(ink)
             .child(EmojiText::new(self.author.name.clone()));
         let name = match self.on_profile {
             Some(on_profile) => self
@@ -82,7 +73,7 @@ impl RenderOnce for AuthorLine {
                     .relative()
                     .top(shift)
                     .text_size(TIME_SIZE)
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(faint)
                     .child(self.time),
             )
     }
