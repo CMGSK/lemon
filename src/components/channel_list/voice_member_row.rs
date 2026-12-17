@@ -54,8 +54,9 @@ impl RenderOnce for VoiceMemberRow {
         let t = Tokens::get(cx);
         let (hover, ink, faint, online, danger) = (t.hover, t.ink, t.ink_faint, t.online, t.danger);
         let ring = px(AVATAR + 2. * OUTLINE);
-        let avatar =
-            UserAvatar::new(self.author.name.clone(), self.author.avatar.clone()).size(px(AVATAR));
+        let avatar = UserAvatar::new(self.author.name.clone(), self.author.avatar.clone())
+            .playing(self.speaking)
+            .size(px(AVATAR));
         let row = opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
             .flex()
             .items_center()

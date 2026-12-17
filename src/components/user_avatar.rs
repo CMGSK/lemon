@@ -1,6 +1,6 @@
 use gpui_kit::*;
 
-use crate::api::AvatarUrls;
+use crate::api::ImageUrls;
 use crate::design::{hue, tokens::Tokens};
 
 /// How round an avatar's corners are, as a share of its size.
@@ -22,8 +22,8 @@ pub struct AvatarSource {
     pub animated: Option<SharedString>,
 }
 
-impl From<AvatarUrls> for AvatarSource {
-    fn from(urls: AvatarUrls) -> Self {
+impl From<ImageUrls> for AvatarSource {
+    fn from(urls: ImageUrls) -> Self {
         Self {
             still: urls.still.into(),
             animated: urls.animated.map(Into::into),

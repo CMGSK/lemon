@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{h_flex, skeleton::Skeleton, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -16,7 +17,7 @@ use crate::components::presence::Presence;
 use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_trigger::ProfileRequested;
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::components::user_avatar::{UserAvatar, corner};
+use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
 use crate::design::surface::raised;
 use crate::design::tokens::Tokens;
 use crate::guild_roles::GuildRoles;
@@ -46,8 +47,8 @@ pub(super) struct ProfileCard {
     /// `None` when it isn't known.
     presence: Option<Presence>,
     profile: Loadable<Arc<Profile>>,
-    banner: Option<SharedString>,
-    roles: Option<Entity<GuildRoles>>,
+    banner: Option<AvatarSource>,
+    roles: Entity<GuildRoles>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     _load: Option<Task<()>>,
@@ -113,16 +114,26 @@ impl ProfileCard {
             .child(
                 div()
                     .h(px(BANNER_HEIGHT))
+                    .relative()
                     .rounded_t(card_r)
                     .overflow_hidden()
                     .bg(color.map_or(t.well, |color| rgb(color).into()))
-                    .children(self.banner.clone().map(|banner| {
-                        img(banner)
-                            .id("banner")
-                            .size_full()
-                            .rounded_t(card_r)
-                            .object_fit(ObjectFit::Cover)
-                    })),
+                    .when_some(self.banner.clone(), |header, banner| {
+                        let picture = |url: SharedString| {
+                            img(url)
+                                .absolute()
+                                .inset_0()
+                                .rounded_t(card_r)
+                                .object_fit(ObjectFit::Cover)
+                        };
+                        // The animation plays over the still, which shows
+                        // through while it loads.
+                        header.child(picture(banner.still)).children(
+                            banner
+                                .animated
+                                .map(|animated| picture(animated).id("banner")),
+                        )
+                    }),
             )
             .child(
                 div()

@@ -19,7 +19,7 @@ pub(crate) use share_limits::ShareLimits;
 pub use attachment_limits::AttachmentLimits;
 
 pub use captcha::CaptchaError;
-pub use client::{Authenticated, AvatarUrls, Client, LoginOutcome, Media, Session, TotpChallenge};
+pub use client::{Authenticated, Client, ImageUrls, LoginOutcome, Media, Session, TotpChallenge};
 pub use embed::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
 pub use error::{ApiError, Error, Result};
 pub use gateway::{Gateway, GatewayEvent, MemberSearch, MessageEvent, VoiceServer, VoiceSession};

@@ -43,9 +43,24 @@ pub struct Client {
 #[derive(Clone)]
 pub struct Media(Arc<str>);
 
-pub struct AvatarUrls {
+/// An uploaded image as a still, and as a GIF too when it was uploaded
+/// animated.
+pub struct ImageUrls {
     pub still: String,
     pub animated: Option<String>,
+}
+
+impl ImageUrls {
+    /// The image at `base`, named by `hash`, sized to `pixels`.
+    fn of(base: &str, hash: &str, pixels: u32) -> Self {
+        Self {
+            still: format!("{base}.webp?size={pixels}&animated=false"),
+            // An `a_` hash marks an animated upload.
+            animated: hash
+                .starts_with("a_")
+                .then(|| format!("{base}.gif?size={pixels}")),
+        }
+    }
 }
 
 const AVATAR_PIXELS: u32 = 80;
@@ -58,16 +73,10 @@ impl Media {
         Self(base.trim_end_matches('/').into())
     }
 
-    pub fn avatar(&self, user: &User) -> Option<AvatarUrls> {
+    pub fn avatar(&self, user: &User) -> Option<ImageUrls> {
         let hash = user.avatar.as_deref()?;
         let base = format!("{}/avatars/{}/{hash}", self.0, user.id.as_str());
-        Some(AvatarUrls {
-            still: format!("{base}.webp?size={AVATAR_PIXELS}&animated=false"),
-            // An `a_` hash marks an animated upload.
-            animated: hash
-                .starts_with("a_")
-                .then(|| format!("{base}.gif?size={AVATAR_PIXELS}")),
-        })
+        Some(ImageUrls::of(&base, hash, AVATAR_PIXELS))
     }
 
     pub fn guild_icon(&self, guild: &Guild) -> Option<String> {
@@ -88,18 +97,17 @@ impl Media {
         ))
     }
 
-    pub fn profile_banner(&self, profile: &Profile, guild: Option<&GuildId>) -> Option<String> {
+    pub fn profile_banner(&self, profile: &Profile, guild: &GuildId) -> Option<ImageUrls> {
         let (media, user) = (&self.0, profile.user.id.as_str());
-        let path = match profile.banner()? {
-            ProfileBanner::User(hash) => format!("{media}/banners/{user}/{hash}"),
+        let (path, hash) = match profile.banner()? {
+            ProfileBanner::User(hash) => (format!("{media}/banners/{user}/{hash}"), hash),
             ProfileBanner::Guild(hash) => {
-                let guild = guild?.as_str();
-                format!("{media}/guilds/{guild}/users/{user}/banners/{hash}")
+                let guild = guild.as_str();
+                let path = format!("{media}/guilds/{guild}/users/{user}/banners/{hash}");
+                (path, hash)
             }
         };
-        Some(format!(
-            "{path}.webp?size={PROFILE_BANNER_PIXELS}&animated=false"
-        ))
+        Some(ImageUrls::of(&path, hash, PROFILE_BANNER_PIXELS))
     }
 }
 
@@ -581,6 +589,28 @@ mod tests {
     use std::net::TcpListener;
 
     use super::*;
+
+    #[test]
+    fn animated_banners_come_as_a_still_and_a_gif() {
+        let profile: Profile = serde_json::from_value(json!({
+            "user": {"id": "1", "username": "aria"},
+            "user_profile": {"bio": null, "pronouns": null, "banner": "a_moves", "accent_color": null},
+            "guild_member": null, "guild_member_profile": null,
+        }))
+        .expect("profile");
+        let guild = serde_json::from_value(json!("9")).expect("guild");
+        let banner = Media::new("https://media.test/")
+            .profile_banner(&profile, &guild)
+            .expect("a banner");
+        assert_eq!(
+            banner.still,
+            "https://media.test/banners/1/a_moves.webp?size=600&animated=false"
+        );
+        assert_eq!(
+            banner.animated.as_deref(),
+            Some("https://media.test/banners/1/a_moves.gif?size=600")
+        );
+    }
 
     #[tokio::test]
     async fn multipart_upload_streams_the_file_from_the_start_on_each_attempt() {

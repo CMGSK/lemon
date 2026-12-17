@@ -262,7 +262,11 @@ fn avatar(author: &Author, speaking: bool, cx: &App) -> Div {
     div()
         .relative()
         .size(px(AVATAR))
-        .child(UserAvatar::new(author.name.clone(), author.avatar.clone()).size(px(AVATAR)))
+        .child(
+            UserAvatar::new(author.name.clone(), author.avatar.clone())
+                .playing(speaking)
+                .size(px(AVATAR)),
+        )
         .when(speaking, |avatar| {
             avatar.child(
                 div()
