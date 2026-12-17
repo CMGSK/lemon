@@ -622,11 +622,19 @@ impl Render for ChannelView {
         v_flex()
             .size_full()
             .min_w_0()
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
+                let at = window.mouse_position();
+                let paths = dropped.paths().to_vec();
+                this.composer.update(cx, |composer, cx| {
+                    composer.drop_files(paths, at, window, cx)
+                });
+            }))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(0.6))
                     .child(self.render_messages(window, cx))
                     .children(self.render_history_banner(cx)),
             )

@@ -1,3 +1,4 @@
+mod attachment_tray;
 mod author_line;
 mod channel_view;
 mod channel_welcome;
@@ -8,6 +9,7 @@ pub(super) mod clipboard;
 mod composer;
 mod content;
 mod day_divider;
+mod draft_attachment;
 mod embed;
 mod embed_card;
 mod embed_media;
@@ -27,6 +29,7 @@ mod scrub_track;
 mod send_queue;
 mod theater;
 mod timeline;
+mod tray_physics;
 mod watched_clip;
 
 pub use channel_view::{ChannelView, NewestPage, newest_page};
