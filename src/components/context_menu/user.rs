@@ -1,8 +1,9 @@
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Div, Stateful, WeakEntity};
 
-use crate::api::{RelationshipKind, UserId};
+use super::style::{card, row};
 use crate::components::chat::Author;
 use crate::components::friends::FriendsView;
 
@@ -27,15 +28,15 @@ impl UserMenu {
         user: &Author,
         show_watch_stream: bool,
     ) -> ContextMenu<Stateful<Div>> {
-        let actions = self.clone();
-        let user = user.id.clone();
-        element.context_menu(move |menu, _, cx| {
-            menu.when(show_watch_stream, |menu| {
-                menu.item(PopupMenuItem::new("Watch Stream").disabled(true))
-            })
-            .item(PopupMenuItem::new("View Profile").disabled(true))
-            .item(PopupMenuItem::new("Message").disabled(true))
-            .when_some(actions.friend_item(&user, cx), |menu, item| menu.item(item))
+        element.context_menu(move |menu, _, _| {
+            card(menu)
+                .when(show_watch_stream, |menu| {
+                    menu.item(row("Watch stream", IconName::MonitorPlay).disabled())
+                        .separator()
+                })
+                .item(row("View profile", IconName::CircleUser).disabled())
+                .item(row("Message", IconName::MessageCircle).disabled())
+                .item(row("Add friend", IconName::UserPlus).disabled())
         })
     }
 

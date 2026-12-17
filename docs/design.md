@@ -99,6 +99,14 @@ Clicking the summary opens the voice pane. The bar appears only over chat, becau
 - **Call controls** (`call_controls.rs` & `stream_volume.rs`) float in a centered `raised` dock (`BAR_HEIGHT` tall, inset `GUTTER` from the bottom edge so it aligns across the window with `UserDock` and the chat composer). Mute, deafen, and share use the same borderless tinted icon buttons as `CallBar` (plus the stream settings menu), separated by a hairline from a solid `t.danger` disconnect button and — while watching a stream — a red-tinted **Stop watching stream** button right beside it. Stream volume sits in a matching floating card on the right when the watched stream has audio, built on `gpui_base::Slider` with a thin 4px track, 12px thumb, tabular percentage readout, mouse-wheel adjustment, and auto-unmute on drag.
 - **Stats for nerds** (`stream_stats.rs`) is a live telemetry HUD toggled from `VoiceView`'s `PaneHeader` tool slot (matching the chat header's members button) or by clicking the top-left decoder badge (`GPU · AV1 · ...`), with an inline close button inside the card header. It shows status pills (`GPU`/`CPU`, `DMA-BUF`/`SYS MEM`, codec), a 2×2 grid of 36-sample sparkline cards (FPS, Bitrate, Decode time, Jitter), a 4-stage visual frame pipeline (`Recv → Submit → Decode → Shown`), health counter chips (Dropped, Freezes, Packet loss), and compact decoder/audio/connection details.
 
+## Context menus
+
+Right-click menus (`components/context_menu/`) stay on gpui-kit's `PopupMenu`, which handles keyboard navigation, dismissal and placement. `style.rs` draws each row itself:
+
+- **Rows.** A sentence-case label on the left and its Lucide icon on the right, with 7px of padding above and below, so a row is taller than the library default. Every menu goes through `card`, which sets a 220px minimum width.
+- **Groups.** Separators split each menu by kind of action: changing the message, copying it, destroying it. Destructive actions come last, after their own separator, in `t.danger` with a red icon.
+- **Placeholders.** Actions the app can't do yet stay in the menu, disabled and drawn in muted ink. A disabled destructive row is muted too, so it doesn't look ready to use.
+
 ## Performance
 
 The redesign must not cost frames, so:

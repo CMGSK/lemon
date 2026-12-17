@@ -1,6 +1,8 @@
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _};
 use gpui_kit::{App, Context, Div, Entity, Stateful};
 
+use super::style::{card, row};
 use crate::voice::{CallState, ParticipantIdentity, VoiceCall};
 
 pub(in crate::components) fn stream_menu(
@@ -30,15 +32,20 @@ pub(in crate::components) fn stream_menu(
             .ok();
         };
         let stop = run.clone();
-        let mute = if audio.muted { "Unmute" } else { "Mute" };
-        menu.item(
-            PopupMenuItem::new("Stop Watching").on_click(move |_, _, cx| {
-                stop(cx, |call, cx| call.watch(None, cx));
-            }),
-        )
-        .item(PopupMenuItem::new(mute).on_click(move |_, _, cx| {
-            run(cx, VoiceCall::toggle_stream_mute);
-        }))
+        let mute = if audio.muted {
+            row("Unmute", IconName::Volume2)
+        } else {
+            row("Mute", IconName::VolumeX)
+        };
+        card(menu)
+            .item(
+                row("Stop watching", IconName::ScreenShareOff).on_click(move |_, _, cx| {
+                    stop(cx, |call, cx| call.watch(None, cx));
+                }),
+            )
+            .item(mute.on_click(move |_, _, cx| {
+                run(cx, VoiceCall::toggle_stream_mute);
+            }))
     })
 }
 
