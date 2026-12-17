@@ -92,6 +92,7 @@ impl RenderOnce for VoiceMemberRow {
                     .truncate()
                     .text_size(px(13.5))
                     .line_height(px(18.))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(EmojiText::new(self.author.name.clone())),
             )
             .when(self.muted || self.deafened, |row| {

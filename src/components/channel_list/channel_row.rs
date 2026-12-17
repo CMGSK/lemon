@@ -81,12 +81,12 @@ impl RenderOnce for ChannelRow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(14.))
+                    .text_size(px(15.))
                     .line_height(px(20.))
                     .font_weight(if self.selected {
-                        FontWeight::MEDIUM
+                        FontWeight::SEMIBOLD
                     } else {
-                        FontWeight::NORMAL
+                        FontWeight::MEDIUM
                     })
                     .child(self.name),
             )

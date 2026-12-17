@@ -53,7 +53,7 @@ impl RenderOnce for CategoryHeader {
                 .justify_between()
                 .text_size(px(12.))
                 .line_height(px(18.))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink_faint)
                 .hover(move |this| this.text_color(ink))
                 .cursor_pointer()
