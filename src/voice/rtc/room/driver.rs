@@ -40,6 +40,9 @@ pub(super) async fn run(
                     announce_restored(&shared, &event_tx).await;
                 }
                 ev = sub_events.recv() => match ev {
+                    Some(PeerEvent::Connected) if crate::voice::rtc::signal::voice_debug() => {
+                        eprintln!("voice: subscriber peer connected");
+                    }
                     Some(PeerEvent::LocalCandidate(candidate)) => {
                         let signal = shared.state.read().await.signal.clone();
                         send_trickles(&signal, &[candidate], proto::SignalTarget::Subscriber).await;
@@ -100,6 +103,9 @@ pub(super) async fn run(
                     None => break "subscriber peer closed".to_owned(),
                 },
                 ev = pub_events.recv() => match ev {
+                    Some(PeerEvent::Connected) if crate::voice::rtc::signal::voice_debug() => {
+                        eprintln!("voice: publisher peer connected");
+                    }
                     Some(PeerEvent::LocalCandidate(candidate)) => {
                         let signal = shared.state.read().await.signal.clone();
                         send_trickles(&signal, &[candidate], proto::SignalTarget::Publisher).await;
@@ -163,6 +169,9 @@ pub(super) async fn run(
             }
         };
 
+        if crate::voice::rtc::signal::voice_debug() {
+            eprintln!("voice: reconnecting LiveKit room ({reason})");
+        }
         // Retry on a fresh peer. Reusing an unanswered offer could apply
         // a delayed answer to the next negotiation.
         let retrying = restoring.take().is_some();
@@ -338,6 +347,7 @@ async fn handle_signal(
             }
         }
         Message::TrackPublished(resp) => shared.publisher.negotiation.published(resp),
+        Message::RequestResponse(resp) => shared.publisher.negotiation.request_response(resp),
         Message::Update(update) => {
             handle_participant_update(shared, mid_to_pub, update.participants, event_tx).await;
         }

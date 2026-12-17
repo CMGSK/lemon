@@ -201,6 +201,9 @@ impl ActiveCall {
                     None => break,
                 },
                 _ = tick.tick() => self.audio.tick(self.control.active()).await,
+                publication = self.audio.microphone_published() => {
+                    self.audio.finish_microphone(publication).await;
+                }
                 event = room_events.recv() => match event {
                     Some(event) => {
                         if !self.handle(event).await {

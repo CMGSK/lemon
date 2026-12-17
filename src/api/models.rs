@@ -308,6 +308,7 @@ pub struct VoiceState {
     pub guild_id: Option<GuildId>,
     pub channel_id: Option<ChannelId>,
     pub connection_id: Option<String>,
+    pub user_id: Option<UserId>,
     pub member: Option<GuildMember>,
     /// Set by a moderator.
     #[serde(default, rename = "mute")]
