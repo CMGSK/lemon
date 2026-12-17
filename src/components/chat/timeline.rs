@@ -9,6 +9,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use super::clip::{Clip, Playback};
 use super::content::content;
 use super::embed::{self, EmbedView};
+use super::mention::Names;
 use super::picture::{Frame, Picture, Source};
 use super::send_queue::{Nonce, Pending};
 use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
@@ -120,7 +121,11 @@ impl Entry {
         let body = match message.kind {
             MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
             _ if embed::replaces_text(&message.content, &message.embeds) => None,
-            _ if !message.content.is_empty() => Some(Body::Text(content(&message, roles))),
+            _ if !message.content.is_empty() => Some(Body::Text(content(
+                &message.content,
+                &Names::sent(&message),
+                roles,
+            ))),
             _ if !message.attachments.is_empty() || !embeds.is_empty() => None,
             _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
         };
@@ -151,7 +156,7 @@ impl Entry {
         }
     }
 
-    fn pending(author: Author, send: &Pending) -> Self {
+    fn pending(author: Author, send: &Pending, roles: &Roles) -> Self {
         let attachments: Vec<Attachment> = send
             .submission
             .uploads
@@ -174,7 +179,10 @@ impl Entry {
         Self {
             author,
             by_webhook: false,
-            body: (!text.is_empty()).then(|| Body::Text(Rich::plain(text.clone()))),
+            body: (!text.is_empty()).then(|| {
+                let names = Names::drafted(&send.submission.mentioned);
+                Body::Text(content(text, &names, roles))
+            }),
             source_text: text.clone(),
             attachments,
             embeds: Vec::new(),
@@ -240,7 +248,11 @@ impl Timeline {
         let mut changed = Vec::new();
         for (index, entry) in self.entries.iter_mut().enumerate() {
             if let Some(message) = &entry.mentions_roles {
-                entry.body = Some(Body::Text(content(message, roles)));
+                entry.body = Some(Body::Text(content(
+                    &message.content,
+                    &Names::sent(message),
+                    roles,
+                )));
                 changed.push(index);
             }
         }
@@ -359,7 +371,8 @@ impl Timeline {
     }
 
     pub fn push_pending(&mut self, author: Author, send: &Pending) {
-        self.entries.push_back(Entry::pending(author, send));
+        self.entries
+            .push_back(Entry::pending(author, send, &self.roles));
     }
 
     pub fn confirm(
@@ -572,6 +585,8 @@ pub(super) fn time_label(timestamp: Timestamp) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::super::composer::Submit;
+    use super::super::mention::Named;
+    use super::super::mention::tests::unpadded;
     use crate::markup::SpanKind;
     use gpui_kit::{px, size};
     use serde_json::json;
@@ -602,6 +617,7 @@ mod tests {
         let send = Pending::new(Submit {
             text: text.to_owned().into(),
             uploads: Vec::new(),
+            mentioned: Vec::new(),
         });
         timeline.push_pending(me(), &send);
         send.nonce
@@ -696,6 +712,18 @@ mod tests {
         pending(&mut timeline, "on its way");
         timeline.restart(page(&[("20", "x")]), &media());
         assert_eq!(texts(&timeline), ["x", "on its way"]);
+    }
+
+    #[test]
+    fn a_sending_message_names_who_it_mentions() {
+        let mut timeline = Timeline::default();
+        let send = Pending::new(Submit {
+            text: "hi <@7>".into(),
+            uploads: Vec::new(),
+            mentioned: vec![Named::pill("<@7>", "@Ami").expect("a user pill")],
+        });
+        timeline.push_pending(me(), &send);
+        assert_eq!(unpadded(&texts(&timeline)[0]), "hi @Ami");
     }
 
     #[test]
@@ -981,6 +1009,7 @@ mod tests {
         let mut send = Pending::new(Submit {
             text: "".into(),
             uploads,
+            mentioned: Vec::new(),
         });
         send.error = Some("offline".into());
         timeline.push_pending(me(), &send);

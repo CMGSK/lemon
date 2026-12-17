@@ -16,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::clipboard;
+use super::mention::Named;
 use super::mention_completion::MentionCompletion;
 use super::mention_picker::MentionPicker;
 use super::mention_query::{Query, active_query};
@@ -85,6 +86,8 @@ enum AttachmentBatch {
 pub struct Submit {
     pub text: SharedString,
     pub uploads: Vec<AttachmentUpload>,
+    /// The users its pills named, so it reads the same while it sends.
+    pub mentioned: Vec<Named>,
 }
 
 impl EventEmitter<Submit> for Composer {}
@@ -280,7 +283,13 @@ impl Composer {
     }
 
     fn submit_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.input.read(cx).value();
+        let input = self.input.read(cx);
+        let value = input.value();
+        let mentioned = input
+            .tokens()
+            .iter()
+            .filter_map(|pill| Named::pill(pill.token().text(), pill.token().label()))
+            .collect();
         let uploads = self
             .attachments
             .drain(..)
@@ -294,6 +303,7 @@ impl Composer {
         cx.emit(Submit {
             text: rewrite(value.trim(), &AppSettings::get(cx).links).into(),
             uploads,
+            mentioned,
         });
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
