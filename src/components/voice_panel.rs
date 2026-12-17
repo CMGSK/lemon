@@ -1,41 +1,81 @@
-//! "Voice connected": where your call is, with noise suppression and hang
-//! up, and quick tiles for sharing your screen, its stream settings, and the
-//! call itself.
+//! "Voice connected": where your call is and how long it has run, with noise
+//! suppression and hang up; then who is in it, a meter that moves while they
+//! talk, and screen sharing with its stream settings.
+//!
+//! Its own view, so speaking changes and the clock re-render the panel, not
+//! the dock.
+
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::ClickHandler;
+use crate::components::call_faces::call_faces;
 use crate::components::share_settings_menu;
+use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use crate::design::surface::{Tip as _, capsule, icon_button, plain_button, toggled};
 use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::waveform::Waveform;
 use crate::voice::{CallState, Sharing, VoiceCall, denoise};
 
-#[derive(IntoElement)]
+const TILE: f32 = 34.;
+
 pub struct VoicePanel {
     call: Entity<VoiceCall>,
+    voice: Entity<VoiceMembers>,
+    /// The server the call is in, which can differ from the one open.
     guild: SharedString,
-    on_show: ClickHandler,
+    joined: Instant,
+    _subscriptions: [Subscription; 3],
+    _clock: Task<()>,
 }
+
+/// Asks to show the call in the content sheet.
+pub struct ShowCall;
+
+impl EventEmitter<ShowCall> for VoicePanel {}
 
 impl VoicePanel {
     pub fn new(
         call: Entity<VoiceCall>,
+        voice: Entity<VoiceMembers>,
         guild: SharedString,
-        on_show: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        cx: &mut Context<Self>,
     ) -> Self {
+        let speaking = call.read(cx).speaking_state().clone();
+        let subscriptions = [
+            cx.observe(&call, |_, _, cx| cx.notify()),
+            cx.observe(&speaking, |_, _, cx| cx.notify()),
+            cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
+                if event.affects_channel(this.call.read(cx).channel_id()) {
+                    cx.notify();
+                }
+            }),
+        ];
+        // The timer ticks once a second; nothing else animates while quiet.
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             call,
+            voice,
             guild,
-            on_show: Box::new(on_show),
+            joined: Instant::now(),
+            _subscriptions: subscriptions,
+            _clock: clock,
         }
     }
 }
 
-impl RenderOnce for VoicePanel {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Render for VoicePanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
         let state = self.call.read(cx);
         let (title, color, icon) = match state.state() {
@@ -47,44 +87,50 @@ impl RenderOnce for VoicePanel {
             CallState::Failed(error) => error.clone(),
             _ => format!("{} / {}", state.name(), self.guild).into(),
         };
+        let elapsed =
+            matches!(state.state(), CallState::Live(_)).then(|| clock(self.joined.elapsed()));
         let sharing = match state.state() {
             CallState::Live(live) => Some(live.sharing()),
             _ => None,
         };
         let share_on = sharing.is_some_and(|sharing| sharing != Sharing::Off);
+        let speaking = state.speaking_state().read(cx);
+        let members = self.voice.read(cx).in_call(state);
+        let talking = members
+            .iter()
+            .any(|member| speaking.contains(&member.connection_id));
+        let faces = call_faces(&members, speaking, cx);
         let suppress = denoise::active();
-        let danger = t.danger;
+        let (danger, hover) = (t.danger, t.hover);
         let (share, leave) = (self.call.clone(), self.call.clone());
 
-        div()
+        let header = div()
             .flex()
-            .flex_col()
+            .items_center()
             .gap(px(10.))
-            .p(px(10.))
-            .pb(px(12.))
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .gap(px(10.))
+                    .justify_center()
+                    .size(px(32.))
+                    .rounded(t.radius(10.))
+                    .bg(color.opacity(0.16))
+                    .text_color(color)
+                    .child(Icon::new(icon).size(px(16.))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         div()
                             .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(32.))
-                            .rounded(t.radius(10.))
-                            .bg(color.opacity(0.16))
-                            .text_color(color)
-                            .child(Icon::new(icon).size(px(16.))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
+                            .items_baseline()
+                            .gap(px(6.))
                             .child(
                                 div()
                                     .text_size(px(13.))
@@ -92,41 +138,83 @@ impl RenderOnce for VoicePanel {
                                     .text_color(color)
                                     .child(title),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(t.ink_faint)
-                                    .truncate()
-                                    .child(detail),
-                            ),
+                            .when_some(elapsed, |line, elapsed| {
+                                line.child(
+                                    div()
+                                        .font_family("IBM Plex Mono")
+                                        .text_size(px(10.5))
+                                        .text_color(t.ink_faint)
+                                        .child(elapsed),
+                                )
+                            }),
                     )
                     .child(
-                        toggled(
-                            icon_button("noise-suppression", IconName::AudioWaveform, cx),
-                            suppress,
-                            t.online,
-                        )
-                        .tip(if suppress {
-                            "Noise suppression on"
-                        } else {
-                            "Noise suppression off"
-                        })
-                        .on_click(move |_, window, _| {
-                            denoise::set_active(!suppress);
-                            window.refresh();
-                        }),
-                    )
-                    .child(
-                        plain_button("hang-up", IconName::PhoneOff, cx)
-                            .hover(move |s| s.bg(danger.opacity(0.16)).text_color(danger))
-                            .tip("Disconnect")
-                            .on_click(move |_, _, cx| leave.update(cx, |call, cx| call.leave(cx))),
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(t.ink_faint)
+                            .truncate()
+                            .child(detail),
                     ),
             )
             .child(
+                toggled(
+                    icon_button("noise-suppression", IconName::AudioWaveform, cx),
+                    suppress,
+                    t.online,
+                )
+                .tip(if suppress {
+                    "Noise suppression on"
+                } else {
+                    "Noise suppression off"
+                })
+                .on_click(move |_, window, _| {
+                    denoise::set_active(!suppress);
+                    window.refresh();
+                }),
+            )
+            .child(
+                plain_button("hang-up", IconName::PhoneOff, cx)
+                    .hover(move |s| s.bg(danger.opacity(0.16)).text_color(danger))
+                    .tip("Disconnect")
+                    .on_click(move |_, _, cx| leave.update(cx, |call, cx| call.leave(cx))),
+            );
+
+        let room = div()
+            .id("show-call")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.))
+            .h(px(TILE))
+            .px(px(6.))
+            .rounded(t.radius(CONTROL_RADIUS + 1.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tip("Show call")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCall)))
+            .child(faces)
+            .child(div().flex_1())
+            .child(Waveform {
+                talking,
+                bars: 9,
+                height: 16.,
+                id: "voice-panel-wave",
+            });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(10.))
+            .pb(px(10.))
+            .child(header)
+            .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap(px(6.))
+                    .child(room)
                     .child(
                         tile(
                             "share-tile",
@@ -158,17 +246,12 @@ impl RenderOnce for VoicePanel {
                     .child(
                         capsule(div(), cx)
                             .flex()
-                            .flex_1()
+                            .flex_none()
                             .items_center()
                             .justify_center()
-                            .h(px(34.))
+                            .size(px(TILE))
                             .rounded(t.radius(CONTROL_RADIUS + 1.))
                             .child(share_settings_menu::button(&self.call)),
-                    )
-                    .child(
-                        tile("show-call", IconName::LayoutGrid, false, cx)
-                            .tip("Show call")
-                            .on_click(self.on_show),
                     ),
             )
     }
@@ -179,9 +262,33 @@ fn tile(id: &'static str, icon: IconName, on: bool, cx: &App) -> Stateful<Div> {
     let t = Tokens::get(cx);
     let (lift, ink) = (t.ink.opacity(0.06), t.ink);
     let tile = capsule(plain_button(id, icon, cx), cx)
-        .flex_1()
-        .h(px(34.))
+        .flex_none()
+        .size(px(TILE))
         .rounded(t.radius(CONTROL_RADIUS + 1.))
         .hover(move |s| s.bg(lift).text_color(ink));
     toggled(tile, on, t.online)
+}
+
+/// `m:ss`, or `h:mm:ss` past an hour.
+fn clock(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs();
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clock;
+    use std::time::Duration;
+
+    #[test]
+    fn clock_shows_hours_only_past_one() {
+        assert_eq!(clock(Duration::from_secs(5)), "0:05");
+        assert_eq!(clock(Duration::from_secs(768)), "12:48");
+        assert_eq!(clock(Duration::from_secs(3725)), "1:02:05");
+    }
 }

@@ -71,7 +71,7 @@ pub fn bar(call: &Entity<VoiceCall>, stream_volume: &Entity<StreamVolume>, cx: &
         )
 }
 
-/// A call-bar control matching the floating `CallBar` and dock language.
+/// A call control in the dock's language.
 fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Stateful<Div> {
     let t = Tokens::get(cx);
     let (hover, ink, well) = (t.hover, t.ink, t.well);

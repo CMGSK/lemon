@@ -8,7 +8,6 @@ use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
     UserId,
 };
-use crate::components::call_bar::{CallBar, ShowCall};
 use crate::components::channel_list::{ChannelList, ChannelSelected};
 use crate::components::chat::{Author, ChannelView, ImagePreview, SendQueue, Stage, Theater};
 use crate::components::dock::{Dock, SettingsRequested};
@@ -23,6 +22,7 @@ use crate::components::settings_overlay::SettingsOverlay;
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::video_overlay::VideoOverlay;
 use crate::components::voice_members::VoiceMembers;
+use crate::components::voice_panel::ShowCall;
 use crate::components::voice_view::VoiceView;
 use crate::design::surface::{Tip as _, capsule, icon_button, sheet};
 use crate::design::tokens::{GUTTER, Tokens};
@@ -122,11 +122,9 @@ struct Call {
     channel_bitrate: Option<i64>,
     call: Entity<VoiceCall>,
     view: Entity<VoiceView>,
-    /// The call island over the chat.
-    bar: Entity<CallBar>,
     /// Loads the name and bitrate of the channel a moderator moved us to.
     _moved: Option<Task<()>>,
-    _events: [Subscription; 2],
+    _left: Subscription,
 }
 
 struct GuildMembers {
@@ -167,7 +165,7 @@ impl MainView {
             cx.new(|cx| GuildRail::new(auth.session.clone(), preferred_guild, window, cx));
         let voice = cx.new(|_| VoiceMembers::new(me.clone()));
         let channels = cx.new(|cx| ChannelList::new(voice.clone(), cx));
-        let dock = cx.new(|_| Dock::new(me.clone()));
+        let dock = cx.new(|_| Dock::new(me.clone(), voice.clone()));
         let subscriptions = [
             cx.subscribe_in(
                 &servers,
@@ -421,11 +419,7 @@ impl MainView {
                 cx.new(|cx| VoiceCall::new(gateway, session, guild.clone(), id, name, limits, cx));
             let voice = self.voice.clone();
             let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
-            let bar = cx.new(|cx| CallBar::new(call.clone(), self.voice.clone(), cx));
-            let events = [
-                cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx)),
-                cx.subscribe(&bar, |this, _, _: &ShowCall, cx| this.show_call(cx)),
-            ];
+            let left = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
             let call = Call {
@@ -437,9 +431,8 @@ impl MainView {
                 channel_bitrate: channel.bitrate,
                 call,
                 view,
-                bar,
                 _moved: None,
-                _events: events,
+                _left: left,
             };
             self.replace_call(Some(call), cx);
         }
@@ -892,7 +885,6 @@ impl Render for MainView {
                     .flex_col()
                     .size_full()
                     .child(self.chat_header(name, cx))
-                    .children(self.call.as_ref().map(|call| call.bar.clone()))
                     .child(div().flex_1().min_h_0().child(chat.clone()))
                     .into_any_element()
             }

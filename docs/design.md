@@ -8,7 +8,7 @@ From back to front:
 
 1. **Window.** The compositor blurs the desktop behind a translucent `Tokens::window` fill. The window uses client decorations and is rounded to `WINDOW_RADIUS` when `Settings::rounded_edges` is on (default). Turning `Settings::rounded_edges` off zeroes `Tokens::radius` across the whole app — window corners, sheets, cards, avatars, embeds, images, pills, and controls all become cleanly square (`0px`). No ambient gradient glow is drawn behind it.
 2. **Sheets** (`surface::sheet`). These are the large panes: chat, voice, and members. Each has a top rim light and a soft shadow, and they are separated by `GUTTER`.
-3. **Raised surfaces** (`surface::raised`). These are nearly opaque cards that float above a sheet: the dock, the call bar, and the composer.
+3. **Raised surfaces** (`surface::raised`). These are nearly opaque cards that float above a sheet: the dock and the composer.
 4. **Capsules and wells.** A capsule marks a selected or active control. A well is a recessed group of tools.
 
 Every value comes from `Tokens` (`design/tokens.rs`). Components never hard-code colors, radii, or shadows.
@@ -17,7 +17,7 @@ Every value comes from `Tokens` (`design/tokens.rs`). Components never hard-code
 
 Lemon ships with a neutral default theme and all three Gruvbox contrast levels (`Hard`, `Medium`, `Soft`) for both Dark and Light modes (`DarkTheme` and `LightTheme` in `design/tokens.rs`), including palette-matched hyperlink colours (`Tokens::link`). `Settings::dark_theme` and `Settings::light_theme` are saved independently, so toggling Dark/Light in Appearance settings switches between your chosen dark and light themes.
 
-Every floating surface — settings overlay, profile card (`profile_card.rs`), `@` mention picker (`mention_picker.rs`), stream stats & decoder badge (`stream_stats.rs`), call bar, and metrics HUD — uses `surface::raised` (`t.raised`, `t.card_radius()`, `t.float_shadow()`) and `Tokens` directly so themes and **Rounded edges** stay consistent across the entire app.
+Every floating surface — settings overlay, profile card (`profile_card.rs`), `@` mention picker (`mention_picker.rs`), stream stats & decoder badge (`stream_stats.rs`), and metrics HUD — uses `surface::raised` (`t.raised`, `t.card_radius()`, `t.float_shadow()`) and `Tokens` directly so themes and **Rounded edges** stay consistent across the entire app.
 
 ## Theme bridge
 
@@ -73,32 +73,25 @@ The dividers and the welcome render as part of the row they sit above. The list 
 
 `Dock` is the card under the channel list. It holds:
 
-- **`VoicePanel`**, shown only during a call. It has the connection status (Connecting, Voice connected, or Couldn't connect, coloured by state), the channel and guild, a noise suppression toggle, and hang-up. Below that are three tiles: screen share, stream settings, and show call.
+- **`VoicePanel`**, shown only during a call. Its first row has the connection status (Connecting, Voice connected, or Couldn't connect, coloured by state) with the call's length beside it, the channel and guild, a noise suppression toggle, and hang-up. Its second row is the room: up to five faces, ringed and playing their animated avatar while they speak, then "+N", with a waveform that moves while anyone talks. Clicking the room shows the call. Screen share and stream settings sit beside it as square tiles.
 - **`UserDock`**, which is always shown. It has the user's avatar and menu, and settings. Mute and deafen appear only during a call, because they act on the call and have no meaning outside one.
 
 The quick actions map one-to-one onto what `VoiceCall` supports. Camera, activities, and soundboard are left out because Lemon has no backend for them. A button that does nothing would be worse than no button.
 
 ### Who is in a channel
 
-Every voice channel lists its members directly underneath it in the sidebar — occupants never collapse onto the side of the channel row. Each member is an unboxed 28px line: a 20px avatar lined up with the channel name above it, and the name in muted ink. Nothing is filled, including your own line. When someone is streaming (`self_stream` or an active stream in your call), a red `LIVE` pill sits at the right edge of their row. In the call you are joined to, speaking brightens the speaker's name and adds a green rounded-square ring around their face. Hover is the only wash.
+Every voice channel lists its members directly underneath it in the sidebar — occupants never collapse onto the side of the channel row. Each member is an unboxed 28px line: a 20px avatar lined up with the channel name above it, and the name in muted ink. Nothing is filled, including your own line. When someone is streaming (`self_stream` or an active stream in your call), a red `LIVE` pill sits at the right edge of their row. In the call you are joined to, speaking brightens the speaker's name, plays their avatar if it is animated, and adds a green rounded-square ring around their face. The dock's faces and the member cards play it too. Hover is the only wash.
 
-### Call bar
+### The call lives in the dock
 
-`CallBar` is a floating pill at the top of the chat pane while a call is live. It shows:
-
-- a live dot, the channel name, and the call's length or connection status;
-- up to five participant faces, ringed when they speak, then "+N" for the rest;
-- a waveform that moves while anyone talks;
-- mute, deafen, screen share (only once connected), and leave.
-
-Clicking the summary opens the voice pane. The bar appears only over chat, because the voice pane already shows the same things.
+There is no call bar over the chat. The call appears in one place, the dock, so its controls are never shown twice.
 
 ### Call screen
 
 `VoiceView` uses the same floating surface language as chat:
 
 - **Member cards** (`voice_member_card.rs`) sit on `t.well` with `CARD_RADIUS` and a subtle top rim (`t.edge()`), `t.online` speaking rings, a raised name pill, a `LIVE` pill matching the sidebar, and an accent "Watch stream" action.
-- **Call controls** (`call_controls.rs` & `stream_volume.rs`) float in a centered `raised` dock (`BAR_HEIGHT` tall, inset `GUTTER` from the bottom edge so it aligns across the window with `UserDock` and the chat composer). Mute, deafen, and share use the same borderless tinted icon buttons as `CallBar` (plus the stream settings menu), separated by a hairline from a solid `t.danger` disconnect button and — while watching a stream — a red-tinted **Stop watching stream** button right beside it. Stream volume sits in a matching floating card on the right when the watched stream has audio, built on `gpui_base::Slider` with a thin 4px track, 12px thumb, tabular percentage readout, mouse-wheel adjustment, and auto-unmute on drag.
+- **Call controls** (`call_controls.rs` & `stream_volume.rs`) float in a centered `raised` dock (`BAR_HEIGHT` tall, inset `GUTTER` from the bottom edge so it aligns across the window with `UserDock` and the chat composer). Mute, deafen, and share use borderless tinted icon buttons (plus the stream settings menu), separated by a hairline from a solid `t.danger` disconnect button and — while watching a stream — a red-tinted **Stop watching stream** button right beside it. Stream volume sits in a matching floating card on the right when the watched stream has audio, built on `gpui_base::Slider` with a thin 4px track, 12px thumb, tabular percentage readout, mouse-wheel adjustment, and auto-unmute on drag.
 - **Stats for nerds** (`stream_stats.rs`) is a live telemetry HUD toggled from `VoiceView`'s `PaneHeader` tool slot (matching the chat header's members button) or by clicking the top-left decoder badge (`GPU · AV1 · ...`), with an inline close button inside the card header. It shows status pills (`GPU`/`CPU`, `DMA-BUF`/`SYS MEM`, codec), a 2×2 grid of 36-sample sparkline cards (FPS, Bitrate, Decode time, Jitter), a 4-stage visual frame pipeline (`Recv → Submit → Decode → Shown`), health counter chips (Dropped, Freezes, Packet loss), and compact decoder/audio/connection details.
 
 ## Context menus
@@ -113,7 +106,7 @@ Right-click menus (`components/context_menu/`) stay on gpui-kit's `PopupMenu`, w
 
 The redesign must not cost frames, so:
 
-- `CallBar` and `Dock` are their own entities. Speaking changes, the call clock, and member changes re-render only them, never `MainView`.
+- `VoicePanel` and `Dock` are their own entities. Speaking changes, the call clock, and member changes re-render only the panel, never the dock or `MainView`.
 - The call clock ticks once a second.
 - The waveform animates only while someone is talking and is static otherwise. The live dot is static.
 - Blur is done by the compositor, not by the app.
