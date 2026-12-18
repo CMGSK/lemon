@@ -36,6 +36,10 @@ pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 15;
 const LIST_OVERDRAW: Pixels = px(400.);
 const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
+/// Brief hover-intent delay before starting GIF / looping clip playback so
+/// scrolling past animated rows under a stationary cursor doesn't trigger
+/// parallel GIF decodes and GStreamer pipelines.
+const HOVER_PLAY_DELAY: Duration = Duration::from_millis(120);
 
 pub struct ChannelView {
     session: Session,
@@ -145,6 +149,7 @@ struct AnimatedMessageRow {
     channel: WeakEntity<ChannelView>,
     index: usize,
     playing: bool,
+    hover_delay: Option<Task<()>>,
 }
 
 impl AnimatedMessageRow {
@@ -160,9 +165,26 @@ impl Render for AnimatedMessageRow {
         };
         let playing = self.playing;
         let on_hover = cx.listener(|this, hovered: &bool, _, cx| {
-            if this.playing != *hovered {
-                this.playing = *hovered;
-                cx.notify();
+            if *hovered {
+                if this.playing || this.hover_delay.is_some() {
+                    return;
+                }
+                this.hover_delay = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(HOVER_PLAY_DELAY).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.hover_delay = None;
+                        if !this.playing {
+                            this.playing = true;
+                            cx.notify();
+                        }
+                    });
+                }));
+            } else {
+                this.hover_delay = None;
+                if this.playing {
+                    this.playing = false;
+                    cx.notify();
+                }
             }
         });
         let this = channel.read(cx);
@@ -648,6 +670,7 @@ impl ChannelView {
                         channel,
                         index,
                         playing: false,
+                        hover_delay: None,
                     });
                     let this = view.read(cx);
                     let mut animated = this.animated_rows.borrow_mut();

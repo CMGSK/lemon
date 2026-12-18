@@ -2,20 +2,37 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+use std::time::Instant;
 
 use gpui_kit::{
     App, AppContext as _, Entity, ImageCache, ImageCacheError, ImageCacheItem, RenderImage,
     Resource, Task, WeakEntity, Window, hash,
 };
 
-/// Total decoded RGBA budget for cached images (static + animated).
-const BUDGET_BYTES: u64 = 128 * 1024 * 1024;
-/// Tighter sub-budget for multi-frame animated images (GIFs/WebPs) so a few
-/// hovered GIFs (~40-60 MB each decoded) never evict static images or avatars.
-const ANIMATED_BUDGET_BYTES: u64 = 32 * 1024 * 1024;
-/// Recheck interval while visible/hovered images exceed budget, so oversized
-/// GIFs are evicted promptly after unhover without spinning every frame.
+/// Total decoded RGBA budget for cached images (static + animated): keeps the
+/// viewport plus ~2 screens of thumbnails and avatars instant, letting
+/// `DiskCache` back older history.
+const BUDGET_BYTES: u64 = 48 * 1024 * 1024;
+/// Tighter sub-budget for multi-frame animated images (GIFs/WebPs) so hovered
+/// GIFs never evict static thumbnails or avatars.
+const ANIMATED_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum off-screen in-flight downloads kept alive while scrolling fast;
+/// older scrolled-past loads are cancelled before they finish decoding.
+const MAX_INFLIGHT_PENDING: usize = 16;
+/// Recheck interval while visible/hovered images exceed budget or downloads
+/// are still in flight, freeing off-screen images even if the window goes idle.
 const RECHECK_DELAY: Duration = Duration::from_secs(1);
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MALLOC_TRIM_THRESHOLD_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MALLOC_TRIM_COOLDOWN: Duration = Duration::from_secs(2);
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+unsafe extern "C" {
+    fn malloc_trim(pad: usize) -> libc::c_int;
+}
 
 pub struct ImageLru {
     this: WeakEntity<Self>,
@@ -26,6 +43,10 @@ pub struct ImageLru {
     lru: ByteLru<u64>,
     sweep_scheduled: bool,
     recheck: Option<Task<()>>,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    evicted_since_trim: u64,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    last_trim: Option<Instant>,
 }
 
 impl ImageLru {
@@ -37,6 +58,10 @@ impl ImageLru {
             lru: ByteLru::with_animated_budget(BUDGET_BYTES, ANIMATED_BUDGET_BYTES),
             sweep_scheduled: false,
             recheck: None,
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            evicted_since_trim: 0,
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            last_trim: None,
         });
         cx.observe_release(&cache, |cache, cx| {
             cache.recheck = None;
@@ -63,12 +88,56 @@ impl ImageLru {
                 }
                 Some(Some(Err(_))) | None => false,
             });
+        // Cancel oldest off-screen in-flight downloads when scrolling fast so
+        // dozens of scrolled-past images don't decode concurrently on workers.
+        if self.pending.len() > MAX_INFLIGHT_PENDING {
+            let mut stale: Vec<(u64, u64)> = self
+                .pending
+                .iter()
+                .filter(|key| self.lru.is_stale(key))
+                .filter_map(|key| self.lru.last_used(key).map(|t| (t, *key)))
+                .collect();
+            stale.sort_unstable_by_key(|(last_used, _)| *last_used);
+            let excess = self.pending.len() - MAX_INFLIGHT_PENDING;
+            for (_, key) in stale.into_iter().take(excess) {
+                self.pending.remove(&key);
+                self.items.remove(&key);
+                self.lru.remove(&key);
+            }
+        }
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        let mut evicted_bytes = 0u64;
         for key in self.lru.evict_over_budget() {
             if let Some(Ok(image)) = self.items.remove(&key).and_then(|item| item.get()) {
+                #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                {
+                    evicted_bytes += decoded_bytes(&image);
+                }
                 cx.drop_image(image, Some(window));
             }
         }
-        if self.lru.over_budget() {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        if evicted_bytes > 0 {
+            self.evicted_since_trim = self.evicted_since_trim.saturating_add(evicted_bytes);
+            if self.evicted_since_trim >= MALLOC_TRIM_THRESHOLD_BYTES
+                && self
+                    .last_trim
+                    .is_none_or(|t| t.elapsed() >= MALLOC_TRIM_COOLDOWN)
+            {
+                self.evicted_since_trim = 0;
+                self.last_trim = Some(Instant::now());
+                cx.background_executor()
+                    .spawn(async {
+                        // SAFETY: glibc `malloc_trim(0)` is MT-safe and returns
+                        // freed per-thread arena pages back to the OS.
+                        unsafe {
+                            malloc_trim(0);
+                        }
+                    })
+                    .detach();
+            }
+        }
+        if self.lru.over_budget() || !self.pending.is_empty() {
             self.schedule_recheck(window, cx);
         } else {
             self.recheck = None;
@@ -76,8 +145,8 @@ impl ImageLru {
     }
 
     /// Schedules a 1-shot recheck while visible/hovered images hold the cache
-    /// over budget, freeing them promptly once they leave view even if the
-    /// window goes idle without loading any new uncached image.
+    /// over budget or background loads remain pending, freeing them promptly
+    /// once they finish or leave view even if the window goes idle.
     fn schedule_recheck(&mut self, window: &Window, cx: &mut App) {
         if self.recheck.is_some() {
             return;
@@ -89,7 +158,8 @@ impl ImageLru {
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, _| {
                     this.recheck = None;
-                    if !this.sweep_scheduled && this.lru.over_budget() {
+                    if !this.sweep_scheduled && (this.lru.over_budget() || !this.pending.is_empty())
+                    {
                         this.sweep_scheduled = true;
                         let next = this.this.clone();
                         window.on_next_frame(move |window, cx| {
@@ -222,6 +292,25 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
 
     pub(crate) fn over_budget(&self) -> bool {
         self.used > self.budget || self.animated_used > self.animated_budget
+    }
+
+    pub(crate) fn is_stale(&self, key: &K) -> bool {
+        self.entries
+            .get(key)
+            .is_some_and(|entry| entry.last_used <= self.swept_at)
+    }
+
+    pub(crate) fn last_used(&self, key: &K) -> Option<u64> {
+        self.entries.get(key).map(|entry| entry.last_used)
+    }
+
+    pub(crate) fn remove(&mut self, key: &K) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.used -= entry.bytes;
+            if entry.animated {
+                self.animated_used -= entry.bytes;
+            }
+        }
     }
 
     pub(crate) fn needs_sweep(&self) -> bool {
