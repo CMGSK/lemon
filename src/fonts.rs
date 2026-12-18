@@ -17,26 +17,18 @@ const MONO: &str = "IBM Plex Mono";
 /// Lemon mode's font, in place of Plex Sans: Homemade Apple, a loopy
 /// cursive scrawl. It has one weight and covers Latin-1, accents included.
 const SCRAWL: &str = "Homemade Apple";
-/// Simplified Chinese.
-const SC: &str = "IBM Plex Sans SC";
-/// Traditional Chinese.
-const TC: &str = "IBM Plex Sans TC";
-/// Kana and kanji.
-const JP: &str = "IBM Plex Sans JP";
-/// Hangul.
-const KR: &str = "IBM Plex Sans KR";
 
-/// What Plex Sans lacks comes from these. The CJK faces follow Fluxer's
-/// order, `--font-sans` in its `packages/fonts/css/variables.css`.
+/// Explicit fallbacks ahead of the OS font stack.
 ///
 /// Emoji come first. GPUI paints a glyph in colour only when it comes from
 /// the color emoji font; without it in the chain, the system fallback picks
 /// a font like DejaVu Sans and draws 😳 as a flat outline in the text colour.
 /// That is what plain text, such as the composer's placeholder, showed.
-const FALLBACKS: [&str; 5] = [crate::emoji::FONT_FAMILY, SC, TC, JP, KR];
+/// CJK and other scripts fall through to the OS font stack.
+const FALLBACKS: [&str; 1] = [crate::emoji::FONT_FAMILY];
 
-/// Small Latin, Mono and Homemade Apple TTFs (~1.2 MB), loaded synchronously before opening the
-/// window so first paint uses IBM Plex immediately.
+/// Bundled Latin, Mono and Homemade Apple TTFs (~1.2 MB), loaded synchronously
+/// before opening the window so first paint uses IBM Plex immediately.
 const PRIMARY_FILES: [&[u8]; 7] = [
     include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Italic.ttf"),
@@ -47,27 +39,6 @@ const PRIMARY_FILES: [&[u8]; 7] = [
     include_bytes!("../assets/fonts/HomemadeApple-Regular.ttf"),
 ];
 
-/// Large CJK OTF fallbacks (~64.8 MB), registered asynchronously off the main
-/// thread after the window opens.
-const CJK_FILES: [&[u8]; 16] = [
-    include_bytes!("../assets/fonts/IBMPlexSansJP-Regular.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansJP-Medium.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansJP-SemiBold.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansJP-Bold.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansKR-Regular.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansKR-Medium.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansKR-SemiBold.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansKR-Bold.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansSC-Regular.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansSC-Medium.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansSC-SemiBold.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansSC-Bold.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansTC-Regular.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansTC-Medium.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansTC-SemiBold.otf"),
-    include_bytes!("../assets/fonts/IBMPlexSansTC-Bold.otf"),
-];
-
 /// The UI font: Plex Sans, or Homemade Apple in Lemon mode.
 pub fn sans(lemon: bool) -> &'static str {
     if lemon { SCRAWL } else { SANS }
@@ -76,9 +47,8 @@ pub fn sans(lemon: bool) -> &'static str {
 static CACHED_FALLBACKS: LazyLock<FontFallbacks> =
     LazyLock::new(|| FontFallbacks::from_fonts(FALLBACKS.map(Into::into).to_vec()));
 
-/// Call once the theme exists and before opening a window. Loads the small
-/// primary Latin/Mono faces synchronously and registers the 65 MB CJK fallback
-/// faces asynchronously off the main thread.
+/// Call once the theme exists and before opening a window. Loads the bundled
+/// Latin/Mono faces synchronously; other scripts fall back to the OS fonts.
 pub fn init(cx: &mut App) {
     let primary = PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect();
     if let Err(error) = cx.text_system().add_fonts(primary) {
@@ -93,26 +63,10 @@ pub fn init(cx: &mut App) {
         theme.mono_font_family = MONO.into();
     });
     Root::register_plugin(cx, |_, _| Fallbacks);
-
-    let text_system = cx.text_system().clone();
-    let task = cx.background_executor().spawn(async move {
-        let cjk = CJK_FILES.into_iter().map(Cow::Borrowed).collect();
-        text_system.add_fonts(cjk)
-    });
-    cx.spawn(async move |cx| match task.await {
-        Ok(()) => {
-            cx.update(|cx| cx.refresh_windows());
-        }
-        Err(error) => {
-            eprintln!("fonts: couldn't load IBM Plex CJK fallbacks: {error}");
-        }
-    })
-    .detach();
 }
 
-/// Gives every window's text the color emoji font and the CJK Plex fonts for
-/// the characters its own font lacks, before the system's fonts. Dialogs and toasts are inside the
-/// root surface too.
+/// Gives every window's text the color emoji font ahead of the system's
+/// fallback fonts. Dialogs and toasts are inside the root surface too.
 struct Fallbacks;
 
 impl Render for Fallbacks {
@@ -138,7 +92,7 @@ mod tests {
     #[test]
     fn bundled_files_are_the_families_the_ui_names() {
         let mut fonts = fontdb::Database::new();
-        for file in PRIMARY_FILES.into_iter().chain(CJK_FILES) {
+        for file in PRIMARY_FILES {
             fonts.load_font_data(file.to_vec());
         }
         let face = |family: &'static str, weight: u16, style: fontdb::Style| {
@@ -153,10 +107,6 @@ mod tests {
             Some((face.families[0].0.clone(), face.weight.0, face.style))
         };
         use fontdb::Style::{Italic, Normal};
-        let cjk = FALLBACKS
-            .into_iter()
-            .filter(|family| *family != crate::emoji::FONT_FAMILY)
-            .flat_map(|family| [400, 500, 600, 700].map(|weight| (family, weight, Normal)));
         let latin = [
             (SANS, 400, Normal),
             (SANS, 400, Italic),
@@ -166,7 +116,7 @@ mod tests {
             (MONO, 400, Normal),
             (SCRAWL, 400, Normal),
         ];
-        for (family, weight, style) in latin.into_iter().chain(cjk) {
+        for (family, weight, style) in latin {
             assert_eq!(
                 face(family, weight, style),
                 Some((family.to_owned(), weight, style)),
@@ -280,35 +230,5 @@ mod tests {
                 assert_ne!(charmap.map(c), 0, "{c}");
             }
         });
-    }
-
-    #[test]
-    fn cjk_comes_from_the_fallbacks() {
-        let mut fonts = fontdb::Database::new();
-        for file in PRIMARY_FILES.into_iter().chain(CJK_FILES) {
-            fonts.load_font_data(file.to_vec());
-        }
-        let covers = |family: &str, c: char| {
-            fonts.faces().any(|face| {
-                face.families[0].0 == family
-                    && fonts
-                        .with_face_data(face.id, |data, index| {
-                            swash::FontRef::from_index(data, index as usize)
-                                .is_some_and(|font| font.charmap().map(c) != 0)
-                        })
-                        .unwrap_or(false)
-            })
-        };
-        for (family, text) in [
-            (SC, "简体中文们"),
-            (TC, "繁體中文們"),
-            (JP, "日本語のテキスト"),
-            (KR, "한국어 텍스트"),
-        ] {
-            for c in text.chars().filter(|c| !c.is_whitespace()) {
-                assert!(!covers(SANS, c), "{c}");
-                assert!(covers(family, c), "{family} {c}");
-            }
-        }
     }
 }

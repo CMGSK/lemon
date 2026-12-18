@@ -1,13 +1,21 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{
     App, AppContext as _, Entity, ImageCache, ImageCacheError, ImageCacheItem, RenderImage,
-    Resource, WeakEntity, Window, hash,
+    Resource, Task, WeakEntity, Window, hash,
 };
 
-const BUDGET_BYTES: u64 = 256 * 1024 * 1024;
+/// Total decoded RGBA budget for cached images (static + animated).
+const BUDGET_BYTES: u64 = 128 * 1024 * 1024;
+/// Tighter sub-budget for multi-frame animated images (GIFs/WebPs) so a few
+/// hovered GIFs (~40-60 MB each decoded) never evict static images or avatars.
+const ANIMATED_BUDGET_BYTES: u64 = 32 * 1024 * 1024;
+/// Recheck interval while visible/hovered images exceed budget, so oversized
+/// GIFs are evicted promptly after unhover without spinning every frame.
+const RECHECK_DELAY: Duration = Duration::from_secs(1);
 
 pub struct ImageLru {
     this: WeakEntity<Self>,
@@ -17,6 +25,7 @@ pub struct ImageLru {
     pending: HashSet<u64>,
     lru: ByteLru<u64>,
     sweep_scheduled: bool,
+    recheck: Option<Task<()>>,
 }
 
 impl ImageLru {
@@ -25,10 +34,12 @@ impl ImageLru {
             this: cx.weak_entity(),
             items: HashMap::new(),
             pending: HashSet::new(),
-            lru: ByteLru::new(BUDGET_BYTES),
+            lru: ByteLru::with_animated_budget(BUDGET_BYTES, ANIMATED_BUDGET_BYTES),
             sweep_scheduled: false,
+            recheck: None,
         });
         cx.observe_release(&cache, |cache, cx| {
+            cache.recheck = None;
             for (_, item) in cache.items.drain() {
                 if let Some(Ok(image)) = item.get() {
                     cx.drop_image(image, None);
@@ -47,7 +58,7 @@ impl ImageLru {
             .retain(|key| match items.get(key).map(ImageCacheItem::get) {
                 Some(None) => true,
                 Some(Some(Ok(image))) => {
-                    lru.set_size(*key, decoded_bytes(&image));
+                    lru.set_entry(*key, decoded_bytes(&image), image.frame_count() > 1);
                     false
                 }
                 Some(Some(Err(_))) | None => false,
@@ -57,6 +68,38 @@ impl ImageLru {
                 cx.drop_image(image, Some(window));
             }
         }
+        if self.lru.over_budget() {
+            self.schedule_recheck(window, cx);
+        } else {
+            self.recheck = None;
+        }
+    }
+
+    /// Schedules a 1-shot recheck while visible/hovered images hold the cache
+    /// over budget, freeing them promptly once they leave view even if the
+    /// window goes idle without loading any new uncached image.
+    fn schedule_recheck(&mut self, window: &Window, cx: &mut App) {
+        if self.recheck.is_some() {
+            return;
+        }
+        let handle = window.window_handle();
+        let this = self.this.clone();
+        self.recheck = Some(cx.spawn(async move |cx| {
+            cx.background_executor().timer(RECHECK_DELAY).await;
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, _| {
+                    this.recheck = None;
+                    if !this.sweep_scheduled && this.lru.over_budget() {
+                        this.sweep_scheduled = true;
+                        let next = this.this.clone();
+                        window.on_next_frame(move |window, cx| {
+                            next.update(cx, |this, cx| this.sweep(window, cx)).ok();
+                        });
+                        window.refresh();
+                    }
+                });
+            });
+        }));
     }
 }
 
@@ -99,7 +142,9 @@ fn decoded_bytes(image: &RenderImage) -> u64 {
 
 pub(crate) struct ByteLru<K> {
     budget: u64,
+    animated_budget: u64,
     used: u64,
+    animated_used: u64,
     tick: u64,
     swept_at: u64,
     /// Set to `false` when a sweep found zero evictable entries (e.g. visible
@@ -111,13 +156,21 @@ pub(crate) struct ByteLru<K> {
 struct Entry {
     last_used: u64,
     bytes: u64,
+    animated: bool,
 }
 
 impl<K: Copy + Eq + Hash> ByteLru<K> {
+    #[cfg(test)]
     pub(crate) fn new(budget: u64) -> Self {
+        Self::with_animated_budget(budget, budget)
+    }
+
+    pub(crate) fn with_animated_budget(budget: u64, animated_budget: u64) -> Self {
         Self {
             budget,
+            animated_budget: animated_budget.min(budget),
             used: 0,
+            animated_used: 0,
             tick: 0,
             swept_at: 0,
             sweep_needed: false,
@@ -137,6 +190,7 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
                 Entry {
                     last_used: tick,
                     bytes: 0,
+                    animated: false,
                 }
             });
         if inserted && self.over_budget() {
@@ -144,18 +198,30 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn set_size(&mut self, key: K, bytes: u64) {
+        self.set_entry(key, bytes, false);
+    }
+
+    pub(crate) fn set_entry(&mut self, key: K, bytes: u64, animated: bool) {
         if let Some(entry) = self.entries.get_mut(&key) {
             self.used = self.used - entry.bytes + bytes;
+            if entry.animated {
+                self.animated_used -= entry.bytes;
+            }
             entry.bytes = bytes;
+            entry.animated = animated;
+            if animated {
+                self.animated_used += bytes;
+            }
             if self.over_budget() {
                 self.sweep_needed = true;
             }
         }
     }
 
-    fn over_budget(&self) -> bool {
-        self.used > self.budget
+    pub(crate) fn over_budget(&self) -> bool {
+        self.used > self.budget || self.animated_used > self.animated_budget
     }
 
     pub(crate) fn needs_sweep(&self) -> bool {
@@ -170,32 +236,59 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
             self.sweep_needed = false;
             return Vec::new();
         }
-        // Fast check: count evictable entries before allocating/sorting.
-        let evictable = self
-            .entries
-            .values()
-            .filter(|entry| entry.last_used <= swept_at && entry.bytes > 0)
-            .count();
-        if evictable == 0 {
-            self.sweep_needed = false;
-            return Vec::new();
-        }
-        let mut by_age: Vec<(u64, K)> = Vec::with_capacity(evictable);
-        for (key, entry) in &self.entries {
-            if entry.last_used <= swept_at && entry.bytes > 0 {
-                by_age.push((entry.last_used, *key));
-            }
-        }
-        by_age.sort_unstable_by_key(|(last_used, _)| *last_used);
-
         let mut evicted = Vec::new();
-        for (_, key) in by_age {
-            if !self.over_budget() {
-                break;
+
+        // Phase 1: trim off-screen multi-frame animated entries down to
+        // `animated_budget` first so large GIFs don't evict static thumbnails.
+        if self.animated_used > self.animated_budget {
+            let mut animated_by_age: Vec<(u64, K)> = self
+                .entries
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.animated && entry.last_used <= swept_at && entry.bytes > 0
+                })
+                .map(|(key, entry)| (entry.last_used, *key))
+                .collect();
+            animated_by_age.sort_unstable_by_key(|(last_used, _)| *last_used);
+            for (_, key) in animated_by_age {
+                if self.animated_used <= self.animated_budget {
+                    break;
+                }
+                let entry = self.entries.remove(&key).expect("key came from entries");
+                self.used -= entry.bytes;
+                self.animated_used -= entry.bytes;
+                evicted.push(key);
             }
-            let entry = self.entries.remove(&key).expect("key came from entries");
-            self.used -= entry.bytes;
-            evicted.push(key);
+        }
+
+        // Phase 2: trim remaining off-screen entries down to total `budget`.
+        if self.used > self.budget {
+            let evictable = self
+                .entries
+                .values()
+                .filter(|entry| entry.last_used <= swept_at && entry.bytes > 0)
+                .count();
+            if evictable > 0 {
+                let mut by_age: Vec<(u64, K)> = Vec::with_capacity(evictable);
+                for (key, entry) in &self.entries {
+                    if entry.last_used <= swept_at && entry.bytes > 0 {
+                        by_age.push((entry.last_used, *key));
+                    }
+                }
+                by_age.sort_unstable_by_key(|(last_used, _)| *last_used);
+
+                for (_, key) in by_age {
+                    if self.used <= self.budget {
+                        break;
+                    }
+                    let entry = self.entries.remove(&key).expect("key came from entries");
+                    self.used -= entry.bytes;
+                    if entry.animated {
+                        self.animated_used -= entry.bytes;
+                    }
+                    evicted.push(key);
+                }
+            }
         }
         self.sweep_needed = false;
         evicted
@@ -274,5 +367,25 @@ mod tests {
         let mut lru = lru_with(100, &[(1, 80)]);
         lru.set_size(1, 80);
         assert_eq!(lru.used, 80);
+    }
+
+    #[test]
+    fn evicts_offscreen_animated_gifs_without_touching_static_images() {
+        let mut lru = ByteLru::with_animated_budget(100, 30);
+        lru.touch(1);
+        lru.set_entry(1, 40, false); // static thumbnail
+        lru.touch(2);
+        lru.set_entry(2, 50, true); // hovered GIF exceeding 30 animated budget
+        // First sweep: GIF is still visible on current frame -> kept, total 90 <= 100.
+        assert!(lru.evict_over_budget().is_empty());
+        assert!(lru.over_budget());
+
+        // Next frame: user unhovered GIF; only static thumbnail is drawn.
+        lru.touch(1);
+        assert_eq!(lru.evict_over_budget(), vec![2]);
+        assert!(!lru.over_budget());
+        assert_eq!(lru.used, 40);
+        assert_eq!(lru.animated_used, 0);
+        assert!(lru.entries.contains_key(&1));
     }
 }
