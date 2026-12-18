@@ -76,6 +76,7 @@ impl RenderOnce for WatchedClip {
             PlayerState::Failed(_) => ClipFailure::new(page).into_any_element(),
         };
         let failed = matches!(state, PlayerState::Failed(_));
+        let hover_player = player.clone();
         div()
             .id(self.id)
             .group(GROUP)
@@ -85,6 +86,9 @@ impl RenderOnce for WatchedClip {
             .flex_none()
             .overflow_hidden()
             .bg(black())
+            .on_hover(move |&hovered, _, cx| {
+                hover_player.update(cx, |player, cx| player.set_controls_hovered(hovered, cx));
+            })
             .when(!failed, |this| {
                 this.cursor_pointer()
                     .on_click(move |_, _, cx| player.update(cx, |player, cx| player.toggle(cx)))

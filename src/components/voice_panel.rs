@@ -28,46 +28,25 @@ pub struct VoicePanel {
     voice: Entity<VoiceMembers>,
     /// The server the call is in, which can differ from the one open.
     guild: SharedString,
-    joined: Instant,
-    /// Isolated leaf view so the 60–144 Hz bar animation doesn't re-render the
-    /// entire panel on every frame while someone speaks.
+    /// Isolated leaf views so speaking rings, the 1 Hz elapsed clock, and the
+    /// 60-144 Hz waveform never re-render the surrounding panel.
+    clock: Entity<CallClock>,
+    faces: Entity<CallFaces>,
     waveform: Entity<Waveform>,
     _subscriptions: [Subscription; 3],
+}
+
+struct CallClock {
+    call: Entity<VoiceCall>,
+    joined: Instant,
+    _sub: Subscription,
     _clock: Task<()>,
 }
 
-/// Asks to show the call in the content sheet.
-pub struct ShowCall;
-
-impl EventEmitter<ShowCall> for VoicePanel {}
-
-impl VoicePanel {
-    pub fn new(
-        call: Entity<VoiceCall>,
-        voice: Entity<VoiceMembers>,
-        guild: SharedString,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let waveform = cx.new(|_| Waveform::new(9, 16., "voice-panel-wave"));
-        let speaking = call.read(cx).speaking_state().clone();
-        let subscriptions = [
-            cx.observe(&call, |this, _, cx| {
-                this.sync_waveform(cx);
-                cx.notify();
-            }),
-            cx.observe(&speaking, |this, _, cx| {
-                this.sync_waveform(cx);
-                cx.notify();
-            }),
-            cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
-                if event.affects_channel(this.call.read(cx).channel_id()) {
-                    this.sync_waveform(cx);
-                    cx.notify();
-                }
-            }),
-        ];
-        // The timer ticks once a second while live; nothing else animates while quiet.
-        let clock = cx.spawn(async move |this, cx| {
+impl CallClock {
+    fn new(call: Entity<VoiceCall>, cx: &mut Context<Self>) -> Self {
+        let _sub = cx.observe(&call, |_, _, cx| cx.notify());
+        let _clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep = this
@@ -82,14 +61,100 @@ impl VoicePanel {
                 }
             }
         });
+        Self {
+            call,
+            joined: Instant::now(),
+            _sub,
+            _clock,
+        }
+    }
+}
+
+impl Render for CallClock {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !matches!(self.call.read(cx).state(), CallState::Live(_)) {
+            return Empty.into_any_element();
+        }
+        div()
+            .font_family("IBM Plex Mono")
+            .text_size(px(10.5))
+            .text_color(Tokens::get(cx).ink_faint)
+            .child(clock(self.joined.elapsed()))
+            .into_any_element()
+    }
+}
+
+struct CallFaces {
+    call: Entity<VoiceCall>,
+    voice: Entity<VoiceMembers>,
+    _subs: [Subscription; 3],
+}
+
+impl CallFaces {
+    fn new(call: Entity<VoiceCall>, voice: Entity<VoiceMembers>, cx: &mut Context<Self>) -> Self {
+        let speaking = call.read(cx).speaking_state().clone();
+        let _subs = [
+            cx.observe(&call, |_, _, cx| cx.notify()),
+            cx.observe(&speaking, |_, _, cx| cx.notify()),
+            cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
+                if event.affects_channel(this.call.read(cx).channel_id()) {
+                    cx.notify();
+                }
+            }),
+        ];
+        Self { call, voice, _subs }
+    }
+}
+
+impl Render for CallFaces {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.call.read(cx);
+        let speaking = state.speaking_state().read(cx);
+        let members = self.voice.read(cx).in_call(state);
+        call_faces(&members, speaking, cx)
+    }
+}
+
+/// Asks to show the call in the content sheet.
+pub struct ShowCall;
+
+impl EventEmitter<ShowCall> for VoicePanel {}
+
+impl VoicePanel {
+    pub fn new(
+        call: Entity<VoiceCall>,
+        voice: Entity<VoiceMembers>,
+        guild: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let clock = cx.new(|cx| CallClock::new(call.clone(), cx));
+        let faces = cx.new(|cx| CallFaces::new(call.clone(), voice.clone(), cx));
+        let waveform = cx.new(|_| Waveform::new(9, 16., "voice-panel-wave"));
+        let speaking = call.read(cx).speaking_state().clone();
+        let subscriptions = [
+            cx.observe(&call, |this, _, cx| {
+                this.sync_waveform(cx);
+                cx.notify();
+            }),
+            // Speaking updates only drive the waveform leaf view; `CallFaces`
+            // observes `speaking` directly, so `VoicePanel` stays clean.
+            cx.observe(&speaking, |this, _, cx| {
+                this.sync_waveform(cx);
+            }),
+            cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
+                if event.affects_channel(this.call.read(cx).channel_id()) {
+                    this.sync_waveform(cx);
+                }
+            }),
+        ];
         let this = Self {
             call,
             voice,
             guild,
-            joined: Instant::now(),
+            clock,
+            faces,
             waveform,
             _subscriptions: subscriptions,
-            _clock: clock,
         };
         this.sync_waveform(cx);
         this
@@ -120,16 +185,11 @@ impl Render for VoicePanel {
             CallState::Failed(error) => error.clone(),
             _ => format!("{} / {}", state.name(), self.guild).into(),
         };
-        let elapsed =
-            matches!(state.state(), CallState::Live(_)).then(|| clock(self.joined.elapsed()));
         let sharing = match state.state() {
             CallState::Live(live) => Some(live.sharing()),
             _ => None,
         };
         let share_on = sharing.is_some_and(|sharing| sharing != Sharing::Off);
-        let speaking = state.speaking_state().read(cx);
-        let members = self.voice.read(cx).in_call(state);
-        let faces = call_faces(&members, speaking, cx);
         let suppress = denoise::active();
         let (danger, hover) = (t.danger, t.hover);
         let (share, leave) = (self.call.clone(), self.call.clone());
@@ -168,15 +228,7 @@ impl Render for VoicePanel {
                                     .text_color(color)
                                     .child(title),
                             )
-                            .when_some(elapsed, |line, elapsed| {
-                                line.child(
-                                    div()
-                                        .font_family("IBM Plex Mono")
-                                        .text_size(px(10.5))
-                                        .text_color(t.ink_faint)
-                                        .child(elapsed),
-                                )
-                            }),
+                            .child(self.clock.clone()),
                     )
                     .child(
                         div()
@@ -223,7 +275,7 @@ impl Render for VoicePanel {
             .hover(move |s| s.bg(hover))
             .tip("Show call")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCall)))
-            .child(faces)
+            .child(self.faces.clone())
             .child(div().flex_1())
             .child(self.waveform.clone());
 

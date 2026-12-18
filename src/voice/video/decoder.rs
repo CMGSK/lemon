@@ -323,23 +323,29 @@ impl VideoDecoder {
 
     /// Feeds one encoded access unit into the decoder without blocking for output.
     #[cfg(test)]
-    pub fn push(&mut self, data: Arc<[u8]>, pts_ns: u64) -> Result<()> {
+    pub fn push(&mut self, data: impl AsRef<[u8]> + Send + 'static, pts_ns: u64) -> Result<()> {
         self.push_received(data, pts_ns, Instant::now())
     }
 
-    pub fn push_received(&mut self, data: Arc<[u8]>, pts_ns: u64, received: Instant) -> Result<()> {
+    pub fn push_received(
+        &mut self,
+        data: impl AsRef<[u8]> + Send + 'static,
+        pts_ns: u64,
+        received: Instant,
+    ) -> Result<()> {
+        let bytes = data.as_ref();
         if self.appsrc.current_level_buffers() >= 48
-            || self.appsrc.current_level_bytes() + data.len() as u64 > 16 * 1024 * 1024
+            || self.appsrc.current_level_bytes() + bytes.len() as u64 > 16 * 1024 * 1024
         {
             anyhow::bail!("decoder input backlog");
         }
         if self.awaiting_keyframe {
-            if !is_vp9_keyframe(&data) {
+            if !is_vp9_keyframe(bytes) {
                 return Ok(());
             }
             self.awaiting_keyframe = false;
         }
-        // Wrap the Arc<[u8]> directly as read-only GstMemory (zero memcpy).
+        // Wrap the owned buffer directly as read-only GstMemory (zero memcpy).
         // Mark complete AU/TU boundaries with `MARKER` so `h264parse` and
         // `av1parse` flush immediately instead of waiting for the next packet.
         let mut buf = gst::Buffer::from_slice(data);

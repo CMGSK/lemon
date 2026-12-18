@@ -111,6 +111,28 @@ impl MentionCompletion {
         }
     }
 
+    /// Promotes a single newly-received tail author to the front of `recent_speakers`
+    /// without scanning the full timeline or allocating a `HashSet`.
+    pub fn push_recent_speaker(
+        &mut self,
+        speaker: MentionTarget,
+        limit: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if limit == 0 || self.recent_speakers.first() == Some(&speaker) {
+            return;
+        }
+        if let MentionTarget::User { id, .. } = &speaker {
+            self.recent_speakers
+                .retain(|existing| !matches!(existing, MentionTarget::User { id: other, .. } if other == id));
+        }
+        self.recent_speakers.insert(0, speaker);
+        self.recent_speakers.truncate(limit);
+        if self.query.is_some() {
+            self.refresh(true, cx);
+        }
+    }
+
     pub fn query_changed(&mut self, query: Option<Query>, cx: &mut Context<Self>) {
         if query == self.query {
             return;

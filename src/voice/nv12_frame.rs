@@ -36,25 +36,18 @@ pub struct Nv12Frame {
 
 impl Nv12Frame {
     pub(super) fn from_decoded(frame: DecodedVideoFrame) -> Self {
-        let cpu = OnceLock::new();
-        // If decoded directly to system memory NV12, copy planes out eagerly
-        // so the GStreamer buffer returns to its pool immediately.
-        let sample = if frame.dmabuf.is_some() {
-            Some(frame.sample)
-        } else {
-            if let Some(mapped) = extract_cpu_nv12(&frame.sample, frame.width, frame.height) {
-                let _ = cpu.set(mapped);
-            }
-            None
-        };
+        // Keep the GStreamer sample alive so both zero-copy DMA-BUF imports
+        // and system-memory NV12 uploads (`with_planes`) read straight from
+        // the buffer without allocating or copying 3-5.5 MB on the decode thread.
+        // `Gate` bounds live frames to <= 2, so pool buffers return promptly.
         Self {
             width: frame.width,
             height: frame.height,
             colorimetry: frame.colorimetry,
             pts_ns: frame.pts_ns,
-            sample,
+            sample: Some(frame.sample),
             dmabuf: frame.dmabuf,
-            cpu,
+            cpu: OnceLock::new(),
         }
     }
 
@@ -104,9 +97,29 @@ impl Nv12Frame {
     }
 
     /// Luma, then interleaved chroma, each with its row stride in bytes.
+    #[cfg(test)]
     pub fn planes(&self) -> [(&[u8], u32); 2] {
         let cpu = self.cpu();
         [(&cpu.y, cpu.stride_y), (&cpu.uv, cpu.stride_uv)]
+    }
+
+    /// Borrows luma and interleaved chroma planes directly from the underlying
+    /// `gst::Sample` (zero heap allocation, zero memcpy) when available,
+    /// falling back to owned `CpuNv12` otherwise.
+    pub fn with_planes<R>(&self, f: impl FnOnce([(&[u8], u32); 2]) -> R) -> R {
+        if let Some(cpu) = self.cpu.get() {
+            return f([(&cpu.y, cpu.stride_y), (&cpu.uv, cpu.stride_uv)]);
+        }
+        let mut f = Some(f);
+        if let Some(sample) = &self.sample
+            && let Some(out) = map_sample_planes(sample, self.width, self.height, |planes| {
+                f.take().unwrap()(planes)
+            })
+        {
+            return out;
+        }
+        let cpu = self.cpu();
+        f.take().unwrap()([(&cpu.y, cpu.stride_y), (&cpu.uv, cpu.stride_uv)])
     }
 
     fn cpu(&self) -> &CpuNv12 {
@@ -130,18 +143,19 @@ impl Nv12Frame {
     /// and returns `(width, height)`.
     pub fn write_bgra_into(&self, dst: &mut Vec<u8>) -> (u32, u32) {
         let (width, height) = self.size();
-        let [(y, stride_y), (uv, stride_uv)] = self.planes();
         dst.resize((width as usize) * (height as usize) * 4, 0);
-        nv12_to_bgra(
-            y,
-            stride_y as usize,
-            uv,
-            stride_uv as usize,
-            dst,
-            width as usize,
-            height as usize,
-            self.colorimetry,
-        );
+        self.with_planes(|[(y, stride_y), (uv, stride_uv)]| {
+            nv12_to_bgra(
+                y,
+                stride_y as usize,
+                uv,
+                stride_uv as usize,
+                dst,
+                width as usize,
+                height as usize,
+                self.colorimetry,
+            );
+        });
         (width, height)
     }
 
@@ -155,8 +169,11 @@ impl Nv12Frame {
     }
 }
 
-fn extract_cpu_nv12(sample: &gst::Sample, width: u32, height: u32) -> Option<CpuNv12> {
-    let buf = sample.buffer()?;
+fn sample_nv12_layout(
+    buf: &gst::BufferRef,
+    width: u32,
+    height: u32,
+) -> Option<(usize, usize, u32, u32, usize, usize)> {
     let meta = buf.meta::<gst_video::VideoMeta>();
     let (off_y, off_uv, stride_y, stride_uv) = if let Some(meta) = meta {
         let offs = meta.offset();
@@ -181,17 +198,35 @@ fn extract_cpu_nv12(sample: &gst::Sample, width: u32, height: u32) -> Option<Cpu
     if stride_y < width || stride_uv < width.next_multiple_of(2) {
         return None;
     }
-    let map = buf.map_readable().ok()?;
-    let slice = map.as_slice();
     let y_len = stride_y as usize * height as usize;
     let uv_len = stride_uv as usize * height.div_ceil(2) as usize;
-    let y = slice.get(off_y..off_y.checked_add(y_len)?)?.to_vec();
-    let uv = slice.get(off_uv..off_uv.checked_add(uv_len)?)?.to_vec();
-    Some(CpuNv12 {
-        stride_y,
-        stride_uv,
-        y,
-        uv,
+    Some((off_y, off_uv, stride_y, stride_uv, y_len, uv_len))
+}
+
+fn map_sample_planes<R>(
+    sample: &gst::Sample,
+    width: u32,
+    height: u32,
+    f: impl FnOnce([(&[u8], u32); 2]) -> R,
+) -> Option<R> {
+    let buf = sample.buffer()?;
+    let (off_y, off_uv, stride_y, stride_uv, y_len, uv_len) =
+        sample_nv12_layout(buf, width, height)?;
+    let map = buf.map_readable().ok()?;
+    let slice = map.as_slice();
+    let y = slice.get(off_y..off_y.checked_add(y_len)?)?;
+    let uv = slice.get(off_uv..off_uv.checked_add(uv_len)?)?;
+    Some(f([(y, stride_y), (uv, stride_uv)]))
+}
+
+fn extract_cpu_nv12(sample: &gst::Sample, width: u32, height: u32) -> Option<CpuNv12> {
+    map_sample_planes(sample, width, height, |[(y, stride_y), (uv, stride_uv)]| {
+        CpuNv12 {
+            stride_y,
+            stride_uv,
+            y: y.to_vec(),
+            uv: uv.to_vec(),
+        }
     })
 }
 

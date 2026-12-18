@@ -16,6 +16,7 @@ pub(super) fn spawn(
         .spawn(move || {
             let mut decoder: Option<(Codec, VideoDecoder)> = None;
             let decoded_any = Arc::new(AtomicBool::new(false));
+            let mut decrypt_failures = 0u64;
 
             let mut recovery = Recovery::new(Instant::now());
             while !stop.load(Ordering::Relaxed) {
@@ -55,7 +56,22 @@ pub(super) fn spawn(
                 counters.received_frames.fetch_add(1, Ordering::Relaxed);
                 let codec = md.params.spec().codec;
 
-                let keyframe = video::is_keyframe(codec, &md.data);
+                // Decrypt E2EE video frames off the signaling/audio driver loop.
+                let plain = match room.decrypt_video(codec, &md.data) {
+                    Ok(plain) => plain,
+                    Err(()) => {
+                        decrypt_failures += 1;
+                        if decrypt_failures.is_power_of_two() {
+                            eprintln!(
+                                "voice: {decrypt_failures} video frames failed to decrypt (last: {codec:?}, {} bytes)",
+                                md.data.len(),
+                            );
+                        }
+                        continue;
+                    }
+                };
+                let payload_slice: &[u8] = plain.as_deref().unwrap_or(&md.data);
+                let keyframe = video::is_keyframe(codec, payload_slice);
                 if expired || !recovery.admit(now, keyframe) {
                     // Pre-first-keyframe delta frames on stream join aren't real drops.
                     if expired || has_decoded {
@@ -133,7 +149,11 @@ pub(super) fn spawn(
                     .store(counters.now(), Ordering::Relaxed);
 
                 recovery.submitted(now, counters.frames.load(Ordering::Relaxed));
-                if let Err(e) = dec.push_received(md.data, pts_ns, lease.received) {
+                let pushed = match plain {
+                    Some(bytes) => dec.push_received(bytes, pts_ns, lease.received),
+                    None => dec.push_received(md.data, pts_ns, lease.received),
+                };
+                if let Err(e) = pushed {
                     let now = Instant::now();
                     recovery.failed(now, dec.hardware().then_some(codec));
                     drop(decoder.take());

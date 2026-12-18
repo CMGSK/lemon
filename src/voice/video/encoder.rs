@@ -91,6 +91,9 @@ pub struct VideoEncoder {
     backend: Backend,
     cpu_caps: gst::Caps,
     active_caps: Mutex<Option<gst::Caps>>,
+    /// Pointer identity of the last `FrameData::Gpu` sample caps pushed to
+    /// `appsrc`, avoiding per-frame `gst::Caps` cloning and deep comparison.
+    last_gpu_caps_ptr: AtomicU64,
     implementation: String,
     fps: u32,
     pushed_frames: AtomicU64,
@@ -389,6 +392,7 @@ impl VideoEncoder {
             backend,
             cpu_caps: src_caps,
             active_caps: Mutex::new(None),
+            last_gpu_caps_ptr: AtomicU64::new(0),
             implementation,
             fps,
             pushed_frames: AtomicU64::new(0),
@@ -459,7 +463,10 @@ impl VideoEncoder {
                 if !self.backend.is_vaapi() {
                     let bytes = crate::voice::frame_pixels::packed_nv12(frame)
                         .context("could not map VA frame for software encoding")?;
-                    return self.encode_nv12(&bytes).map(Some);
+                    self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
+                    self.ensure_caps(&self.cpu_caps);
+                    let buf = gst::Buffer::from_slice(bytes::Bytes::from(bytes));
+                    return self.encode_buffer(buf).map(Some);
                 }
                 if !same_va_display(self.va_context.as_ref(), Some(va_context)) {
                     return Err(anyhow!("VA-API display context changed"));
@@ -467,11 +474,15 @@ impl VideoEncoder {
                 let src_caps = sample
                     .caps()
                     .ok_or_else(|| anyhow!("GPU sample missing caps"))?;
-                let mut caps = src_caps.to_owned();
-                if let Some(structure) = caps.make_mut().structure_mut(0) {
-                    structure.set("framerate", gst::Fraction::new(self.fps as i32, 1));
+                let caps_ptr = src_caps.as_ptr() as usize as u64;
+                if self.last_gpu_caps_ptr.load(Ordering::Relaxed) != caps_ptr {
+                    let mut caps = src_caps.to_owned();
+                    if let Some(structure) = caps.make_mut().structure_mut(0) {
+                        structure.set("framerate", gst::Fraction::new(self.fps as i32, 1));
+                    }
+                    self.ensure_caps(&caps);
+                    self.last_gpu_caps_ptr.store(caps_ptr, Ordering::Relaxed);
                 }
-                self.ensure_caps(&caps);
                 let src_buf = sample
                     .buffer()
                     .ok_or_else(|| anyhow!("GPU sample missing buffer"))?;
@@ -480,11 +491,19 @@ impl VideoEncoder {
                 let buf = src_buf.copy();
                 self.encode_buffer(buf).map(Some)
             }
-            FrameData::Cpu(nv12) => self.encode_nv12(nv12).map(Some),
+            FrameData::Cpu(nv12) => {
+                self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
+                self.ensure_caps(&self.cpu_caps);
+                // Zero-copy GstMemory wrapper over the reference-counted Bytes.
+                let buf = gst::Buffer::from_slice(nv12.clone());
+                self.encode_buffer(buf).map(Some)
+            }
         }
     }
 
+    #[cfg(test)]
     pub fn encode_nv12(&self, nv12_bytes: &[u8]) -> Result<EncodedVideoPacket> {
+        self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
         self.ensure_caps(&self.cpu_caps);
         let mut buf = gst::Buffer::with_size(nv12_bytes.len())?;
         {

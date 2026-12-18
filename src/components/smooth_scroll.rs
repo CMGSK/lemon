@@ -8,9 +8,9 @@ use std::time::Instant;
 
 use gpui_kit::base::ScrollbarHandle;
 use gpui_kit::{
-    AnyElement, App, Bounds, DispatchPhase, Element, ElementId, EntityId, Global, GlobalElementId,
-    Hitbox, HitboxBehavior, HitboxId, InspectorElementId, IntoElement, LayoutId, Pixels,
-    ScrollDelta, ScrollEvent, Window, px,
+    AnyElement, App, Bounds, DispatchPhase, Element, ElementId, Global, GlobalElementId, Hitbox,
+    HitboxBehavior, HitboxId, InspectorElementId, IntoElement, LayoutId, Pixels, ScrollDelta,
+    ScrollEvent, Window, px,
 };
 use gpui_scroll::{ScrollPhysics, SmoothScrollConfig, WheelDelta};
 
@@ -283,7 +283,6 @@ fn instant_scroll(cx: &App) -> bool {
 fn schedule_tick(
     state: Rc<RefCell<SmoothState>>,
     handle: Rc<dyn ScrollbarHandle>,
-    view: EntityId,
     on_scroll: Option<ScrollCallback>,
     window: &Window,
 ) {
@@ -317,12 +316,15 @@ fn schedule_tick(
             let mut offset = before;
             offset.y = px(-next);
             handle.set_offset(offset);
-            cx.notify(view);
+            // Refresh the window without dirtying the enclosing view so
+            // `gpui-fast` composites its scroll layer instead of rebuilding
+            // the entire parent element tree at 60-144 Hz.
+            window.refresh();
             if let Some(handler) = &on_scroll {
                 handler(window, cx);
             }
             if still_animating {
-                schedule_tick(state, handle, view, on_scroll, window);
+                schedule_tick(state, handle, on_scroll, window);
             }
         } else if cancelled && let Some(handler) = &on_scroll {
             handler(window, cx);
@@ -411,7 +413,6 @@ impl Element for SmoothScroll {
         let state = prepaint.state.clone();
         let hitbox = prepaint.hitbox.id;
         let handle = self.handle.clone();
-        let view = window.current_view();
         let on_scroll = self.on_scroll.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture
@@ -446,20 +447,14 @@ impl Element for SmoothScroll {
                     let mut offset = before;
                     offset.y = px(-next);
                     handle.set_offset(offset);
-                    cx.notify(view);
+                    window.refresh();
                     if let Some(handler) = &on_scroll {
                         handler(window, cx);
                     }
                 }
                 WheelOutcome::Animate => {
                     cx.stop_propagation();
-                    schedule_tick(
-                        state.clone(),
-                        handle.clone(),
-                        view,
-                        on_scroll.clone(),
-                        window,
-                    );
+                    schedule_tick(state.clone(), handle.clone(), on_scroll.clone(), window);
                 }
             }
         });

@@ -82,7 +82,7 @@ mod tests {
         PreviewFrame::from_captured(Arc::new(CapturedFrame {
             width,
             height,
-            data: FrameData::Cpu(nv12),
+            data: FrameData::Cpu(bytes::Bytes::from(nv12)),
         }))
     }
 

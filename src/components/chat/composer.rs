@@ -362,10 +362,27 @@ impl Composer {
         });
     }
 
+    pub fn has_mentions(&self) -> bool {
+        self.mentions.is_some()
+    }
+
     pub fn set_recent_speakers(&self, speakers: Vec<MentionTarget>, cx: &mut Context<Self>) {
         if let Some(mentions) = &self.mentions {
             mentions.completion.update(cx, |completion, cx| {
                 completion.set_recent_speakers(speakers, cx)
+            });
+        }
+    }
+
+    pub fn push_recent_speaker(
+        &self,
+        speaker: MentionTarget,
+        limit: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(mentions) = &self.mentions {
+            mentions.completion.update(cx, |completion, cx| {
+                completion.push_recent_speaker(speaker, limit, cx)
             });
         }
     }

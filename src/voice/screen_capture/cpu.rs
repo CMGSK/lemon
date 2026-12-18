@@ -1,6 +1,7 @@
 //! Captured RGB in system memory, converted to tightly-packed NV12 (and scaled
 //! if needed).
 
+use bytes::Bytes;
 use gstreamer as gst;
 
 use crate::voice::share_settings::Resolution;
@@ -75,8 +76,9 @@ pub struct RgbImage<'a> {
 /// Backing storage of a captured NV12 frame.
 #[derive(Debug, Clone)]
 pub enum FrameData {
-    /// Tightly-packed NV12 (`width * height * 3 / 2` bytes) in system memory.
-    Cpu(Vec<u8>),
+    /// Tightly-packed NV12 (`width * height * 3 / 2` bytes) in system memory,
+    /// reference-counted for zero-copy handoff to GStreamer `Buffer::from_slice`.
+    Cpu(Bytes),
     /// NV12 frame staying in GPU video memory (`memory:VAMemory`) straight from
     /// `vapostproc`, paired with the owning `gst.va.display.handle` context so
     /// the VA-API encoder binds to the exact same `GstVaDisplay`.
@@ -236,7 +238,7 @@ impl CpuConverter {
         Some(CapturedFrame {
             width: out_w,
             height: out_h,
-            data: FrameData::Cpu(nv12),
+            data: FrameData::Cpu(Bytes::from(nv12)),
         })
     }
 }

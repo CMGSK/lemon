@@ -20,7 +20,7 @@ use super::mention_query::MAX_MEMBERS;
 use super::message_row::MessageRow;
 use super::picture_frame::ImagePreview;
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
-use super::timeline::{Author, Change, Delivery, Timeline, day_label};
+use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
 use crate::api::{self, AttachmentLimits, ChannelId, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
 use crate::components::context_menu::UserMenu;
@@ -296,6 +296,9 @@ impl ChannelView {
     }
 
     fn sync_recent_speakers(&self, cx: &mut Context<Self>) {
+        if !self.composer.read(cx).has_mentions() {
+            return;
+        }
         let speakers = self.timeline.recent_speakers(MAX_MEMBERS);
         self.composer.update(cx, |composer, cx| {
             composer.set_recent_speakers(speakers, cx)
@@ -461,7 +464,19 @@ impl ChannelView {
         let change = match event {
             MessageEvent::Created(message) => {
                 let change = self.timeline.receive(message, media);
-                self.sync_recent_speakers(cx);
+                match change {
+                    Change::Inserted(at) if at + 1 == self.timeline.len() => {
+                        if self.composer.read(cx).has_mentions()
+                            && let Some(speaker) =
+                                self.timeline.get(at).and_then(Entry::mention_target)
+                        {
+                            self.composer.update(cx, |composer, cx| {
+                                composer.push_recent_speaker(speaker, MAX_MEMBERS, cx)
+                            });
+                        }
+                    }
+                    _ => self.sync_recent_speakers(cx),
+                }
                 Some(change)
             }
             MessageEvent::Edited(message) => self.timeline.update(message, media),
@@ -473,7 +488,11 @@ impl ChannelView {
     }
 
     fn apply_change(&mut self, change: Change, cx: &mut Context<Self>) {
-        self.sync_animated_rows(cx);
+        // Pure tail inserts never shift any existing row index, so avoid an
+        // O(timeline) rescan of `animated_rows` on every incoming message.
+        if !matches!(change, Change::Inserted(at) if at + 1 == self.timeline.len()) {
+            self.sync_animated_rows(cx);
+        }
         // Splicing remeasures the neighbours, whose grouping may change, and
         // keeps the list pinned to the bottom when it was there.
         match change {

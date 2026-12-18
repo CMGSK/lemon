@@ -250,6 +250,17 @@ impl Entry {
         self.animates
     }
 
+    /// Mention candidate for this entry's author, or `None` for webhooks.
+    pub fn mention_target(&self) -> Option<MentionTarget> {
+        (!self.by_webhook).then(|| MentionTarget::User {
+            id: self.author.id.clone(),
+            name: self.author.name.clone(),
+            username: self.author_username.clone(),
+            avatar: self.author.avatar.clone(),
+            presence: Presence::Offline,
+        })
+    }
+
     fn is_notice(&self) -> bool {
         matches!(self.body, Some(Body::Notice(_)))
     }

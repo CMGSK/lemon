@@ -138,6 +138,9 @@ pub struct MediaPlayer {
     has_frame: bool,
     surface: Entity<VideoSurface>,
     clock: Option<Task<()>>,
+    /// Whether the clip's controls are hovered (so the 10 Hz position poll only
+    /// runs when the user can actually see the progress bar and timestamp).
+    controls_hovered: bool,
     /// Whether to play on once the seek track is let go.
     resume_after_scrub: bool,
     _signals: Task<()>,
@@ -224,6 +227,7 @@ impl MediaPlayer {
             has_frame: false,
             surface,
             clock: None,
+            controls_hovered: false,
             resume_after_scrub: false,
             _signals: receive,
         }
@@ -344,15 +348,33 @@ impl MediaPlayer {
         }
     }
 
-    fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
-        self.player.handle(event);
-        let playing =
-            self.playback == Playback::Watch && matches!(self.state(), PlayerState::Playing(_));
-        match (playing, &self.clock) {
+    /// Tracks whether the clip controls are currently hovered, pausing the
+    /// 10 Hz position polling timer while controls are hidden.
+    pub fn set_controls_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if self.controls_hovered == hovered {
+            return;
+        }
+        self.controls_hovered = hovered;
+        if hovered && self.player.poll() {
+            cx.notify();
+        }
+        self.sync_clock(cx);
+    }
+
+    fn sync_clock(&mut self, cx: &mut Context<Self>) {
+        let should_poll = self.playback == Playback::Watch
+            && self.controls_hovered
+            && matches!(self.state(), PlayerState::Playing(_));
+        match (should_poll, &self.clock) {
             (true, None) => self.clock = Some(cx.spawn(Self::tick)),
             (false, Some(_)) => self.clock = None,
             _ => {}
         }
+    }
+
+    fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
+        self.player.handle(event);
+        self.sync_clock(cx);
         cx.notify();
     }
 

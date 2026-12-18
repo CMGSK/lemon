@@ -38,7 +38,10 @@ struct CachedMember {
     name: SharedString,
     /// Diacritic-folded lowercase display name for locale-like alphabetical tie-breaks.
     sort_key: String,
+    nick: Option<String>,
+    global_name: Option<String>,
     username: SharedString,
+    avatar_hash: Option<String>,
     avatar: Option<AvatarSource>,
     presence: Presence,
     roles: Vec<String>,
@@ -115,13 +118,11 @@ impl MemberDirectory {
             changed = true;
         }
         for member in &members {
-            upsert_member(entry, member, &self.media, false);
-            changed = true;
+            changed |= upsert_member(entry, member, &self.media, false);
         }
         for state in voice_states {
             if let Some(member) = &state.member {
-                upsert_member(entry, member, &self.media, true);
-                changed = true;
+                changed |= upsert_member(entry, member, &self.media, true);
             }
         }
         if changed {
@@ -137,8 +138,7 @@ impl MemberDirectory {
             if let MemberListOp::Sync { items, .. } = op {
                 for item in items {
                     if let MemberListItem::Member(member) = item {
-                        upsert_member(entry, member, &self.media, false);
-                        changed = true;
+                        changed |= upsert_member(entry, member, &self.media, false);
                     }
                 }
             }
@@ -159,10 +159,13 @@ impl MemberDirectory {
             return;
         }
         let entry = self.guilds.entry(guild_id.clone()).or_default();
+        let mut changed = false;
         for member in members {
-            upsert_member(entry, member, &self.media, false);
+            changed |= upsert_member(entry, member, &self.media, false);
         }
-        cx.emit(GuildDirectoryUpdated(guild_id.clone()));
+        if changed {
+            cx.emit(GuildDirectoryUpdated(guild_id.clone()));
+        }
     }
 
     /// Ingests a member attached to a `VOICE_STATE_UPDATE`.
@@ -171,8 +174,9 @@ impl MemberDirectory {
             return;
         };
         let entry = self.guilds.entry(guild_id.clone()).or_default();
-        upsert_member(entry, member, &self.media, true);
-        cx.emit(GuildDirectoryUpdated(guild_id.clone()));
+        if upsert_member(entry, member, &self.media, true) {
+            cx.emit(GuildDirectoryUpdated(guild_id.clone()));
+        }
     }
 
     pub fn owner_id(&self, guild_id: &GuildId) -> Option<&UserId> {
@@ -287,42 +291,96 @@ impl CachedMember {
     }
 }
 
+fn build_search_forms(
+    nick: Option<&str>,
+    global_name: Option<&str>,
+    username: &str,
+) -> Vec<SearchForm> {
+    let mut forms = Vec::with_capacity(3);
+    if let Some(nick) = nick {
+        forms.push(SearchForm::new(nick));
+    }
+    if let Some(global) = global_name {
+        forms.push(SearchForm::new(global));
+    }
+    if !username.is_empty() {
+        forms.push(SearchForm::new(username));
+    }
+    forms
+}
+
+/// Inserts or updates a cached guild member, returning `true` only when the
+/// stored entry actually changed (so unchanged re-syncs skip `SearchForm`
+/// rebuilds and `GuildDirectoryUpdated` emissions).
 fn upsert_member(
     guild: &mut GuildDirectory,
     member: &GuildMember,
     media: &Media,
     preserve_presence_if_missing: bool,
-) {
+) -> bool {
+    let nick = member.nick.as_deref().filter(|s| !s.is_empty());
+    let global_name = member.user.global_name.as_deref().filter(|s| !s.is_empty());
+    let username = member.user.username.as_str();
+    let avatar_hash = member.user.avatar.as_deref();
+
+    if let Some(existing) = guild.members.get_mut(&member.user.id) {
+        let presence = if preserve_presence_if_missing && member.presence.is_none() {
+            existing.presence
+        } else {
+            Presence::of(member)
+        };
+        let names_same = existing.username.as_ref() == username
+            && existing.nick.as_deref() == nick
+            && existing.global_name.as_deref() == global_name;
+        let avatar_same = existing.avatar_hash.as_deref() == avatar_hash;
+        let presence_same = existing.presence == presence;
+        let roles_same = existing.roles == member.roles;
+        if names_same && avatar_same && presence_same && roles_same {
+            return false;
+        }
+        if !names_same {
+            let name_str = member.display_name();
+            existing.name = name_str.to_owned().into();
+            existing.sort_key = strip_diacritics(&name_str.to_lowercase());
+            existing.nick = nick.map(str::to_owned);
+            existing.global_name = global_name.map(str::to_owned);
+            existing.username = member.user.username.clone().into();
+            existing.forms = build_search_forms(nick, global_name, username);
+        }
+        if !avatar_same {
+            existing.avatar_hash = member.user.avatar.clone();
+            existing.avatar = media.avatar(&member.user).map(Into::into);
+        }
+        if !presence_same {
+            existing.presence = presence;
+        }
+        if !roles_same {
+            existing.roles.clone_from(&member.roles);
+        }
+        return true;
+    }
+
     let presence = if preserve_presence_if_missing && member.presence.is_none() {
-        guild
-            .members
-            .get(&member.user.id)
-            .map_or(Presence::Offline, |existing| existing.presence)
+        Presence::Offline
     } else {
         Presence::of(member)
     };
     let name_str = member.display_name();
-    let mut forms = Vec::with_capacity(3);
-    if let Some(nick) = member.nick.as_deref().filter(|s| !s.is_empty()) {
-        forms.push(SearchForm::new(nick));
-    }
-    if let Some(global) = member.user.global_name.as_deref().filter(|s| !s.is_empty()) {
-        forms.push(SearchForm::new(global));
-    }
-    if !member.user.username.is_empty() {
-        forms.push(SearchForm::new(&member.user.username));
-    }
     let cached = CachedMember {
         id: member.user.id.clone(),
         name: name_str.to_owned().into(),
         sort_key: strip_diacritics(&name_str.to_lowercase()),
+        nick: nick.map(str::to_owned),
+        global_name: global_name.map(str::to_owned),
         username: member.user.username.clone().into(),
+        avatar_hash: member.user.avatar.clone(),
         avatar: media.avatar(&member.user).map(Into::into),
         presence,
         roles: member.roles.clone(),
-        forms,
+        forms: build_search_forms(nick, global_name, username),
     };
     guild.members.insert(member.user.id.clone(), cached);
+    true
 }
 
 /// True when every character of `needle` appears in order in `haystack`

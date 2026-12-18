@@ -296,14 +296,15 @@ impl Renderer {
         }
         let planes = self.planes.as_ref().expect("created above");
         let (width, height) = size;
-        let [(luma, luma_stride), (chroma, chroma_stride)] = frame.planes();
-        self.write(&planes.luma, luma, luma_stride, (width, height));
-        self.write(
-            &planes.chroma,
-            chroma,
-            chroma_stride,
-            (width.div_ceil(2), height.div_ceil(2)),
-        );
+        frame.with_planes(|[(luma, luma_stride), (chroma, chroma_stride)]| {
+            self.write(&planes.luma, luma, luma_stride, (width, height));
+            self.write(
+                &planes.chroma,
+                chroma,
+                chroma_stride,
+                (width.div_ceil(2), height.div_ceil(2)),
+            );
+        });
     }
 
     fn write(

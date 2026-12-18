@@ -1,33 +1,47 @@
 //! Choose the encoder once for both capture planning and pipeline creation.
+use std::sync::OnceLock;
+
 use crate::voice::share_settings::Encoder;
 use gstreamer as gst;
 use str0m::format::Codec;
-fn va_encoder_factory(codec: Codec) -> Option<&'static str> {
+
+fn probe_va_encoder(factory: &'static str) -> Option<&'static str> {
     if std::env::var_os("LK_DISABLE_VAAPI_ENCODER").is_some() || gst::init().is_err() {
         return None;
     }
-    let factory = match codec {
-        Codec::H264 => "vah264enc",
-        Codec::Av1 => "vaav1enc",
-        Codec::Vp9 => "vavp9enc",
-        _ => return None,
-    };
     gst::ElementFactory::find(factory).map(|_| factory)
 }
 
-pub(super) fn nv_encoder_factory(codec: Codec) -> Option<&'static str> {
+fn va_encoder_factory(codec: Codec) -> Option<&'static str> {
+    static H264: OnceLock<Option<&'static str>> = OnceLock::new();
+    static AV1: OnceLock<Option<&'static str>> = OnceLock::new();
+    static VP9: OnceLock<Option<&'static str>> = OnceLock::new();
+    match codec {
+        Codec::H264 => *H264.get_or_init(|| probe_va_encoder("vah264enc")),
+        Codec::Av1 => *AV1.get_or_init(|| probe_va_encoder("vaav1enc")),
+        Codec::Vp9 => *VP9.get_or_init(|| probe_va_encoder("vavp9enc")),
+        _ => None,
+    }
+}
+
+fn probe_nv_encoder(candidates: &[&'static str]) -> Option<&'static str> {
     if std::env::var_os("LK_DISABLE_NVENC").is_some() || gst::init().is_err() {
         return None;
     }
-    let candidates: &[&str] = match codec {
-        Codec::H264 => &["nvh264enc", "nvautogpuh264enc"],
-        Codec::Av1 => &["nvav1enc", "nvautogpuav1enc"],
-        _ => return None,
-    };
     candidates
         .iter()
         .copied()
         .find(|name| gst::ElementFactory::find(name).is_some())
+}
+
+pub(super) fn nv_encoder_factory(codec: Codec) -> Option<&'static str> {
+    static H264: OnceLock<Option<&'static str>> = OnceLock::new();
+    static AV1: OnceLock<Option<&'static str>> = OnceLock::new();
+    match codec {
+        Codec::H264 => *H264.get_or_init(|| probe_nv_encoder(&["nvh264enc", "nvautogpuh264enc"])),
+        Codec::Av1 => *AV1.get_or_init(|| probe_nv_encoder(&["nvav1enc", "nvautogpuav1enc"])),
+        _ => None,
+    }
 }
 
 /// Whether `setting` will run on a VA-API hardware encoder (and can therefore
