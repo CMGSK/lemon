@@ -653,16 +653,17 @@ impl ChannelView {
                     let mut animated = this.animated_rows.borrow_mut();
                     animated.insert(key.clone(), entity.clone());
                     const MAX_ANIMATED_ROWS: usize = 64;
-                    if animated.len() > MAX_ANIMATED_ROWS {
-                        let anchor = this.scroller.logical_scroll_top().item_ix;
-                        if let Some(evict_key) = animated
+                    // Evict the row furthest from the currently rendered `index`
+                    // directly — never borrow `this.scroller` inside the `list`
+                    // item callback while `gpui-fast` holds a mutable borrow on it.
+                    if animated.len() > MAX_ANIMATED_ROWS
+                        && let Some(evict_key) = animated
                             .iter()
                             .filter(|(k, _)| **k != key)
-                            .max_by_key(|(_, row)| row.read(cx).index.abs_diff(anchor))
+                            .max_by_key(|(_, row)| row.read(cx).index.abs_diff(index))
                             .map(|(k, _)| k.clone())
-                        {
-                            animated.remove(&evict_key);
-                        }
+                    {
+                        animated.remove(&evict_key);
                     }
                     entity.into_any_element()
                 }
