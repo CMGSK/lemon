@@ -489,7 +489,7 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
                 colors: match color {
                     Some(c) => PillColors::for_role(*c, is_dark),
                     None => colors,
-                }
+                },
             }),
             SpanKind::Link(url) => {
                 links.push(span.range.clone());

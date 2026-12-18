@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, UnderlineStyle, rgb, px};
+use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, UnderlineStyle, px, rgb};
 
 use crate::markup::{Span, SpanKind};
 

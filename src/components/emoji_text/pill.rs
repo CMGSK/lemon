@@ -32,20 +32,20 @@ impl PillColors {
     }
 
     pub fn for_role(color: u32, is_dark: bool) -> Self {
-        let border_alpha= if is_dark { 0.3 } else { 0.4 };
+        let border_alpha = if is_dark { 0.3 } else { 0.4 };
         let text: Hsla = rgb(color).into();
 
         Self {
             text,
             fill: text.opacity(0.2),
-            border: text.opacity(border_alpha * 0.75)
+            border: text.opacity(border_alpha * 0.75),
         }
     }
 }
 
 pub struct Pill {
     pub range: Range<usize>,
-    pub colors: PillColors
+    pub colors: PillColors,
 }
 
 pub fn paint(

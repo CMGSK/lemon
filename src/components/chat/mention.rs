@@ -20,16 +20,20 @@ enum Tag<'a> {
 pub struct Mention {
     pub label: String,
     pub len: usize,
-    pub color: Option<u32>
+    pub color: Option<u32>,
 }
 
 /// The mention `text` starts with: the label to show, padded for its pill,
 /// and how much of `text` it replaces.
 pub fn mention(text: &str, message: &api::Message, roles: &Roles) -> Option<Mention> {
     let (tag, len) = parse(text)?;
-    let(text, color) = label(tag, message, roles);
+    let (text, color) = label(tag, message, roles);
 
-    Some(Mention{ label: padded(&text), len, color })
+    Some(Mention {
+        label: padded(&text),
+        len,
+        color,
+    })
 }
 
 fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
@@ -67,11 +71,17 @@ fn label(tag: Tag<'_>, message: &api::Message, roles: &Roles) -> (String, Option
                 None => (format!("@{id}"), None),
             }
         }
-        Tag::Role(id) => roles
-            .get(id)
-            .map_or_else(|| (UNKNOWN_ROLE.to_owned(), None), |role| (format!("@{}", role.name), (role.color != 0).then_some(role.color))),
+        Tag::Role(id) => roles.get(id).map_or_else(
+            || (UNKNOWN_ROLE.to_owned(), None),
+            |role| {
+                (
+                    format!("@{}", role.name),
+                    (role.color != 0).then_some(role.color),
+                )
+            },
+        ),
         Tag::Channel(id) => (
-                message
+            message
                 .mention_channels
                 .iter()
                 .flatten()
@@ -80,8 +90,8 @@ fn label(tag: Tag<'_>, message: &api::Message, roles: &Roles) -> (String, Option
                     || UNKNOWN_CHANNEL.to_owned(),
                     |channel| format!("#{}", channel.name),
                 ),
-                None
-            ),
+            None,
+        ),
         Tag::Everyone => ("@everyone".to_owned(), None),
         Tag::Here => ("@here".to_owned(), None),
     }
@@ -189,7 +199,10 @@ pub(super) mod tests {
             ],
         );
         let mods = mention("<@&5> hi", &message(""), &roles).expect("mention");
-        assert_eq!((unpadded(&mods.label), mods.len, mods.color), ("@mods".to_owned(), 5, None));
+        assert_eq!(
+            (unpadded(&mods.label), mods.len, mods.color),
+            ("@mods".to_owned(), 5, None)
+        );
 
         let admins = mention("<@&6> hi", &message(""), &roles).expect("mention");
         assert_eq!(
