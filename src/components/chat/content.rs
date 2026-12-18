@@ -36,11 +36,11 @@ fn mention_at(
     roles: &Roles,
     out: &mut RichBuilder,
 ) -> Option<usize> {
-    let (label, len) = mention(rest, message, roles)?;
+    let found = mention(rest, message, roles)?;
     let start = out.len();
-    out.push_str(&label);
-    out.span(start, SpanKind::Mention);
-    Some(len)
+    out.push_str(&found.label);
+    out.span(start, SpanKind::Mention(found.color));
+    Some(found.len)
 }
 
 fn angle_at(rest: &str, out: &mut RichBuilder) -> Option<usize> {
@@ -88,8 +88,8 @@ mod tests {
         assert_eq!(
             spans(&rich),
             [
-                ("@Ame Chan".to_owned(), SpanKind::Mention),
-                ("@calvo".to_owned(), SpanKind::Mention),
+                ("@Ame Chan".to_owned(), SpanKind::Mention(None)),
+                ("@calvo".to_owned(), SpanKind::Mention(None)),
             ]
         );
         assert!(rich.text.starts_with("hi \u{2005}"));
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(
             spans(&rich),
             [
-                ("@Ame Chan".to_owned(), SpanKind::Mention),
+                ("@Ame Chan".to_owned(), SpanKind::Mention(None)),
                 ("https://a.test/x".to_owned(), link("https://a.test/x")),
                 ("https://b.test".to_owned(), link("https://b.test")),
                 ("docs".to_owned(), link("https://c.test/d")),

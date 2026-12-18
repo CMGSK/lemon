@@ -20,7 +20,7 @@ pub struct Span {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpanKind {
-    Mention,
+    Mention(Option<u32>),
     Link(SharedString),
     Bold,
     Italic,

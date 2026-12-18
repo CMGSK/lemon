@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, UnderlineStyle, px};
+use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, UnderlineStyle, px, rgb};
 
 use crate::markup::{Span, SpanKind};
 
@@ -93,7 +93,12 @@ pub fn underline(
 
 fn style(kind: &SpanKind, styles: &Styles) -> HighlightStyle {
     match kind {
-        SpanKind::Mention => styles.mention,
+        SpanKind::Mention(Some(color)) => HighlightStyle {
+            color: Some(rgb(*color).into()),
+            font_weight: Some(FontWeight::MEDIUM),
+            ..Default::default()
+        },
+        SpanKind::Mention(None) => styles.mention,
         SpanKind::Link(_) => styles.link,
         SpanKind::Bold => HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
@@ -166,7 +171,7 @@ mod tests {
         };
         let span = |range, kind| Span { range, kind };
         let spans = [
-            span(0..5, SpanKind::Mention),
+            span(0..5, SpanKind::Mention(None)),
             span(5..9, SpanKind::Link("https://a.test".into())),
             span(9..9, SpanKind::Bold),
             span(12..14, SpanKind::Italic),
@@ -200,7 +205,7 @@ mod tests {
             span(5..25, SpanKind::Italic),
             span(5..15, SpanKind::Link("https://a.test".into())),
             span(10..10, SpanKind::Bold),
-            span(15..20, SpanKind::Mention),
+            span(15..20, SpanKind::Mention(None)),
             span(0..5, SpanKind::Italic),
             span(30..40, SpanKind::Bold),
             span(30..40, SpanKind::Link("https://b.test".into())),

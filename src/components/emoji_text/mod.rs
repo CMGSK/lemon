@@ -18,7 +18,7 @@ use crate::markup::{Rich, Span, SpanKind};
 use highlights::{Styles, highlights, underline};
 use layout::{EmojiLayout, SPACE_STRS, SPACES, Sizing, TextMetrics, push_placeholder};
 use paint::{Draw, Placed, paint};
-use pill::PillColors;
+use pill::{Pill, PillColors};
 
 /// Cap on cached `(Font, font_size)` metrics entries; apps use ~4–8 distinct styles.
 const MAX_FONT_METRICS: usize = 64;
@@ -82,7 +82,7 @@ struct PreparedKey {
 }
 
 struct SpanMetadata {
-    pills: Arc<[Range<usize>]>,
+    pills: Arc<[Pill]>,
     links: Arc<[Range<usize>]>,
     urls: Arc<[SharedString]>,
     highlights_dark: bool,
@@ -478,9 +478,19 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
     let mut pills = Vec::new();
     let mut links = Vec::new();
     let mut urls = Vec::new();
+
+    let is_dark = PillColors::is_dark(cx);
+    let colors = PillColors::new(cx);
+
     for span in spans {
         match &span.kind {
-            SpanKind::Mention => pills.push(span.range.clone()),
+            SpanKind::Mention(color) => pills.push(Pill {
+                range: span.range.clone(),
+                colors: match color {
+                    Some(c) => PillColors::for_role(*c, is_dark),
+                    None => colors,
+                },
+            }),
             SpanKind::Link(url) => {
                 links.push(span.range.clone());
                 urls.push(url.clone());
@@ -581,7 +591,7 @@ fn render_prepared(
     }
 
     let pills = if has_pills {
-        Some((meta.pills.clone(), PillColors::new(cx), content))
+        Some((meta.pills.clone(), content))
     } else {
         None
     };
@@ -598,8 +608,8 @@ fn render_prepared(
                 canvas(
                     |_, _, _| {},
                     move |_, (), window, cx| {
-                        if let Some((pills, colors, content)) = &pills {
-                            pill::paint(&text_layout, content, pills, *colors, font_size, window);
+                        if let Some((pills, content)) = &pills {
+                            pill::paint(&text_layout, content, pills, font_size, window);
                         }
                         if let Some(layout) = layout {
                             paint(&text_layout, &placed, layout, window, cx);

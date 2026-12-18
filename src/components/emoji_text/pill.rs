@@ -30,13 +30,28 @@ impl PillColors {
             border: text.opacity(border_alpha * 0.75),
         }
     }
+
+    pub fn for_role(color: u32, is_dark: bool) -> Self {
+        let border_alpha = if is_dark { 0.3 } else { 0.4 };
+        let text: Hsla = rgb(color).into();
+
+        Self {
+            text,
+            fill: text.opacity(0.2),
+            border: text.opacity(border_alpha * 0.75),
+        }
+    }
+}
+
+pub struct Pill {
+    pub range: Range<usize>,
+    pub colors: PillColors,
 }
 
 pub fn paint(
     text: &TextLayout,
     content: &str,
-    pills: &[Range<usize>],
-    colors: PillColors,
+    pills: &[Pill],
     font_size: Pixels,
     window: &mut Window,
 ) {
@@ -45,19 +60,19 @@ pub fn paint(
     let radius = RADIUS.to_pixels(window.rem_size());
     for pill in pills {
         let (Some(mut start), Some(end)) = (
-            text.position_for_index(pill.start),
-            text.position_for_index(pill.end),
+            text.position_for_index(pill.range.start),
+            text.position_for_index(pill.range.end),
         ) else {
             continue;
         };
         if start.y != end.y {
             // gpui places the index a line wraps at on the end of the line
             // above, so a pill right after a wrap starts the next line.
-            let first = content[pill.start..]
+            let first = content[pill.range.start..]
                 .chars()
                 .next()
                 .map_or(0, char::len_utf8);
-            match text.position_for_index(pill.start + first) {
+            match text.position_for_index(pill.range.start + first) {
                 Some(after) if after.y == end.y => start = point(text.bounds().left(), end.y),
                 _ => continue,
             }
@@ -68,9 +83,9 @@ pub fn paint(
         window.paint_quad(quad(
             bounds,
             radius,
-            colors.fill,
+            pill.colors.fill,
             px(1.),
-            colors.border,
+            pill.colors.border,
             BorderStyle::Solid,
         ));
     }

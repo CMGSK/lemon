@@ -98,7 +98,7 @@ impl ChatTimelineView {
                     spans: Arc::from([
                         Span {
                             range: 0..mention_end,
-                            kind: SpanKind::Mention,
+                            kind: SpanKind::Mention(None),
                         },
                         Span {
                             range: url_start..url_end,
