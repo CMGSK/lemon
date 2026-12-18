@@ -36,11 +36,11 @@ fn mention_at(
     roles: &Roles,
     out: &mut RichBuilder,
 ) -> Option<usize> {
-    let (label, len) = mention(rest, message, roles)?;
+    let found = mention(rest, message, roles)?;
     let start = out.len();
-    out.push_str(&label);
-    out.span(start, SpanKind::Mention);
-    Some(len)
+    out.push_str(&found.label);
+    out.span(start, SpanKind::Mention(found.color));
+    Some(found.len)
 }
 
 fn angle_at(rest: &str, out: &mut RichBuilder) -> Option<usize> {

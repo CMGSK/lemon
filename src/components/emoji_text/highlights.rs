@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, UnderlineStyle, px};
+use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, UnderlineStyle, rgb, px};
 
 use crate::markup::{Span, SpanKind};
 
@@ -93,7 +93,12 @@ pub fn underline(
 
 fn style(kind: &SpanKind, styles: &Styles) -> HighlightStyle {
     match kind {
-        SpanKind::Mention => styles.mention,
+        SpanKind::Mention(Some(color)) => HighlightStyle {
+            color: Some(rgb(*color).into()),
+            font_weight: Some(FontWeight::MEDIUM),
+            ..Default::default()
+        },
+        SpanKind::Mention(None) => styles.mention,
         SpanKind::Link(_) => styles.link,
         SpanKind::Bold => HighlightStyle {
             font_weight: Some(FontWeight::BOLD),

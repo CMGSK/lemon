@@ -16,11 +16,19 @@ enum Tag<'a> {
     Here,
 }
 
+pub struct Mention {
+    pub label: String,
+    pub len: usize,
+    pub color: Option<u32>
+}
+
 /// The mention `text` starts with: the label to show, padded for its pill,
 /// and how much of `text` it replaces.
-pub fn mention(text: &str, message: &api::Message, roles: &Roles) -> Option<(String, usize)> {
+pub fn mention(text: &str, message: &api::Message, roles: &Roles) -> Option<Mention> {
     let (tag, len) = parse(text)?;
-    Some((padded(&label(tag, message, roles)), len))
+    let(text, color) = label(tag, message, roles);
+
+    Some(Mention{ label: padded(&text), len, color })
 }
 
 fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
@@ -46,7 +54,7 @@ fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
     snowflake.then_some((tag, inner.len() + 2))
 }
 
-fn label(tag: Tag<'_>, message: &api::Message, roles: &Roles) -> String {
+fn label(tag: Tag<'_>, message: &api::Message, roles: &Roles) -> (String, Option<u32>) {
     match tag {
         Tag::User(id) => {
             let mut users = message
@@ -54,24 +62,27 @@ fn label(tag: Tag<'_>, message: &api::Message, roles: &Roles) -> String {
                 .iter()
                 .chain(message.users.iter().flatten());
             match users.find(|user| user.id.as_str() == id) {
-                Some(user) => format!("@{}", user.display_name()),
-                None => format!("@{id}"),
+                Some(user) => (format!("@{}", user.display_name()), None),
+                None => (format!("@{id}"), None),
             }
         }
         Tag::Role(id) => roles
             .get(id)
-            .map_or_else(|| UNKNOWN_ROLE.to_owned(), |role| format!("@{}", role.name)),
-        Tag::Channel(id) => message
-            .mention_channels
-            .iter()
-            .flatten()
-            .find(|channel| channel.id.as_str() == id)
-            .map_or_else(
-                || UNKNOWN_CHANNEL.to_owned(),
-                |channel| format!("#{}", channel.name),
+            .map_or_else(|| (UNKNOWN_ROLE.to_owned(), None), |role| (format!("@{}", role.name), (role.color != 0).then_some(role.color))),
+        Tag::Channel(id) => (
+                message
+                .mention_channels
+                .iter()
+                .flatten()
+                .find(|channel| channel.id.as_str() == id)
+                .map_or_else(
+                    || UNKNOWN_CHANNEL.to_owned(),
+                    |channel| format!("#{}", channel.name),
+                ),
+                None
             ),
-        Tag::Everyone => "@everyone".to_owned(),
-        Tag::Here => "@here".to_owned(),
+        Tag::Everyone => ("@everyone".to_owned(), None),
+        Tag::Here => ("@here".to_owned(), None),
     }
 }
 
