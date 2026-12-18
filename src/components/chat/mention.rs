@@ -16,6 +16,7 @@ enum Tag<'a> {
     Here,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct Mention {
     pub label: String,
     pub len: usize,
@@ -128,14 +129,18 @@ pub(super) mod tests {
     }
 
     fn label_of(text: &str) -> Option<(String, usize)> {
-        mention(text, &message(text), &Roles::default()).map(|(label, len)| (unpadded(&label), len))
+        mention(text, &message(text), &Roles::default()).map(|m| (unpadded(&m.label), m.len))
     }
 
     #[test]
     fn labels_never_break_inside() {
         assert_eq!(
             mention("<@7>!", &message(""), &Roles::default()),
-            Some(("\u{2005}\u{2060}@Ame\u{a0}Chan\u{2005}".to_owned(), 4))
+            Some(Mention {
+                label: "\u{2005}\u{2060}@Ame\u{a0}Chan\u{2005}".to_owned(),
+                len: 4,
+                color: None,
+            })
         );
     }
 
@@ -177,10 +182,20 @@ pub(super) mod tests {
                     json!({"id": "5", "name": "mods", "color": 0, "position": 1}),
                 )
                 .expect("role"),
+                serde_json::from_value(
+                    json!({"id": "6", "name": "admins", "color": 0xe74c3c, "position": 2}),
+                )
+                .expect("role"),
             ],
         );
-        let (label, len) = mention("<@&5> hi", &message(""), &roles).expect("mention");
-        assert_eq!((unpadded(&label), len), ("@mods".to_owned(), 5));
+        let mods = mention("<@&5> hi", &message(""), &roles).expect("mention");
+        assert_eq!((unpadded(&mods.label), mods.len, mods.color), ("@mods".to_owned(), 5, None));
+
+        let admins = mention("<@&6> hi", &message(""), &roles).expect("mention");
+        assert_eq!(
+            (unpadded(&admins.label), admins.len, admins.color),
+            ("@admins".to_owned(), 5, Some(0xe74c3c))
+        );
     }
 
     #[test]

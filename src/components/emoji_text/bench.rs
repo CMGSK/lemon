@@ -164,7 +164,7 @@ impl Workload {
                     spans: Arc::from([
                         Span {
                             range: 0..mention_end,
-                            kind: SpanKind::Mention,
+                            kind: SpanKind::Mention(None),
                         },
                         Span {
                             range: url_start..url_end,
@@ -189,7 +189,7 @@ impl Workload {
                     let mention_end = "\u{2005}\u{2060}@Calvo\u{2005}".len();
                     spans.push(Span {
                         range: 0..mention_end,
-                        kind: SpanKind::Mention,
+                        kind: SpanKind::Mention(None),
                     });
                     if let Some(url_start) = text.find("https://") {
                         spans.push(Span {

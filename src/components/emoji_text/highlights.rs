@@ -171,7 +171,7 @@ mod tests {
         };
         let span = |range, kind| Span { range, kind };
         let spans = [
-            span(0..5, SpanKind::Mention),
+            span(0..5, SpanKind::Mention(None)),
             span(5..9, SpanKind::Link("https://a.test".into())),
             span(9..9, SpanKind::Bold),
             span(12..14, SpanKind::Italic),
@@ -205,7 +205,7 @@ mod tests {
             span(5..25, SpanKind::Italic),
             span(5..15, SpanKind::Link("https://a.test".into())),
             span(10..10, SpanKind::Bold),
-            span(15..20, SpanKind::Mention),
+            span(15..20, SpanKind::Mention(None)),
             span(0..5, SpanKind::Italic),
             span(30..40, SpanKind::Bold),
             span(30..40, SpanKind::Link("https://b.test".into())),

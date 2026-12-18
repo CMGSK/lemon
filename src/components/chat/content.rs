@@ -88,8 +88,8 @@ mod tests {
         assert_eq!(
             spans(&rich),
             [
-                ("@Ame Chan".to_owned(), SpanKind::Mention),
-                ("@calvo".to_owned(), SpanKind::Mention),
+                ("@Ame Chan".to_owned(), SpanKind::Mention(None)),
+                ("@calvo".to_owned(), SpanKind::Mention(None)),
             ]
         );
         assert!(rich.text.starts_with("hi \u{2005}"));
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(
             spans(&rich),
             [
-                ("@Ame Chan".to_owned(), SpanKind::Mention),
+                ("@Ame Chan".to_owned(), SpanKind::Mention(None)),
                 ("https://a.test/x".to_owned(), link("https://a.test/x")),
                 ("https://b.test".to_owned(), link("https://b.test")),
                 ("docs".to_owned(), link("https://c.test/d")),
