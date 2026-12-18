@@ -1,7 +1,6 @@
 use std::time::Duration;
 
-use gpui_kit::component::ThemeMode;
-use gpui_kit::{App, Global};
+use gpui_kit::{App, Global, WindowAppearance};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, task::JoinHandle};
 
@@ -9,26 +8,62 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
 use crate::design::{
     self,
-    tokens::{DarkTheme, LightTheme, Look, Palette},
+    tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette},
 };
+use crate::voice::StreamQuality;
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
+
+/// Which family of themes shows: one the user picked, or whichever the
+/// desktop prefers. Saves as the same `"light"` and `"dark"` as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ThemeChoice {
+    System,
+    Light,
+    Dark,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Settings {
-    pub(crate) theme: ThemeMode,
+    pub(crate) theme: ThemeChoice,
+    /// What the desktop prefers, followed while `theme` is `System`. Read
+    /// from the platform, never saved.
+    #[serde(skip)]
+    pub(crate) system: Mode,
     pub(crate) dark_theme: DarkTheme,
     pub(crate) light_theme: LightTheme,
+    /// User-imported themes from Open VSX or JSON/VSIX files.
+    pub(crate) custom_themes: Vec<CustomTheme>,
+    /// Selected custom theme ID when the dark themes show.
+    pub(crate) active_dark_custom: Option<String>,
+    /// Selected custom theme ID when the light themes show.
+    pub(crate) active_light_custom: Option<String>,
     /// Lets the compositor's blur through the window. Off, every surface is
     /// opaque, for compositors that don't blur or for legibility.
     pub(crate) glass: bool,
-    /// Rounds the window's outer corners. Off, edges are square.
+    /// The joke theme, poured in by saying "when life gives you lemons" in the
+    /// composer. It wins over the themes above and glass until a theme is
+    /// picked again or "make lemonade" pours it out.
+    pub(crate) lemon: bool,
+    /// Rounds embeds, photos, and attachments in chat. Off, their edges are square.
     pub(crate) rounded_edges: bool,
+    /// Masks user avatars as square, squircle, or circle, independent of `rounded_edges`.
+    pub(crate) avatar_shape: AvatarShape,
     /// Glides smoothly on discrete mouse-wheel ticks. Off, scrolling snaps immediately.
     pub(crate) smooth_scroll: bool,
+    /// Plays UI transitions and spring animations. Off, elements snap immediately.
+    pub(crate) animations: bool,
+    /// How wide the channel list is dragged, in pixels. Kept within
+    /// [`sidebar_resize`](crate::components::sidebar_resize)'s bounds when read.
+    pub(crate) sidebar_width: u16,
+    /// Whether the chat member list drawer is open.
+    pub(crate) members_open: bool,
     /// Shows the live FPS and frame-time metrics HUD.
     pub(crate) metrics: bool,
     pub(crate) audio: AudioSettings,
+    /// How screen shares look, lowered per call to what its server allows.
+    pub(crate) stream: StreamQuality,
     pub(crate) links: LinkSettings,
     /// The chat open when the user last left, restored on the next launch.
     pub(crate) last_chat: Option<LastChat>,
@@ -75,14 +110,88 @@ impl Default for DeviceSettings {
 }
 
 impl Settings {
+    /// Light or dark, with `System` resolved against the desktop.
+    pub(crate) fn mode(&self) -> Mode {
+        match self.theme {
+            ThemeChoice::System => self.system,
+            ThemeChoice::Light => Mode::Light,
+            ThemeChoice::Dark => Mode::Dark,
+        }
+    }
+
+    /// Brings the `mode` themes forward, for picking one of them. Following
+    /// the desktop stays on when the desktop already asks for `mode`.
+    pub(crate) fn show(&mut self, mode: Mode) {
+        self.lemon = false;
+        if self.mode() != mode {
+            self.theme = match mode {
+                Mode::Dark => ThemeChoice::Dark,
+                Mode::Light => ThemeChoice::Light,
+            };
+        }
+    }
+
     pub(crate) fn look(&self) -> Look {
+        let palette = match self.mode() {
+            _ if self.lemon => Palette::Lemon,
+            Mode::Dark => self
+                .active_dark_custom
+                .as_deref()
+                .and_then(|id| {
+                    self.custom_themes
+                        .iter()
+                        .find(|t| t.id == id && t.appearance == Mode::Dark)
+                })
+                .map_or(Palette::Dark(self.dark_theme), |t| Palette::Custom {
+                    mode: Mode::Dark,
+                    palette: t.palette,
+                }),
+            Mode::Light => self
+                .active_light_custom
+                .as_deref()
+                .and_then(|id| {
+                    self.custom_themes
+                        .iter()
+                        .find(|t| t.id == id && t.appearance == Mode::Light)
+                })
+                .map_or(Palette::Light(self.light_theme), |t| Palette::Custom {
+                    mode: Mode::Light,
+                    palette: t.palette,
+                }),
+        };
         Look {
-            palette: match self.theme {
-                ThemeMode::Dark => Palette::Dark(self.dark_theme),
-                ThemeMode::Light => Palette::Light(self.light_theme),
-            },
-            glass: self.glass,
+            palette,
+            glass: self.glass && !self.lemon,
             rounded_edges: self.rounded_edges,
+            avatar_shape: self.avatar_shape,
+        }
+    }
+
+    /// Inserts or updates a custom theme by id, optionally switching to it.
+    pub(crate) fn upsert_custom_theme(&mut self, theme: CustomTheme, activate: bool) {
+        let id = theme.id.clone();
+        let appearance = theme.appearance;
+        if let Some(existing) = self.custom_themes.iter_mut().find(|t| t.id == id) {
+            *existing = theme;
+        } else {
+            self.custom_themes.push(theme);
+        }
+        if activate {
+            self.show(appearance);
+            match appearance {
+                Mode::Dark => self.active_dark_custom = Some(id),
+                Mode::Light => self.active_light_custom = Some(id),
+            }
+        }
+    }
+
+    pub(crate) fn remove_custom_theme(&mut self, id: &str) {
+        self.custom_themes.retain(|t| t.id != id);
+        if self.active_dark_custom.as_deref() == Some(id) {
+            self.active_dark_custom = None;
+        }
+        if self.active_light_custom.as_deref() == Some(id) {
+            self.active_light_custom = None;
         }
     }
 }
@@ -90,14 +199,24 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::Dark,
+            theme: ThemeChoice::System,
+            system: Mode::default(),
             dark_theme: DarkTheme::default(),
             light_theme: LightTheme::default(),
+            custom_themes: Vec::new(),
+            active_dark_custom: None,
+            active_light_custom: None,
+            lemon: false,
             glass: true,
             rounded_edges: true,
+            avatar_shape: AvatarShape::default(),
             smooth_scroll: true,
+            animations: true,
+            sidebar_width: crate::components::sidebar_resize::DEFAULT_WIDTH,
+            members_open: true,
             metrics: false,
             audio: AudioSettings::default(),
+            stream: StreamQuality::default(),
             links: LinkSettings::default(),
             last_chat: None,
         }
@@ -156,7 +275,9 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn install(self, cx: &mut App) {
+    pub(crate) fn install(mut self, cx: &mut App) {
+        self.current.system = mode_of(cx.window_appearance());
+        cx.set_reduce_motion(!self.current.animations);
         design::install(self.current.look(), cx);
         cx.set_global(self);
     }
@@ -173,13 +294,63 @@ impl AppSettings {
     pub(crate) fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         let settings = cx.global_mut::<Self>();
         let old_look = settings.current.look();
+        let old_animations = settings.current.animations;
         change(&mut settings.current);
         let look = settings.current.look();
+        let animations = settings.current.animations;
         if let Some((pending, _)) = &settings.writer {
             pending.send_replace(settings.current.clone());
+        }
+        if animations != old_animations {
+            cx.set_reduce_motion(!animations);
         }
         if look != old_look {
             design::install(look, cx);
         }
+    }
+
+    /// Follows the desktop switching between light and dark. Only shows while
+    /// the theme is `System`, and nothing is saved.
+    pub(crate) fn follow_system(cx: &mut App, appearance: WindowAppearance) {
+        let settings = cx.global_mut::<Self>();
+        let old_look = settings.current.look();
+        settings.current.system = mode_of(appearance);
+        let look = settings.current.look();
+        if look != old_look {
+            design::install(look, cx);
+        }
+    }
+}
+
+fn mode_of(appearance: WindowAppearance) -> Mode {
+    match appearance {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => Mode::Dark,
+        WindowAppearance::Light | WindowAppearance::VibrantLight => Mode::Light,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Settings, ThemeChoice};
+    use crate::design::tokens::Mode;
+
+    #[test]
+    fn reads_themes_saved_before_system_existed() {
+        let saved: Settings = serde_json::from_str(r#"{"theme":"light"}"#).expect("parse");
+        assert_eq!(saved.theme, ThemeChoice::Light);
+        assert_eq!(Settings::default().theme, ThemeChoice::System);
+    }
+
+    #[test]
+    fn picking_a_theme_keeps_following_a_desktop_that_matches() {
+        let mut settings = Settings {
+            system: Mode::Dark,
+            ..Settings::default()
+        };
+        settings.show(Mode::Dark);
+        assert_eq!(settings.theme, ThemeChoice::System);
+        settings.show(Mode::Light);
+        assert_eq!(settings.theme, ThemeChoice::Light);
+        assert_eq!(settings.mode(), Mode::Light);
     }
 }

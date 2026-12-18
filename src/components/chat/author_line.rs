@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
@@ -10,6 +12,13 @@ use crate::design::tokens::Tokens;
 const LINE_HEIGHT: Pixels = px(22.);
 const NAME_SIZE: Pixels = px(14.5);
 const TIME_SIZE: Pixels = px(11.5);
+
+#[derive(Default)]
+struct BaselineShiftCache {
+    shifts: HashMap<SharedString, Pixels>,
+}
+
+impl Global for BaselineShiftCache {}
 
 /// A message group's author and time, sharing a baseline.
 #[derive(IntoElement)]
@@ -44,8 +53,7 @@ impl RenderOnce for AuthorLine {
         let t = Tokens::get(cx);
         let (ink, faint) = (t.ink, t.ink_faint);
         let line_height = LINE_HEIGHT;
-        let shift = baseline(FontWeight::SEMIBOLD, NAME_SIZE, line_height, window)
-            - baseline(FontWeight::NORMAL, TIME_SIZE, line_height, window);
+        let shift = cached_shift(line_height, window, cx);
         let name = div()
             .id("author-name")
             .text_size(NAME_SIZE)
@@ -79,11 +87,37 @@ impl RenderOnce for AuthorLine {
     }
 }
 
+fn cached_shift(line_height: Pixels, window: &Window, cx: &mut App) -> Pixels {
+    let base = window.text_style().font();
+    let family = base.family.clone();
+    if let Some(&shift) = cx
+        .default_global::<BaselineShiftCache>()
+        .shifts
+        .get(&family)
+    {
+        return shift;
+    }
+    let shift = baseline(&base, FontWeight::SEMIBOLD, NAME_SIZE, line_height, window)
+        - baseline(&base, FontWeight::NORMAL, TIME_SIZE, line_height, window);
+    let cache = cx.default_global::<BaselineShiftCache>();
+    if cache.shifts.len() >= 16 {
+        cache.shifts.clear();
+    }
+    cache.shifts.insert(family, shift);
+    shift
+}
+
 /// How far below the top of a `line_height` line the text's baseline sits.
-fn baseline(weight: FontWeight, size: Pixels, line_height: Pixels, window: &Window) -> Pixels {
+fn baseline(
+    base: &Font,
+    weight: FontWeight,
+    size: Pixels,
+    line_height: Pixels,
+    window: &Window,
+) -> Pixels {
     let font = Font {
         weight,
-        ..window.text_style().font()
+        ..base.clone()
     };
     let text_system = window.text_system();
     let font = text_system.resolve_font(&font);

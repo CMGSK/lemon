@@ -1,12 +1,14 @@
 //! The content sheet's header, which doubles as the window's title bar: what
-//! the pane shows, then its tools in one glass group.
+//! the pane shows, then a row of bare tool buttons on the trailing edge.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::emoji_text::EmojiText;
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::surface::press_guard;
+use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
 
 #[derive(IntoElement)]
@@ -31,6 +33,28 @@ impl PaneHeader {
     }
 }
 
+/// A header tool: a bare icon that lights up to ink while `on`.
+pub fn tool_button(id: impl Into<ElementId>, icon: IconName, on: bool, cx: &App) -> Stateful<Div> {
+    let t = Tokens::get(cx);
+    let (hover, ink) = (t.hover, t.ink);
+    press_guard(
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(34.))
+            .rounded(t.control_radius())
+            .text_color(t.ink_muted)
+            .cursor_pointer()
+            .active(|s| s.opacity(0.75))
+            .child(Icon::new(icon).size(px(18.))),
+    )
+    .when(on, |button| button.text_color(ink))
+    .hover(move |s| s.bg(hover).text_color(ink))
+}
+
 impl RenderOnce for PaneHeader {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
@@ -39,21 +63,12 @@ impl RenderOnce for PaneHeader {
             .flex_none()
             .items_center()
             .h(px(64.))
-            .pl(px(18.))
+            .border_b_1()
+            .border_color(t.hairline)
+            .pl(px(20.))
             .pr(px(14.))
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(34.))
-                    .rounded(t.radius(11.))
-                    .bg(t.well)
-                    .shadow(vec![t.edge()])
-                    .child(self.icon.size(px(17.)).text_color(t.ink_muted)),
-            )
+            .gap(px(10.))
+            .child(self.icon.flex_none().size(px(20.)).text_color(t.ink_muted))
             .child(
                 div()
                     .flex_1()
@@ -64,18 +79,13 @@ impl RenderOnce for PaneHeader {
                     .text_color(t.ink)
                     .child(EmojiText::new(self.title)),
             )
-            .when(!self.tools.is_empty(), |header| {
-                header.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .p(px(3.))
-                        .rounded(t.radius(CONTROL_RADIUS + 3.))
-                        .bg(t.well)
-                        .shadow(vec![t.edge()])
-                        .children(self.tools),
-                )
-            })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .children(self.tools),
+            )
     }
 }

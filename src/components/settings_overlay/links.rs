@@ -1,17 +1,13 @@
 //! Which host each site's links are sent through, so they embed.
 
 use gpui_kit::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 use gpui_kit::*;
 
-use super::FIELD_WIDTH;
-use super::layout::{matches_query, reset_button, row, section};
-use crate::design::tokens::Tokens;
+use super::layout::{dropdown, field, field_slot, matches_query, reset_button, row, section};
 use crate::link_rewrite::{Replacement, Site};
 use crate::settings::AppSettings;
 
@@ -58,7 +54,6 @@ fn site_section(site: Site, query: &str, window: &mut Window, cx: &mut App) -> O
 }
 
 fn choice_control(site: Site, current: &Replacement, cx: &App) -> impl IntoElement + use<> {
-    let t = Tokens::get(cx);
     let current_key: SharedString = match current {
         Replacement::Off => OFF.into(),
         Replacement::Preset(host) => host.clone().into(),
@@ -94,47 +89,37 @@ fn choice_control(site: Site, current: &Replacement, cx: &App) -> impl IntoEleme
         move |_, cx| set(site, Replacement::Off, cx),
     );
 
-    let dropdown = div()
-        .w(FIELD_WIDTH)
-        .max_w_full()
-        .rounded(t.control_radius())
-        .bg(t.well)
-        .shadow(vec![t.edge()])
-        .child(
-            Button::new(SharedString::from(format!("links-{}", site.name())))
-                .w_full()
-                .ghost()
-                .small()
-                .label(current_label)
-                .dropdown_caret(true)
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    options.iter().fold(menu, |menu, (key, label)| {
-                        let checked = *key == current_key;
-                        let key = key.clone();
-                        menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
-                            move |_, _, cx| {
-                                let chosen = match key.as_ref() {
-                                    OFF => Replacement::Off,
-                                    RANDOM => Replacement::Random,
-                                    // Picking it again keeps what was typed.
-                                    CUSTOM => match replacement(site, cx) {
-                                        custom @ Replacement::Custom(_) => custom.clone(),
-                                        _ => Replacement::Custom(String::new()),
-                                    },
-                                    host => Replacement::Preset(host.to_owned()),
-                                };
-                                set(site, chosen, cx);
+    let id = SharedString::from(format!("links-{}", site.name()));
+    let menu = dropdown(id, current_label).dropdown_menu_with_anchor(
+        Anchor::TopRight,
+        move |menu, _, _| {
+            options.iter().fold(menu, |menu, (key, label)| {
+                let checked = *key == current_key;
+                let key = key.clone();
+                menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
+                    move |_, _, cx| {
+                        let chosen = match key.as_ref() {
+                            OFF => Replacement::Off,
+                            RANDOM => Replacement::Random,
+                            // Picking it again keeps what was typed.
+                            CUSTOM => match replacement(site, cx) {
+                                custom @ Replacement::Custom(_) => custom.clone(),
+                                _ => Replacement::Custom(String::new()),
                             },
-                        ))
-                    })
-                }),
-        );
+                            host => Replacement::Preset(host.to_owned()),
+                        };
+                        set(site, chosen, cx);
+                    },
+                ))
+            })
+        },
+    );
 
     h_flex()
         .items_center()
         .gap(px(8.))
         .children(reset)
-        .child(dropdown)
+        .child(field(cx).child(field_slot().child(menu)))
 }
 
 fn custom_input(
@@ -168,14 +153,7 @@ fn custom_input(
         let value = host.to_owned();
         input.update(cx, |input, cx| input.set_value(value, window, cx));
     }
-    let t = Tokens::get(cx);
-    div()
-        .w(FIELD_WIDTH)
-        .max_w_full()
-        .rounded(t.control_radius())
-        .bg(t.well)
-        .shadow(vec![t.edge()])
-        .child(Input::new(&input).appearance(false).small())
+    field(cx).child(field_slot().child(Input::new(&input).appearance(false).small()))
 }
 
 fn replacement(site: Site, cx: &App) -> &Replacement {

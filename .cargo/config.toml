@@ -1,0 +1,23 @@
+[alias]
+# Portable release build (generic x86-64, safe to distribute).
+build-release = ["build", "--release"]
+run-release = ["run", "--release"]
+
+# Host-tuned release build (-C target-cpu=native) in its own target dir so it
+# never invalidates the portable target/release build cache.
+build-native = [
+  "build",
+  "--release",
+  "--target-dir",
+  "target/native",
+  "--config",
+  'build.rustflags=["-C", "target-cpu=native"]',
+]
+run-native = [
+  "run",
+  "--release",
+  "--target-dir",
+  "target/native",
+  "--config",
+  'build.rustflags=["-C", "target-cpu=native"]',
+]

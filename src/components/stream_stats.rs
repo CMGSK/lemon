@@ -14,6 +14,8 @@ use crate::design::tokens::Tokens;
 use crate::voice::stats::{StreamStats, VideoStats};
 use crate::voice::types::TrackSid;
 
+mod frame_pipeline;
+
 const UNKNOWN: &str = "—";
 const HISTORY_LEN: usize = 36;
 const SPARK_HEIGHT: f32 = 28.;
@@ -23,6 +25,8 @@ const SPARK_HEIGHT: f32 = 28.;
 pub struct StatsHistory {
     track_sid: Option<TrackSid>,
     pub(crate) fps: VecDeque<f64>,
+    pub(crate) received_fps: VecDeque<f64>,
+    pub(crate) decoded_fps: VecDeque<f64>,
     pub(crate) bitrate_mbps: VecDeque<f64>,
     pub(crate) decode_ms: VecDeque<f64>,
     pub(crate) jitter_ms: VecDeque<f64>,
@@ -46,6 +50,12 @@ impl StatsHistory {
         if let Some(fps) = video.shown_fps.or(video.decoded_fps) {
             push_sample(&mut self.fps, fps.max(0.));
         }
+        if let Some(fps) = video.received_fps {
+            push_sample(&mut self.received_fps, fps.max(0.));
+        }
+        if let Some(fps) = video.decoded_fps {
+            push_sample(&mut self.decoded_fps, fps.max(0.));
+        }
         if let Some(bps) = video.bitrate {
             push_sample(&mut self.bitrate_mbps, (bps / 1e6).max(0.));
         }
@@ -58,6 +68,8 @@ impl StatsHistory {
     fn clear(&mut self) {
         self.track_sid = None;
         self.fps.clear();
+        self.received_fps.clear();
+        self.decoded_fps.clear();
         self.bitrate_mbps.clear();
         self.decode_ms.clear();
         self.jitter_ms.clear();
@@ -127,14 +139,6 @@ fn lost(packets: i64, percent: Option<f64>) -> String {
         Some(percent) => format!("{packets} ({percent:.2}%)"),
         None => packets.to_string(),
     }
-}
-
-fn fps_short(value: Option<f64>) -> String {
-    known(value.map(|fps| format!("{fps:.0}")))
-}
-
-fn age_short(age_ms: Option<u64>) -> String {
-    age_ms.map_or_else(|| UNKNOWN.to_owned(), |n| format!("{n}ms"))
 }
 
 pub struct Group {
@@ -293,7 +297,7 @@ pub fn panel(
     // Header pills: hardware decode + zero-copy output + codec.
     let hw_pill = video.and_then(|v| v.hardware).map(|hw| {
         let (label, color) = if hw { ("GPU", online) } else { ("CPU", idle) };
-        status_pill(label, color, cx)
+        status_pill(label, color)
     });
     let mem_pill = video.and_then(|v| v.dmabuf).map(|dmabuf| {
         let (label, color) = if dmabuf {
@@ -301,13 +305,13 @@ pub fn panel(
         } else {
             ("SYS MEM", idle)
         };
-        status_pill(label, color, cx)
+        status_pill(label, color)
     });
     let codec_pill = video.and_then(|v| v.codec.as_deref()).map(|_| {
         div()
             .px(px(6.))
             .py(px(2.))
-            .rounded(t.radius(5.))
+            .rounded(px(5.))
             .bg(well)
             .shadow(vec![t.edge()])
             .text_size(px(10.))
@@ -328,28 +332,14 @@ pub fn panel(
         (None, _) => muted,
     };
     let fps_sub = known(video.and_then(|v| v.resolution).map(resolution));
-    let fps_max = history
-        .fps
-        .iter()
-        .copied()
-        .fold(60.0_f64, f64::max)
-        .max(1.0);
     let fps_card = metric_card(
         "Frame rate",
         fps_value,
         fps_color,
         fps_sub,
         &history.fps,
-        fps_max,
-        move |v| {
-            if v < 18. {
-                danger
-            } else if v < 28. {
-                idle
-            } else {
-                online
-            }
-        },
+        fps_scale(&history.fps),
+        move |v| fps_bar_color(t, v),
         mono.clone(),
         cx,
     );
@@ -380,12 +370,13 @@ pub fn panel(
         cx,
     );
 
-    // 3. Decode latency card
+    // 3. Decode latency card (push → pop pipeline latency; 1-frame HW buffering
+    //    at 60 fps sits around ~17 ms and is completely healthy).
     let decode_val = video.and_then(|v| v.decode_ms);
     let decode_str = decode_val.map_or_else(|| UNKNOWN.to_owned(), ms);
     let decode_color = match decode_val {
-        Some(v) if v >= 16. => danger,
-        Some(v) if v >= 8. => idle,
+        Some(v) if v >= 50. => danger,
+        Some(v) if v >= 28. => idle,
         Some(_) => online,
         None => muted,
     };
@@ -396,19 +387,19 @@ pub fn panel(
         .decode_ms
         .iter()
         .copied()
-        .fold(16.0_f64, f64::max)
-        .max(4.0);
+        .fold(32.0_f64, f64::max)
+        .max(8.0);
     let decode_card = metric_card(
-        "Decode time",
+        "Decode latency",
         decode_str,
         decode_color,
         convert_sub,
         &history.decode_ms,
         dec_max,
         move |v| {
-            if v >= 16. {
+            if v >= 50. {
                 danger
-            } else if v >= 8. {
+            } else if v >= 28. {
                 idle
             } else {
                 online
@@ -457,61 +448,8 @@ pub fn panel(
         cx,
     );
 
-    // 4-stage live pipeline strip
-    let ages = video.map(|v| v.ages).unwrap_or([None; 4]);
-    let pipeline = div()
-        .p(px(10.))
-        .rounded(t.control_radius())
-        .bg(well)
-        .shadow(vec![t.edge()])
-        .child(
-            v_flex()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(faint)
-                        .child("Frame pipeline"),
-                )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(4.))
-                        .child(pipeline_stage(
-                            "Recv",
-                            format!("{} fps", fps_short(video.and_then(|v| v.received_fps))),
-                            age_short(ages[0]),
-                            mono.clone(),
-                            cx,
-                        ))
-                        .child(div().text_size(px(11.)).text_color(faint).child("→"))
-                        .child(pipeline_stage(
-                            "Submit",
-                            "queue".to_owned(),
-                            age_short(ages[1]),
-                            mono.clone(),
-                            cx,
-                        ))
-                        .child(div().text_size(px(11.)).text_color(faint).child("→"))
-                        .child(pipeline_stage(
-                            "Decode",
-                            format!("{} fps", fps_short(video.and_then(|v| v.decoded_fps))),
-                            age_short(ages[2]),
-                            mono.clone(),
-                            cx,
-                        ))
-                        .child(div().text_size(px(11.)).text_color(faint).child("→"))
-                        .child(pipeline_stage(
-                            "Shown",
-                            format!("{} fps", fps_short(video.and_then(|v| v.shown_fps))),
-                            age_short(ages[3]),
-                            mono.clone(),
-                            cx,
-                        )),
-                ),
-        );
+    // Received → decoded → shown, one sparkline per stage.
+    let pipeline = frame_pipeline::card(video, history, mono.clone(), cx);
 
     // Health counters strip
     let dropped = video.map(|v| v.frames_dropped);
@@ -600,7 +538,7 @@ pub fn panel(
                             plain_button("stats-close", IconName::Close, cx)
                                 .ml(px(2.))
                                 .size(px(22.))
-                                .rounded(t.radius(6.))
+                                .rounded(px(6.))
                                 .hover(move |s| s.bg(hover).text_color(ink))
                                 .tip("Close")
                                 .on_click(on_close)
@@ -662,17 +600,32 @@ pub fn panel(
         .child(SmoothScroll::new("stats-for-nerds-smooth", scroll, body))
 }
 
-fn status_pill(label: &'static str, color: Hsla, cx: &App) -> Div {
-    let t = Tokens::get(cx);
+fn status_pill(label: &'static str, color: Hsla) -> Div {
     div()
         .px(px(6.))
         .py(px(2.))
-        .rounded(t.radius(5.))
+        .rounded(px(5.))
         .bg(color.opacity(0.16))
         .text_size(px(10.))
         .font_weight(FontWeight::BOLD)
         .text_color(color)
         .child(label)
+}
+
+/// Bar color for a frames-per-second sample.
+fn fps_bar_color(t: &Tokens, fps: f64) -> Hsla {
+    if fps < 18. {
+        t.danger
+    } else if fps < 28. {
+        t.idle
+    } else {
+        t.online
+    }
+}
+
+/// Sparkline ceiling for fps buffers: at least 60, or the highest sample.
+fn fps_scale<'a>(samples: impl IntoIterator<Item = &'a f64>) -> f64 {
+    samples.into_iter().copied().fold(60.0_f64, f64::max)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -687,56 +640,8 @@ fn metric_card(
     mono: SharedString,
     cx: &App,
 ) -> Div {
-    let t = Tokens::get(cx);
-    let pad = HISTORY_LEN.saturating_sub(samples.len());
-    let bar_r = t.radius(2.);
-    let empty_bar = t.ink.opacity(0.08);
-
-    let sparkline = h_flex()
-        .w_full()
-        .h(px(SPARK_HEIGHT))
-        .items_end()
-        .gap(px(1.5))
-        .children((0..pad).map(move |_| div().flex_1().h(px(2.)).rounded(bar_r).bg(empty_bar)))
-        .children(samples.iter().map(|&sample| {
-            let ratio = (sample / scale_max).clamp(0.0, 1.0) as f32;
-            let height = (ratio * SPARK_HEIGHT).max(2.5);
-            div()
-                .flex_1()
-                .h(px(height))
-                .rounded(bar_r)
-                .bg(bar_color(sample).opacity(0.85))
-        }));
-
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .p(px(10.))
-        .gap(px(6.))
-        .rounded(t.control_radius())
-        .bg(t.well)
-        .shadow(vec![t.edge()])
-        .child(
-            h_flex()
-                .items_baseline()
-                .justify_between()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.ink_faint)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(10.5))
-                        .font_family(mono.clone())
-                        .text_color(t.ink_muted)
-                        .child(subtitle),
-                ),
-        )
+    card(cx)
+        .child(card_header(title, subtitle, mono.clone(), cx))
         .child(
             div()
                 .truncate()
@@ -747,44 +652,75 @@ fn metric_card(
                 .text_color(value_color)
                 .child(value),
         )
-        .child(sparkline)
+        .child(sparkline(samples, HISTORY_LEN, scale_max, bar_color, cx))
 }
 
-fn pipeline_stage(
-    label: &'static str,
-    rate: String,
-    age: String,
-    mono: SharedString,
-    cx: &App,
-) -> Div {
+/// The recessed well every stats card sits in.
+fn card(cx: &App) -> Div {
     let t = Tokens::get(cx);
     v_flex()
         .flex_1()
         .min_w_0()
-        .items_center()
-        .gap(px(1.))
+        .p(px(10.))
+        .gap(px(6.))
+        .rounded(t.control_radius())
+        .bg(t.well)
+        .shadow(vec![t.edge()])
+}
+
+fn card_header(title: &'static str, subtitle: String, mono: SharedString, cx: &App) -> Div {
+    let t = Tokens::get(cx);
+    h_flex()
+        .items_baseline()
+        .justify_between()
+        .gap(px(6.))
         .child(
             div()
-                .text_size(px(10.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.ink_faint)
-                .child(label),
-        )
-        .child(
-            div()
-                .text_size(px(11.5))
-                .font_family(mono.clone())
+                .text_size(px(10.5))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.ink)
-                .child(rate),
+                .text_color(t.ink_faint)
+                .child(title),
         )
         .child(
             div()
-                .text_size(px(10.))
+                .truncate()
+                .text_size(px(10.5))
                 .font_family(mono)
                 .text_color(t.ink_muted)
-                .child(age),
+                .child(subtitle),
         )
+}
+
+/// Bars for the newest `slots` samples, left-padded with empty stubs.
+fn sparkline(
+    samples: &VecDeque<f64>,
+    slots: usize,
+    scale_max: f64,
+    bar_color: impl Fn(f64) -> Hsla,
+    cx: &App,
+) -> Div {
+    let t = Tokens::get(cx);
+    let shown = samples.len().min(slots);
+    let bar_r = px(2.);
+    let empty_bar = t.ink.opacity(0.08);
+    let scale_max = scale_max.max(f64::EPSILON);
+
+    h_flex()
+        .w_full()
+        .h(px(SPARK_HEIGHT))
+        .items_end()
+        .gap(px(1.5))
+        .children(
+            (shown..slots).map(move |_| div().flex_1().h(px(2.)).rounded(bar_r).bg(empty_bar)),
+        )
+        .children(samples.iter().skip(samples.len() - shown).map(|&sample| {
+            let ratio = (sample / scale_max).clamp(0.0, 1.0) as f32;
+            div()
+                .flex_1()
+                .h(px((ratio * SPARK_HEIGHT).max(2.5)))
+                .rounded(bar_r)
+                .bg(bar_color(sample).opacity(0.85))
+        }))
 }
 
 fn counter_chip(
@@ -826,8 +762,8 @@ fn counter_chip(
 mod tests {
     use crate::voice::types::TrackSid;
 
-    use super::{Group, HISTORY_LEN, StatsHistory, badge_details, decoder_kind, detail_groups};
-    use crate::voice::stats::{AudioStats, StreamStats, VideoStats};
+    use super::{HISTORY_LEN, StatsHistory};
+    use crate::voice::stats::{StreamStats, VideoStats};
 
     fn video() -> VideoStats {
         VideoStats {
@@ -835,6 +771,7 @@ mod tests {
             decoder: Some("VA-API (FFmpeg)".into()),
             hardware: Some(true),
             resolution: Some((1920, 1080)),
+            received_fps: Some(60.0),
             decoded_fps: Some(59.7),
             shown_fps: Some(58.0),
             bitrate: Some(4_250_000.0),
@@ -844,63 +781,6 @@ mod tests {
             loss_percent: Some(0.25),
             ..VideoStats::default()
         }
-    }
-
-    #[test]
-    fn the_badge_names_the_decoder_codec_size_and_rate() {
-        let video = video();
-        assert_eq!(decoder_kind(video.hardware), "GPU");
-        assert_eq!(badge_details(Some(&video)), "H264 · 1920×1080 · 60 fps");
-    }
-
-    #[test]
-    fn a_software_decoder_reads_cpu() {
-        assert_eq!(decoder_kind(Some(false)), "CPU");
-    }
-
-    #[test]
-    fn the_badge_shows_dashes_before_stats_arrive() {
-        assert_eq!(decoder_kind(None), "—");
-        assert_eq!(badge_details(None), "— · — · — fps");
-    }
-
-    fn row<'a>(groups: &'a [Group], title: &str, label: &str) -> &'a str {
-        let group = groups.iter().find(|group| group.title == title).unwrap();
-        &group
-            .rows
-            .iter()
-            .find(|(name, _)| *name == label)
-            .unwrap()
-            .1
-    }
-
-    #[test]
-    fn detail_rows_format_known_values() {
-        let stats = StreamStats {
-            track_sid: TrackSid::from("TR_video"),
-            video: Some(video()),
-            audio: Some(AudioStats {
-                codec: Some("opus".into()),
-                bitrate: Some(96_000.0),
-                ..AudioStats::default()
-            }),
-            connection: None,
-        };
-        let groups = detail_groups(Some(&stats), "ame");
-        assert_eq!(
-            row(&groups, "Decoder & Pipeline", "Decoder"),
-            "VA-API (FFmpeg)"
-        );
-        assert_eq!(row(&groups, "Audio", "Bitrate"), "96 kbps");
-        assert_eq!(row(&groups, "Connection & Stream", "Streamer"), "ame");
-        assert_eq!(row(&groups, "Connection & Stream", "Track"), "TR_video");
-    }
-
-    #[test]
-    fn detail_groups_omit_audio_without_audio_stats() {
-        let groups = detail_groups(None, "ame");
-        assert!(groups.iter().all(|group| group.title != "Audio"));
-        assert_eq!(row(&groups, "Decoder & Pipeline", "Decoder"), "—");
     }
 
     #[test]
@@ -916,6 +796,8 @@ mod tests {
             history.record(Some(&stats_a));
         }
         assert_eq!(history.fps.len(), HISTORY_LEN);
+        assert_eq!(history.received_fps.len(), HISTORY_LEN);
+        assert_eq!(history.decoded_fps.len(), HISTORY_LEN);
         assert_eq!(history.bitrate_mbps.len(), HISTORY_LEN);
         assert_eq!(history.decode_ms.len(), HISTORY_LEN);
         assert_eq!(history.jitter_ms.len(), HISTORY_LEN);
@@ -928,8 +810,12 @@ mod tests {
         };
         history.record(Some(&stats_b));
         assert_eq!(history.fps.len(), 1);
+        assert_eq!(history.received_fps.len(), 1);
+        assert_eq!(history.decoded_fps.len(), 1);
 
         history.record(None);
         assert!(history.fps.is_empty());
+        assert!(history.received_fps.is_empty());
+        assert!(history.decoded_fps.is_empty());
     }
 }

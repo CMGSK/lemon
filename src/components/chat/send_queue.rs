@@ -44,12 +44,12 @@ pub(super) struct Pending {
     pub error: Option<SharedString>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Nonce(Arc<str>);
 
-pub(super) struct SendFinished {
+pub struct SendFinished {
     pub channel: ChannelId,
-    pub nonce: Nonce,
+    pub(super) nonce: Nonce,
     pub result: Result<Message, SharedString>,
 }
 

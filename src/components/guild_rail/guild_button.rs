@@ -61,7 +61,7 @@ impl GuildButton {
 impl RenderOnce for GuildButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let radius = t.radius(RADIUS);
+        let radius = px(RADIUS);
         let (fill, ink) = t.tint(self.hue);
         let picture = match self.icon {
             Some(url) => img(url)
@@ -115,7 +115,7 @@ impl RenderOnce for GuildButton {
                         div()
                             .w(px(4.))
                             .h(px(marker))
-                            .rounded_r(t.radius(4.))
+                            .rounded_r(px(4.))
                             .bg(t.ink)
                             .with_spring(
                                 ("guild-marker", self.index),

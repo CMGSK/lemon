@@ -3,17 +3,11 @@ use gpui_kit::*;
 use crate::api::ImageUrls;
 use crate::design::{hue, tokens::Tokens};
 
-/// How round an avatar's corners are, as a share of its size.
-const ROUNDING: f32 = 0.3;
-
-/// The corner radius of an avatar `size` across. Rings drawn around one use
-/// it too, at their own size, so they follow the same curve.
+/// The corner radius of an avatar `size` across, driven by [`AvatarShape`]
+/// independently of `rounded_edges`. Rings drawn around an avatar use it too,
+/// at their own size, so they follow the same curve.
 pub fn corner(size: Pixels, cx: &App) -> Pixels {
-    if Tokens::get(cx).look.rounded_edges {
-        size * ROUNDING
-    } else {
-        px(0.)
-    }
+    Tokens::get(cx).look.avatar_shape.corner_radius(size)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -67,14 +61,16 @@ impl RenderOnce for UserAvatar {
         let t = Tokens::get(cx);
         let (fill, ink) = t.tint(hue::of(&self.name));
         let (lift, rim) = (t.capsule_shadow(), vec![t.bevel(), t.edge()]);
-        let initial: SharedString = self
-            .name
-            .chars()
-            .find(|c| c.is_alphanumeric())
-            .map(|c| c.to_uppercase().collect::<String>())
-            .unwrap_or_default()
-            .into();
+        let name = self.name;
+        // Computed lazily so avatars with a cached picture allocate no
+        // uppercase initial string on render.
         let initials = move || {
+            let initial: SharedString = name
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .map(|c| c.to_uppercase().collect::<String>())
+                .unwrap_or_default()
+                .into();
             div()
                 .flex()
                 .flex_none()
@@ -86,7 +82,7 @@ impl RenderOnce for UserAvatar {
                 .text_size(size * 0.42)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink)
-                .child(initial.clone())
+                .child(initial)
                 .into_any_element()
         };
         // A raised tile, like the guild rail's: lifted off the pane, with the

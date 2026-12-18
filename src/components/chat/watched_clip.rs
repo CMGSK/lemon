@@ -60,7 +60,7 @@ impl RenderOnce for WatchedClip {
             (false, None) => div().into_any_element(),
         };
         let page = self.stage.page.clone();
-        let controls = ClipControls::new(self.stage);
+        let controls = ClipControls::new(self.stage, self.size.width);
         let overlay = match &state {
             PlayerState::Idle | PlayerState::Ended => play_overlay(cx).into_any_element(),
             PlayerState::Loading(None) => loading().into_any_element(),

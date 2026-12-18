@@ -11,6 +11,7 @@ use tokio::time::{Instant, interval_at};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
+use super::members::{ChunkPresence, GuildMember, GuildRole};
 use super::models::{ChannelId, GuildId, Message, MessageId, StreamKey, UserId, VoiceState};
 use super::{
     MemberListUpdate, MemberRange, MembersChunk, Relationship, Session, User, UserPresence,
@@ -349,7 +350,7 @@ pub struct GuildFeatures {
     pub features: Option<Vec<String>>,
 }
 
-/// A guild in READY or GUILD_CREATE, reduced to its voice states.
+/// A guild snapshot in READY or GUILD_CREATE.
 #[derive(Deserialize)]
 pub struct GuildVoiceStates {
     pub id: GuildId,
@@ -357,11 +358,34 @@ pub struct GuildVoiceStates {
     pub properties: Option<GuildProperties>,
     #[serde(default)]
     pub voice_states: Vec<VoiceState>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub members: Vec<GuildMember>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub presences: Vec<ChunkPresence>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub roles: Vec<GuildRole>,
 }
 
 #[derive(Deserialize)]
 pub struct GuildProperties {
     pub features: Option<Vec<String>>,
+    #[serde(default)]
+    pub owner_id: Option<UserId>,
+}
+
+/// Deserializes a JSON array while skipping any malformed individual entries so
+/// a partial/unexpected element in READY never drops the whole session snapshot.
+fn lenient_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let items: Option<Vec<Box<RawValue>>> = Option::deserialize(deserializer)?;
+    Ok(items
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|raw| serde_json::from_str::<T>(raw.get()).ok())
+        .collect())
 }
 
 #[derive(Deserialize)]

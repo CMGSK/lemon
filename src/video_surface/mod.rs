@@ -75,11 +75,15 @@ impl StreamSurface {
             return;
         }
         let placed = self.surface.platform_surface().and_then(|surface| {
-            if bounds_changed {
-                surface.set_bounds(bounds)?;
-            }
+            // Re-map before setting bounds: on Wayland, `set_visible(true)`
+            // re-attaches the subsurface via `apply_order()`, which resets
+            // geometry to the composition layer's initial origin until
+            // `set_bounds` runs afterward.
             if showing {
                 surface.set_visible(true)?;
+            }
+            if bounds_changed || showing {
+                surface.set_bounds(bounds)?;
             }
             Ok(())
         });

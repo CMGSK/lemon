@@ -6,12 +6,17 @@ use std::sync::LazyLock;
 
 use gpui_kit::base::{Root, RootPlugin};
 use gpui_kit::component::Theme;
+
+use crate::design::tokens::{Palette, Tokens};
 use gpui_kit::{
     App, Context, Div, Empty, FontFallbacks, IntoElement, Render, Stateful, Styled as _, Window,
 };
 
 const SANS: &str = "IBM Plex Sans";
 const MONO: &str = "IBM Plex Mono";
+/// Lemon mode's font, in place of Plex Sans: Homemade Apple, a loopy
+/// cursive scrawl. It has one weight and covers Latin-1, accents included.
+const SCRAWL: &str = "Homemade Apple";
 /// Simplified Chinese.
 const SC: &str = "IBM Plex Sans SC";
 /// Traditional Chinese.
@@ -30,15 +35,16 @@ const KR: &str = "IBM Plex Sans KR";
 /// That is what plain text, such as the composer's placeholder, showed.
 const FALLBACKS: [&str; 5] = [crate::emoji::FONT_FAMILY, SC, TC, JP, KR];
 
-/// Small Latin + Mono TTFs (~1.2 MB), loaded synchronously before opening the
+/// Small Latin, Mono and Homemade Apple TTFs (~1.2 MB), loaded synchronously before opening the
 /// window so first paint uses IBM Plex immediately.
-const PRIMARY_FILES: [&[u8]; 6] = [
+const PRIMARY_FILES: [&[u8]; 7] = [
     include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Italic.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Bold.ttf"),
     include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/HomemadeApple-Regular.ttf"),
 ];
 
 /// Large CJK OTF fallbacks (~64.8 MB), registered asynchronously off the main
@@ -62,6 +68,11 @@ const CJK_FILES: [&[u8]; 16] = [
     include_bytes!("../assets/fonts/IBMPlexSansTC-Bold.otf"),
 ];
 
+/// The UI font: Plex Sans, or Homemade Apple in Lemon mode.
+pub fn sans(lemon: bool) -> &'static str {
+    if lemon { SCRAWL } else { SANS }
+}
+
 static CACHED_FALLBACKS: LazyLock<FontFallbacks> =
     LazyLock::new(|| FontFallbacks::from_fonts(FALLBACKS.map(Into::into).to_vec()));
 
@@ -74,8 +85,11 @@ pub fn init(cx: &mut App) {
         eprintln!("fonts: couldn't load IBM Plex, using the system font: {error}");
         return;
     }
+    let lemon = cx
+        .try_global::<Tokens>()
+        .is_some_and(|t| t.look.palette == Palette::Lemon);
     Theme::update(cx, |theme| {
-        theme.font_family = SANS.into();
+        theme.font_family = sans(lemon).into();
         theme.mono_font_family = MONO.into();
     });
     Root::register_plugin(cx, |_, _| Fallbacks);
@@ -150,6 +164,7 @@ mod tests {
             (SANS, 600, Normal),
             (SANS, 700, Normal),
             (MONO, 400, Normal),
+            (SCRAWL, 400, Normal),
         ];
         for (family, weight, style) in latin.into_iter().chain(cjk) {
             assert_eq!(
@@ -204,10 +219,17 @@ mod tests {
         text_system
             .add_fonts(PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect())
             .unwrap();
-        for weight in [400, 500, 600, 700] {
-            let mut plex = gpui_kit::font(SANS);
-            plex.weight = gpui_kit::FontWeight(weight as f32);
-            let font_id = text_system.font_id(&plex).unwrap();
+        let faces = [
+            (SANS, 400),
+            (SANS, 500),
+            (SANS, 600),
+            (SANS, 700),
+            (SCRAWL, 400),
+        ];
+        for (family, weight) in faces {
+            let mut font = gpui_kit::font(family);
+            font.weight = gpui_kit::FontWeight(weight as f32);
+            let font_id = text_system.font_id(&font).unwrap();
             let layout = |text: &str| {
                 text_system.layout_line(
                     text,
@@ -227,14 +249,37 @@ mod tests {
             for (letter, accent) in [('a', '`'), ('l', '`'), ('e', '´'), ('u', '¨')] {
                 assert!(
                     stands_apart(letter, accent),
-                    "{letter}{accent} at weight {weight}"
+                    "{letter}{accent} in {family} {weight}"
                 );
             }
-            assert!(
-                !stands_apart('q', '\u{301}'),
-                "q + U+0301 at weight {weight}"
-            );
+            // Homemade Apple has no combining marks; they come from the fallbacks.
+            if family == SANS {
+                assert!(
+                    !stands_apart('q', '\u{301}'),
+                    "q + U+0301 at weight {weight}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn lemon_mode_writes_accents_in_its_own_hand() {
+        let mut fonts = fontdb::Database::new();
+        for file in PRIMARY_FILES {
+            fonts.load_font_data(file.to_vec());
+        }
+        let face = fonts
+            .faces()
+            .find(|face| face.families[0].0 == SCRAWL)
+            .expect("bundled");
+        fonts.with_face_data(face.id, |data, index| {
+            let charmap = swash::FontRef::from_index(data, index as usize)
+                .unwrap()
+                .charmap();
+            for c in "áéíóúñÁÉÍÓÚÑüÜç¿¡àèòâêô´¨·—–…€`".chars() {
+                assert_ne!(charmap.map(c), 0, "{c}");
+            }
+        });
     }
 
     #[test]

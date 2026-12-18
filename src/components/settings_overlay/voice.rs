@@ -2,18 +2,16 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 use gpui_kit::*;
 
-use super::FIELD_WIDTH;
-use super::layout::{matches_query, reset_button, row, section};
-use super::slider_field::slider_field;
-use crate::design::surface::{Tip as _, icon_button};
-use crate::design::tokens::Tokens;
+use super::layout::{
+    dropdown, field, field_button, field_slot, matches_query, reset_button, row, section,
+};
+use super::slider_field::{SliderSpec, slider_field};
+use crate::design::surface::Tip as _;
 use crate::runtime::RUNTIME;
 use crate::settings::{AppSettings, DeviceSettings};
 use crate::voice::AudioDevices;
@@ -121,10 +119,12 @@ fn side_section(
                 volume_label.clone(),
                 Some(volume_desc),
                 slider_field(
-                    side.slider_key(),
-                    volume_label,
-                    DeviceSettings::MAX_VOLUME,
-                    DeviceSettings::default().volume,
+                    SliderSpec {
+                        key: side.slider_key(),
+                        label: volume_label,
+                        max: DeviceSettings::MAX_VOLUME,
+                        default: DeviceSettings::default().volume,
+                    },
                     move |cx| side.settings(cx).volume,
                     move |volume, cx| side.update(cx, |settings| settings.volume = volume),
                     window,
@@ -153,9 +153,9 @@ fn device_field(
         cx,
         move |_, cx| side.update(cx, |settings| settings.device = None),
     );
-    let dropdown = device_dropdown(side, label, connected, chosen, cx);
+    let dropdown = device_dropdown(side, label, connected, chosen);
     let devices = devices.clone();
-    let refresh_btn = icon_button(
+    let refresh_btn = field_button(
         SharedString::from(format!("{}-refresh", side.key())),
         IconName::RefreshCw,
         cx,
@@ -164,12 +164,8 @@ fn device_field(
     .on_click(move |_, _, cx| devices.update(cx, |_, cx| refresh(cx)));
 
     h_flex().items_center().gap(px(8.)).children(reset).child(
-        h_flex()
-            .w(FIELD_WIDTH)
-            .max_w_full()
-            .gap(px(6.))
-            .items_center()
-            .child(div().flex_1().min_w_0().child(dropdown))
+        field(cx)
+            .child(field_slot().child(dropdown))
             .child(refresh_btn),
     )
 }
@@ -179,39 +175,26 @@ fn device_dropdown(
     label: &SharedString,
     connected: &[String],
     chosen: Option<String>,
-    cx: &App,
 ) -> impl IntoElement + use<> {
-    let t = Tokens::get(cx);
     let choices = choices(connected, chosen.as_deref());
     let current = choices
         .iter()
         .find(|(device, _)| *device == chosen)
         .map(|(_, name)| name.clone())
         .unwrap_or_default();
-    div()
-        .w_full()
-        .rounded(t.control_radius())
-        .bg(t.well)
-        .shadow(vec![t.edge()])
-        .child(
-            Button::new(SharedString::from(format!("{}-device", side.key())))
-                .w_full()
-                .ghost()
-                .small()
-                .accessibility_label(format!("{label}: {current}"))
-                .label(current)
-                .dropdown_caret(true)
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    let menu = choices.iter().fold(menu, |menu, (device, name)| {
-                        let item = PopupMenuItem::new(name.clone()).checked(*device == chosen);
-                        let device = device.clone();
-                        menu.item(item.on_click(move |_, _, cx| {
-                            side.update(cx, |settings| settings.device = device.clone());
-                        }))
-                    });
-                    menu.scrollable(true)
-                }),
-        )
+    let id = SharedString::from(format!("{}-device", side.key()));
+    dropdown(id, current.clone())
+        .accessibility_label(format!("{label}: {current}"))
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let menu = choices.iter().fold(menu, |menu, (device, name)| {
+                let item = PopupMenuItem::new(name.clone()).checked(*device == chosen);
+                let device = device.clone();
+                menu.item(item.on_click(move |_, _, cx| {
+                    side.update(cx, |settings| settings.device = device.clone());
+                }))
+            });
+            menu.scrollable(true)
+        })
 }
 
 /// What a dropdown picks between, and what it calls each. No device stands for

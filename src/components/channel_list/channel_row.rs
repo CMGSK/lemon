@@ -6,7 +6,7 @@ use crate::api::ChannelKind;
 use crate::components::context_menu::channel_menu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::{ClickHandler, HoverHandler};
-use crate::design::surface::capsule;
+use crate::design::glide::Glide;
 use crate::design::tokens::Tokens;
 
 #[derive(IntoElement)]
@@ -14,7 +14,8 @@ pub struct ChannelRow {
     id: ElementId,
     kind: ChannelKind,
     name: EmojiText,
-    selected: bool,
+    /// The list's glide, when this is the chosen channel.
+    selected: Option<Glide>,
     on_click: Option<ClickHandler>,
     on_hover: Option<HoverHandler>,
 }
@@ -25,13 +26,13 @@ impl ChannelRow {
             id: id.into(),
             kind,
             name: EmojiText::new(name),
-            selected: false,
+            selected: None,
             on_click: None,
             on_hover: None,
         }
     }
 
-    pub fn selected(mut self, selected: bool) -> Self {
+    pub fn selected(mut self, selected: Option<Glide>) -> Self {
         self.selected = selected;
         self
     }
@@ -54,6 +55,7 @@ impl RenderOnce for ChannelRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
         let (hover, ink) = (t.hover, t.ink);
+        let selected = self.selected.is_some();
         let row = div()
             .id(self.id)
             .px(px(10.))
@@ -63,18 +65,15 @@ impl RenderOnce for ChannelRow {
             .gap(px(10.))
             .rounded(t.control_radius())
             .text_color(t.ink_muted)
-            .map(|row| {
-                if self.selected {
-                    capsule(row, cx).text_color(ink)
-                } else {
-                    row.hover(move |row| row.bg(hover).text_color(ink))
-                }
+            .map(|row| match &self.selected {
+                Some(glide) => row.relative().text_color(ink).child(glide.mark()),
+                None => row.hover(move |row| row.bg(hover).text_color(ink)),
             })
             .child(
                 channel_icon(self.kind)
                     .size(px(16.))
                     .flex_none()
-                    .text_color(if self.selected { t.ink } else { t.ink_faint }),
+                    .text_color(if selected { t.ink } else { t.ink_faint }),
             )
             .child(
                 div()
@@ -83,7 +82,7 @@ impl RenderOnce for ChannelRow {
                     .truncate()
                     .text_size(px(15.))
                     .line_height(px(20.))
-                    .font_weight(if self.selected {
+                    .font_weight(if selected {
                         FontWeight::SEMIBOLD
                     } else {
                         FontWeight::MEDIUM

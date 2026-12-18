@@ -24,9 +24,10 @@ pub struct StreamVolume {
 
 impl StreamVolume {
     pub fn new(call: Entity<VoiceCall>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let initial = call
+        let audio_state = call.read(cx).stream_audio_state().clone();
+        let initial = audio_state
             .read(cx)
-            .stream_audio()
+            .get()
             .map_or(100., |audio| f32::from(audio.volume));
         let slider = cx.new(|_| {
             SliderState::new()
@@ -46,8 +47,9 @@ impl StreamVolume {
                     call.set_stream_volume(volume, cx);
                 });
             }),
-            cx.observe_in(&call, window, |this, call, window, cx| {
-                let Some(audio) = call.read(cx).stream_audio() else {
+            cx.observe_in(&audio_state, window, |this, audio_state, window, cx| {
+                let Some(audio) = audio_state.read(cx).get() else {
+                    cx.notify();
                     return;
                 };
                 let volume = f32::from(audio.volume);
@@ -101,7 +103,7 @@ impl Render for StreamVolume {
         let fraction = f32::from(display_percent) / 100.0;
         let fill = if audio.muted { faint } else { t.accent };
         let thumb_bg = if t.is_dark() { white() } else { t.ink };
-        let pill_r = t.radius(999.);
+        let pill_r = px(999.);
 
         let mute_btn = plain_button(
             "stream-mute",

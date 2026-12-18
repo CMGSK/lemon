@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -11,15 +11,26 @@ use crate::media_player::{MediaPlayer, PlayerState, Sound};
 
 const HEIGHT: Pixels = px(36.);
 const BUTTON: Pixels = px(28.);
-/// The seek track's row: thin to see, tall enough to grab.
+/// The gap between the clip's edges and the pill and corner button floating
+/// over it.
+const INSET: Pixels = px(8.);
+/// The seek track's box: thin to see, tall enough to grab.
 const SEEK_HEIGHT: Pixels = px(16.);
 const VOLUME: Pixels = px(56.);
+/// From this width the bottom pill has room for the elapsed time, and from
+/// `ROOMY` for the length too.
+const SNUG: Pixels = px(180.);
+const ROOMY: Pixels = px(280.);
 
-/// The strip along a watched clip's bottom edge: a seek track over play,
-/// sound, time, fullscreen and a way out to the browser.
+/// Controls floating over a watched clip: sound (mute and volume) in a
+/// top-left pill, an optional "open in browser" disc in the top-right, and a
+/// bottom pill with play, time, a seek track, and fullscreen. The bottom pill
+/// keeps only the time that fits the clip's width so narrow portrait clips
+/// retain a usable seek track.
 #[derive(IntoElement)]
 pub struct ClipControls {
     stage: Stage,
+    fit: Fit,
     group: Option<SharedString>,
 }
 
@@ -29,12 +40,46 @@ pub struct ClipFailure {
     page: Option<SharedString>,
 }
 
-impl ClipControls {
-    pub fn new(stage: Stage) -> Self {
-        Self { stage, group: None }
+/// How much of the bottom bar fits across a clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    /// Play, seek and fullscreen.
+    Tight,
+    /// Adds the elapsed time.
+    Snug,
+    /// Adds the total length.
+    Roomy,
+}
+
+impl Fit {
+    fn across(width: Pixels) -> Self {
+        match width {
+            width if width >= ROOMY => Fit::Roomy,
+            width if width >= SNUG => Fit::Snug,
+            _ => Fit::Tight,
+        }
     }
 
-    /// Shows the bar only while the pointer is over `group`.
+    fn time(self, position: Duration, duration: Duration) -> Option<String> {
+        match self {
+            Fit::Tight => None,
+            Fit::Snug => Some(clock(position)),
+            Fit::Roomy => Some(format!("{} / {}", clock(position), clock(duration))),
+        }
+    }
+}
+
+impl ClipControls {
+    /// Controls for a clip shown `width` wide.
+    pub fn new(stage: Stage, width: Pixels) -> Self {
+        Self {
+            stage,
+            fit: Fit::across(width),
+            group: None,
+        }
+    }
+
+    /// Shows the controls only while the pointer is over `group`.
     pub fn on_hover_of(mut self, group: impl Into<SharedString>) -> Self {
         self.group = Some(group.into());
         self
@@ -50,7 +95,7 @@ impl ClipFailure {
 impl RenderOnce for ClipControls {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // GPUI drops hover styles while the pointer is held, and a drag may
-        // leave the clip, so a held track keeps the bar up by itself.
+        // leave the clip, so a held track keeps the controls up by itself.
         let held = window.use_keyed_state(
             ElementId::NamedInteger("clip-held".into(), self.stage.player.entity_id().as_u64()),
             cx,
@@ -69,7 +114,7 @@ impl RenderOnce for ClipControls {
             true => 0.,
             false => (progress.position.as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.),
         };
-        let time = format!("{} / {}", clock(progress.position), clock(duration));
+        let time = self.fit.time(progress.position, duration);
         let loudness = if sound.muted { 0. } else { sound.level };
 
         let toggle = self.stage.player.clone();
@@ -82,7 +127,57 @@ impl RenderOnce for ClipControls {
             |player, fraction, cx| player.seek(fraction, cx),
             |player, held, cx| player.hold_scrub(held, cx),
         );
-        let controls = row()
+        let volume = track(
+            "volume",
+            &self.stage.player,
+            &held,
+            loudness,
+            |player, level, cx| player.set_level(level, cx),
+            |_, _, _| {},
+        );
+        let sound_pill = glass()
+            .h(HEIGHT)
+            .min_w_0()
+            .pl(px(3.))
+            .pr(px(12.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded_full()
+            .child(control("mute", volume_icon(sound), move |cx| {
+                mute.update(cx, |player, cx| player.toggle_muted(cx))
+            }))
+            .child(
+                div()
+                    .w(VOLUME)
+                    .min_w(px(24.))
+                    .h(SEEK_HEIGHT)
+                    .ml_1()
+                    .child(volume),
+            );
+        let top = div()
+            .absolute()
+            .top(INSET)
+            .left(INSET)
+            .right(INSET)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(INSET)
+            .child(sound_pill)
+            .when_some(self.stage.page.clone(), |this, page| {
+                this.child(
+                    glass()
+                        .size(HEIGHT)
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .child(open(page)),
+                )
+            });
+        let bar = pill()
             .child(control(
                 "toggle",
                 if running {
@@ -92,70 +187,72 @@ impl RenderOnce for ClipControls {
                 },
                 move |cx| toggle.update(cx, |player, cx| player.toggle(cx)),
             ))
-            .child(control("mute", volume_icon(sound), move |cx| {
-                mute.update(cx, |player, cx| player.toggle_muted(cx))
-            }))
-            .child(div().flex_none().w(VOLUME).h_full().mx_1().child(track(
-                "volume",
-                &self.stage.player,
-                &held,
-                loudness,
-                |player, level, cx| player.set_level(level, cx),
-                |_, _, _| {},
-            )))
-            .child(
-                div()
-                    .flex_none()
-                    .ml_2()
-                    .text_color(white().opacity(0.85))
-                    .child(time),
-            )
-            .child(div().flex_1())
-            .child(fullscreen(self.stage.clone(), cx))
-            .when_some(self.stage.page, |this, page| this.child(open(page)));
+            .when_some(time, |this, time| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .px_1()
+                        .text_color(white().opacity(0.85))
+                        .child(time),
+                )
+            })
+            .child(div().flex_1().min_w_0().h(SEEK_HEIGHT).mx_1p5().child(seek))
+            .child(fullscreen(self.stage, cx));
 
-        panel()
+        div()
+            .absolute()
+            .inset_0()
             .when_some(self.group.filter(|_| !holding), |this, group| {
                 this.invisible().group_hover(group, |this| this.visible())
             })
-            .child(div().h(SEEK_HEIGHT).px_3().child(seek))
-            .child(controls)
+            .child(top)
+            .child(bar)
     }
 }
 
 impl RenderOnce for ClipFailure {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        panel().child(
-            row()
-                .text_color(white().opacity(0.7))
-                .child(div().flex_1().pl_1().child("Can't play this video"))
-                .when_some(self.page, |this, page| this.child(open(page))),
-        )
+        pill()
+            .text_color(white().opacity(0.7))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .truncate()
+                    .child("Can't play this video"),
+            )
+            .when_some(self.page, |this, page| this.child(open(page)))
     }
 }
 
-/// A shade rising from the clip's bottom edge, dark enough under the
-/// controls to read them over any frame. Clicks on it stay off the clip
-/// beneath.
-fn panel() -> Div {
-    v_flex()
-        .absolute()
-        .bottom_0()
-        .left_0()
-        .right_0()
-        .pt_4()
-        .bg(linear_gradient(
-            0.,
-            linear_color_stop(black().opacity(0.75), 0.),
-            linear_color_stop(black().opacity(0.), 1.),
-        ))
+/// The dark ringed pane the controls sit on, like the play button's disc, so
+/// they read over a dark frame as well as a light one. Clicks on it stay off
+/// the clip beneath.
+fn glass() -> Div {
+    div()
+        .bg(black().opacity(0.6))
+        .border_1()
+        .border_color(white().opacity(0.14))
+        .shadow_lg()
         .text_xs()
         .text_color(white())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-fn row() -> Div {
-    h_flex().h(HEIGHT).px_1p5().pb_1().gap_0p5()
+/// `glass` as a capsule floating just above the clip's bottom edge.
+fn pill() -> Div {
+    glass()
+        .absolute()
+        .bottom(INSET)
+        .left(INSET)
+        .right(INSET)
+        .h(HEIGHT)
+        .px(px(3.))
+        .flex()
+        .items_center()
+        .gap_0p5()
+        .rounded_full()
 }
 
 fn control(
@@ -229,4 +326,27 @@ fn volume_icon(sound: Sound) -> IconName {
 fn clock(time: Duration) -> String {
     let seconds = time.as_secs();
     format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::px;
+
+    use super::Fit;
+
+    #[test]
+    fn a_narrow_clip_keeps_only_what_fits() {
+        let (at, length) = (Duration::from_secs(1), Duration::from_secs(144));
+        assert_eq!(Fit::across(px(150.)).time(at, length), None);
+        assert_eq!(
+            Fit::across(px(190.)).time(at, length).as_deref(),
+            Some("0:01")
+        );
+        assert_eq!(
+            Fit::across(px(280.)).time(at, length).as_deref(),
+            Some("0:01 / 2:24")
+        );
+    }
 }

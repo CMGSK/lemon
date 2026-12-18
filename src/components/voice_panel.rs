@@ -15,6 +15,7 @@ use gpui_kit::*;
 use crate::components::call_faces::call_faces;
 use crate::components::share_settings_menu;
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
+use crate::design::button;
 use crate::design::surface::{Tip as _, capsule, icon_button, plain_button, toggled};
 use crate::design::tokens::{CONTROL_RADIUS, Tokens};
 use crate::design::waveform::Waveform;
@@ -28,6 +29,9 @@ pub struct VoicePanel {
     /// The server the call is in, which can differ from the one open.
     guild: SharedString,
     joined: Instant,
+    /// Isolated leaf view so the 60–144 Hz bar animation doesn't re-render the
+    /// entire panel on every frame while someone speaks.
+    waveform: Entity<Waveform>,
     _subscriptions: [Subscription; 3],
     _clock: Task<()>,
 }
@@ -44,33 +48,62 @@ impl VoicePanel {
         guild: SharedString,
         cx: &mut Context<Self>,
     ) -> Self {
+        let waveform = cx.new(|_| Waveform::new(9, 16., "voice-panel-wave"));
         let speaking = call.read(cx).speaking_state().clone();
         let subscriptions = [
-            cx.observe(&call, |_, _, cx| cx.notify()),
-            cx.observe(&speaking, |_, _, cx| cx.notify()),
+            cx.observe(&call, |this, _, cx| {
+                this.sync_waveform(cx);
+                cx.notify();
+            }),
+            cx.observe(&speaking, |this, _, cx| {
+                this.sync_waveform(cx);
+                cx.notify();
+            }),
             cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
                 if event.affects_channel(this.call.read(cx).channel_id()) {
+                    this.sync_waveform(cx);
                     cx.notify();
                 }
             }),
         ];
-        // The timer ticks once a second; nothing else animates while quiet.
+        // The timer ticks once a second while live; nothing else animates while quiet.
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if matches!(this.call.read(cx).state(), CallState::Live(_)) {
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !keep {
                     break;
                 }
             }
         });
-        Self {
+        let this = Self {
             call,
             voice,
             guild,
             joined: Instant::now(),
+            waveform,
             _subscriptions: subscriptions,
             _clock: clock,
-        }
+        };
+        this.sync_waveform(cx);
+        this
+    }
+
+    fn sync_waveform(&self, cx: &mut Context<Self>) {
+        let state = self.call.read(cx);
+        let speaking = state.speaking_state().read(cx);
+        let members = self.voice.read(cx).in_call(state);
+        let talking = members
+            .iter()
+            .any(|member| speaking.contains(&member.connection_id));
+        self.waveform
+            .update(cx, |waveform, cx| waveform.set_talking(talking, cx));
     }
 }
 
@@ -96,9 +129,6 @@ impl Render for VoicePanel {
         let share_on = sharing.is_some_and(|sharing| sharing != Sharing::Off);
         let speaking = state.speaking_state().read(cx);
         let members = self.voice.read(cx).in_call(state);
-        let talking = members
-            .iter()
-            .any(|member| speaking.contains(&member.connection_id));
         let faces = call_faces(&members, speaking, cx);
         let suppress = denoise::active();
         let (danger, hover) = (t.danger, t.hover);
@@ -115,7 +145,7 @@ impl Render for VoicePanel {
                     .items_center()
                     .justify_center()
                     .size(px(32.))
-                    .rounded(t.radius(10.))
+                    .rounded(px(10.))
                     .bg(color.opacity(0.16))
                     .text_color(color)
                     .child(Icon::new(icon).size(px(16.))),
@@ -167,10 +197,10 @@ impl Render for VoicePanel {
                 } else {
                     "Noise suppression off"
                 })
-                .on_click(move |_, window, _| {
+                .on_click(cx.listener(move |_, _, _, cx| {
                     denoise::set_active(!suppress);
-                    window.refresh();
-                }),
+                    cx.notify();
+                })),
             )
             .child(
                 plain_button("hang-up", IconName::PhoneOff, cx)
@@ -188,19 +218,14 @@ impl Render for VoicePanel {
             .gap(px(8.))
             .h(px(TILE))
             .px(px(6.))
-            .rounded(t.radius(CONTROL_RADIUS + 1.))
+            .rounded(px(CONTROL_RADIUS + 1.))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .tip("Show call")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCall)))
             .child(faces)
             .child(div().flex_1())
-            .child(Waveform {
-                talking,
-                bars: 9,
-                height: 16.,
-                id: "voice-panel-wave",
-            });
+            .child(self.waveform.clone());
 
         div()
             .flex()
@@ -250,7 +275,7 @@ impl Render for VoicePanel {
                             .items_center()
                             .justify_center()
                             .size(px(TILE))
-                            .rounded(t.radius(CONTROL_RADIUS + 1.))
+                            .rounded(px(CONTROL_RADIUS + 1.))
                             .child(share_settings_menu::button(&self.call)),
                     ),
             )
@@ -259,14 +284,9 @@ impl Render for VoicePanel {
 
 /// A quick tile: a lit capsule that turns green while its switch is on.
 fn tile(id: &'static str, icon: IconName, on: bool, cx: &App) -> Stateful<Div> {
-    let t = Tokens::get(cx);
-    let (lift, ink) = (t.ink.opacity(0.06), t.ink);
-    let tile = capsule(plain_button(id, icon, cx), cx)
-        .flex_none()
-        .size(px(TILE))
-        .rounded(t.radius(CONTROL_RADIUS + 1.))
-        .hover(move |s| s.bg(lift).text_color(ink));
-    toggled(tile, on, t.online)
+    let online = Tokens::get(cx).online;
+    let tile = button::icon_tile(id, icon, cx).size(px(TILE));
+    toggled(tile, on, online)
 }
 
 /// `m:ss`, or `h:mm:ss` past an hour.

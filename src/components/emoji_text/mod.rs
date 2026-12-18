@@ -1,9 +1,11 @@
 #[cfg(test)]
 mod bench;
+mod copied;
 mod highlights;
 mod layout;
 mod paint;
 mod pill;
+mod selectable;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -15,10 +17,12 @@ use gpui_kit::*;
 use crate::components::link_color::link_color;
 use crate::emoji::{self, Segment};
 use crate::markup::{Rich, Span, SpanKind};
-use highlights::{Styles, highlights, underline};
+use highlights::{Styles, highlights};
 use layout::{EmojiLayout, SPACE_STRS, SPACES, Sizing, TextMetrics, push_placeholder};
 use paint::{Draw, Placed, paint};
 use pill::{Pill, PillColors};
+use selectable::Selectable;
+pub use selectable::copy_when_unfocused;
 
 /// Cap on cached `(Font, font_size)` metrics entries; apps use ~4–8 distinct styles.
 const MAX_FONT_METRICS: usize = 64;
@@ -34,6 +38,8 @@ pub struct EmojiText {
     id: Option<ElementId>,
     rich: Rich,
     kind: Kind,
+    /// Where the text sits among the window's selectable text, if it can be selected.
+    order: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -191,6 +197,7 @@ impl EmojiText {
             id: None,
             rich: Rich::plain(text),
             kind: Kind::Name,
+            order: None,
         }
     }
 
@@ -200,6 +207,7 @@ impl EmojiText {
             id: Some(id.into()),
             rich,
             kind: Kind::Message,
+            order: None,
         }
     }
 
@@ -209,7 +217,15 @@ impl EmojiText {
             id: Some(id.into()),
             rich,
             kind: Kind::Prose,
+            order: None,
         }
+    }
+
+    /// Lets a drag select the text, with the window's other selectable text
+    /// whose `order` falls between where it starts and ends.
+    pub fn selectable(mut self, order: u64) -> Self {
+        self.order = Some(order);
+        self
     }
 }
 
@@ -219,11 +235,12 @@ impl RenderOnce for EmojiText {
             text: source,
             spans,
         } = self.rich;
+        let selection = self.id.clone().zip(self.order);
 
         // Zero-allocation fast path for ASCII, mention padding, Latin, Cyrillic,
         // Arabic, and CJK text without emoji trigger characters.
         if !emoji::may_contain_emoji(&source) {
-            if spans.is_empty() {
+            if spans.is_empty() && selection.is_none() {
                 return source.into_any_element();
             }
             let style = window.text_style();
@@ -246,6 +263,7 @@ impl RenderOnce for EmojiText {
                 None,
                 Sizing::Text,
                 &meta,
+                selection,
                 font_size,
                 window,
                 cx,
@@ -297,7 +315,7 @@ impl RenderOnce for EmojiText {
                 prepared
             });
 
-        if prepared.placed.is_empty() && prepared.spans.is_empty() {
+        if prepared.placed.is_empty() && prepared.spans.is_empty() && selection.is_none() {
             return prepared.content.clone().into_any_element();
         }
 
@@ -308,6 +326,7 @@ impl RenderOnce for EmojiText {
             prepared.layout,
             prepared.sizing,
             &prepared.meta,
+            selection,
             font_size,
             window,
             cx,
@@ -498,7 +517,6 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
             SpanKind::Bold | SpanKind::Italic => {}
         }
     }
-    let colors = PillColors::new(cx);
     let link_color = link_color(cx);
     let styles = Styles {
         mention: HighlightStyle {
@@ -515,7 +533,7 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
         pills: pills.into(),
         links: links.into(),
         urls: urls.into(),
-        highlights_dark: PillColors::is_dark(cx),
+        highlights_dark: is_dark,
         highlights: highlights(spans, &styles),
     }
 }
@@ -528,32 +546,52 @@ fn render_prepared(
     layout: Option<EmojiLayout>,
     sizing: Sizing,
     meta: &SpanMetadata,
+    selection: Option<(ElementId, u64)>,
     font_size: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let id_with_links = id.filter(|_| !meta.links.is_empty());
     let id_arc = id_with_links.as_ref().map(|id| Arc::new(id.clone()));
-    let hovered = id_arc.as_ref().map(|id_arc| {
-        let key = ElementId::NamedChild(id_arc.clone(), "hovered-link".into());
-        window.use_keyed_state(key, cx, |_, _| None::<usize>)
-    });
 
     let text = if meta.highlights.is_empty() {
         StyledText::new(content.clone())
     } else {
-        let mut hl = meta.highlights.clone();
-        if let Some(link) = hovered.as_ref().and_then(|hovered| *hovered.read(cx)) {
-            // An edit can leave fewer links than the one last hovered.
-            if let Some(link) = meta.links.get(link) {
-                underline(&mut hl, link, link_color(cx));
-            }
-        }
-        StyledText::new(content.clone()).with_highlights(hl)
+        StyledText::new(content.clone()).with_highlights(meta.highlights.clone())
     };
 
     let text_layout = text.layout().clone();
-    let text = match id_with_links.zip(id_arc).zip(hovered) {
+    let link_hover = id_arc.as_ref().map(|id_arc| {
+        let key = ElementId::NamedChild(id_arc.clone(), "hovered-link".into());
+        let color = link_color(cx);
+        // Retain the leaf view in element state without subscribing the
+        // enclosing view (e.g. `ChannelView`), so hovering a URL never
+        // re-renders the message list or re-shapes the paragraph.
+        let entity = window.with_global_id(key, |global_id, window| {
+            window.with_element_state(global_id, |state: Option<Entity<LinkHover>>, _| {
+                let entity = state.unwrap_or_else(|| {
+                    cx.new(|_| LinkHover {
+                        hovered: None,
+                        layout: text_layout.clone(),
+                        links: meta.links.clone(),
+                        color,
+                    })
+                });
+                (entity.clone(), entity)
+            })
+        });
+        entity.update(cx, |state, _| {
+            state.layout = text_layout.clone();
+            state.links = meta.links.clone();
+            state.color = color;
+            if state.hovered.is_some_and(|i| i >= state.links.len()) {
+                state.hovered = None;
+            }
+        });
+        entity
+    });
+
+    let text = match id_with_links.zip(id_arc).zip(link_hover.clone()) {
         // InteractiveText reports hovers only while the pointer is over
         // it, never the exit, so the wrapper tracks the link instead.
         Some(((id, id_arc), hovered)) => {
@@ -566,7 +604,13 @@ fn render_prepared(
                     let link = layout
                         .index_for_position(event.position)
                         .ok()
-                        .and_then(|index| ranges.iter().position(|range| range.contains(&index)));
+                        .and_then(|index| {
+                            let i = ranges.partition_point(|range| range.end <= index);
+                            ranges
+                                .get(i)
+                                .filter(|range| range.contains(&index))
+                                .map(|_| i)
+                        });
                     hover_link(&hovered, link, cx);
                 })
                 .on_hover(move |hovering, _, cx| {
@@ -582,11 +626,23 @@ fn render_prepared(
         }
         None => text.into_any_element(),
     };
+    let text = match selection {
+        Some((id, order)) => Selectable::new(
+            ElementId::NamedChild(Arc::new(id), "selection".into()),
+            order,
+            content.clone(),
+            text_layout.clone(),
+            placed.clone(),
+            text,
+        )
+        .into_any_element(),
+        None => text,
+    };
 
     let has_pills = !meta.pills.is_empty();
     let needs_canvas = has_pills || !placed.is_empty();
     let grow_line = layout.filter(|_| sizing != Sizing::Text && !placed.is_empty());
-    if !needs_canvas && grow_line.is_none() {
+    if !needs_canvas && grow_line.is_none() && link_hover.is_none() {
         return text;
     }
 
@@ -623,6 +679,7 @@ fn render_prepared(
             )
         })
         .child(text)
+        .children(link_hover)
         .into_any_element()
 }
 
@@ -664,11 +721,87 @@ fn font_metrics(
     entry
 }
 
-/// Underlines `link`, or none, re-rendering only on a change.
-fn hover_link(hovered: &Entity<Option<usize>>, link: Option<usize>, cx: &mut App) {
+/// Isolated leaf view that paints the hovered link's underline and pointer
+/// cursor without re-rendering the enclosing view or re-shaping text.
+struct LinkHover {
+    hovered: Option<usize>,
+    layout: TextLayout,
+    links: Arc<[Range<usize>]>,
+    color: Hsla,
+}
+
+impl Render for LinkHover {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let Some(range) = self.hovered.and_then(|i| self.links.get(i)).cloned() else {
+            return Empty.into_any_element();
+        };
+        let layout = self.layout.clone();
+        let color = self.color;
+        div()
+            .absolute()
+            .inset_0()
+            .cursor_pointer()
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, (), window, _| paint_link_underline(&layout, &range, color, window),
+                )
+                .size_full(),
+            )
+            .into_any_element()
+    }
+}
+
+fn paint_link_underline(
+    layout: &TextLayout,
+    range: &Range<usize>,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let (Some(start), Some(end)) = (
+        layout.position_for_index(range.start),
+        layout.position_for_index(range.end),
+    ) else {
+        return;
+    };
+    let line_height = layout.line_height();
+    let baseline = layout.line_layout_for_index(range.start).map_or_else(
+        || line_height * 0.8,
+        |line| {
+            let line = &line.unwrapped_layout;
+            (line_height - line.ascent - line.descent) / 2.0 + line.ascent
+        },
+    );
+    let offset = baseline + px(1.5);
+    let thickness = px(1.);
+    let bounds = layout.bounds();
+    let mut draw_line = |left: Pixels, right: Pixels, top: Pixels| {
+        if right > left {
+            let y = window.pixel_snap(top + offset);
+            window.paint_quad(fill(
+                Bounds::new(point(left, y), size(right - left, thickness)),
+                color,
+            ));
+        }
+    };
+    if start.y == end.y {
+        draw_line(start.x, end.x, start.y);
+        return;
+    }
+    draw_line(start.x, bounds.right(), start.y);
+    let mut y = start.y + line_height;
+    while y + line_height * 0.5 < end.y {
+        draw_line(bounds.left(), bounds.right(), y);
+        y += line_height;
+    }
+    draw_line(bounds.left(), end.x, end.y);
+}
+
+/// Underlines `link`, or none, re-rendering only the leaf `LinkHover` view.
+fn hover_link(hovered: &Entity<LinkHover>, link: Option<usize>, cx: &mut App) {
     hovered.update(cx, |hovered, cx| {
-        if *hovered != link {
-            *hovered = link;
+        if hovered.hovered != link {
+            hovered.hovered = link;
             cx.notify();
         }
     });

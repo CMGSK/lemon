@@ -99,11 +99,11 @@ fn main() {
             };
             let view_options = options.clone();
             let view_pacing = pacing.clone();
-            let (_, view) = open_window(window, cx, move |_, cx| {
+            let window_task = open_window(window, cx, move |_, cx| {
                 cx.new(|cx| BenchView::new(&view_options, view_pacing, cx))
-            })
-            .expect("open the window");
+            });
             cx.spawn(async move |cx| {
+                let (_, view) = window_task.await.expect("open the window");
                 let fed = view.read_with(cx, |view, _| view.fed());
                 let warm_up = warm_up(&fed, cx).await;
                 let (start, threads) = (Sample::now(), threads::sample());

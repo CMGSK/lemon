@@ -11,7 +11,7 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use str0m::format::Codec;
 
-use super::dmabuf::extract_dmabuf_frame;
+use super::dmabuf::{extract_dmabuf_frame, parse_drm_modifier};
 use super::keyframe::is_vp9_keyframe;
 use crate::voice::types::{ColorMatrix, Colorimetry, DmaBufFrame};
 
@@ -34,6 +34,17 @@ struct Submission {
     pts: u64,
     pushed: Instant,
     received: Instant,
+}
+
+/// Cached immutable metadata parsed from the latest `gst::Caps` pointer so we
+/// don't re-parse strings (`colorimetry`, `drm-format`) 60 times a second.
+#[derive(Clone, Copy)]
+struct CachedCaps {
+    ptr: usize,
+    width: u32,
+    height: u32,
+    colorimetry: Colorimetry,
+    modifier: Option<u64>,
 }
 
 /// GStreamer VA-API (with automatic software fallback) video decoder.
@@ -228,6 +239,7 @@ impl VideoDecoder {
             Arc::new(Mutex::new(VecDeque::with_capacity(16)));
         let cb_in_flight = in_flight.clone();
         let last_emitted_pts = Mutex::new(None::<u64>);
+        let cached_caps = Mutex::new(None::<CachedCaps>);
         appsink.set_callbacks(
             gst_app::AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
@@ -237,6 +249,7 @@ impl VideoDecoder {
                         zero_copy_dmabuf,
                         &cb_in_flight,
                         &last_emitted_pts,
+                        &cached_caps,
                     ) else {
                         return Ok(gst::FlowSuccess::Ok);
                     };
@@ -327,10 +340,14 @@ impl VideoDecoder {
             self.awaiting_keyframe = false;
         }
         // Wrap the Arc<[u8]> directly as read-only GstMemory (zero memcpy).
+        // Mark complete AU/TU boundaries with `MARKER` so `h264parse` and
+        // `av1parse` flush immediately instead of waiting for the next packet.
         let mut buf = gst::Buffer::from_slice(data);
-        buf.get_mut()
-            .unwrap()
-            .set_pts(gst::ClockTime::from_nseconds(pts_ns));
+        {
+            let buf_mut = buf.get_mut().unwrap();
+            buf_mut.set_pts(gst::ClockTime::from_nseconds(pts_ns));
+            buf_mut.set_flags(gst::BufferFlags::MARKER);
+        }
 
         if let Ok(mut queue) = self.in_flight.lock() {
             if queue.len() >= 48 {
@@ -359,6 +376,7 @@ fn finish_decoded_sample(
     zero_copy_dmabuf: bool,
     in_flight: &Mutex<VecDeque<Submission>>,
     last_emitted_pts: &Mutex<Option<u64>>,
+    cached_caps: &Mutex<Option<CachedCaps>>,
 ) -> Option<DecodedVideoFrame> {
     let sample_pts = sample
         .buffer()
@@ -388,19 +406,39 @@ fn finish_decoded_sample(
     let remaining = Duration::from_millis(250).checked_sub(age)?;
 
     let caps = sample.caps()?;
-    let structure = caps.structure(0)?;
-    let width = u32::try_from(structure.get::<i32>("width").ok()?).ok()?;
-    let height = u32::try_from(structure.get::<i32>("height").ok()?).ok()?;
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let colorimetry = parse_colorimetry(structure, height);
-
-    let dmabuf = if zero_copy_dmabuf {
-        extract_dmabuf_frame(&sample, structure, width, height)
-    } else {
-        None
+    let caps_ptr = caps.as_ptr() as usize;
+    let parsed = {
+        let mut guard = cached_caps.lock().ok();
+        if let Some(cached) = guard.as_deref().copied().flatten()
+            && cached.ptr == caps_ptr
+        {
+            cached
+        } else {
+            let structure = caps.structure(0)?;
+            let width = u32::try_from(structure.get::<i32>("width").ok()?).ok()?;
+            let height = u32::try_from(structure.get::<i32>("height").ok()?).ok()?;
+            if width == 0 || height == 0 {
+                return None;
+            }
+            let next = CachedCaps {
+                ptr: caps_ptr,
+                width,
+                height,
+                colorimetry: parse_colorimetry(structure, height),
+                modifier: zero_copy_dmabuf
+                    .then(|| parse_drm_modifier(structure))
+                    .flatten(),
+            };
+            if let Some(slot) = guard.as_deref_mut() {
+                *slot = Some(next);
+            }
+            next
+        }
     };
+
+    let dmabuf = parsed
+        .modifier
+        .and_then(|modifier| extract_dmabuf_frame(&sample, modifier, parsed.width, parsed.height));
 
     if let Some(frame) = &dmabuf
         && !frame.wait_readable(remaining)
@@ -410,9 +448,9 @@ fn finish_decoded_sample(
 
     Some(DecodedVideoFrame {
         sample,
-        width,
-        height,
-        colorimetry,
+        width: parsed.width,
+        height: parsed.height,
+        colorimetry: parsed.colorimetry,
         pts_ns: sample_pts,
         dmabuf,
         decode_time: submission.map(|s| s.pushed.elapsed()).unwrap_or_default(),

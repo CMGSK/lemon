@@ -1,16 +1,18 @@
 mod guild_button;
 
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, spinner::Spinner};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
-use crate::api::{Guild, GuildId, Media, Session};
+use crate::api::{Guild, GuildId, Media, Session, UserId, parse_permissions};
 use crate::components::loadable::Loadable;
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::design::hue;
 use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
+use crate::design::{brand, hue};
 use crate::prefetch::Pointing;
 use crate::runtime::spawn_request;
 use guild_button::{GuildButton, RADIUS, TILE};
@@ -25,10 +27,12 @@ pub struct GuildRail {
 #[derive(Clone)]
 pub struct GuildSelected {
     pub id: GuildId,
-    pub features: Vec<String>,
+    pub features: Arc<[String]>,
     pub name: SharedString,
     pub icon: Option<SharedString>,
     pub banner: Option<SharedString>,
+    pub owner_id: Option<UserId>,
+    pub permissions: Option<u64>,
 }
 
 impl EventEmitter<GuildSelected> for GuildRail {}
@@ -93,10 +97,12 @@ impl GuildSelected {
     fn new(guild: &Guild, media: &Media) -> Self {
         Self {
             id: guild.id.clone(),
-            features: guild.features.clone(),
+            features: guild.features.clone().into(),
             name: guild.name.clone().into(),
             icon: media.guild_icon(guild).map(Into::into),
             banner: media.guild_banner(guild).map(Into::into),
+            owner_id: guild.owner_id.clone(),
+            permissions: parse_permissions(guild.permissions.as_deref()),
         }
     }
 }
@@ -155,14 +161,8 @@ impl Render for GuildRail {
                     .w_full()
                     .pt(px(14.))
                     .gap(px(12.))
-                    .child(mark(t))
-                    .child(
-                        div()
-                            .w(px(18.))
-                            .h(px(2.))
-                            .rounded(t.radius(999.))
-                            .bg(t.hairline),
-                    ),
+                    .child(brand::mark(TILE, RADIUS, IconName::Citrus, cx))
+                    .child(div().w(px(18.)).h(px(2.)).rounded(px(999.)).bg(t.hairline)),
             )
             .child(SmoothScroll::new(
                 "guild-rail-smooth",
@@ -185,34 +185,6 @@ impl Render for GuildRail {
     }
 }
 
-/// Lemon's mark at the top of the rail, lit like the citrus it is.
-fn mark(t: &Tokens) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(TILE))
-        .rounded(t.radius(RADIUS))
-        .bg(linear_gradient(
-            160.,
-            linear_color_stop(hsla(54. / 360., 1., 0.68, 1.), 0.),
-            linear_color_stop(hsla(40. / 360., 1., 0.54, 1.), 1.),
-        ))
-        .shadow(vec![
-            t.bevel(),
-            BoxShadow {
-                color: t.accent.opacity(if t.is_dark() { 0.35 } else { 0.45 }),
-                offset: point(px(0.), px(4.)),
-                blur_radius: px(14.),
-                spread_radius: px(-4.),
-                inset: false,
-            },
-        ])
-        .text_color(t.accent_ink)
-        .child(Icon::new(IconName::Citrus).size(px(22.)))
-}
-
 fn pick_initial_guild<'a>(
     guilds: &'a [GuildSelected],
     preferred: Option<&GuildId>,
@@ -224,16 +196,20 @@ fn pick_initial_guild<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::{GuildSelected, pick_initial_guild};
     use crate::api::GuildId;
 
     fn guild(id: &str) -> GuildSelected {
         GuildSelected {
             id: GuildId::new(id),
-            features: Vec::new(),
+            features: Arc::default(),
             name: id.to_owned().into(),
             icon: None,
             banner: None,
+            owner_id: None,
+            permissions: None,
         }
     }
 

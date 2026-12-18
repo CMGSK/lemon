@@ -261,7 +261,8 @@ pub(super) mod tests {
                 .expect("role"),
             ],
         );
-        let names = Names::sent(&message(""));
+        let msg = message("");
+        let names = Names::sent(&msg);
         let mods = mention("<@&5> hi", &names, &roles).expect("mention");
         assert_eq!(
             (unpadded(&mods.label), mods.len, mods.color),

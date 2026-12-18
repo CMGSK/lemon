@@ -29,20 +29,23 @@ impl DmaBufFrame {
     }
 }
 
+pub(super) fn parse_drm_modifier(structure: &gst::StructureRef) -> Option<u64> {
+    match structure.get::<&str>("drm-format").ok() {
+        Some("NV12") | None => Some(0),
+        Some(fmt) => {
+            let hex = fmt.strip_prefix("NV12:")?;
+            u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok()
+        }
+    }
+}
+
 pub(super) fn extract_dmabuf_frame(
     sample: &gst::Sample,
-    structure: &gst::StructureRef,
+    modifier: u64,
     width: u32,
     height: u32,
 ) -> Option<DmaBufFrame> {
     let buf = sample.buffer()?;
-    let modifier = match structure.get::<&str>("drm-format").ok() {
-        Some("NV12") | None => 0,
-        Some(fmt) => {
-            let hex = fmt.strip_prefix("NV12:")?;
-            u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok()?
-        }
-    };
     // Plane offsets are buffer-relative, even when the planes use different
     // descriptors. Reject negative strides and spans crossing a memory block.
     let meta = buf.meta::<gst_video::VideoMeta>()?;

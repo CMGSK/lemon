@@ -22,6 +22,8 @@ pub struct Dock {
 struct DockedCall {
     call: Entity<VoiceCall>,
     panel: Entity<VoicePanel>,
+    muted: bool,
+    deafened: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -49,14 +51,32 @@ impl Dock {
         self.call = call.map(|(call, guild)| {
             let voice = self.voice.clone();
             let panel = cx.new(|cx| VoicePanel::new(call.clone(), voice, guild, cx));
+            let (muted, deafened) = {
+                let state = call.read(cx);
+                (state.muted(), state.deafened())
+            };
             DockedCall {
                 _subscriptions: [
-                    // Mute and deafen in the user row follow the call.
-                    cx.observe(&call, |_, _, cx| cx.notify()),
+                    // Mute and deafen in the user row follow the call; ignore
+                    // unrelated call updates so `Dock` doesn't re-render.
+                    cx.observe(&call, |this, call, cx| {
+                        let Some(docked) = &mut this.call else {
+                            return;
+                        };
+                        let state = call.read(cx);
+                        let (muted, deafened) = (state.muted(), state.deafened());
+                        if docked.muted != muted || docked.deafened != deafened {
+                            docked.muted = muted;
+                            docked.deafened = deafened;
+                            cx.notify();
+                        }
+                    }),
                     cx.subscribe(&panel, |_, _, _: &ShowCall, cx| cx.emit(ShowCall)),
                 ],
                 call,
                 panel,
+                muted,
+                deafened,
             }
         });
         cx.notify();
@@ -67,6 +87,7 @@ impl Render for Dock {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
         raised(cx)
+            .bg(t.bar())
             .flex()
             .flex_col()
             .when_some(self.call.as_ref(), |dock, docked| {

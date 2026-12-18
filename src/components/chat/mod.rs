@@ -14,13 +14,14 @@ mod embed;
 mod embed_card;
 mod embed_media;
 mod external_video;
+mod lemon_phrase;
 #[cfg(test)]
 mod live_tests;
 mod mention;
 mod mention_completion;
 mod mention_picker;
 mod mention_query;
-mod mention_target;
+pub(crate) mod mention_target;
 mod message_row;
 mod picture;
 mod picture_frame;
@@ -32,9 +33,10 @@ mod timeline;
 mod tray_physics;
 mod watched_clip;
 
-pub use channel_view::{ChannelView, NewestPage, newest_page};
+pub use channel_view::{ChannelView, LemonWish, NewestPage, Typed, newest_page};
+pub use mention_completion::MentionContext;
 pub use picture_frame::ImagePreview;
-pub use send_queue::SendQueue;
+pub use send_queue::{SendFinished, SendQueue};
 pub use theater::{Stage, Theater};
 pub use timeline::Author;
 pub use watched_clip::WatchedClip;

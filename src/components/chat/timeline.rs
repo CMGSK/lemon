@@ -1,5 +1,7 @@
+use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::SharedString;
 use jiff::civil::Date;
@@ -10,9 +12,11 @@ use super::clip::{Clip, Playback};
 use super::content::content;
 use super::embed::{self, EmbedView};
 use super::mention::Names;
+use super::mention_target::MentionTarget;
 use super::picture::{Frame, Picture, Source};
 use super::send_queue::{Nonce, Pending};
 use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
+use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
 use crate::markup::Rich;
@@ -26,19 +30,23 @@ pub struct Timeline {
     /// O(1) membership index for sent message IDs so `prepend` and `receive`
     /// never rebuild a HashSet or scan the full timeline for new messages.
     known_ids: HashSet<MessageId>,
+    /// Number of unsent/failed pending entries in `entries`, so `receive`
+    /// skips O(N) nonce & tail scans when 0.
+    pending_count: usize,
     roles: Arc<Roles>,
 }
 
 pub struct Entry {
     pub author: Author,
+    author_username: SharedString,
     /// A webhook has no profile.
     pub by_webhook: bool,
     /// `None` only when there are attachments or embeds to show instead.
     pub body: Option<Body>,
     /// Original text, including markup and links that may be replaced by an embed.
     pub source_text: SharedString,
-    pub attachments: Vec<Attachment>,
-    pub embeds: Vec<EmbedView>,
+    pub attachments: Arc<[Attachment]>,
+    pub embeds: Arc<[EmbedView]>,
     pub mentions: Vec<UserId>,
     pub mentions_everyone: bool,
     pub sent_at: Timestamp,
@@ -46,6 +54,13 @@ pub struct Entry {
     pub day: Date,
     /// The local time of day, "14:02": the divider above names the day.
     pub clock: SharedString,
+    /// Precomputed "DD/MM/YYYY HH:MM" fallback stamp so older rows allocate
+    /// nothing on render.
+    date_stamp: SharedString,
+    /// Precomputed reading order for text selection across messages.
+    pub order: u64,
+    /// Precomputed element/hover group id (`"message-{id}"` / `"pending-message-{nonce}"`).
+    pub group: SharedString,
     pub delivery: Delivery,
     /// Precomputed on construction so rendering visible rows doesn't re-walk
     /// attachments and embeds every frame.
@@ -107,7 +122,16 @@ impl Entry {
     fn shows(&self, message: &api::Message) -> bool {
         *self.source_text == message.content
             && self.attachments.len() == message.attachments.len()
-            && self.embeds.len() == embed::views(&message.embeds).len()
+            && self.embeds.len() == embed::view_count(&message.embeds)
+    }
+
+    /// Timestamp shown in a group header: "Today at 14:02", "Yesterday at 14:02",
+    /// or the precomputed "15/12/2026 14:02" without formatting on every render.
+    pub fn header_stamp(&self) -> SharedString {
+        match nearby(self.day) {
+            Some(name) => format!("{name} at {}", self.clock).into(),
+            None => self.date_stamp.clone(),
+        }
     }
 
     fn new(message: api::Message, media: &Media, roles: &Roles) -> Self {
@@ -117,7 +141,7 @@ impl Entry {
             .iter()
             .map(|user| user.id.clone())
             .collect();
-        let embeds = embed::views(&message.embeds);
+        let embeds: Arc<[EmbedView]> = embed::views(&message.embeds).into();
         let body = match message.kind {
             MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
             _ if embed::replaces_text(&message.content, &message.embeds) => None,
@@ -132,14 +156,22 @@ impl Entry {
         let mentions_roles = (matches!(body, Some(Body::Text(_)))
             && message.content.contains("<@&"))
         .then(|| message.clone());
-        let attachments: Vec<Attachment> = message
+        let attachments: Arc<[Attachment]> = message
             .attachments
             .into_iter()
             .map(Attachment::new)
             .collect();
         let animates = compute_animates(&author, &attachments, &embeds);
+        let zoned = local(message.timestamp);
+        let day = zoned.date();
+        let clock: SharedString = zoned.strftime("%H:%M").to_string().into();
+        let date_stamp: SharedString = format!("{} {clock}", day.strftime("%d/%m/%Y")).into();
+        let author_username: SharedString = message.author.username.clone().into();
+        let order = message.id.as_str().parse().unwrap_or(u64::MAX);
+        let group: SharedString = format!("message-{}", message.id.as_str()).into();
         Self {
             author,
+            author_username,
             by_webhook: message.webhook_id.is_some(),
             body,
             source_text: message.content.into(),
@@ -148,8 +180,11 @@ impl Entry {
             mentions,
             mentions_everyone: message.mention_everyone,
             sent_at: message.timestamp,
-            day: local(message.timestamp).date(),
-            clock: clock(message.timestamp),
+            day,
+            clock,
+            date_stamp,
+            order,
+            group,
             delivery: Delivery::Sent(message.id),
             animates,
             mentions_roles,
@@ -157,7 +192,7 @@ impl Entry {
     }
 
     fn pending(author: Author, send: &Pending, roles: &Roles) -> Self {
-        let attachments: Vec<Attachment> = send
+        let attachments: Arc<[Attachment]> = send
             .submission
             .uploads
             .iter()
@@ -176,8 +211,15 @@ impl Entry {
             None => Delivery::Sending(send.nonce.clone()),
         };
         let animates = compute_animates(&author, &attachments, &[]);
+        let zoned = local(send.submitted_at);
+        let day = zoned.date();
+        let clock: SharedString = zoned.strftime("%H:%M").to_string().into();
+        let date_stamp: SharedString = format!("{} {clock}", day.strftime("%d/%m/%Y")).into();
+        let group: SharedString = format!("pending-message-{}", send.nonce.as_str()).into();
+        let author_username = author.name.clone();
         Self {
             author,
+            author_username,
             by_webhook: false,
             body: (!text.is_empty()).then(|| {
                 let names = Names::drafted(&send.submission.mentioned);
@@ -185,12 +227,15 @@ impl Entry {
             }),
             source_text: text.clone(),
             attachments,
-            embeds: Vec::new(),
+            embeds: Arc::default(),
             mentions: Vec::new(),
             mentions_everyone: false,
             sent_at: send.submitted_at,
-            day: local(send.submitted_at).date(),
-            clock: clock(send.submitted_at),
+            day,
+            clock,
+            date_stamp,
+            order: u64::MAX,
+            group,
             delivery,
             animates,
             mentions_roles: None,
@@ -239,6 +284,29 @@ impl Timeline {
 
     pub fn oldest_id(&self) -> Option<&MessageId> {
         self.entries.iter().find_map(Entry::id)
+    }
+
+    /// Up to `limit` unique non-webhook authors in this channel, newest message
+    /// first, matching Fluxer's `buildRecentSpeakerOptions`.
+    pub fn recent_speakers(&self, limit: usize) -> Vec<MentionTarget> {
+        let mut seen: HashSet<&UserId> = HashSet::new();
+        let mut speakers = Vec::with_capacity(limit);
+        for entry in self.entries.iter().rev() {
+            if entry.by_webhook || !seen.insert(&entry.author.id) {
+                continue;
+            }
+            speakers.push(MentionTarget::User {
+                id: entry.author.id.clone(),
+                name: entry.author.name.clone(),
+                username: entry.author_username.clone(),
+                avatar: entry.author.avatar.clone(),
+                presence: Presence::Offline,
+            });
+            if speakers.len() >= limit {
+                break;
+            }
+        }
+        speakers
     }
 
     /// Relabels role mentions with `roles`, returning the entries it changed.
@@ -318,12 +386,14 @@ impl Timeline {
     /// only what is still being sent.
     pub fn restart(&mut self, page: Vec<api::Message>, media: &Media) {
         self.entries.retain(|entry| entry.id().is_none());
+        self.pending_count = self.entries.len();
         self.known_ids.clear();
         self.prepend(page, media);
     }
 
     pub fn receive(&mut self, message: api::Message, media: &Media) -> Change {
-        if let Some(nonce) = message.nonce.as_deref()
+        if self.pending_count > 0
+            && let Some(nonce) = message.nonce.as_deref()
             && let Some(index) = self.entries.iter().rposition(|entry| {
                 entry.author.id == message.author.id
                     && entry.nonce().is_some_and(|own| own.as_str() == nonce)
@@ -337,11 +407,14 @@ impl Timeline {
             self.entries[index] = Entry::new(message, media, &self.roles);
             return Change::Replaced(index);
         }
-        let index = self
-            .entries
-            .iter()
-            .rposition(|entry| entry.id().is_some())
-            .map_or(0, |last_sent| last_sent + 1);
+        let index = if self.pending_count == 0 {
+            self.entries.len()
+        } else {
+            self.entries
+                .iter()
+                .rposition(|entry| entry.id().is_some())
+                .map_or(0, |last_sent| last_sent + 1)
+        };
         self.known_ids.insert(message.id.clone());
         let entry = Entry::new(message, media, &self.roles);
         if index == self.entries.len() {
@@ -371,6 +444,7 @@ impl Timeline {
     }
 
     pub fn push_pending(&mut self, author: Author, send: &Pending) {
+        self.pending_count += 1;
         self.entries
             .push_back(Entry::pending(author, send, &self.roles));
     }
@@ -385,6 +459,7 @@ impl Timeline {
     }
 
     fn settle(&mut self, index: usize, message: api::Message, media: &Media) -> Change {
+        self.pending_count = self.pending_count.saturating_sub(1);
         if self.known_ids.contains(&message.id) {
             self.entries.remove(index);
             return Change::Removed(index);
@@ -396,6 +471,7 @@ impl Timeline {
 
     pub fn remove_pending(&mut self, nonce: &Nonce) -> Option<Change> {
         let index = self.position(nonce)?;
+        self.pending_count = self.pending_count.saturating_sub(1);
         self.entries.remove(index);
         Some(Change::Removed(index))
     }
@@ -536,13 +612,30 @@ fn local(timestamp: Timestamp) -> ZonedDateTime {
     timestamp.to_zoned_datetime(TimeZone::system())
 }
 
-fn clock(timestamp: Timestamp) -> SharedString {
-    local(timestamp).strftime("%H:%M").to_string().into()
+thread_local! {
+    /// Cached local calendar date refreshed at most once per second so
+    /// rendering 20–30 visible rows doesn't call `ZonedDateTime::now()` per row.
+    static TODAY: RefCell<Option<(Instant, Date)>> = const { RefCell::new(None) };
+}
+
+fn today() -> Date {
+    let now = Instant::now();
+    TODAY.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((at, date)) = *slot
+            && now.saturating_duration_since(at) < Duration::from_secs(1)
+        {
+            return date;
+        }
+        let date = ZonedDateTime::now().date();
+        *slot = Some((now, date));
+        date
+    })
 }
 
 /// "Today" or "Yesterday", for days near enough to name.
 fn nearby(day: Date) -> Option<&'static str> {
-    let today = ZonedDateTime::now().date();
+    let today = today();
     if day == today {
         Some("Today")
     } else if today.yesterday().is_ok_and(|yesterday| day == yesterday) {
@@ -560,6 +653,7 @@ pub fn day_label(day: Date) -> SharedString {
     }
 }
 
+#[cfg(test)]
 /// When a message group was sent: "Today at 14:02", "Yesterday at 14:02",
 /// or "15/12/2026 14:02". Worked out as the row renders, so "Today" turns
 /// into "Yesterday" overnight.
@@ -796,7 +890,7 @@ mod tests {
         );
 
         assert!(entry.body.is_none());
-        assert!(matches!(entry.embeds.as_slice(), [EmbedView::Media(_)]));
+        assert!(matches!(entry.embeds.as_ref(), [EmbedView::Media(_)]));
         assert_eq!(entry.source_text, "https://tenor.test/view/cat-1");
         assert!(entry.animates());
     }
@@ -818,7 +912,7 @@ mod tests {
             .map(|span| (&rich.text[span.range.clone()], &span.kind))
             .collect();
         assert_eq!(spans, [(url, &SpanKind::Link(url.into()))]);
-        assert!(matches!(entry.embeds.as_slice(), [EmbedView::Card(_)]));
+        assert!(matches!(entry.embeds.as_ref(), [EmbedView::Card(_)]));
         assert!(!entry.animates());
     }
 

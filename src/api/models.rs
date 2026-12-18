@@ -126,6 +126,37 @@ pub struct Guild {
     pub icon: Option<String>,
     #[serde(default)]
     pub banner: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<UserId>,
+    #[serde(default)]
+    pub permissions: Option<String>,
+}
+
+/// Parses a Fluxer decimal permission bitfield string (e.g. `"131072"`).
+pub fn parse_permissions(raw: Option<&str>) -> Option<u64> {
+    raw.and_then(|value| value.parse().ok())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PermissionOverwrite {
+    pub id: String,
+    /// `0` = role overwrite, `1` = member overwrite.
+    #[serde(rename = "type")]
+    pub kind: u8,
+    #[serde(default)]
+    pub allow: Option<String>,
+    #[serde(default)]
+    pub deny: Option<String>,
+}
+
+impl PermissionOverwrite {
+    pub fn allow_bits(&self) -> u64 {
+        parse_permissions(self.allow.as_deref()).unwrap_or(0)
+    }
+
+    pub fn deny_bits(&self) -> u64 {
+        parse_permissions(self.deny.as_deref()).unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -168,6 +199,8 @@ pub struct Channel {
     /// The mic bitrate of a voice channel, unset on older ones.
     #[serde(default)]
     pub bitrate: Option<i64>,
+    #[serde(default)]
+    pub permission_overwrites: Vec<PermissionOverwrite>,
 }
 
 #[derive(Debug, Default)]
@@ -339,6 +372,15 @@ pub(crate) struct WellKnown {
     pub features: InstanceFeatures,
     #[serde(default, deserialize_with = "super::limits::lenient")]
     pub limits: Option<super::limits::LimitConfig>,
+    #[serde(default)]
+    pub app_public: AppPublic,
+}
+
+/// What the server shows anyone, signed in or not.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct AppPublic {
+    #[serde(default)]
+    pub branding: super::identity::Branding,
 }
 
 #[derive(Debug, Default, Deserialize)]

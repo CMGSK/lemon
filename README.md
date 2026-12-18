@@ -40,6 +40,22 @@ cargo +nightly run
 
 If your `cargo` already uses nightly, run `cargo run` instead.
 
+### Release builds
+
+Normal portable release build (generic x86-64, into `target/release/lemon`):
+
+```sh
+cargo build-release   # or: cargo build --release
+cargo run-release     # or: cargo run --release
+```
+
+Host-tuned release build (`-C target-cpu=native`, into `target/native/release/lemon` so it keeps its own build cache):
+
+```sh
+cargo build-native
+cargo run-native
+```
+
 Wayland screen sharing uses `xdg-desktop-portal` and the portal backend for your desktop.
 
 In the login window, enter your Fluxer instance URL and sign in.

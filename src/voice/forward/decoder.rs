@@ -41,13 +41,15 @@ pub(super) fn spawn(
                 };
                 // Until a frame decodes, keep asking: one request may reach the
                 // sender before the SFU forwards it, and screen shares send keyframes rarely.
-                let expired = lease.received.elapsed() > Duration::from_millis(150);
+                let now = Instant::now();
+                let expired =
+                    now.saturating_duration_since(lease.received) > Duration::from_millis(150);
 
                 if expired || !md.contiguous {
                     recovery.gap();
                 }
-                let now = Instant::now();
-                if recovery.request_due(now, decoded_any.load(Ordering::Acquire), false) {
+                let has_decoded = decoded_any.load(Ordering::Acquire);
+                if recovery.request_due(now, has_decoded, false) {
                     room.request_keyframe(mid);
                 }
                 counters.received_frames.fetch_add(1, Ordering::Relaxed);
@@ -55,7 +57,10 @@ pub(super) fn spawn(
 
                 let keyframe = video::is_keyframe(codec, &md.data);
                 if expired || !recovery.admit(now, keyframe) {
-                    counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
+                    // Pre-first-keyframe delta frames on stream join aren't real drops.
+                    if expired || has_decoded {
+                        counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
+                    }
                     continue;
                 }
                 let needs_new = decoder.as_ref().is_none_or(|(c, _)| *c != codec);
@@ -127,7 +132,7 @@ pub(super) fn spawn(
                     .submitted_at
                     .store(counters.now(), Ordering::Relaxed);
 
-                recovery.submitted(Instant::now(), counters.frames.load(Ordering::Relaxed));
+                recovery.submitted(now, counters.frames.load(Ordering::Relaxed));
                 if let Err(e) = dec.push_received(md.data, pts_ns, lease.received) {
                     let now = Instant::now();
                     recovery.failed(now, dec.hardware().then_some(codec));

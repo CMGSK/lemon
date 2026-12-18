@@ -1,12 +1,14 @@
 use gpui_kit::SharedString;
 use gpui_kit::component::input::InlineToken;
 
-use crate::api::{GuildMember, GuildRole, Media, UserId};
+#[cfg(test)]
+use crate::api::{GuildMember, Media};
+use crate::api::{GuildRole, UserId};
 use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 
 /// Someone a message can mention from the composer.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MentionTarget {
     User {
         id: UserId,
@@ -33,6 +35,7 @@ pub enum MentionSection {
 }
 
 impl MentionTarget {
+    #[cfg(test)]
     pub fn member(member: &GuildMember, media: &Media) -> Self {
         Self::User {
             id: member.user.id.clone(),
@@ -56,6 +59,15 @@ impl MentionTarget {
             Self::User { .. } => MentionSection::Members,
             Self::Everyone | Self::Here => MentionSection::Everyone,
             Self::Role { .. } => MentionSection::Roles,
+        }
+    }
+
+    pub fn same_identity(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::User { id: a, .. }, Self::User { id: b, .. }) => a == b,
+            (Self::Role { id: a, .. }, Self::Role { id: b, .. }) => a == b,
+            (Self::Everyone, Self::Everyone) | (Self::Here, Self::Here) => true,
+            _ => false,
         }
     }
 

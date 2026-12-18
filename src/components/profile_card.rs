@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{h_flex, skeleton::Skeleton, v_flex};
@@ -12,7 +13,7 @@ use crate::api::{GuildId, GuildRole, Media, Profile, ProfileMember};
 use crate::components::chat::Author;
 use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
-use crate::components::modal_overlay::{OverlayCloseRequested, close_on_escape, dismiss_listener};
+use crate::components::modal_overlay::{OverlayCloseRequested, close_on_escape};
 use crate::components::presence::Presence;
 use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_trigger::ProfileRequested;
@@ -38,6 +39,8 @@ const PRESENCE_DOT: f32 = 22.;
 /// What to keep between the card and the element it opened from, and the
 /// window's edges.
 const GAP: Pixels = px(8.);
+const POP_STIFFNESS: f32 = 560.;
+const POP_DAMPING: f32 = 34.;
 
 /// Someone's profile, beside where they were clicked. Shows who they are at
 /// once, and the rest when it loads.
@@ -51,6 +54,13 @@ pub(super) struct ProfileCard {
     roles: Entity<GuildRoles>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// Spring pop-out progress (`0.0 -> 1.0`), active only until settled.
+    progress: f32,
+    velocity: f32,
+    last_frame: Option<Instant>,
+    /// True when dismissed by pressing down on the trigger that opened this
+    /// card, so the matching mouse-up click doesn't immediately reopen it.
+    dismissed_on_trigger: bool,
     _load: Option<Task<()>>,
     _roles_loaded: Subscription,
 }
@@ -79,6 +89,10 @@ impl ProfileCard {
             roles,
             focus,
             scroll: ScrollHandle::new(),
+            progress: if cx.reduce_motion() { 1. } else { 0. },
+            velocity: 0.,
+            last_frame: (!cx.reduce_motion()).then(Instant::now),
+            dismissed_on_trigger: false,
             _load: None,
         };
         this._load = prefetch::deliver(&mut this, profile, cx, move |this, result, cx| {
@@ -94,6 +108,41 @@ impl ProfileCard {
     pub(super) fn presence(mut self, presence: Option<Presence>) -> Self {
         self.presence = presence;
         self
+    }
+
+    pub(super) fn dismissed_on_trigger(&self) -> bool {
+        self.dismissed_on_trigger
+    }
+
+    fn advance_pop(&mut self, window: &mut Window, cx: &App) -> f32 {
+        let Some(last) = self.last_frame else {
+            return self.progress;
+        };
+        if cx.reduce_motion() {
+            self.progress = 1.;
+            self.velocity = 0.;
+            self.last_frame = None;
+            return 1.;
+        }
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(last)
+            .as_secs_f32()
+            .min(1. / 30.);
+        self.last_frame = Some(now);
+        if dt > 0. {
+            let acc = (1. - self.progress) * POP_STIFFNESS - self.velocity * POP_DAMPING;
+            self.velocity += acc * dt;
+            self.progress += self.velocity * dt;
+        }
+        if (1. - self.progress).abs() < 0.002 && self.velocity.abs() < 0.02 {
+            self.progress = 1.;
+            self.velocity = 0.;
+            self.last_frame = None;
+        } else {
+            window.request_animation_frame();
+        }
+        self.progress
     }
 
     fn render_header(&self, cx: &App) -> impl IntoElement {
@@ -256,7 +305,7 @@ impl ProfileCard {
 
     fn render_roles(&self, member: &ProfileMember, cx: &App) -> Option<AnyElement> {
         let t = Tokens::get(cx);
-        let (well, ink, muted, edge, pill_r) = (t.well, t.ink, t.ink_muted, t.edge(), t.radius(6.));
+        let (well, ink, muted, edge, pill_r) = (t.well, t.ink, t.ink_muted, t.edge(), px(6.));
         let roles = self.roles.read(cx).roles();
         let mut roles: Vec<&GuildRole> =
             member.roles.iter().filter_map(|id| roles.get(id)).collect();
@@ -298,15 +347,27 @@ impl ProfileCard {
 
 impl Render for ProfileCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.advance_pop(window, cx);
         let t = Tokens::get(cx);
-        let height = px(MAX_HEIGHT).min(window.viewport_size().height - GAP * 2.);
+        let viewport = window.viewport_size();
+        let height = px(MAX_HEIGHT).min(viewport.height - GAP * 2.);
+        let opens_right = self.beside.right() + GAP + px(WIDTH) + GAP <= viewport.width;
+        let dx = (1. - p) * if opens_right { -16. } else { 16. };
+        let dy = (1. - p) * 6.;
         let card = raised(cx)
             .id("profile-card")
+            .relative()
+            .left(px(dx))
+            .top(px(dy))
             .flex()
             .flex_col()
+            .opacity(p.clamp(0., 1.))
             .track_focus(&self.focus)
             .on_key_down(close_on_escape(cx))
-            .on_mouse_down_out(dismiss_listener(cx))
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.dismissed_on_trigger = this.beside.contains(&event.position);
+                cx.emit(OverlayCloseRequested);
+            }))
             .occlude()
             .overflow_hidden()
             .w(px(WIDTH))

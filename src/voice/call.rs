@@ -24,7 +24,7 @@ use super::viewers::StreamViewer;
 use crate::api::{
     CallLimits, ChannelId, Gateway, GuildId, Session, StreamKey, VoiceServer, VoiceSession,
 };
-use crate::settings::AppSettings;
+use crate::settings::{AppSettings, AudioSettings};
 
 pub struct VoiceCall {
     guild: GuildId,
@@ -39,11 +39,18 @@ pub struct VoiceCall {
     /// Live stats for the watched stream. Isolated in its own entity so 1 Hz
     /// stats ticks only re-render the stats overlay.
     stream_stats: Entity<StreamStatsState>,
+    /// Volume and mute state for the watched stream. Isolated in its own entity
+    /// so 60 Hz slider drags only re-render `StreamVolume`.
+    stream_audio: Entity<StreamAudioState>,
     /// Kept apart from deafened, so undeafening restores it.
     muted: bool,
     deafened: bool,
-    /// Kept for the next share, and across reconnects.
+    /// The saved stream quality within this call's limits, kept for the
+    /// next share and across reconnects.
     share_settings: ShareSettings,
+    /// Last audio device/volume settings applied to this call so unrelated
+    /// `AppSettings` updates (e.g. saving `last_chat`) don't reconfigure audio.
+    audio: AudioSettings,
     /// The channel's, kept across reconnects.
     mic_bitrate: u64,
     stream_volumes: StreamVolumes,
@@ -131,6 +138,25 @@ impl StreamStatsState {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if self.stats.take().is_some() {
+            cx.notify();
+        }
+    }
+}
+
+/// Volume and mute state for the currently watched stream.
+#[derive(Default)]
+pub struct StreamAudioState {
+    audio: Option<StreamAudio>,
+}
+
+impl StreamAudioState {
+    pub fn get(&self) -> Option<StreamAudio> {
+        self.audio
+    }
+
+    pub fn set(&mut self, audio: Option<StreamAudio>, cx: &mut Context<Self>) {
+        if self.audio != audio {
+            self.audio = audio;
             cx.notify();
         }
     }
@@ -226,16 +252,23 @@ impl VoiceCall {
             state: CallState::Joining,
             speaking: cx.new(|_| SpeakingState::default()),
             stream_stats: cx.new(|_| StreamStatsState::default()),
+            stream_audio: cx.new(|_| StreamAudioState::default()),
             muted: false,
             deafened: false,
-            share_settings: ShareSettings::new(limits.share),
+            share_settings: ShareSettings::new(AppSettings::get(cx).stream, limits.share),
+            audio: AppSettings::get(cx).audio.clone(),
             mic_bitrate: limits.mic_bitrate,
             stream_volumes: StreamVolumes::default(),
             _settings: cx.observe_global::<AppSettings>(|this, cx| {
-                if let CallState::Live(live) = &this.state {
-                    live.connection
-                        .set_audio(AppSettings::get(cx).audio.clone());
+                let settings = AppSettings::get(cx);
+                if settings.audio != this.audio {
+                    this.audio = settings.audio.clone();
+                    if let CallState::Live(live) = &this.state {
+                        live.connection.set_audio(this.audio.clone());
+                    }
                 }
+                let share = ShareSettings::new(settings.stream, this.share_settings.limits);
+                this.configure_share(share, cx);
             }),
         }
     }
@@ -258,6 +291,10 @@ impl VoiceCall {
 
     pub fn stream_stats(&self) -> &Entity<StreamStatsState> {
         &self.stream_stats
+    }
+
+    pub fn stream_audio_state(&self) -> &Entity<StreamAudioState> {
+        &self.stream_audio
     }
 
     pub fn self_view(&self) -> &Entity<SelfView> {
@@ -344,12 +381,13 @@ impl VoiceCall {
         {
             return;
         }
+        self.audio = AppSettings::get(cx).audio.clone();
         let (connection, mut events, frames) = VoiceConnection::connect(
             &server,
             Microphone::Publish {
                 bitrate: self.mic_bitrate,
             },
-            AppSettings::get(cx).audio.clone(),
+            self.audio.clone(),
             self.muted(),
             self.deafened(),
         );
@@ -415,7 +453,7 @@ impl VoiceCall {
         live.watching = streamer.map(Watching::new);
         self.stream_stats.update(cx, |stats, cx| stats.clear(cx));
         // The newly watched stream plays at its own volume.
-        self.sync_stream_audio();
+        self.sync_stream_audio(cx);
         cx.notify();
     }
 
@@ -436,13 +474,6 @@ impl VoiceCall {
         self.share_settings
     }
 
-    /// Applies to the next share, and to the running one, which viewers see
-    /// pause while it republishes.
-    pub fn set_share_settings(&mut self, settings: ShareSettings, cx: &mut Context<Self>) {
-        let settings = settings.with_limits(self.share_settings.limits);
-        self.configure_share(settings, cx);
-    }
-
     pub fn set_limits(&mut self, limits: CallLimits, cx: &mut Context<Self>) {
         if self.mic_bitrate != limits.mic_bitrate {
             self.mic_bitrate = limits.mic_bitrate;
@@ -450,9 +481,12 @@ impl VoiceCall {
                 live.connection.set_mic_bitrate(limits.mic_bitrate);
             }
         }
-        self.configure_share(self.share_settings.with_limits(limits.share), cx);
+        let wish = AppSettings::get(cx).stream;
+        self.configure_share(ShareSettings::new(wish, limits.share), cx);
     }
 
+    /// Applies to the next share, and to the running one, which viewers see
+    /// pause while it republishes.
     fn configure_share(&mut self, settings: ShareSettings, cx: &mut Context<Self>) {
         if self.share_settings == settings {
             return;
@@ -486,8 +520,7 @@ impl VoiceCall {
             return;
         };
         if self.stream_volumes.set_volume(&streamer, volume) {
-            self.sync_stream_audio();
-            cx.notify();
+            self.sync_stream_audio(cx);
         }
     }
 
@@ -496,8 +529,7 @@ impl VoiceCall {
             return;
         };
         self.stream_volumes.toggle_mute(&streamer);
-        self.sync_stream_audio();
-        cx.notify();
+        self.sync_stream_audio(cx);
     }
 
     fn watched(&self) -> Option<&ParticipantIdentity> {
@@ -507,11 +539,14 @@ impl VoiceCall {
         }
     }
 
-    fn sync_stream_audio(&self) {
+    fn sync_stream_audio(&self, cx: &mut Context<Self>) {
+        let current = self.stream_audio();
         if let CallState::Live(live) = &self.state {
-            let audio = self.stream_audio().unwrap_or_default();
-            live.connection.set_stream_audio(audio);
+            live.connection
+                .set_stream_audio(current.unwrap_or_default());
         }
+        self.stream_audio
+            .update(cx, |state, cx| state.set(current, cx));
     }
 
     fn apply(&mut self, event: VoiceEvent, cx: &mut Context<Self>) {
@@ -620,6 +655,8 @@ impl VoiceCall {
         if let CallState::Live(live) = &mut self.state {
             self.speaking.update(cx, |state, cx| state.clear(cx));
             self.stream_stats.update(cx, |state, cx| state.clear(cx));
+            self.stream_audio
+                .update(cx, |state, cx| state.set(None, cx));
             if live.watching.is_some() {
                 self.voice.watch(None);
             }

@@ -1,37 +1,35 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    spinner::Spinner,
-    v_flex,
+    Sizable as _, h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::channel_welcome::ChannelWelcome;
 use super::composer::{Composer, Submit};
+pub use super::composer::{LemonWish, Typed};
 use super::day_divider::DayDivider;
-use super::mention_completion::MentionCompletion;
+use super::mention_completion::{MentionCompletion, MentionContext};
+use super::mention_query::MAX_MEMBERS;
 use super::message_row::MessageRow;
 use super::picture_frame::ImagePreview;
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Timeline, day_label};
-use crate::api::{
-    self, AttachmentLimits, ChannelId, MemberSearch, MembersChunk, MessageEvent, Session,
-};
+use crate::api::{self, AttachmentLimits, ChannelId, MessageEvent, Session};
 use crate::components::channel_list::ChannelSelected;
 use crate::components::context_menu::UserMenu;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::smooth_scroll::SmoothScroll;
+use crate::design::button;
+use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::guild_roles::GuildRoles;
-use crate::image_lru::ImageLru;
 use crate::prefetch;
 
 pub const PAGE_SIZE: usize = 50;
@@ -48,13 +46,134 @@ pub struct ChannelView {
     timeline: Timeline,
     scroller: ListState,
     scrolled_up: bool,
+    jump_button: Entity<JumpButton>,
     composer: Entity<Composer>,
     history: History,
-    hovered: Option<usize>,
-    images: Entity<ImageLru>,
+    /// Isolated leaf views for rows that animate on hover (animated avatar,
+    /// GIF, looping clip), so row hover never re-renders `ChannelView`.
+    animated_rows: RefCell<HashMap<RowKey, Entity<AnimatedMessageRow>>>,
     _catching_up: Option<Task<()>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 4],
     _roles_loaded: Option<Subscription>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum RowKey {
+    Sent(api::MessageId),
+    Pending(Nonce),
+}
+
+impl RowKey {
+    fn of(delivery: &Delivery) -> Self {
+        match delivery {
+            Delivery::Sent(id) => Self::Sent(id.clone()),
+            Delivery::Sending(nonce) | Delivery::Failed { nonce, .. } => {
+                Self::Pending(nonce.clone())
+            }
+        }
+    }
+}
+
+/// Floating "Jump to latest" pill isolated in its own leaf view so its
+/// fade-in/fade-out `transition` animates only the button and never marks
+/// `ChannelView` as `owner_animating` (which would disable `gpui-fast`'s GPU
+/// scroll layer).
+struct JumpButton {
+    channel_key: SharedString,
+    shown: bool,
+    channel: WeakEntity<ChannelView>,
+}
+
+impl JumpButton {
+    fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown != shown {
+            self.shown = shown;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for JumpButton {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let jump_visibility = transition(
+            (ElementId::from(self.channel_key.clone()), "jump-visibility"),
+            if self.shown { 1. } else { 0. },
+            Transition::new(JUMP_BUTTON_TRANSITION),
+            window,
+            cx,
+        );
+        if jump_visibility <= 0. {
+            return Empty.into_any_element();
+        }
+        let t = Tokens::get(cx);
+        let (jump_bg, jump_ink, jump_shadow) = (t.raised, t.ink, t.float_shadow());
+        let channel = self.channel.clone();
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(rems(0.5 + jump_visibility * 0.5))
+            .flex()
+            .justify_center()
+            .opacity(jump_visibility)
+            .child(
+                div().occlude().child(
+                    button::icon_tile(
+                        (ElementId::from(self.channel_key.clone()), "jump-to-latest"),
+                        IconName::ArrowDown,
+                        cx,
+                    )
+                    .size(px(34.))
+                    .rounded_full()
+                    .bg(jump_bg)
+                    .text_color(jump_ink)
+                    .shadow(jump_shadow)
+                    .tip("Jump to latest")
+                    .on_click(move |_, _, cx| {
+                        let _ = channel.update(cx, |this, cx| this.scroll_to_end(cx));
+                    }),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
+/// Isolated leaf view for a single animated message row so hovering in/out
+/// toggles `.playing(...)` only for that row without re-rendering
+/// `ChannelView` or any sibling rows.
+struct AnimatedMessageRow {
+    channel: WeakEntity<ChannelView>,
+    index: usize,
+    playing: bool,
+}
+
+impl AnimatedMessageRow {
+    fn set_index(&mut self, index: usize) {
+        self.index = index;
+    }
+}
+
+impl Render for AnimatedMessageRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(channel) = self.channel.upgrade() else {
+            return Empty.into_any_element();
+        };
+        let playing = self.playing;
+        let on_hover = cx.listener(|this, hovered: &bool, _, cx| {
+            if this.playing != *hovered {
+                this.playing = *hovered;
+                cx.notify();
+            }
+        });
+        let this = channel.read(cx);
+        let Some(entry) = this.timeline.get(self.index) else {
+            return Empty.into_any_element();
+        };
+        let row = build_message_row(this, &channel, entry, self.index)
+            .playing(playing)
+            .on_hover(on_hover);
+        row.into_any_element()
+    }
 }
 
 /// The newest page of a channel's messages, oldest first.
@@ -69,6 +188,10 @@ pub fn newest_page(session: &Session, channel: &ChannelId) -> NewestPage {
 impl EventEmitter<ImagePreview> for ChannelView {}
 
 impl EventEmitter<ProfileRequested> for ChannelView {}
+
+impl EventEmitter<Typed> for ChannelView {}
+
+impl EventEmitter<LemonWish> for ChannelView {}
 
 enum History {
     Idle,
@@ -94,7 +217,6 @@ impl ChannelView {
         sends: Entity<SendQueue>,
         me: Author,
         channel: &ChannelSelected,
-        images: Entity<ImageLru>,
         limits: AttachmentLimits,
         newest: NewestPage,
         window: &mut Window,
@@ -117,6 +239,13 @@ impl ChannelView {
                 let _ = weak.update(cx, |this, cx| this.on_scrolled(cx));
             });
         });
+        let jump_key = SharedString::from(channel.id.as_str().to_owned());
+        let jump_channel = cx.weak_entity();
+        let jump_button = cx.new(|_| JumpButton {
+            channel_key: jump_key,
+            shown: false,
+            channel: jump_channel,
+        });
         let composer =
             cx.new(|cx| Composer::new(format!("Message #{}", channel.name), limits, window, cx));
 
@@ -126,6 +255,10 @@ impl ChannelView {
             }),
             cx.subscribe(&sends, |this, _, event: &SendFinished, cx| {
                 this.send_finished(event, cx)
+            }),
+            cx.subscribe(&composer, |_, _, _: &Typed, cx| cx.emit(Typed)),
+            cx.subscribe(&composer, |_, _, wish: &LemonWish, cx| {
+                cx.emit(LemonWish { lemon: wish.lemon })
             }),
         ];
 
@@ -138,10 +271,10 @@ impl ChannelView {
             timeline,
             scroller,
             scrolled_up: false,
+            jump_button,
             composer,
             history: History::Idle,
-            hovered: None,
-            images,
+            animated_rows: RefCell::new(HashMap::new()),
             _catching_up: None,
             _subscriptions: subscriptions,
             _roles_loaded: None,
@@ -150,19 +283,23 @@ impl ChannelView {
         this
     }
 
-    pub fn in_guild(
-        mut self,
-        roles: Entity<GuildRoles>,
-        search: MemberSearch,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn in_guild(mut self, mentions: MentionContext, cx: &mut Context<Self>) -> Self {
+        let roles = mentions.roles.clone();
         roles.update(cx, |roles, cx| roles.load(cx));
-        let completion = cx.new(|cx| MentionCompletion::new(search, roles.clone(), cx));
+        let completion = cx.new(|cx| MentionCompletion::new(mentions, cx));
         self.composer
             .update(cx, |composer, cx| composer.suggest_mentions(completion, cx));
+        self.sync_recent_speakers(cx);
         self.relabel(&roles, cx);
         self._roles_loaded = Some(cx.observe(&roles, |this, roles, cx| this.relabel(&roles, cx)));
         self
+    }
+
+    fn sync_recent_speakers(&self, cx: &mut Context<Self>) {
+        let speakers = self.timeline.recent_speakers(MAX_MEMBERS);
+        self.composer.update(cx, |composer, cx| {
+            composer.set_recent_speakers(speakers, cx)
+        });
     }
 
     fn load_older(&mut self, cx: &mut Context<Self>) {
@@ -190,7 +327,8 @@ impl ChannelView {
                 let complete = page.len() < PAGE_SIZE;
                 self.acknowledge(&page, cx);
                 let added = self.timeline.prepend(page, self.session.media());
-                self.hovered = self.hovered.map(|index| index + added);
+                self.sync_recent_speakers(cx);
+                self.sync_animated_rows(cx);
                 self.splice_scroller(0..0, added);
                 // The old first row may lose its day divider, and the new
                 // first one may gain the channel welcome.
@@ -245,6 +383,9 @@ impl ChannelView {
         let media = self.session.media();
         match self.timeline.catch_up(&page, whole, media) {
             Some(changes) => {
+                if !changes.is_empty() {
+                    self.sync_recent_speakers(cx);
+                }
                 for change in changes {
                     self.apply_change(change, cx);
                 }
@@ -252,7 +393,8 @@ impl ChannelView {
             None => {
                 // Too much was missed to fill in: start over from the newest.
                 self.timeline.restart(page, media);
-                self.hovered = None;
+                self.sync_recent_speakers(cx);
+                self.animated_rows.borrow_mut().clear();
                 self.history = if whole {
                     History::Complete
                 } else {
@@ -261,6 +403,7 @@ impl ChannelView {
                 let count = self.timeline.len();
                 self.scroller.reset(count);
                 self.scroller.set_follow_mode(FollowMode::Tail);
+                self.set_scrolled_up(false, cx);
                 cx.notify();
             }
         }
@@ -278,6 +421,7 @@ impl ChannelView {
         self.splice_scroller(at..at, 1);
         self.scroller.set_follow_mode(FollowMode::Tail);
         self.scroller.scroll_to_end();
+        self.set_scrolled_up(false, cx);
         self.sends
             .update(cx, |sends, cx| sends.enqueue(&self.channel, send, cx));
         cx.notify();
@@ -315,7 +459,11 @@ impl ChannelView {
         }
         let media = self.session.media();
         let change = match event {
-            MessageEvent::Created(message) => Some(self.timeline.receive(message, media)),
+            MessageEvent::Created(message) => {
+                let change = self.timeline.receive(message, media);
+                self.sync_recent_speakers(cx);
+                Some(change)
+            }
             MessageEvent::Edited(message) => self.timeline.update(message, media),
             MessageEvent::Deleted { id, .. } => self.timeline.remove(&id),
         };
@@ -325,12 +473,7 @@ impl ChannelView {
     }
 
     fn apply_change(&mut self, change: Change, cx: &mut Context<Self>) {
-        self.hovered = match (change, self.hovered) {
-            (Change::Inserted(at), Some(hovered)) if at <= hovered => Some(hovered + 1),
-            (Change::Removed(at), Some(hovered)) if at == hovered => None,
-            (Change::Removed(at), Some(hovered)) if at < hovered => Some(hovered - 1),
-            (_, hovered) => hovered,
-        };
+        self.sync_animated_rows(cx);
         // Splicing remeasures the neighbours, whose grouping may change, and
         // keeps the list pinned to the bottom when it was there.
         match change {
@@ -341,21 +484,66 @@ impl ChannelView {
         cx.notify();
     }
 
+    /// Keeps cached `AnimatedMessageRow` indices in sync with `self.timeline`
+    /// and drops entries that were removed or stopped animating.
+    fn sync_animated_rows(&self, cx: &mut App) {
+        let mut animated = self.animated_rows.borrow_mut();
+        if animated.is_empty() {
+            return;
+        }
+        let mut live_indices = HashMap::with_capacity(animated.len());
+        for index in 0..self.timeline.len() {
+            if let Some(entry) = self.timeline.get(index)
+                && entry.animates()
+            {
+                let key = RowKey::of(&entry.delivery);
+                if animated.contains_key(&key) {
+                    live_indices.insert(key, index);
+                }
+            }
+        }
+        animated.retain(|key, row| {
+            let Some(&index) = live_indices.get(key) else {
+                return false;
+            };
+            row.update(cx, |row, _| row.set_index(index));
+            true
+        });
+    }
+
+    fn set_scrolled_up(&mut self, up: bool, cx: &mut App) {
+        if up != self.scrolled_up {
+            self.scrolled_up = up;
+            self.jump_button.update(cx, |btn, cx| btn.set_shown(up, cx));
+        }
+    }
+
     fn on_scrolled(&mut self, cx: &mut Context<Self>) {
         if self.scroller.logical_scroll_top().item_ix < PREFETCH_ROWS {
             self.load_older(cx);
         }
-        // Only notify when the jump-to-latest button's visibility actually
-        // flips; notifying on every smooth-scroll frame would force an extra
-        // off-vsync draw immediately after each frame.
+        // Only update the isolated `JumpButton` leaf entity so crossing the
+        // bottom threshold never re-renders `ChannelView`.
         let up = self.is_scrolled_up();
-        if up != self.scrolled_up {
-            self.scrolled_up = up;
-            cx.notify();
-        }
+        self.set_scrolled_up(up, cx);
     }
 
     fn is_scrolled_up(&self) -> bool {
+        let max = self.scroller.max_offset_for_scrollbar().y;
+        if max <= px(0.) || self.scroller.is_following_tail() {
+            return false;
+        }
+        if self.scroller.is_scrolled_to_end().unwrap_or(false) {
+            return false;
+        }
+        // `is_scrolled_to_end` returns `None` while any off-screen row is
+        // unmeasured, so compare against the measured scroll extent too.
+        -self.scroller.scroll_px_offset_for_scrollbar().y < max - px(2.)
+    }
+
+    /// Same check without reading the pixel scroll offset, so `gpui-fast`
+    /// keeps its GPU scroll layer active while rendering `ChannelView`.
+    fn is_scrolled_up_for_render(&self) -> bool {
         self.scroller.max_offset_for_scrollbar().y > px(0.)
             && !self.scroller.is_following_tail()
             && !self.scroller.is_scrolled_to_end().unwrap_or(false)
@@ -364,7 +552,7 @@ impl ChannelView {
     fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.scroller.set_follow_mode(FollowMode::Tail);
         self.scroller.scroll_to_end();
-        self.scrolled_up = false;
+        self.set_scrolled_up(false, cx);
         cx.notify();
     }
 
@@ -392,85 +580,80 @@ impl ChannelView {
 
     fn relabel(&mut self, roles: &Entity<GuildRoles>, cx: &mut Context<Self>) {
         let roles = roles.read(cx).roles().clone();
-        for index in self.timeline.set_roles(roles) {
-            self.apply_change(Change::Replaced(index), cx);
+        let changed = self.timeline.set_roles(roles);
+        if changed.is_empty() {
+            return;
         }
-    }
-
-    pub fn members_found(&mut self, chunk: MembersChunk, cx: &mut Context<Self>) {
-        let media = self.session.media();
-        self.composer
-            .update(cx, |composer, cx| composer.members_found(chunk, media, cx));
-    }
-
-    fn set_hovered(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
-        let next = match (hovered, self.hovered) {
-            (true, _) => Some(index),
-            (false, Some(current)) if current == index => None,
-            (false, current) => current,
-        };
-        if next != self.hovered {
-            self.hovered = next;
-            cx.notify();
+        self.sync_animated_rows(cx);
+        for index in changed {
+            self.remeasure_scroller(index..index + 1);
         }
+        cx.notify();
     }
 
-    fn render_messages(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_messages(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.timeline.is_empty() {
             return self.render_empty(cx);
         }
         let view = cx.entity();
-        let images = self.images.clone();
-        let on_profile = emit_from(cx.weak_entity());
         let item_count = self.timeline.len();
         let message_list = list(self.scroller.clone(), move |index, _, cx| {
-            let this = view.read(cx);
-            let Some(entry) = this.timeline.get(index) else {
-                return div().into_any_element();
+            let (welcome, divider, row) = {
+                let this = view.read(cx);
+                let Some(entry) = this.timeline.get(index) else {
+                    return div().into_any_element();
+                };
+                let welcome = (index == 0 && matches!(this.history, History::Complete))
+                    .then(|| ChannelWelcome::new(this.name.clone()));
+                let divider = this
+                    .timeline
+                    .starts_day(index)
+                    .then(|| DayDivider::new(day_label(entry.day)));
+                let row = if entry.animates() {
+                    let key = RowKey::of(&entry.delivery);
+                    let existing = this.animated_rows.borrow().get(&key).cloned();
+                    match existing {
+                        Some(entity) => Ok(entity.into_any_element()),
+                        None => Err(key),
+                    }
+                } else {
+                    Ok(build_message_row(this, &view, entry, index).into_any_element())
+                };
+                (welcome, divider, row)
             };
-            let continues_group = this.timeline.continues_group(index);
-            let welcome = (index == 0 && matches!(this.history, History::Complete))
-                .then(|| ChannelWelcome::new(this.name.clone()));
-            let divider = this
-                .timeline
-                .starts_day(index)
-                .then(|| DayDivider::new(day_label(entry.day)));
-            // let callback refere to the view without keeping it alive
-            let image_view = view.downgrade();
-            let mut row = MessageRow::new(entry, continues_group, this.user_menu.clone())
-                .mentioned(entry.mentions(&this.me.id))
-                .on_image_preview(move |preview, cx| {
-                    image_view.update(cx, |_, cx| cx.emit(preview)).ok();
-                });
-            if !entry.by_webhook {
-                row = row.on_profile(on_profile.clone());
-            }
-            if entry.animates() {
-                let view = view.clone();
-                row = row
-                    .playing(this.hovered == Some(index))
-                    .on_hover(move |hovered, _, cx| {
-                        view.update(cx, |this, cx| this.set_hovered(index, *hovered, cx));
+            let row = match row {
+                Ok(element) => element,
+                Err(key) => {
+                    let channel = view.downgrade();
+                    let entity = cx.new(|_| AnimatedMessageRow {
+                        channel,
+                        index,
+                        playing: false,
                     });
-            }
-            if let Delivery::Failed { nonce, .. } = &entry.delivery {
-                let (view, nonce) = (view.clone(), nonce.clone());
-                row = row.on_retry(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.retry_send(&nonce, cx));
-                });
-            }
-            // The list lays rows out in its prepaint, where the outer
-            // `image_cache` isn't active, so each row carries the cache itself.
-            image_cache(images.clone())
+                    let this = view.read(cx);
+                    let mut animated = this.animated_rows.borrow_mut();
+                    animated.insert(key.clone(), entity.clone());
+                    const MAX_ANIMATED_ROWS: usize = 64;
+                    if animated.len() > MAX_ANIMATED_ROWS {
+                        let anchor = this.scroller.logical_scroll_top().item_ix;
+                        if let Some(evict_key) = animated
+                            .iter()
+                            .filter(|(k, _)| **k != key)
+                            .max_by_key(|(_, row)| row.read(cx).index.abs_diff(anchor))
+                            .map(|(k, _)| k.clone())
+                        {
+                            animated.remove(&evict_key);
+                        }
+                    }
+                    entity.into_any_element()
+                }
+            };
+            v_flex()
                 .w_full()
                 .when(index + 1 == item_count, |this| this.pb_4())
-                .child(
-                    v_flex()
-                        .w_full()
-                        .children(welcome)
-                        .children(divider)
-                        .child(row),
-                )
+                .children(welcome)
+                .children(divider)
+                .child(row)
                 .into_any_element()
         })
         .size_full()
@@ -487,20 +670,16 @@ impl ChannelView {
             let _ = weak.update(cx, |this, cx| this.on_scrolled(cx));
         });
 
-        // Read the cached flag instead of querying `self.scroller` during
-        // `render()`, so `gpui-fast` doesn't mark `ChannelView` as reading
-        // scroll offsets and bypass its GPU scroll layer.
-        let scrolled_up = self.scrolled_up;
-        let jump_visibility = transition(
-            (ElementId::from(channel_key.clone()), "jump-visibility"),
-            if scrolled_up { 1. } else { 0. },
-            Transition::new(JUMP_BUTTON_TRANSITION),
-            window,
-            cx,
-        );
-        let t = Tokens::get(cx);
-        let (jump_bg, jump_ink, jump_shadow, pill_r) =
-            (t.raised, t.ink, t.float_shadow(), t.radius(999.));
+        // Query only tail/end state during `render()` (not the pixel offset)
+        // so `gpui-fast` keeps its GPU scroll layer active, while deferring
+        // the `JumpButton` notification out of `render()`.
+        let scrolled_up = self.is_scrolled_up_for_render();
+        if scrolled_up != self.scrolled_up {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.set_scrolled_up(scrolled_up, cx));
+            });
+        }
 
         div()
             .id((ElementId::from(channel_key.clone()), "messages"))
@@ -518,29 +697,29 @@ impl ChannelView {
                     .child(smooth)
                     .vertical_scrollbar(&self.scroller),
             )
-            .when(jump_visibility > 0., |this| {
+            // `List::prepaint` can resume tail-following after `render()` has
+            // already run; reconcile on the next frame if it did.
+            .when(scrolled_up, |this| {
+                let scroller = self.scroller.clone();
+                let view = cx.weak_entity();
                 this.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom(rems(0.5 + jump_visibility * 0.5))
-                        .flex()
-                        .justify_center()
-                        .opacity(jump_visibility)
-                        .child(
-                            Button::new((ElementId::from(channel_key), "jump-to-latest"))
-                                .secondary()
-                                .icon(IconName::ArrowDown)
-                                .tooltip("Jump to latest")
-                                .rounded(pill_r)
-                                .bg(jump_bg)
-                                .text_color(jump_ink)
-                                .shadow(jump_shadow)
-                                .on_click(cx.listener(|this, _, _, cx| this.scroll_to_end(cx))),
-                        ),
+                    canvas(
+                        move |_, _, cx| {
+                            if scroller.max_offset_for_scrollbar().y <= px(0.)
+                                || scroller.is_following_tail()
+                            {
+                                let view = view.clone();
+                                cx.defer(move |cx| {
+                                    let _ = view.update(cx, |this, cx| this.on_scrolled(cx));
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .size_0(),
                 )
             })
+            .child(self.jump_button.clone())
             .into_any_element()
     }
 
@@ -569,13 +748,13 @@ impl ChannelView {
         h_flex()
             .gap_2()
             .text_sm()
-            .text_color(cx.theme().danger)
+            .text_color(Tokens::get(cx).danger)
             .child(error)
             .child(
-                Button::new("retry-history")
-                    .ghost()
-                    .xsmall()
-                    .label("Retry")
+                button::raised("retry-history", "Retry", cx)
+                    .h(px(24.))
+                    .px(px(9.))
+                    .text_size(px(11.5))
                     .on_click(cx.listener(|this, _, _, cx| this.retry_history(cx))),
             )
             .into_any_element()
@@ -604,9 +783,10 @@ impl ChannelView {
                 .justify_center()
                 .child(
                     div()
+                        .occlude()
                         .px_3()
                         .py_1()
-                        .rounded(Tokens::get(cx).radius(999.))
+                        .rounded(px(999.))
                         .bg(Tokens::get(cx).raised)
                         .shadow(Tokens::get(cx).float_shadow())
                         .text_color(Tokens::get(cx).ink_muted)
@@ -615,6 +795,31 @@ impl ChannelView {
                 .into_any_element(),
         )
     }
+}
+
+fn build_message_row(
+    this: &ChannelView,
+    view: &Entity<ChannelView>,
+    entry: &super::timeline::Entry,
+    index: usize,
+) -> MessageRow {
+    let continues_group = this.timeline.continues_group(index);
+    let image_view = view.downgrade();
+    let mut row = MessageRow::new(entry, continues_group)
+        .mentioned(entry.mentions(&this.me.id))
+        .on_image_preview(move |preview, cx| {
+            image_view.update(cx, |_, cx| cx.emit(preview)).ok();
+        });
+    if !entry.by_webhook {
+        row = row.on_profile(emit_from(view.downgrade()));
+    }
+    if let Delivery::Failed { nonce, .. } = &entry.delivery {
+        let (view, nonce) = (view.clone(), nonce.clone());
+        row = row.on_retry(move |_, _, cx| {
+            view.update(cx, |this, cx| this.retry_send(&nonce, cx));
+        });
+    }
+    row
 }
 
 impl Render for ChannelView {
@@ -644,9 +849,19 @@ impl Render for ChannelView {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::Path;
+    use std::rc::Rc;
 
-    use super::{ChannelView, Context, Delivery, Window};
+    use gpui_kit::assets::IconName;
+    use gpui_kit::{
+        Context, FollowMode, InteractiveElement as _, IntoElement, ListAlignment, ListState,
+        Modifiers, MouseButton, ParentElement as _, Render, StatefulInteractiveElement as _,
+        Styled as _, TestAppContext, Window, div, list, point, px, rems,
+    };
+
+    use super::{ChannelView, Delivery};
+    use crate::design::button;
 
     impl ChannelView {
         pub(in crate::components::chat) fn submit_for_test(
@@ -684,5 +899,121 @@ mod tests {
             };
             self.retry_send(&nonce.clone(), cx);
         }
+    }
+
+    struct JumpButtonOverlay {
+        underneath_clicks: Rc<Cell<usize>>,
+        jump_clicks: Rc<Cell<usize>>,
+    }
+
+    impl Render for JumpButtonOverlay {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let underneath = self.underneath_clicks.clone();
+            let jump = self.jump_clicks.clone();
+            div()
+                .relative()
+                .w(px(300.))
+                .h(px(200.))
+                .child(
+                    div()
+                        .id("underneath")
+                        .size_full()
+                        .on_click(move |_, _, _| underneath.set(underneath.get() + 1)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(rems(1.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div().occlude().child(
+                                button::icon_tile("jump-to-latest", IconName::ArrowDown, cx)
+                                    .on_click(move |_, _, _| jump.set(jump.get() + 1)),
+                            ),
+                        ),
+                )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn clicking_jump_button_does_not_click_through_to_messages_below(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::settings::AppSettings::default().install(cx);
+        });
+        let underneath_clicks = Rc::new(Cell::new(0));
+        let jump_clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let underneath_clicks = underneath_clicks.clone();
+            let jump_clicks = jump_clicks.clone();
+            move |_, _| JumpButtonOverlay {
+                underneath_clicks,
+                jump_clicks,
+            }
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+
+        // Click directly on the centered button near the bottom (x=150, y=170).
+        let on_button = point(px(150.), px(170.));
+        cx.simulate_mouse_down(on_button, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(on_button, MouseButton::Left, Modifiers::default());
+        assert_eq!(jump_clicks.get(), 1);
+        assert_eq!(underneath_clicks.get(), 0);
+
+        // Clicking beside the button still reaches the message viewport below.
+        let beside_button = point(px(20.), px(170.));
+        cx.simulate_mouse_down(beside_button, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(beside_button, MouseButton::Left, Modifiers::default());
+        assert_eq!(jump_clicks.get(), 1);
+        assert_eq!(underneath_clicks.get(), 1);
+    }
+
+    struct TailList {
+        scroller: ListState,
+    }
+
+    impl Render for TailList {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(200.)).h(px(100.)).child(
+                list(self.scroller.clone(), |_, _, _| {
+                    div().w_full().h(px(40.)).into_any_element()
+                })
+                .size_full(),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn scrollbar_drag_to_bottom_resumes_tail_follow_even_with_unmeasured_rows(
+        cx: &mut TestAppContext,
+    ) {
+        let scroller = ListState::new(50, ListAlignment::Top, px(0.));
+        scroller.set_follow_mode(FollowMode::Tail);
+        let (_, cx) = cx.add_window_view({
+            let scroller = scroller.clone();
+            move |_, _| TailList { scroller }
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(scroller.is_following_tail());
+            // Scroll away from the bottom (like dragging the scrollbar up).
+            let max = scroller.max_offset_for_scrollbar().y;
+            assert!(max > px(0.));
+            scroller.set_offset_from_scrollbar(point(px(0.), -(max - px(80.))));
+            window.draw(cx).clear(cx);
+            assert!(!scroller.is_following_tail());
+            // Older rows above remain unmeasured, so `is_scrolled_to_end` is `None`.
+            assert_eq!(scroller.is_scrolled_to_end(), None);
+
+            // Dragging back to the bottom resumes tail follow immediately.
+            let max = scroller.max_offset_for_scrollbar().y;
+            scroller.set_offset_from_scrollbar(point(px(0.), -max));
+            assert!(scroller.is_following_tail());
+        });
     }
 }

@@ -40,7 +40,7 @@ impl RenderOnce for DayDivider {
                 capsule(div(), cx)
                     .px(px(10.))
                     .py(px(3.))
-                    .rounded(t.radius(999.))
+                    .rounded(px(999.))
                     .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.ink_muted)

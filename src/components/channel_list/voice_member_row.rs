@@ -121,7 +121,7 @@ impl RenderOnce for VoiceMemberRow {
                         .justify_center()
                         .h(px(16.))
                         .px(px(6.))
-                        .rounded(t.radius(999.))
+                        .rounded(px(999.))
                         .bg(danger)
                         .text_color(white())
                         .text_size(px(10.))

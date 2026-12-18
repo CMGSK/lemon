@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -68,8 +67,9 @@ impl RenderOnce for PictureFrame {
             size,
             full,
         } = self.picture;
-        let muted = cx.theme().muted_foreground;
-        let radius = if Tokens::get(cx).look.rounded_edges {
+        let t = Tokens::get(cx);
+        let (muted, well) = (t.ink_muted, t.well);
+        let radius = if t.look.rounded_edges {
             self.radius
         } else {
             px(0.)
@@ -104,7 +104,7 @@ impl RenderOnce for PictureFrame {
             .relative()
             .overflow_hidden()
             .rounded(radius)
-            .bg(cx.theme().muted)
+            .bg(well)
             .when_some(
                 full.zip(self.on_preview),
                 |this, (full_size_url, on_preview)| {

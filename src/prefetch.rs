@@ -214,19 +214,19 @@ mod tests {
     #[test]
     fn a_fresh_result_is_reused_and_a_stale_one_fetched_again() {
         let mut fresh = Prefetch::new(4, Duration::from_secs(60));
-        let _ = fresh.get("a", || ready(1));
+        drop(fresh.get("a", || ready(1)));
         let reused = fresh.get("a", || unreachable!("still fresh"));
         assert_eq!(reused.peek(), Some(&Ok(1)));
 
         let mut stale = Prefetch::new(4, Duration::ZERO);
-        let _ = stale.get("a", || ready(1));
+        drop(stale.get("a", || ready(1)));
         assert_eq!(stale.get("a", || ready(2)).peek(), Some(&Ok(2)));
     }
 
     #[test]
     fn a_failure_is_fetched_again() {
         let mut prefetch = Prefetch::new(4, Duration::from_secs(60));
-        let _ = prefetch.get("a", failed);
+        drop(prefetch.get("a", failed));
         assert_eq!(prefetch.last(&"a"), None);
         assert_eq!(prefetch.get("a", || ready(3)).peek(), Some(&Ok(3)));
     }
@@ -235,15 +235,15 @@ mod tests {
     fn the_last_value_shows_while_a_fresher_one_is_fetched() {
         let (_send, receive) = tokio::sync::oneshot::channel::<u32>();
         let mut prefetch = Prefetch::new(4, Duration::ZERO);
-        let _ = prefetch.get("a", || ready(1));
-        let _ = prefetch.get("a", || request(async move { Ok(receive.await.unwrap()) }));
+        drop(prefetch.get("a", || ready(1)));
+        drop(prefetch.get("a", || request(async move { Ok(receive.await.unwrap()) })));
         assert_eq!(prefetch.last(&"a"), Some(1));
     }
 
     #[test]
     fn forgetting_drops_the_result() {
         let mut prefetch = Prefetch::new(4, Duration::from_secs(60));
-        let _ = prefetch.get("a", || ready(1));
+        drop(prefetch.get("a", || ready(1)));
         prefetch.forget(&"a");
         assert_eq!(prefetch.last(&"a"), None);
         assert_eq!(prefetch.get("a", || ready(2)).peek(), Some(&Ok(2)));

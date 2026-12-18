@@ -8,23 +8,36 @@ use super::FIELD_WIDTH;
 use super::layout::reset_button;
 use crate::design::tokens::Tokens;
 
-/// Picks a percentage up to `max`, with an accent slider, crisp percentage
-/// readout, and a reset icon whenever it differs from `default`.
+pub(super) struct SliderSpec {
+    pub(super) key: &'static str,
+    pub(super) label: SharedString,
+    pub(super) max: u8,
+    pub(super) default: u8,
+}
+
+/// Picks a percentage up to `spec.max`, with an accent slider, crisp percentage
+/// readout, and a reset icon whenever it differs from `spec.default`.
 pub(super) fn slider_field(
-    key: &'static str,
-    label: SharedString,
-    max: u8,
-    default: u8,
+    spec: SliderSpec,
     value: impl Fn(&App) -> u8 + Copy + 'static,
     set_value: impl Fn(u8, &mut App) + Copy + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let SliderSpec {
+        key,
+        label,
+        max,
+        default,
+    } = spec;
     let state = window.use_keyed_state(SharedString::from(key), cx, |_, cx| {
         let slider = cx.new(|_| SliderState::new().min(0.).max(f32::from(max)).step(1.));
         let changes = cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
-            let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-            set_value(value.end().round() as u8, cx);
+            let (SliderEvent::Change(range) | SliderEvent::Release(range)) = event;
+            let next = range.end().round() as u8;
+            if value(cx) != next {
+                set_value(next, cx);
+            }
         });
         (slider, changes)
     });

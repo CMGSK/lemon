@@ -2,48 +2,57 @@ use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use crate::api::{
-    AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId, Session,
-    UserId,
+    AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
+    GuildRole, Session, UserId,
 };
 use crate::components::channel_list::{ChannelList, ChannelSelected};
-use crate::components::chat::{Author, ChannelView, ImagePreview, SendQueue, Stage, Theater};
+use crate::components::chat::{
+    Author, ChannelView, ImagePreview, LemonWish, MentionContext, SendFinished, SendQueue, Stage,
+    Theater, Typed,
+};
 use crate::components::dock::{Dock, SettingsRequested};
 use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
+use crate::components::lemon_flood::{Drained, LemonFlood};
+use crate::components::lemon_juice::LemonJuice;
+use crate::components::member_drawer::MemberDrawer;
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::modal_overlay::OverlayCloseRequested;
-use crate::components::pane_header::PaneHeader;
+use crate::components::page_cover::{PageCover, PageCovered};
+use crate::components::pane_header::{PaneHeader, tool_button};
 use crate::components::profile_card::ProfileCard;
 use crate::components::profile_trigger::{Gesture, ProfileRequested};
 use crate::components::settings_overlay::SettingsOverlay;
+use crate::components::sidebar_resize::{self, SidebarDrag};
 use crate::components::sign_out_button::SignOutButton;
+use crate::components::stream_pip::{ExpandPip, StreamPip};
 use crate::components::video_overlay::VideoOverlay;
 use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_panel::ShowCall;
 use crate::components::voice_view::VoiceView;
-use crate::design::surface::{Tip as _, capsule, icon_button, sheet};
+use crate::design::surface::{Tip as _, sheet};
 use crate::design::tokens::{GUTTER, Tokens};
 use crate::design::window_chrome::drag_region;
 use crate::emoji;
 use crate::guild_roles::GuildRoles;
 use crate::image_lru::ImageLru;
 use crate::lookahead::Lookahead;
+use crate::member_directory::MemberDirectory;
 use crate::prefetch::{Intent, Pointing};
 use crate::remembered::Remembered;
 use crate::settings::{AppSettings, LastChat};
 use crate::voice::{CallEvent, VoiceCall};
 
-/// The channel sidebar's width, between the rail and the content sheet.
-const SIDEBAR_WIDTH: f32 = 252.;
-/// The member sheet's width.
-const MEMBERS_WIDTH: f32 = 256.;
 /// How many chats and guilds left behind are kept, to come back to as they
 /// were left.
 const KEPT_CHATS: usize = 8;
 const KEPT_GUILDS: usize = 8;
+/// Lemons that tumble into a fresh pile once the juice drains.
+const WELCOME_LEMONS: usize = 8;
 
 pub struct MainView {
     session: Session,
@@ -55,13 +64,29 @@ pub struct MainView {
     channels: Entity<ChannelList>,
     /// The call and user card under the sidebar.
     dock: Entity<Dock>,
+    /// Lemon mode's pile behind the rail and channels, fed by typing.
+    juice: Option<Entity<LemonJuice>>,
+    /// The juice or lemonade pouring Lemon mode in or out, over everything.
+    flood: Option<(Entity<LemonFlood>, Subscription)>,
     voice: Entity<VoiceMembers>,
+    directory: Entity<MemberDirectory>,
+    /// Guild role snapshots received in `READY`/`GUILD_CREATE` before the guild
+    /// was opened, so selecting a guild has roles immediately without HTTP.
+    ready_roles: HashMap<GuildId, Vec<GuildRole>>,
     guild: Option<GuildSelected>,
     roles: Option<Entity<GuildRoles>>,
     pane: Option<Pane>,
     members: Option<GuildMembers>,
+    member_drawer: Entity<MemberDrawer>,
     members_open: bool,
     overlay: Option<OpenOverlay>,
+    /// Hides the app while a page such as settings takes the window.
+    page_cover: Option<PageCover>,
+    /// Tracks an open profile card so clicking its trigger closes it cleanly.
+    active_profile: Option<(Entity<ProfileCard>, UserId, Bounds<Pixels>)>,
+    /// Suppresses the mouse-up click that immediately follows a trigger
+    /// mouse-down dismissal so clicking the same avatar toggles closed.
+    suppressed_profile: Option<(UserId, Bounds<Pixels>, Instant)>,
     /// The clip shown fullscreen, in the overlay.
     screening: Option<Screening>,
     sign_out: Entity<SignOutButton>,
@@ -75,7 +100,7 @@ pub struct MainView {
     /// The chat to reopen once its guild's channels arrive on startup.
     pending_restore: Option<(GuildId, ChannelId)>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 10],
 }
 
 enum Pane {
@@ -86,7 +111,7 @@ enum Pane {
 
 struct OpenChat {
     view: Entity<ChannelView>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 4],
 }
 
 /// What a guild left behind keeps, or one pointed at starts on.
@@ -122,9 +147,11 @@ struct Call {
     channel_bitrate: Option<i64>,
     call: Entity<VoiceCall>,
     view: Entity<VoiceView>,
+    pip: Entity<StreamPip>,
     /// Loads the name and bitrate of the channel a moderator moved us to.
     _moved: Option<Task<()>>,
     _left: Subscription,
+    _expand_pip: Subscription,
 }
 
 struct GuildMembers {
@@ -158,15 +185,22 @@ impl MainView {
         // Warm the last opened server's channels and messages in parallel with
         // the guild list so reopening lands straight in the chat.
         if let Some((guild, channel)) = &pending_restore {
-            let _ = lookahead.tree(guild);
-            let _ = lookahead.newest(channel);
+            drop(lookahead.tree(guild));
+            drop(lookahead.newest(channel));
         }
         let servers =
             cx.new(|cx| GuildRail::new(auth.session.clone(), preferred_guild, window, cx));
         let voice = cx.new(|_| VoiceMembers::new(me.clone()));
+        let directory = cx.new(|_| MemberDirectory::new(auth.session.media().clone()));
         let channels = cx.new(|cx| ChannelList::new(voice.clone(), cx));
         let dock = cx.new(|_| Dock::new(me.clone(), voice.clone()));
+        let sends = cx.new(|_| SendQueue::new(auth.session.clone(), me.id.clone()));
         let subscriptions = [
+            cx.subscribe(&sends, |this, _, event: &SendFinished, _| {
+                if event.result.is_ok() {
+                    this.lookahead.channel_changed(&event.channel);
+                }
+            }),
             cx.subscribe_in(
                 &servers,
                 window,
@@ -204,6 +238,7 @@ impl MainView {
             cx.observe_global_in::<Theater>(window, |this, window, cx| {
                 this.theater_changed(window, cx)
             }),
+            cx.observe_global_in::<AppSettings>(window, Self::sync_juice),
         ];
 
         let (gateway, mut events) = Gateway::connect(&auth.session);
@@ -220,20 +255,28 @@ impl MainView {
 
         Self {
             session: auth.session.clone(),
-            sends: cx.new(|_| SendQueue::new(auth.session.clone(), me.id.clone())),
+            sends,
             limits: AccountLimits::new(auth.session.discovered_limits(), auth.user.traits.clone()),
             me,
             gateway,
             servers,
             channels,
             dock,
+            juice: LemonJuice::wanted(cx).then(|| cx.new(|cx| LemonJuice::new(window, cx))),
+            flood: None,
             voice,
+            directory,
+            ready_roles: HashMap::new(),
             guild: None,
             roles: None,
             pane: None,
             members: None,
-            members_open: true,
+            member_drawer: cx.new(|_| MemberDrawer::new(false)),
+            members_open: AppSettings::get(cx).members_open,
             overlay: None,
+            page_cover: None,
+            active_profile: None,
+            suppressed_profile: None,
             screening: None,
             sign_out,
             call: None,
@@ -245,6 +288,42 @@ impl MainView {
             pending_restore,
             _live: live,
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// Keeps the lemon pile while Lemon mode is on, and only then.
+    fn sync_juice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lemon = LemonJuice::wanted(cx);
+        if lemon != self.juice.is_some() {
+            self.juice = lemon.then(|| cx.new(|cx| LemonJuice::new(window, cx)));
+            cx.notify();
+        }
+    }
+
+    /// Pours Lemon mode in or out, unless a flood is already pouring. Coming
+    /// in, a handful of lemons tumble into the new pile once it drains.
+    fn pour(&mut self, wish: &LemonWish, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flood.is_some() {
+            return;
+        }
+        let lemon = wish.lemon;
+        let flood = cx.new(|cx| LemonFlood::new(lemon, window, cx));
+        let drained = cx.subscribe(&flood, move |this, _, _: &Drained, cx| {
+            this.flood = None;
+            if lemon {
+                for _ in 0..WELCOME_LEMONS {
+                    this.drop_lemon(cx);
+                }
+            }
+            cx.notify();
+        });
+        self.flood = Some((flood, drained));
+        cx.notify();
+    }
+
+    fn drop_lemon(&mut self, cx: &mut Context<Self>) {
+        if let Some(juice) = &self.juice {
+            juice.update(cx, |juice, cx| juice.drop_lemon(cx));
         }
     }
 
@@ -260,13 +339,27 @@ impl MainView {
         let kept = self.guilds.take(&guild.id);
         let roles = match &kept {
             Some(kept) => kept.roles.clone(),
-            None => cx.new(|_| GuildRoles::new(self.session.clone(), guild.id.clone())),
+            None => {
+                let seeded = self.ready_roles.remove(&guild.id);
+                cx.new(|cx| {
+                    let mut roles = GuildRoles::new(self.session.clone(), guild.id.clone());
+                    if let Some(seeded) = seeded {
+                        roles.seed(seeded, cx);
+                    }
+                    roles
+                })
+            }
         };
         let members = match kept.and_then(|kept| kept.members) {
             Some(members) => members,
             None => self.guild_members(&guild.id, roles.clone(), window, cx),
         };
+        let member_view = members.view.clone();
         self.members = Some(members);
+        self.member_drawer.update(cx, |drawer, cx| {
+            drawer.set_view(Some(member_view), cx);
+            drawer.set_open(false, true, cx);
+        });
         self.roles = Some(roles);
         self.guild = Some(guild.clone());
         let restore = self
@@ -290,18 +383,24 @@ impl MainView {
     fn fetch_ahead(&mut self, aim: Aim, cx: &mut Context<Self>) {
         match aim {
             Aim::Channel(channel) => {
-                let _ = self.lookahead.newest(&channel);
+                drop(self.lookahead.newest(&channel));
             }
             Aim::Guild(guild) => {
-                let _ = self.lookahead.tree(&guild);
+                drop(self.lookahead.tree(&guild));
                 if self.guild.as_ref().is_some_and(|open| open.id == guild) {
                     return;
                 }
                 let roles = match self.guilds.get(&guild) {
                     Some(kept) => kept.roles.clone(),
                     None => {
-                        let roles =
-                            cx.new(|_| GuildRoles::new(self.session.clone(), guild.clone()));
+                        let seeded = self.ready_roles.remove(&guild);
+                        let roles = cx.new(|cx| {
+                            let mut roles = GuildRoles::new(self.session.clone(), guild.clone());
+                            if let Some(seeded) = seeded {
+                                roles.seed(seeded, cx);
+                            }
+                            roles
+                        });
                         let kept = KeptGuild {
                             roles: roles.clone(),
                             members: None,
@@ -314,18 +413,34 @@ impl MainView {
             }
             Aim::Profile(user) => {
                 if let Some(guild) = &self.guild {
-                    let _ = self.lookahead.profile(&guild.id, &user);
+                    drop(self.lookahead.profile(&guild.id, &user));
                 }
             }
         }
     }
 
-    /// Keeps a chat it replaces, to show again as it was left.
+    /// Keeps a chat it replaces, to show again as it was left, and hands the
+    /// live call stream smoothly between `VoiceView` and Picture-in-Picture.
     fn set_pane(&mut self, pane: Option<Pane>, cx: &mut Context<Self>) {
+        let was_voice = matches!(self.pane, Some(Pane::Voice));
+        let now_voice = matches!(pane, Some(Pane::Voice));
+        let now_chat = matches!(pane, Some(Pane::Chat(_)));
         if let Some(Pane::Chat(chat)) = std::mem::replace(&mut self.pane, pane) {
             let id = chat.view.read(cx).channel_id().clone();
             self.chats.keep(id, chat);
         }
+        if let Some(call) = &self.call {
+            if now_voice && !was_voice {
+                let video = call.pip.update(cx, |pip, cx| pip.deactivate(cx));
+                call.view.update(cx, |view, cx| view.give_video(video, cx));
+            } else if !now_voice && was_voice {
+                let video = call.view.update(cx, |view, _| view.take_video());
+                call.pip.update(cx, |pip, cx| pip.activate(video, cx));
+            }
+        }
+        let open_drawer = now_chat && self.members_open;
+        self.member_drawer
+            .update(cx, |drawer, cx| drawer.set_open(open_drawer, true, cx));
     }
 
     fn shown_chat(&self) -> Option<&Entity<ChannelView>> {
@@ -346,25 +461,38 @@ impl MainView {
             chat.view.update(cx, |chat, cx| chat.catch_up(newest, cx));
             return chat;
         }
-        let (sends, me, images) = (self.sends.clone(), self.me.clone(), self.images.clone());
+        let (sends, me) = (self.sends.clone(), self.me.clone());
         let limits = self
             .limits
             .attachments(self.guild.as_ref().map(|guild| &guild.id));
-        let guild = self
+        let mentions = self
             .guild
             .as_ref()
             .zip(self.roles.clone())
-            .map(|(guild, roles)| (roles, self.gateway.member_search(guild.id.clone())));
+            .map(|(guild, roles)| MentionContext {
+                guild: guild.id.clone(),
+                me: self.me.id.clone(),
+                owner_id: guild.owner_id.clone(),
+                guild_permissions: guild.permissions,
+                overwrites: channel.overwrites.clone(),
+                search: self.gateway.member_search(guild.id.clone()),
+                roles,
+                directory: self.directory.clone(),
+            });
         let view = cx.new(|cx| {
-            let view = ChannelView::new(sends, me, channel, images, limits, newest, window, cx);
-            match guild {
-                Some((roles, search)) => view.in_guild(roles, search, cx),
+            let view = ChannelView::new(sends, me, channel, limits, newest, window, cx);
+            match mentions {
+                Some(mentions) => view.in_guild(mentions, cx),
                 None => view,
             }
         });
         let subscriptions = [
             cx.subscribe_in(&view, window, Self::open_image_preview),
             cx.subscribe_in(&view, window, Self::open_profile),
+            cx.subscribe(&view, |this, _, _: &Typed, cx| this.drop_lemon(cx)),
+            cx.subscribe_in(&view, window, |this, _, wish: &LemonWish, window, cx| {
+                this.pour(wish, window, cx)
+            }),
         ];
         OpenChat {
             view,
@@ -392,10 +520,6 @@ impl MainView {
                     AppSettings::update(cx, |settings| settings.last_chat = Some(current));
                 }
             }
-            if let Some(call) = &self.call {
-                // The stream draws above the window, so it cannot stay behind the chat.
-                call.view.update(cx, |view, _| view.hide_stream());
-            }
             if self.members_open {
                 self.show_members(cx);
             }
@@ -418,7 +542,9 @@ impl MainView {
             let call =
                 cx.new(|cx| VoiceCall::new(gateway, session, guild.clone(), id, name, limits, cx));
             let voice = self.voice.clone();
-            let view = cx.new(|cx| VoiceView::new(call.clone(), voice, window, cx));
+            let view = cx.new(|cx| VoiceView::new(call.clone(), voice.clone(), window, cx));
+            let pip = cx.new(|cx| StreamPip::new(call.clone(), voice, cx));
+            let expand_pip = cx.subscribe(&pip, |this, _, _: &ExpandPip, cx| this.show_call(cx));
             let left = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
             // Joining moves the gateway's voice state first, so the old
             // call's leave no longer matches and is ignored.
@@ -431,8 +557,10 @@ impl MainView {
                 channel_bitrate: channel.bitrate,
                 call,
                 view,
+                pip,
                 _moved: None,
                 _left: left,
+                _expand_pip: expand_pip,
             };
             self.replace_call(Some(call), cx);
         }
@@ -618,11 +746,19 @@ impl MainView {
                 friends.presence_changed(presence, cx);
             }),
             GatewayEvent::MembersChunk(chunk) => {
-                if let Some(chat) = self.shown_chat() {
-                    chat.update(cx, |chat, cx| chat.members_found(chunk, cx));
+                let guild_id = chunk
+                    .guild_id
+                    .clone()
+                    .or_else(|| self.guild.as_ref().map(|guild| guild.id.clone()));
+                if let Some(guild_id) = guild_id {
+                    let members = chunk.into_members();
+                    self.directory
+                        .update(cx, |dir, cx| dir.ingest_members(&guild_id, &members, cx));
                 }
             }
             GatewayEvent::MemberList(update) => {
+                self.directory
+                    .update(cx, |dir, cx| dir.ingest_member_list(&update, cx));
                 if let Some(members) = &self.members {
                     members
                         .view
@@ -630,6 +766,32 @@ impl MainView {
                 }
             }
             GatewayEvent::GuildVoiceStates(guild) => {
+                let owner_id = guild
+                    .properties
+                    .as_ref()
+                    .and_then(|props| props.owner_id.clone());
+                self.directory.update(cx, |dir, cx| {
+                    dir.ingest_guild_snapshot(
+                        &guild.id,
+                        owner_id,
+                        guild.members,
+                        guild.presences,
+                        &guild.voice_states,
+                        cx,
+                    );
+                });
+                if !guild.roles.is_empty() {
+                    if self.guild.as_ref().is_some_and(|open| open.id == guild.id)
+                        && let Some(roles) = &self.roles
+                    {
+                        roles.update(cx, |roles, cx| roles.seed(guild.roles, cx));
+                    } else if let Some(kept) = self.guilds.get(&guild.id) {
+                        kept.roles
+                            .update(cx, |roles, cx| roles.seed(guild.roles, cx));
+                    } else {
+                        self.ready_roles.insert(guild.id.clone(), guild.roles);
+                    }
+                }
                 self.voice.update(cx, |voice, cx| {
                     voice.replace_guild(&guild.id, guild.voice_states, self.session.media(), cx)
                 });
@@ -639,9 +801,12 @@ impl MainView {
                     cx,
                 );
             }
-            GatewayEvent::VoiceState(state) => self
-                .voice
-                .update(cx, |voice, cx| voice.apply(state, self.session.media(), cx)),
+            GatewayEvent::VoiceState(state) => {
+                self.directory
+                    .update(cx, |dir, cx| dir.ingest_voice_state(&state, cx));
+                self.voice
+                    .update(cx, |voice, cx| voice.apply(state, self.session.media(), cx));
+            }
             GatewayEvent::VoiceMoved(Some(channel)) => self.call_moved(channel, cx),
             GatewayEvent::VoiceMoved(None) => {
                 if self.call.is_some() {
@@ -669,17 +834,8 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> GuildMembers {
-        let (session, images) = (self.session.clone(), self.images.clone());
-        let view = cx.new(|cx| {
-            MemberListView::new(
-                session,
-                guild.clone(),
-                roles,
-                images,
-                self.user_menu.clone(),
-                cx,
-            )
-        });
+        let session = self.session.clone();
+        let view = cx.new(|cx| MemberListView::new(session, guild.clone(), roles, cx));
         let ranges = cx.subscribe(&view, |this, _, event: &MemberRangesChanged, cx| {
             if this.members_open
                 && let Some(chat) = this.shown_chat()
@@ -714,11 +870,21 @@ impl MainView {
 
     fn toggle_members(&mut self, cx: &mut Context<Self>) {
         self.members_open = !self.members_open;
+        let members_open = self.members_open;
+        AppSettings::update(cx, |s| s.members_open = members_open);
         if self.members_open {
             self.show_members(cx);
         } else {
-            self.hide_members(cx);
+            // Stop live member updates while closed, keeping the last rendered
+            // rows intact during the slide-out animation.
+            self.gateway.subscribe_members(None);
+            if let Some(members) = &self.members {
+                members.view.update(cx, |members, _| members.pause());
+            }
         }
+        let open = self.members_open && self.shown_chat().is_some();
+        self.member_drawer
+            .update(cx, |drawer, cx| drawer.set_open(open, false, cx));
         cx.notify();
     }
 
@@ -728,10 +894,7 @@ impl MainView {
         } else {
             "Show member list"
         };
-        let members = icon_button("toggle-members", IconName::Users, cx)
-            .when(self.members_open, |button| {
-                capsule(button, cx).text_color(Tokens::get(cx).ink)
-            })
+        let members = tool_button("toggle-members", IconName::Users, self.members_open, cx)
             .tip(tooltip)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_members(cx)));
         PaneHeader::new(IconName::Hash, name).tool(members)
@@ -760,6 +923,13 @@ impl MainView {
         if let Gesture::Pointed { entered } = request.gesture {
             return self.point(Aim::Profile(request.user.id.clone()), entered, cx);
         }
+        if let Some((user_id, beside, at)) = self.suppressed_profile.take()
+            && user_id == request.user.id
+            && beside == request.beside
+            && at.elapsed() < Duration::from_millis(600)
+        {
+            return;
+        }
         let Some((guild, roles)) = self.guild.as_ref().zip(self.roles.clone()) else {
             return;
         };
@@ -770,18 +940,25 @@ impl MainView {
             .members
             .as_ref()
             .and_then(|members| members.view.read(cx).presence(&request.user.id));
-        self.show_overlay(window, cx, |focus, _, cx| {
+        if let Some(card) = self.show_overlay(window, cx, |focus, _, cx| {
             let request = request.clone();
             ProfileCard::new(request, profile, media, guild, roles, focus, cx).presence(presence)
-        });
+        }) {
+            self.active_profile = Some((card, request.user.id.clone(), request.beside));
+        }
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let user = self.me.clone();
         let sign_out = self.sign_out.clone();
-        self.show_overlay(window, cx, |focus, window, cx| {
-            SettingsOverlay::new(focus, user, sign_out, window, cx)
-        });
+        if self
+            .show_overlay(window, cx, |focus, window, cx| {
+                SettingsOverlay::new(focus, user, sign_out, window, cx)
+            })
+            .is_some()
+        {
+            self.page_cover = Some(PageCover::cover(Instant::now()));
+        }
     }
 
     /// Follows the clip watched fullscreen: shows it over everything, in a
@@ -833,9 +1010,9 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
         build: impl FnOnce(FocusHandle, &mut Window, &mut Context<T>) -> T,
-    ) {
+    ) -> Option<Entity<T>> {
         if self.overlay.is_some() {
-            return;
+            return None;
         }
         let previous_focus = window.focused(cx);
         let focus = cx.focus_handle();
@@ -847,12 +1024,13 @@ impl MainView {
             |this, _, _: &OverlayCloseRequested, window, cx| this.close_overlay(window, cx),
         );
         self.overlay = Some(OpenOverlay {
-            view: view.into(),
+            view: view.clone().into(),
             focus,
             previous_focus,
             _closed: closed,
         });
         cx.notify();
+        Some(view)
     }
 
     /// Drops the overlay and gives focus back to what held it before, unless
@@ -861,6 +1039,14 @@ impl MainView {
         let Some(overlay) = self.overlay.take() else {
             return;
         };
+        if let Some(cover) = &mut self.page_cover {
+            cover.uncover(Instant::now(), cx.reduce_motion());
+        }
+        if let Some((card, user_id, beside)) = self.active_profile.take()
+            && card.read(cx).dismissed_on_trigger()
+        {
+            self.suppressed_profile = Some((user_id, beside, Instant::now()));
+        }
         let taken = window
             .focused(cx)
             .is_some_and(|focused| !overlay.focus.contains(&focused, window));
@@ -871,21 +1057,54 @@ impl MainView {
         }
         cx.notify();
     }
+    /// How much of the app shows under a page cover, drawing the fade's next
+    /// frame while it moves and dropping the cover once the app is back.
+    fn app_shown(&mut self, window: &mut Window, cx: &mut App) -> f32 {
+        let (now, reduce_motion) = (Instant::now(), cx.reduce_motion());
+        if self
+            .page_cover
+            .as_ref()
+            .is_some_and(|cover| cover.lifted(now, reduce_motion))
+        {
+            self.page_cover = None;
+        }
+        let shown = match &self.page_cover {
+            Some(cover) => {
+                if cover.moving(now, reduce_motion) {
+                    window.request_animation_frame();
+                }
+                cover.app_shown(now, reduce_motion)
+            }
+            None => 1.,
+        };
+        let covered = shown <= 0.;
+        if cx.try_global::<PageCovered>().map(|c| c.0) != Some(covered) {
+            cx.set_global(PageCovered(covered));
+        }
+        shown
+    }
 }
 
 impl Render for MainView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut members = None;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app_shown = self.app_shown(window, cx);
         let pane = match &self.pane {
             Some(Pane::Chat(OpenChat { view: chat, .. })) => {
-                members = self.members.as_ref().filter(|_| self.members_open);
                 let name = chat.read(cx).name().clone();
                 div()
                     .flex()
                     .flex_col()
                     .size_full()
                     .child(self.chat_header(name, cx))
-                    .child(div().flex_1().min_h_0().child(chat.clone()))
+                    // The members open under the header, so it keeps its width.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .child(div().flex_1().min_w_0().h_full().child(chat.clone()))
+                            .child(self.member_drawer.clone()),
+                    )
                     .into_any_element()
             }
             Some(Pane::Voice) => match &self.call {
@@ -902,29 +1121,51 @@ impl Render for MainView {
             .gap(px(8.))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .children(self.juice.clone())
                     .child(self.servers.clone())
                     .child(
                         div()
-                            .w(px(SIDEBAR_WIDTH))
+                            .flex_none()
+                            .w(px(1.))
                             .h_full()
-                            .child(self.channels.clone()),
+                            .bg(Tokens::get(cx).hairline),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w(sidebar_resize::width(cx))
+                            .h_full()
+                            .on_drag_move(cx.listener(
+                                |_, event: &DragMoveEvent<SidebarDrag>, window, cx| {
+                                    cx.set_active_drag_cursor_style(
+                                        CursorStyle::ResizeLeftRight,
+                                        window,
+                                    );
+                                    if sidebar_resize::follow(
+                                        event.event.position.x,
+                                        event.bounds.left(),
+                                        cx,
+                                    ) {
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .child(self.channels.clone())
+                            .child(sidebar_resize::grip(cx)),
                     ),
             )
             // Lifted by the composer's inset so the two bars share a line.
             .child(div().pl(px(GUTTER)).pb(px(GUTTER)).child(self.dock.clone()));
-        let content = sheet(cx).flex_1().min_w_0().ml(px(GUTTER)).child(pane);
-        let members = members.map(|members| {
-            sheet(cx)
-                .flex()
-                .flex_col()
-                .flex_none()
-                .w(px(MEMBERS_WIDTH))
-                .ml(px(GUTTER))
-                .child(div().flex_1().min_h_0().child(members.view.clone()))
-        });
+        let content = sheet(cx)
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .ml(px(GUTTER))
+            .child(pane);
         // `div().image_cache(...)` keeps the image cache active across
         // `request_layout`, `prepaint`, and `paint` (unlike `image_cache(...)`,
         // which omits `prepaint`), so views rebuilt during prepaint — such as
@@ -937,19 +1178,28 @@ impl Render for MainView {
             .child(
                 div()
                     .relative()
-                    .flex()
                     .size_full()
-                    .py(px(GUTTER))
-                    .pr(px(GUTTER))
-                    .child(navigation)
-                    .child(content)
-                    .children(members),
+                    .opacity(app_shown)
+                    .when(app_shown <= 0., |app| app.invisible())
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .size_full()
+                            .py(px(GUTTER))
+                            .pr(px(GUTTER))
+                            .child(navigation)
+                            .child(content),
+                    )
+                    // Floating Picture-in-Picture stream, draggable across the entire window.
+                    .children(self.call.as_ref().map(|call| call.pip.clone())),
             )
-            // Deferred to draw above the stream surface.
+            // Each overlay already defers itself via `modal_overlay::render`.
+            .children(self.overlay.as_ref().map(|overlay| overlay.view.clone()))
             .children(
-                self.overlay
+                self.flood
                     .as_ref()
-                    .map(|overlay| deferred(overlay.view.clone())),
+                    .map(|(flood, _)| deferred(flood.clone()).with_priority(2)),
             )
     }
 }
@@ -976,6 +1226,10 @@ mod tests {
 
         pub(in crate::components) fn active_chat_for_test(&self) -> Option<&Entity<ChannelView>> {
             self.shown_chat()
+        }
+
+        pub(in crate::components) fn evict_cached_chats_for_test(&mut self) {
+            self.chats = super::Remembered::new(super::KEPT_CHATS);
         }
     }
 }

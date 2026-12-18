@@ -3,8 +3,11 @@ use std::sync::Arc;
 
 use gpui_kit::{AsyncApp, Context, Task, WeakEntity};
 
-use crate::api::{GuildId, GuildRole, Session};
+use crate::api::{GuildId, GuildRole, PermissionOverwrite, Session, UserId};
 use crate::runtime::RUNTIME;
+
+const ADMINISTRATOR: u64 = 1 << 3;
+const MENTION_EVERYONE: u64 = 1 << 17;
 
 /// A guild's roles, shared by the member list, message labels and mentions.
 pub struct GuildRoles {
@@ -26,6 +29,17 @@ impl GuildRoles {
 
     pub fn roles(&self) -> &Arc<Roles> {
         &self.roles
+    }
+
+    /// Seeds roles straight from a `READY` or `GUILD_CREATE` gateway snapshot so
+    /// mentions and role colors don't wait for an HTTP round-trip.
+    pub fn seed(&mut self, roles: Vec<GuildRole>, cx: &mut Context<Self>) {
+        if roles.is_empty() {
+            return;
+        }
+        self.request = None;
+        self.roles = Arc::new(Roles::new(&self.guild, roles));
+        cx.notify();
     }
 
     /// Fetches the roles unless they are loaded or loading, so a failed fetch
@@ -58,18 +72,26 @@ pub struct Roles {
     by_id: HashMap<String, GuildRole>,
     /// Highest first, without @everyone, whose id is the guild's.
     mentionable: Vec<GuildRole>,
+    /// Every non-@everyone role highest first, for users with MENTION_EVERYONE.
+    non_everyone: Vec<GuildRole>,
 }
 
 impl Roles {
     pub fn new(guild: &GuildId, roles: Vec<GuildRole>) -> Self {
-        let mut mentionable: Vec<GuildRole> = roles
+        let mut non_everyone: Vec<GuildRole> = roles
             .iter()
-            .filter(|role| role.mentionable && role.id != guild.as_str())
+            .filter(|role| role.id != guild.as_str())
             .cloned()
             .collect();
-        mentionable.sort_by_key(|role| std::cmp::Reverse(role.position));
+        non_everyone.sort_by_key(|role| std::cmp::Reverse(role.position));
+        let mentionable: Vec<GuildRole> = non_everyone
+            .iter()
+            .filter(|role| role.mentionable)
+            .cloned()
+            .collect();
         Self {
             mentionable,
+            non_everyone,
             loaded: true,
             by_id: roles
                 .into_iter()
@@ -82,8 +104,78 @@ impl Roles {
         self.by_id.get(id)
     }
 
-    pub fn mentionable(&self) -> &[GuildRole] {
-        &self.mentionable
+    /// Roles this user can mention: all non-@everyone roles when they have
+    /// `MENTION_EVERYONE`, otherwise only roles flagged `mentionable`.
+    pub fn mentionable_for(&self, can_mention_everyone: bool) -> &[GuildRole] {
+        if can_mention_everyone {
+            &self.non_everyone
+        } else {
+            &self.mentionable
+        }
+    }
+
+    /// Whether `me` can mention `@everyone`, `@here`, and unmentionable roles
+    /// in a channel with `overwrites`, matching Fluxer's `Permission.can`.
+    pub fn can_mention_everyone(
+        &self,
+        guild: &GuildId,
+        owner_id: Option<&UserId>,
+        me: &UserId,
+        my_roles: Option<&[String]>,
+        fallback_guild_perms: Option<u64>,
+        overwrites: &[PermissionOverwrite],
+    ) -> bool {
+        if owner_id == Some(me) {
+            return true;
+        }
+        let mut perms = if self.loaded
+            && let Some(my_roles) = my_roles
+        {
+            let mut base = self
+                .by_id
+                .get(guild.as_str())
+                .map_or(0, GuildRole::permission_bits);
+            for role_id in my_roles {
+                if let Some(role) = self.by_id.get(role_id) {
+                    base |= role.permission_bits();
+                }
+            }
+            base
+        } else if let Some(perms) = fallback_guild_perms {
+            perms
+        } else if self.loaded {
+            self.by_id
+                .get(guild.as_str())
+                .map_or(0, GuildRole::permission_bits)
+        } else {
+            return false;
+        };
+
+        if (perms & ADMINISTRATOR) != 0 {
+            return true;
+        }
+
+        if let Some(everyone) = overwrites.iter().find(|ow| ow.id == guild.as_str()) {
+            perms = (perms & !everyone.deny_bits()) | everyone.allow_bits();
+        }
+        if let Some(my_roles) = my_roles {
+            let (mut allow, mut deny) = (0u64, 0u64);
+            for ow in overwrites.iter().filter(|ow| ow.kind == 0) {
+                if my_roles.iter().any(|id| id == &ow.id) {
+                    allow |= ow.allow_bits();
+                    deny |= ow.deny_bits();
+                }
+            }
+            perms = (perms & !deny) | allow;
+        }
+        if let Some(member) = overwrites
+            .iter()
+            .find(|ow| ow.kind == 1 && ow.id == me.as_str())
+        {
+            perms = (perms & !member.deny_bits()) | member.allow_bits();
+        }
+
+        (perms & MENTION_EVERYONE) != 0
     }
 }
 
@@ -96,6 +188,24 @@ mod tests {
     fn role(id: &str, name: &str, position: i32, mentionable: bool) -> GuildRole {
         serde_json::from_value(json!({
             "id": id, "name": name, "color": 0, "position": position, "mentionable": mentionable,
+        }))
+        .expect("role")
+    }
+
+    fn role_with_perms(
+        id: &str,
+        name: &str,
+        position: i32,
+        mentionable: bool,
+        permissions: u64,
+    ) -> GuildRole {
+        serde_json::from_value(json!({
+            "id": id,
+            "name": name,
+            "color": 0,
+            "position": position,
+            "mentionable": mentionable,
+            "permissions": permissions.to_string(),
         }))
         .expect("role")
     }
@@ -113,11 +223,69 @@ mod tests {
             ],
         );
         let names: Vec<_> = roles
-            .mentionable()
+            .mentionable_for(false)
             .iter()
             .map(|r| r.name.as_str())
             .collect();
         assert_eq!(names, ["admins", "mods"]);
+        let all_names: Vec<_> = roles
+            .mentionable_for(true)
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(all_names, ["admins", "muted", "mods"]);
         assert_eq!(roles.get("4").map(|r| r.name.as_str()), Some("muted"));
+    }
+
+    #[test]
+    fn computes_mention_everyone_from_owner_roles_and_overwrites() {
+        let guild = GuildId::new("1");
+        let me = UserId::new("42");
+        let other = UserId::new("99");
+        let roles = Roles::new(
+            &guild,
+            vec![
+                role_with_perms("1", "@everyone", 0, false, 0),
+                role_with_perms("2", "pinger", 1, false, MENTION_EVERYONE),
+                role_with_perms("3", "admin", 5, false, ADMINISTRATOR),
+            ],
+        );
+        // Guild owner can always mention everyone.
+        assert!(roles.can_mention_everyone(&guild, Some(&me), &me, Some(&[]), None, &[]));
+        // Regular member without role cannot.
+        assert!(!roles.can_mention_everyone(&guild, Some(&other), &me, Some(&[]), None, &[]));
+        // Member with MENTION_EVERYONE role can.
+        assert!(roles.can_mention_everyone(
+            &guild,
+            Some(&other),
+            &me,
+            Some(&["2".to_owned()]),
+            None,
+            &[],
+        ));
+        // Channel overwrite denying MENTION_EVERYONE blocks non-admin...
+        let deny = PermissionOverwrite {
+            id: "1".to_owned(),
+            kind: 0,
+            allow: None,
+            deny: Some(MENTION_EVERYONE.to_string()),
+        };
+        assert!(!roles.can_mention_everyone(
+            &guild,
+            Some(&other),
+            &me,
+            Some(&["2".to_owned()]),
+            None,
+            std::slice::from_ref(&deny),
+        ));
+        // ...but ADMINISTRATOR bypasses channel overwrites.
+        assert!(roles.can_mention_everyone(
+            &guild,
+            Some(&other),
+            &me,
+            Some(&["3".to_owned()]),
+            None,
+            std::slice::from_ref(&deny),
+        ));
     }
 }

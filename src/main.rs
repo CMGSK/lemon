@@ -12,6 +12,7 @@ mod link_rewrite;
 mod lookahead;
 mod markup;
 mod media_player;
+mod member_directory;
 mod prefetch;
 mod remembered;
 mod runtime;
@@ -45,9 +46,18 @@ fn main() {
                 window_background: design::backdrop(look),
                 ..TitleBar::window_options()
             };
-            open_window(options, cx, |window, cx| {
-                cx.new(|cx| Lemon::new(window, cx))
+            // The library root fills the window with its opaque background,
+            // which would hide the compositor's blur; Lemon paints its own
+            // frost, so the root stays clear.
+            cx.open_window(options, |window, cx| {
+                window
+                    .observe_window_appearance(|window, cx| {
+                        settings::AppSettings::follow_system(cx, window.appearance())
+                    })
+                    .detach();
+                let lemon = cx.new(|cx| Lemon::new(window, cx));
+                cx.new(|cx| base::Root::new(lemon, window, cx).bg(transparent_black()))
             })
-            .expect("Failed to open window");
+            .detach_and_log_err(cx);
         });
 }

@@ -1,11 +1,8 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -14,13 +11,13 @@ use super::clip_frame::ClipFrame;
 use super::embed::EmbedView;
 use super::embed_card::EmbedCard;
 use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
-use super::timeline::stamp;
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
 use crate::components::context_menu::{UserMenu, message_menu};
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
 use crate::components::{ClickHandler, HoverHandler};
+use crate::design::button;
 use crate::design::tokens::{CONTROL_RADIUS, Tokens};
 
 /// The avatar, and the gutter follow-ups keep free under it.
@@ -33,12 +30,14 @@ pub struct MessageRow {
     id: ElementId,
     /// Names the row for its children's hover styles.
     group: SharedString,
+    /// Where the message reads among the others, for a drag that selects text across them.
+    order: u64,
     author: Author,
     time: SharedString,
     body: Option<Body>,
     source_text: SharedString,
-    attachments: Vec<Attachment>,
-    embeds: Vec<EmbedView>,
+    attachments: Arc<[Attachment]>,
+    embeds: Arc<[EmbedView]>,
     status: Status,
     continues_group: bool,
     mentioned: bool,
@@ -57,28 +56,22 @@ enum Status {
 }
 
 impl MessageRow {
-    pub fn new(entry: &Entry, continues_group: bool, user_menu: UserMenu) -> Self {
-        // A row's index can change when history is loaded or another message is removed.
-        // Keep the open menu attached to the message that was right-clicked.
-        let (kind, key, status) = match &entry.delivery {
-            Delivery::Sent(id) => ("message", id.as_str(), Status::Sent),
-            Delivery::Sending(nonce) => ("pending-message", nonce.as_str(), Status::Sending),
-            Delivery::Failed { nonce, error } => (
-                "pending-message",
-                nonce.as_str(),
-                Status::Failed(error.clone()),
-            ),
+    pub fn new(entry: &Entry, continues_group: bool) -> Self {
+        let status = match &entry.delivery {
+            Delivery::Sent(_) => Status::Sent,
+            Delivery::Sending(_) => Status::Sending,
+            Delivery::Failed { error, .. } => Status::Failed(error.clone()),
         };
-        let group: SharedString = format!("{kind}-{key}").into();
         Self {
-            id: group.clone().into(),
-            group,
+            id: entry.group.clone().into(),
+            group: entry.group.clone(),
+            order: entry.order,
             author: entry.author.clone(),
             // A follow-up shows its time beside a header that names the day.
             time: if continues_group {
                 entry.clock.clone()
             } else {
-                stamp(entry.day, &entry.clock)
+                entry.header_stamp()
             },
             body: entry.body.clone(),
             source_text: entry.source_text.clone(),
@@ -175,7 +168,7 @@ impl RenderOnce for MessageRow {
                     Status::Sending => faint,
                     Status::Sent | Status::Failed(_) => ink.opacity(0.88),
                 })
-                .child(EmojiText::message("content", content)),
+                .child(EmojiText::message("content", content).selectable(self.order)),
             Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
         });
 
@@ -186,34 +179,38 @@ impl RenderOnce for MessageRow {
                 .with_message_menu(self.source_text.clone())
                 .into_any_element()
         };
-        let attachments = (!self.attachments.is_empty()).then(|| {
-            v_flex().gap_1().py_1().items_start().children(
-                self.attachments.into_iter().enumerate().map(
-                    |(index, attachment)| match attachment {
-                        Attachment::Image(picture) => frame(("attachment", index), picture),
-                        Attachment::Clip(clip) => {
-                            ClipFrame::new(("attachment", index), clip).into_any_element()
-                        }
-                        Attachment::File { name, size, url } => {
-                            render_file(index, name, size, url, cx)
-                        }
-                    },
-                ),
-            )
-        });
+        let attachments =
+            (!self.attachments.is_empty()).then(|| {
+                v_flex().gap_1().py_1().items_start().children(
+                    self.attachments.iter().enumerate().map(
+                        |(index, attachment)| match attachment {
+                            Attachment::Image(picture) => {
+                                frame(("attachment", index), picture.clone())
+                            }
+                            Attachment::Clip(clip) => {
+                                ClipFrame::new(("attachment", index), clip.clone())
+                                    .into_any_element()
+                            }
+                            Attachment::File { name, size, url } => {
+                                render_file(index, name.clone(), size.clone(), url.clone(), cx)
+                            }
+                        },
+                    ),
+                )
+            });
 
         let embeds = (!self.embeds.is_empty()).then(|| {
             v_flex().w_full().gap_1().py_1().items_start().children(
                 self.embeds
-                    .into_iter()
+                    .iter()
                     .enumerate()
                     .map(|(index, embed)| match embed {
-                        EmbedView::Media(picture) => frame(("embed", index), picture),
-                        EmbedView::Clip(clip) => ClipFrame::new(("embed", index), clip)
+                        EmbedView::Media(picture) => frame(("embed", index), picture.clone()),
+                        EmbedView::Clip(clip) => ClipFrame::new(("embed", index), clip.clone())
                             .playing(self.playing)
                             .into_any_element(),
                         EmbedView::Card(card) => {
-                            EmbedCard::new(("embed", index), *card, self.source_text.clone())
+                            EmbedCard::new(("embed", index), card.clone(), self.source_text.clone())
                                 .playing(self.playing)
                                 .on_preview(self.on_image_preview.clone())
                                 .into_any_element()
@@ -231,10 +228,10 @@ impl RenderOnce for MessageRow {
                     .child(format!("Couldn't send. {error}"))
                     .when_some(self.on_retry, |this, on_retry| {
                         this.child(
-                            Button::new(self.id.clone())
-                                .ghost()
-                                .xsmall()
-                                .label("Retry")
+                            button::raised(self.id.clone(), "Retry", cx)
+                                .h(px(22.))
+                                .px(px(8.))
+                                .text_size(px(11.5))
                                 .on_click(on_retry),
                         )
                     }),

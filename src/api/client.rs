@@ -19,7 +19,7 @@ use super::models::{
     GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
     TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
-use super::{ApiError, Error, GuildRole, Profile, ProfileBanner, Relationship, Result};
+use super::{ApiError, Error, GuildRole, Identity, Profile, ProfileBanner, Result};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -38,6 +38,7 @@ pub struct Client {
     static_cdn: Option<Arc<str>>,
     limits: Arc<LimitConfig>,
     self_hosted: bool,
+    identity: Arc<Identity>,
 }
 
 #[derive(Clone)]
@@ -170,6 +171,7 @@ impl Client {
             instance: origin.into(),
             limits: Arc::new(well_known.limits.unwrap_or_default()),
             self_hosted: well_known.features.self_hosted,
+            identity: Arc::new(well_known.app_public.branding.into()),
             api: api.into(),
             gateway: well_known.endpoints.gateway.trim_end_matches('/').into(),
             media: Media::new(&well_known.endpoints.media),
@@ -178,6 +180,11 @@ impl Client {
                 .static_cdn
                 .map(|cdn| cdn.trim_end_matches('/').into()),
         })
+    }
+
+    /// The server's own name and image, as its admins branded it.
+    pub fn identity(&self) -> &Identity {
+        &self.identity
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {

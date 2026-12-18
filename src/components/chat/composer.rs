@@ -1,28 +1,28 @@
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Context as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
     MoveDown, MoveUp, Paste, TextDecoration, Textarea, TextareaState,
 };
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, FocusableExt as _, IconName, Sizable as _, v_flex,
-};
+use gpui_kit::component::{FocusableExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::attachment_tray::{Tile, TrayBounds, Well, attachment_tray};
 use super::clipboard;
 use super::draft_attachment::DraftAttachment;
+use super::lemon_phrase::wish;
 use super::mention::Named;
 use super::mention_completion::MentionCompletion;
 use super::mention_picker::MentionPicker;
 use super::mention_query::{Query, active_query};
 use super::mention_target::MentionTarget;
 use super::tray_physics::Tray;
-use crate::api::{AttachmentLimits, AttachmentUpload, Media, MembersChunk};
+use crate::api::{AttachmentLimits, AttachmentUpload};
+use crate::design::button;
 use crate::design::surface::{Tip as _, icon_button, plain_button};
 use crate::design::tokens::{BAR_HEIGHT, GUTTER, Tokens};
 use crate::link_rewrite::rewrite;
@@ -33,11 +33,10 @@ use crate::settings::AppSettings;
 pub struct Composer {
     input: Entity<TextareaState>,
     attachments: Vec<DraftAttachment>,
-    /// Removed or sent files, drawn until they finish hopping away.
-    leaving: Vec<DraftAttachment>,
-    tray: Tray,
-    tray_bounds: TrayBounds,
-    last_frame: Option<Instant>,
+    /// Isolated leaf view owning the tray's physics animation so tile motion
+    /// doesn't re-render `Composer` (`InputGroup`, `Textarea`, buttons) at
+    /// 60–144 FPS.
+    tray: Entity<AttachmentTray>,
     /// Whether files from outside are being dragged over the window.
     files_dragged: bool,
     /// Where dropped files that are still loading were let go, in tray space.
@@ -50,7 +49,156 @@ pub struct Composer {
     mentions: Option<Mentions>,
     /// Whether there is text to send, which lights the send button.
     filled: bool,
+    /// The text's length in bytes, to tell typing from deleting.
+    typed: usize,
+    /// Last applied decoration signature so plain typing skips redundant
+    /// `TextareaState::set_decorations` updates on every keystroke.
+    last_decorations: DecorationsCache,
     _input_events: Subscription,
+}
+
+#[derive(PartialEq)]
+enum DecorationsCache {
+    Empty,
+    Wish(usize),
+    Links(Vec<Range<usize>>, Hsla),
+}
+
+struct AttachmentTray {
+    composer: WeakEntity<Composer>,
+    tray: Tray,
+    /// Removed or sent files, drawn until they finish hopping away.
+    leaving: Vec<DraftAttachment>,
+    bounds: TrayBounds,
+    last_frame: Option<Instant>,
+}
+
+impl AttachmentTray {
+    fn new(composer: WeakEntity<Composer>, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this, cx| {
+            for thumbnail in this.leaving.drain(..).filter_map(|file| file.thumbnail) {
+                cx.drop_image(thumbnail, None);
+            }
+        })
+        .detach();
+        Self {
+            composer,
+            tray: Tray::new(),
+            leaving: Vec::new(),
+            bounds: TrayBounds::default(),
+            last_frame: None,
+        }
+    }
+
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tray) = self.bounds.get() {
+            self.tray.set_width(f32::from(tray.size.width));
+        }
+        if !self.tray.is_moving() {
+            self.last_frame = None;
+            return;
+        }
+        let was_empty = self.tray.is_empty();
+        if cx.reduce_motion() {
+            for _ in 0..180 {
+                if !self.tray.is_moving() {
+                    break;
+                }
+                for id in self.tray.step(1. / 30.) {
+                    if let Some(index) = self.leaving.iter().position(|file| file.id == id)
+                        && let Some(thumbnail) = self.leaving.remove(index).thumbnail
+                    {
+                        cx.drop_image(thumbnail, Some(window));
+                    }
+                }
+            }
+            self.last_frame = None;
+            if !was_empty && self.tray.is_empty() {
+                let composer = self.composer.clone();
+                cx.defer(move |cx| {
+                    let _ = composer.update(cx, |_, cx| cx.notify());
+                });
+            }
+            return;
+        }
+        let now = Instant::now();
+        let dt = self
+            .last_frame
+            .map_or(0., |last| (now - last).as_secs_f32());
+        self.last_frame = Some(now);
+        for id in self.tray.step(dt) {
+            if let Some(index) = self.leaving.iter().position(|file| file.id == id)
+                && let Some(thumbnail) = self.leaving.remove(index).thumbnail
+            {
+                cx.drop_image(thumbnail, Some(window));
+            }
+        }
+        if self.tray.is_moving() {
+            window.request_animation_frame();
+        } else {
+            self.last_frame = None;
+            if !was_empty && self.tray.is_empty() {
+                let composer = self.composer.clone();
+                cx.defer(move |cx| {
+                    let _ = composer.update(cx, |_, cx| cx.notify());
+                });
+            }
+        }
+    }
+}
+
+impl Render for AttachmentTray {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.advance(window, cx);
+        let Some(composer_entity) = self.composer.upgrade() else {
+            return Empty.into_any_element();
+        };
+        let composer = composer_entity.read(cx);
+        let disabled = composer.checking_attachments.is_some();
+        let composer_weak = self.composer.clone();
+        let tiles = self
+            .tray
+            .poses()
+            .filter_map(|pose| {
+                let staying = composer.attachments.iter().find(|file| file.id == pose.id);
+                let file =
+                    staying.or_else(|| self.leaving.iter().find(|file| file.id == pose.id))?;
+                let remove = staying.map(|file| {
+                    let id = file.id;
+                    let label = format!("Remove {}", file.upload.filename);
+                    let composer_weak = composer_weak.clone();
+                    let btn = button::icon_tile(
+                        ("remove-attachment", id),
+                        gpui_kit::assets::IconName::Close,
+                        cx,
+                    )
+                    .size(px(22.))
+                    .rounded(px(6.))
+                    .tip(file.error.clone().unwrap_or_else(|| label.into()));
+                    if disabled {
+                        btn.opacity(0.5).into_any_element()
+                    } else {
+                        btn.on_click(move |_, window, cx| {
+                            let _ = composer_weak
+                                .update(cx, |this, cx| this.remove_attachment(id, window, cx));
+                        })
+                        .into_any_element()
+                    }
+                });
+                Some(Tile {
+                    pose,
+                    preview: file.preview(),
+                    failed: file.error.is_some(),
+                    remove,
+                })
+            })
+            .collect();
+        let well = (composer.files_dragged || composer.dropped_at.is_some()).then(|| Well {
+            left: self.tray.next_slot(),
+            hint: composer.attachments.is_empty(),
+        });
+        attachment_tray(tiles, well, self.bounds.clone(), cx).into_any_element()
+    }
 }
 
 struct Mentions {
@@ -96,7 +244,41 @@ pub struct Submit {
 
 impl EventEmitter<Submit> for Composer {}
 
+/// Text was typed or pasted into the composer.
+pub struct Typed;
+
+impl EventEmitter<Typed> for Composer {}
+
+/// The draft said the words that pour Lemon mode in or out, and was sent.
+pub struct LemonWish {
+    pub lemon: bool,
+}
+
+impl EventEmitter<LemonWish> for Composer {}
+
 const MAX_ROWS: usize = 10;
+
+/// How a draft saying the Lemon mode words looks: dark on lemon yellow, so
+/// it reads in every theme.
+const LEMON_WORDS: HighlightStyle = HighlightStyle {
+    color: Some(Hsla {
+        h: 0.13,
+        s: 1.,
+        l: 0.12,
+        a: 1.,
+    }),
+    font_weight: Some(FontWeight::BOLD),
+    font_style: None,
+    background_color: Some(Hsla {
+        h: 0.14,
+        s: 1.,
+        l: 0.6,
+        a: 1.,
+    }),
+    underline: None,
+    strikethrough: None,
+    fade_out: None,
+};
 
 impl Composer {
     pub fn new(
@@ -117,20 +299,29 @@ impl Composer {
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                 InputEvent::Change => {
-                    let filled = !this.input.read(cx).value().trim().is_empty();
+                    let value = this.input.read(cx).value();
+                    let typed = value.len();
+                    let lemon = AppSettings::get(cx).lemon;
+                    if std::mem::replace(&mut this.typed, typed) < typed && lemon {
+                        cx.emit(Typed);
+                    }
+                    let filled = !value.trim().is_empty();
                     let filled_changed = std::mem::replace(&mut this.filled, filled) != filled;
                     if this.attachment_error.take().is_some() || filled_changed {
                         cx.notify();
                     }
-                    this.find_mention_query(cx);
-                    this.color_links(cx);
+                    this.find_mention_query(&value, cx);
+                    this.decorate(&value, lemon, cx);
                 }
                 _ => {}
             },
         );
+        let tray = cx.new({
+            let composer = cx.weak_entity();
+            move |cx| AttachmentTray::new(composer, cx)
+        });
         cx.on_release(|this, cx| {
-            let files = this.attachments.drain(..).chain(this.leaving.drain(..));
-            for thumbnail in files.filter_map(|file| file.thumbnail) {
+            for thumbnail in this.attachments.drain(..).filter_map(|file| file.thumbnail) {
                 cx.drop_image(thumbnail, None);
             }
         })
@@ -138,10 +329,7 @@ impl Composer {
         Self {
             input,
             attachments: Vec::new(),
-            leaving: Vec::new(),
-            tray: Tray::new(),
-            tray_bounds: TrayBounds::default(),
-            last_frame: None,
+            tray,
             files_dragged: false,
             dropped_at: None,
             limits,
@@ -151,6 +339,8 @@ impl Composer {
             attachment_error: None,
             mentions: None,
             filled: false,
+            typed: 0,
+            last_decorations: DecorationsCache::Empty,
             _input_events: input_events,
         }
     }
@@ -172,40 +362,70 @@ impl Composer {
         });
     }
 
-    pub fn members_found(&self, chunk: MembersChunk, media: &Media, cx: &mut Context<Self>) {
+    pub fn set_recent_speakers(&self, speakers: Vec<MentionTarget>, cx: &mut Context<Self>) {
         if let Some(mentions) = &self.mentions {
             mentions.completion.update(cx, |completion, cx| {
-                completion.members_found(chunk, media, cx)
+                completion.set_recent_speakers(speakers, cx)
             });
         }
     }
 
-    fn find_mention_query(&self, cx: &mut Context<Self>) {
+    fn find_mention_query(&self, value: &str, cx: &mut Context<Self>) {
         let Some(mentions) = &self.mentions else {
             return;
         };
+        let is_open = mentions.completion.read(cx).is_open();
+        if !is_open && !value.contains('@') {
+            return;
+        }
         let input = self.input.read(cx);
         let pills: Vec<_> = input.tokens().iter().map(|pill| pill.range()).collect();
-        let query = active_query(&input.value(), input.cursor(), &pills);
+        let query = active_query(value, input.cursor(), &pills);
+        let has_query = query.is_some();
         mentions
             .completion
             .update(cx, |completion, cx| completion.query_changed(query, cx));
-        mentions.reveal_selected(cx);
+        if has_query {
+            mentions.reveal_selected(cx);
+        }
     }
 
-    /// Tints the draft's links the color they take once sent.
-    fn color_links(&self, cx: &mut Context<Self>) {
-        let style = HighlightStyle {
-            color: Some(Tokens::get(cx).link),
-            ..Default::default()
+    /// Tints the draft's links the color they take once sent, or lights the
+    /// whole draft up lemon yellow when it says the Lemon mode words.
+    fn decorate(&mut self, value: &str, lemon: bool, cx: &mut Context<Self>) {
+        let next = if wish(value, lemon).is_some() {
+            DecorationsCache::Wish(value.len())
+        } else if value.contains("://") || value.contains("www.") {
+            let ranges = link::ranges(value);
+            if ranges.is_empty() {
+                DecorationsCache::Empty
+            } else {
+                DecorationsCache::Links(ranges, Tokens::get(cx).link)
+            }
+        } else {
+            DecorationsCache::Empty
         };
-        self.input.update(cx, |input, cx| {
-            let links = link::ranges(&input.value())
-                .into_iter()
-                .map(|range| TextDecoration::new(range, style))
-                .collect();
-            input.set_decorations(links, cx);
-        });
+        if self.last_decorations == next {
+            return;
+        }
+        let decorations = match &next {
+            DecorationsCache::Empty => Vec::new(),
+            DecorationsCache::Wish(len) => vec![TextDecoration::new(0..*len, LEMON_WORDS)],
+            DecorationsCache::Links(ranges, color) => {
+                let link_style = HighlightStyle {
+                    color: Some(*color),
+                    ..Default::default()
+                };
+                ranges
+                    .iter()
+                    .cloned()
+                    .map(|range| TextDecoration::new(range, link_style))
+                    .collect()
+            }
+        };
+        self.last_decorations = next;
+        self.input
+            .update(cx, |input, cx| input.set_decorations(decorations, cx));
     }
 
     /// The open picker, which takes the keys it handles from the input.
@@ -262,6 +482,12 @@ impl Composer {
         if self.attachment_task_pending() {
             return;
         }
+        if let Some(lemon) = wish(&self.input.read(cx).value(), AppSettings::get(cx).lemon) {
+            cx.emit(LemonWish { lemon });
+            self.input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            return;
+        }
         if self.attachments.is_empty() {
             if !self.input.read(cx).value().trim().is_empty() {
                 self.submit_draft(window, cx);
@@ -316,15 +542,21 @@ impl Composer {
             .filter_map(|pill| Named::pill(pill.token().text(), pill.token().label()))
             .collect();
         // Files go in the order they sit on the tray, then fly off it.
-        let tray = &self.tray;
-        self.attachments.sort_by_key(|file| tray.slot(file.id));
+        {
+            let tray = &self.tray.read(cx).tray;
+            self.attachments.sort_by_key(|file| tray.slot(file.id));
+        }
         let uploads = self
             .attachments
             .iter()
             .map(|file| file.upload.clone())
             .collect();
-        self.leaving.append(&mut self.attachments);
-        self.tray.throw_all();
+        let leaving = std::mem::take(&mut self.attachments);
+        self.tray.update(cx, |tray, cx| {
+            tray.leaving.extend(leaving);
+            tray.tray.throw_all();
+            cx.notify();
+        });
         cx.emit(Submit {
             text: rewrite(value.trim(), &AppSettings::get(cx).links).into(),
             uploads,
@@ -415,7 +647,7 @@ impl Composer {
                 match result {
                     Ok(attachments) => {
                         this.next_attachment_id += attachments.len();
-                        this.land(&attachments);
+                        this.land(&attachments, cx);
                         this.attachments.extend(attachments);
                     }
                     Err(error) => {
@@ -444,7 +676,7 @@ impl Composer {
         self.files_dragged = false;
         if !paths.is_empty() && !self.attachment_task_pending() {
             // Measured now: an empty tray closes once the drag ends.
-            self.dropped_at = self.tray_bounds.get().map(|tray| {
+            self.dropped_at = self.tray.read(cx).bounds.get().map(|tray| {
                 (
                     f32::from(at.x - tray.left()),
                     f32::from(at.y - tray.bottom()),
@@ -457,14 +689,17 @@ impl Composer {
 
     /// Puts new tiles on the tray: from the drop point when there was one,
     /// else straight down into the next slots.
-    fn land(&mut self, files: &[DraftAttachment]) {
+    fn land(&mut self, files: &[DraftAttachment], cx: &mut Context<Self>) {
         let dropped_at = self.dropped_at.take();
-        for file in files {
-            match dropped_at {
-                Some((x, y)) => self.tray.drop_at(file.id, x, y),
-                None => self.tray.drop_in(file.id),
+        self.tray.update(cx, |tray, cx| {
+            for file in files {
+                match dropped_at {
+                    Some((x, y)) => tray.tray.drop_at(file.id, x, y),
+                    None => tray.tray.drop_in(file.id),
+                }
             }
-        }
+            cx.notify();
+        });
     }
 
     fn remove_attachment(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -472,88 +707,34 @@ impl Composer {
             return;
         }
         if let Some(index) = self.attachments.iter().position(|file| file.id == id) {
-            self.leaving.push(self.attachments.remove(index));
-            self.tray.remove(id);
+            let removed = self.attachments.remove(index);
+            self.tray.update(cx, |tray, cx| {
+                tray.leaving.push(removed);
+                tray.tray.remove(id);
+                cx.notify();
+            });
             self.attachment_error = None;
             self.focus(window, cx);
             cx.notify();
         }
     }
 
-    /// Steps the tray to this frame and asks for the next while it moves.
-    fn advance_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tray) = self.tray_bounds.get() {
-            self.tray.set_width(f32::from(tray.size.width));
-        }
-        if !self.tray.is_moving() {
-            self.last_frame = None;
-            return;
-        }
-        let now = Instant::now();
-        let dt = self
-            .last_frame
-            .map_or(0., |last| (now - last).as_secs_f32());
-        self.last_frame = Some(now);
-        for id in self.tray.step(dt) {
-            if let Some(index) = self.leaving.iter().position(|file| file.id == id)
-                && let Some(thumbnail) = self.leaving.remove(index).thumbnail
-            {
-                cx.drop_image(thumbnail, Some(window));
-            }
-        }
-        window.request_animation_frame();
-    }
-
-    fn render_attachments(&self, cx: &mut Context<Self>) -> InputGroupAddon {
-        let tiles = self
-            .tray
-            .poses()
-            .filter_map(|pose| {
-                let staying = self.attachments.iter().find(|file| file.id == pose.id);
-                let file =
-                    staying.or_else(|| self.leaving.iter().find(|file| file.id == pose.id))?;
-                Some(Tile {
-                    pose,
-                    preview: file.preview(),
-                    failed: file.error.is_some(),
-                    remove: staying.map(|file| self.remove_button(file, cx).into_any_element()),
-                })
-            })
-            .collect();
-        let well = (self.files_dragged || self.dropped_at.is_some()).then(|| Well {
-            left: self.tray.next_slot(),
-            hint: self.attachments.is_empty(),
-        });
+    fn render_attachments(&self) -> InputGroupAddon {
         InputGroupAddon::new("composer-attachments")
             .align(InputGroupAddonAlignment::BlockStart)
-            .child(attachment_tray(tiles, well, self.tray_bounds.clone(), cx))
-    }
-
-    fn remove_button(&self, file: &DraftAttachment, cx: &mut Context<Self>) -> Button {
-        let id = file.id;
-        let label = format!("Remove {}", file.upload.filename);
-        Button::new("remove-attachment")
-            .secondary()
-            .xsmall()
-            .icon(IconName::Close)
-            .accessibility_label(label.clone())
-            .tooltip(file.error.clone().unwrap_or_else(|| label.into()))
-            .disabled(self.checking_attachments.is_some())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.remove_attachment(id, window, cx);
-            }))
+            .child(self.tray.clone())
     }
 }
 
 impl Render for Composer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
             self.files_dragged = false;
         }
-        self.advance_tray(window, cx);
-        let show_tray = self.files_dragged || self.dropped_at.is_some() || !self.tray.is_empty();
+        let tray_empty = self.tray.read(cx).tray.is_empty();
+        let show_tray = self.files_dragged || self.dropped_at.is_some() || !tray_empty;
         if !show_tray {
-            self.tray_bounds.set(None);
+            self.tray.read(cx).bounds.set(None);
         }
         let t = Tokens::get(cx);
         let mut shadow = t.float_shadow();
@@ -566,7 +747,7 @@ impl Render for Composer {
                 inset: false,
             });
         }
-        let raised = t.raised;
+        let bar = t.bar();
         let (accent, accent_ink) = (t.accent, t.accent_ink);
         let (card_r, ctrl_r) = (t.card_radius(), t.control_radius());
         let ready = self.filled || !self.attachments.is_empty();
@@ -578,7 +759,7 @@ impl Render for Composer {
             .justify_center()
             .px(px(12.))
             .py(px(6.))
-            .bg(raised)
+            .bg(bar)
             .shadow(shadow)
             .readonly(self.checking_attachments.is_some())
             .input(Textarea::new(&self.input).min_h_0())
@@ -615,7 +796,7 @@ impl Render for Composer {
                         )
                     }),
             )
-            .when(show_tray, |input| input.addon(self.render_attachments(cx)));
+            .when(show_tray, |input| input.addon(self.render_attachments()));
         let picker = self.open_mentions(cx).map(|mentions| {
             let completion = mentions.completion.read(cx);
             let view = cx.entity().downgrade();
@@ -673,7 +854,12 @@ impl Render for Composer {
             )
             .child(input)
             .when_some(self.attachment_error.clone(), |this, error| {
-                this.child(div().text_xs().text_color(cx.theme().danger).child(error))
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(Tokens::get(cx).danger)
+                        .child(error),
+                )
             })
     }
 }
@@ -720,6 +906,7 @@ impl AttachmentPicker {
         }
     }
 
+    #[cfg(target_os = "linux")]
     async fn select(self, staged: usize, max_count: usize) -> anyhow::Result<Vec<PathBuf>> {
         use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
 
@@ -755,6 +942,13 @@ impl AttachmentPicker {
             .collect();
         check_attachment_count(paths.len(), remaining, max_count)?;
         Ok(paths)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    async fn select(self, _staged: usize, _max_count: usize) -> anyhow::Result<Vec<PathBuf>> {
+        Err(anyhow::anyhow!(
+            "File picker is not supported on this platform."
+        ))
     }
 }
 
@@ -844,7 +1038,11 @@ mod tests {
                     path,
                     self.limits.max_file_size,
                 )?);
-                self.tray.drop_in(self.next_attachment_id);
+                let id = self.next_attachment_id;
+                self.tray.update(cx, |tray, cx| {
+                    tray.tray.drop_in(id);
+                    cx.notify();
+                });
                 self.next_attachment_id += 1;
             }
             self.input.update(cx, |input, cx| {

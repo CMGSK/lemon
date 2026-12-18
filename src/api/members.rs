@@ -75,42 +75,49 @@ pub struct MemberPresence {
 /// The answer to a member search, op 8.
 #[derive(Debug, Deserialize)]
 pub struct MembersChunk {
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
     members: Vec<GuildMember>,
     /// Only for the members who are online.
     #[serde(default)]
     presences: Vec<ChunkPresence>,
+    #[cfg(test)]
     #[serde(default)]
     pub nonce: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct ChunkPresence {
-    user: PresenceUser,
-    status: Option<String>,
+pub struct ChunkPresence {
+    pub user: PresenceUser,
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct PresenceUser {
-    id: UserId,
+pub struct PresenceUser {
+    pub id: UserId,
+}
+
+/// Attaches gateway presence statuses to matching members in place.
+pub fn attach_presences(members: &mut [GuildMember], presences: Vec<ChunkPresence>) {
+    if presences.is_empty() || members.is_empty() {
+        return;
+    }
+    let mut statuses: HashMap<_, _> = presences
+        .into_iter()
+        .map(|presence| (presence.user.id, presence.status))
+        .collect();
+    for member in members {
+        if let Some(status) = statuses.remove(&member.user.id) {
+            member.presence = Some(MemberPresence { status });
+        }
+    }
 }
 
 impl MembersChunk {
     /// The members found, each carrying its presence from the chunk.
-    pub fn into_members(self) -> Vec<GuildMember> {
-        let mut statuses: HashMap<_, _> = self
-            .presences
-            .into_iter()
-            .map(|presence| (presence.user.id, presence.status))
-            .collect();
+    pub fn into_members(mut self) -> Vec<GuildMember> {
+        attach_presences(&mut self.members, self.presences);
         self.members
-            .into_iter()
-            .map(|mut member| {
-                if let Some(status) = statuses.remove(&member.user.id) {
-                    member.presence = Some(MemberPresence { status });
-                }
-                member
-            })
-            .collect()
     }
 }
 
@@ -122,4 +129,12 @@ pub struct GuildRole {
     pub position: i32,
     #[serde(default)]
     pub mentionable: bool,
+    #[serde(default)]
+    pub permissions: String,
+}
+
+impl GuildRole {
+    pub fn permission_bits(&self) -> u64 {
+        self.permissions.parse().unwrap_or(0)
+    }
 }

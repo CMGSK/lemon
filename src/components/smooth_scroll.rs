@@ -71,6 +71,8 @@ fn vertical_wheel_delta(delta: ScrollDelta) -> Option<WheelDelta> {
     }
 }
 
+type ScrollCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// Wraps a scrollable element (`list`, `uniform_list`, or `div().overflow_y_scroll()`)
 /// to smoothly interpolate discrete mouse-wheel scrolling via `gpui-scroll`.
 pub struct SmoothScroll {
@@ -78,7 +80,7 @@ pub struct SmoothScroll {
     handle: Rc<dyn ScrollbarHandle>,
     child: AnyElement,
     config: SmoothScrollConfig,
-    on_scroll: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_scroll: Option<ScrollCallback>,
 }
 
 impl SmoothScroll {
@@ -209,14 +211,6 @@ impl SmoothState {
 
         if reduce_motion {
             self.physics.settle_position();
-            self.last_tick = None;
-            self.last_applied = None;
-            let next = self.physics.current();
-            return if (next - before_current).abs() > f32::EPSILON {
-                WheelOutcome::Immediate(next)
-            } else {
-                WheelOutcome::Noop
-            };
         }
 
         if !self.physics.is_animating() {
@@ -290,7 +284,7 @@ fn schedule_tick(
     state: Rc<RefCell<SmoothState>>,
     handle: Rc<dyn ScrollbarHandle>,
     view: EntityId,
-    on_scroll: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_scroll: Option<ScrollCallback>,
     window: &Window,
 ) {
     if state.borrow().tick_scheduled {
@@ -301,20 +295,22 @@ fn schedule_tick(
         let before = handle.offset();
         let actual = (-before.y.as_f32()).max(0.0);
         let max = max_scroll_extent(handle.as_ref()).as_f32();
-        let step = {
+        let (step, cancelled) = {
             let mut s = state.borrow_mut();
             s.tick_scheduled = false;
             if !s.is_animating() {
-                None
+                (None, false)
             } else if instant_scroll(cx) {
                 s.sync_external(actual, max);
                 s.physics.settle_position();
                 let next = s.physics.current();
                 s.last_tick = None;
                 s.last_applied = None;
-                Some((next, false))
+                (Some((next, false)), false)
             } else {
-                s.advance(actual, max, Instant::now())
+                let step = s.advance(actual, max, Instant::now());
+                let cancelled = step.is_none();
+                (step, cancelled)
             }
         };
         if let Some((next, still_animating)) = step {
@@ -328,6 +324,8 @@ fn schedule_tick(
             if still_animating {
                 schedule_tick(state, handle, view, on_scroll, window);
             }
+        } else if cancelled && let Some(handler) = &on_scroll {
+            handler(window, cx);
         }
     });
 }
@@ -436,11 +434,15 @@ impl Element for SmoothScroll {
                 state
                     .borrow_mut()
                     .on_wheel(delta, actual, max, instant_scroll(cx), Instant::now());
-            cx.stop_propagation();
 
             match outcome {
-                WheelOutcome::Noop => {}
+                WheelOutcome::Noop => {
+                    if let Some(handler) = &on_scroll {
+                        handler(window, cx);
+                    }
+                }
                 WheelOutcome::Immediate(next) => {
+                    cx.stop_propagation();
                     let mut offset = before;
                     offset.y = px(-next);
                     handle.set_offset(offset);
@@ -450,6 +452,7 @@ impl Element for SmoothScroll {
                     }
                 }
                 WheelOutcome::Animate => {
+                    cx.stop_propagation();
                     schedule_tick(
                         state.clone(),
                         handle.clone(),

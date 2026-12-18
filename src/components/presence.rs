@@ -1,7 +1,7 @@
 use crate::api::GuildMember;
 
 /// Whether someone is around, from the status Fluxer reports for them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Presence {
     Online,
     Idle,

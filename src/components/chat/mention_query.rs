@@ -2,8 +2,9 @@ use std::ops::Range;
 
 use super::mention_target::{MentionSection, MentionTarget};
 use crate::api::GuildRole;
+use crate::member_directory::SearchForm;
 
-const MAX_MEMBERS: usize = 10;
+pub const MAX_MEMBERS: usize = 10;
 const MAX_ROLES: usize = 10;
 
 /// The `@name` being typed, as byte offsets into the composer's text.
@@ -36,28 +37,42 @@ pub fn active_query(text: &str, cursor: usize, pills: &[Range<usize>]) -> Option
     })
 }
 
-/// Members the server found, which already match, then @everyone and @here,
-/// then roles: the order Fluxer lists them in.
+/// Members (already filtered & ranked), then `@everyone` and `@here` (when
+/// allowed), then matching roles sorted by hierarchy: the order and matching
+/// rules Fluxer uses.
 pub fn suggestions(
     query: &str,
     roles: &[GuildRole],
     members: &[MentionTarget],
+    can_mention_everyone: bool,
 ) -> Vec<MentionTarget> {
-    let query = query.to_lowercase();
-    let matches = |name: &str| name.to_lowercase().starts_with(&query);
+    let trimmed = query.trim();
+    let needle = (!trimmed.is_empty()).then(|| SearchForm::new(trimmed));
+    let special = if can_mention_everyone {
+        [MentionTarget::Everyone, MentionTarget::Here]
+            .into_iter()
+            .filter(|target| {
+                needle
+                    .as_ref()
+                    .is_none_or(|needle| target.name().contains(&needle.lower))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     members
         .iter()
         .take(MAX_MEMBERS)
         .cloned()
-        .chain(
-            [MentionTarget::Everyone, MentionTarget::Here]
-                .into_iter()
-                .filter(|target| matches(target.name())),
-        )
+        .chain(special)
         .chain(
             roles
                 .iter()
-                .filter(|role| matches(&role.name))
+                .filter(|role| {
+                    needle
+                        .as_ref()
+                        .is_none_or(|needle| SearchForm::new(&role.name).contains(needle))
+                })
                 .take(MAX_ROLES)
                 .map(MentionTarget::role),
         )
@@ -138,20 +153,36 @@ mod tests {
 
     #[test]
     fn ranks_members_then_everyone_then_roles() {
-        let roles = [role("2", "Helpers"), role("3", "mods")];
+        let roles = [
+            role("2", "Helpers"),
+            role("3", "mods"),
+            role("4", "maric on"),
+        ];
         let members = [user("Hana")];
         assert_eq!(
-            names(&suggestions("he", &roles, &members)),
+            names(&suggestions("he", &roles, &members, true)),
             ["Hana", "here", "Helpers"]
         );
-        assert_eq!(names(&suggestions("MO", &roles, &[])), ["mods"]);
+        assert_eq!(names(&suggestions("MO", &roles, &[], true)), ["mods"]);
+        // Substring (CONTAINS) matching for roles & special mentions, like Fluxer.
+        assert_eq!(
+            names(&suggestions("on", &roles, &[], true)),
+            ["everyone", "maric on"]
+        );
+        assert_eq!(names(&suggestions("ic", &roles, &[], true)), ["maric on"]);
+        assert_eq!(names(&suggestions("ere", &roles, &[], true)), ["here"]);
+        // Without MENTION_EVERYONE, @everyone and @here are omitted.
+        assert_eq!(
+            names(&suggestions("he", &roles, &members, false)),
+            ["Hana", "Helpers"]
+        );
     }
 
     #[test]
     fn shows_at_most_ten_members_and_ten_roles() {
         let members: Vec<_> = (0..20).map(|n| user(&format!("m{n}"))).collect();
         let roles: Vec<_> = (0..20).map(|n| role("2", &format!("r{n}"))).collect();
-        let shown = suggestions("", &roles, &members);
+        let shown = suggestions("", &roles, &members, true);
         assert_eq!(shown.len(), 22);
         assert_eq!(names(&shown[9..13]), ["m9", "everyone", "here", "r0"]);
         assert_eq!(names(&shown[21..]), ["r9"]);
@@ -161,10 +192,10 @@ mod tests {
     fn heads_the_list_with_its_first_group_fluxer_names() {
         let roles = [role("2", "Helpers")];
         assert_eq!(
-            heading(&suggestions("", &roles, &[user("Hana")])),
+            heading(&suggestions("", &roles, &[user("Hana")], true)),
             "Members"
         );
-        assert_eq!(heading(&suggestions("", &roles, &[])), "Roles");
-        assert_eq!(heading(&suggestions("ever", &roles, &[])), "Mentions");
+        assert_eq!(heading(&suggestions("", &roles, &[], true)), "Roles");
+        assert_eq!(heading(&suggestions("ever", &roles, &[], true)), "Mentions");
     }
 }

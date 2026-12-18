@@ -10,7 +10,7 @@ pub struct Frame {
 
 impl Frame {
     pub fn active(&self) -> bool {
-        !self.gate.state.lock().unwrap().stopped
+        !self.gate.stopped.load(Ordering::Acquire)
     }
     pub fn source_id(&self) -> u64 {
         self.gate.id
@@ -43,13 +43,13 @@ pub(super) struct Gate {
     streamer: ParticipantIdentity,
     frames: watch::Sender<Option<Frame>>,
     counters: Arc<Counters>,
+    stopped: AtomicBool,
     state: Mutex<GateState>,
 }
 
 struct GateState {
     ready: bool,
     pending: Option<Arc<Nv12Frame>>,
-    stopped: bool,
 }
 
 impl Gate {
@@ -64,19 +64,22 @@ impl Gate {
             streamer,
             frames,
             counters,
+            stopped: AtomicBool::new(false),
             state: Mutex::new(GateState {
                 // Permit the first frame immediately before the view calls `request_next()`.
                 ready: true,
                 pending: None,
-                stopped: false,
             }),
         })
     }
 
     pub(super) fn deliver(self: &Arc<Self>, planes: Arc<Nv12Frame>) {
+        if self.stopped.load(Ordering::Acquire) {
+            return;
+        }
         let publish = {
             let mut state = self.state.lock().unwrap();
-            if state.stopped {
+            if self.stopped.load(Ordering::Acquire) {
                 return;
             }
             if state.ready {
@@ -98,9 +101,12 @@ impl Gate {
 
     fn request_next(self: &Arc<Self>) {
         self.counters.shown.fetch_add(1, Ordering::Relaxed);
+        if self.stopped.load(Ordering::Acquire) {
+            return;
+        }
         let next = {
             let mut state = self.state.lock().unwrap();
-            if state.stopped {
+            if self.stopped.load(Ordering::Acquire) {
                 return;
             }
             match state.pending.take() {
@@ -118,7 +124,7 @@ impl Gate {
 
     fn publish(self: &Arc<Self>, planes: Arc<Nv12Frame>) {
         self.frames.send_if_modified(|slot| {
-            if self.state.lock().unwrap().stopped {
+            if self.stopped.load(Ordering::Acquire) {
                 return false;
             }
             *slot = Some(Frame {
@@ -143,8 +149,8 @@ impl Gate {
     }
 
     pub(super) fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
         let mut state = self.state.lock().unwrap();
-        state.stopped = true;
         state.pending = None;
     }
 }

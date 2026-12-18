@@ -48,6 +48,8 @@ pub(crate) use rtc::e2ee::FrameCryptor;
 #[cfg(test)]
 pub(crate) use screen_capture::{CpuConverter, PixelFormat, RgbImage};
 pub use screenshare::LiveStream;
-pub use share_settings::{Encoder, FrameRate, Resolution, ShareSettings};
+pub use self_view::SelfView;
+pub use share_settings::{Encoder, FrameRate, Resolution, StreamQuality};
+pub use stream_previews::StreamPreviews;
 pub use types::{Colorimetry, DmaBufFrame, DmaBufPlane, ParticipantIdentity};
 pub use viewers::StreamViewer;

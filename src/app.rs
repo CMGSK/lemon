@@ -1,11 +1,12 @@
-use gpui_kit::component::{v_flex, window_corner_radii};
+use gpui_kit::component::window_corner_radii;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tokio::task::JoinHandle;
 
 use crate::api::{Authenticated, Session};
 use crate::auth::{Sessions, Startup};
-use crate::components::login::{LoginView, SignedIn};
+use crate::components::emoji_text::copy_when_unfocused;
+use crate::components::login::{self, LoginView, Reveal, Revealed, SignedIn};
 use crate::components::main_view::MainView;
 use crate::components::perf_hud::PerfHud;
 use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
@@ -21,7 +22,9 @@ pub struct Lemon {
     remembering: Option<JoinHandle<()>>,
     signing_out: Option<Task<()>>,
     perf_hud: Option<Entity<PerfHud>>,
-    _settings: Subscription,
+    /// When the lemon began dissolving into the main view, after signing in.
+    reveal: Option<(Entity<Reveal>, Subscription)>,
+    _subscriptions: [Subscription; 2],
 }
 
 enum Screen {
@@ -64,13 +67,15 @@ impl Lemon {
         let settings_sub = cx.observe_global_in::<AppSettings>(window, |this, window, cx| {
             this.sync_perf_hud(window, cx);
         });
+        let unfocused_copy = copy_when_unfocused(window, cx);
         Self {
             screen: Screen::Starting { _task: startup },
             sessions: None,
             remembering: None,
             signing_out: None,
             perf_hud: None,
-            _settings: settings_sub,
+            reveal: None,
+            _subscriptions: [settings_sub, unfocused_copy],
         }
     }
 
@@ -148,6 +153,14 @@ impl Lemon {
             self.remembering =
                 Some(RUNTIME.spawn(async move { sessions.remember(&session).await }));
         }
+        if !cx.reduce_motion() {
+            let reveal = cx.new(|_| Reveal::new());
+            let done = cx.subscribe(&reveal, |this, _, _: &Revealed, cx| {
+                this.reveal = None;
+                cx.notify();
+            });
+            self.reveal = Some((reveal, done));
+        }
         self.show_main(&signed_in.auth, window, cx);
     }
 
@@ -200,16 +213,7 @@ impl Render for Lemon {
         let radii = window_corner_radii(window, cx);
         // The main screen's own headers drag the window.
         let (content, framed) = match &self.screen {
-            Screen::Starting { .. } => (
-                v_flex()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .text_color(t.ink_muted)
-                    .child("Signing in…")
-                    .into_any_element(),
-                true,
-            ),
+            Screen::Starting { .. } => (login::splash(cx).into_any_element(), true),
             Screen::Login { view, .. } => (view.clone().into_any_element(), true),
             Screen::Main { view, .. } => (view.clone().into_any_element(), false),
         };
@@ -234,6 +238,7 @@ impl Render for Lemon {
                 )
             })
             .child(div().relative().size_full().child(content))
+            .children(self.reveal.as_ref().map(|(reveal, _)| reveal.clone()))
             .children(self.perf_hud.clone().map(deferred))
     }
 }

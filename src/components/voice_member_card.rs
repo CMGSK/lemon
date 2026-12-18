@@ -1,5 +1,5 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, StyledExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::sync::Arc;
 
@@ -11,7 +11,10 @@ use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
+use crate::components::window_focus::WindowFocus;
+use crate::design::button;
 use crate::design::tokens::Tokens;
+use crate::voice::{ParticipantIdentity, SelfView, SpeakingState, StreamPreviews, VoiceCall};
 
 /// Width over height.
 pub const ASPECT_RATIO: f32 = 16. / 9.;
@@ -29,6 +32,171 @@ enum Stream {
     Ours {
         paused: bool,
     },
+}
+
+/// What a live member tile is showing.
+#[derive(Clone, PartialEq, Eq)]
+pub enum CardStream {
+    None,
+    Theirs(ParticipantIdentity),
+    Ours,
+}
+
+/// Isolated leaf view for a member tile in `VoiceView`.
+///
+/// Observes `SpeakingState`, `StreamPreviews`, `SelfView`, and `WindowFocus`
+/// directly and calls `cx.notify()` ONLY when this tile's own speaking ring,
+/// preview frame, or paused state changes — so 10 Hz speaking ticks and live
+/// screen-share preview frames never re-render `VoiceView` or sibling tiles.
+pub struct LiveVoiceMemberCard {
+    member: VoiceMember,
+    show_watch_stream: bool,
+    stream: CardStream,
+    speaking: bool,
+    paused: bool,
+    preview: Option<Arc<RenderImage>>,
+    call: Entity<VoiceCall>,
+    self_view: Entity<SelfView>,
+    _subscriptions: [Subscription; 4],
+}
+
+impl LiveVoiceMemberCard {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        member: VoiceMember,
+        show_watch_stream: bool,
+        stream: CardStream,
+        call: Entity<VoiceCall>,
+        speaking_state: &Entity<SpeakingState>,
+        previews: &Entity<StreamPreviews>,
+        self_view: &Entity<SelfView>,
+        focus: &Entity<WindowFocus>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let speaking = speaking_state
+            .read(cx)
+            .contains(member.connection_id.as_ref());
+        let paused = !focus.read(cx).is_focused();
+        let preview = match &stream {
+            CardStream::None => None,
+            CardStream::Theirs(_) => previews.read(cx).preview(member.connection_id.as_ref()),
+            CardStream::Ours => self_view.read(cx).image(),
+        };
+        let subscriptions = [
+            cx.observe(speaking_state, |this, state, cx| {
+                let now = state.read(cx).contains(this.member.connection_id.as_ref());
+                if now != this.speaking {
+                    this.speaking = now;
+                    if this.stream == CardStream::None {
+                        cx.notify();
+                    }
+                }
+            }),
+            cx.observe(previews, |this, previews, cx| {
+                if !matches!(this.stream, CardStream::Theirs(_)) {
+                    return;
+                }
+                let next = previews
+                    .read(cx)
+                    .preview(this.member.connection_id.as_ref());
+                if !same_image(&this.preview, &next) {
+                    this.preview = next;
+                    cx.notify();
+                }
+            }),
+            cx.observe(self_view, |this, self_view, cx| {
+                if this.stream != CardStream::Ours {
+                    return;
+                }
+                let next = self_view.read(cx).image();
+                if !same_image(&this.preview, &next) {
+                    this.preview = next;
+                    cx.notify();
+                }
+            }),
+            cx.observe(focus, |this, focus, cx| {
+                let paused = !focus.read(cx).is_focused();
+                if paused != this.paused {
+                    this.paused = paused;
+                    if this.stream == CardStream::Ours {
+                        cx.notify();
+                    }
+                }
+            }),
+        ];
+        Self {
+            member,
+            show_watch_stream,
+            stream,
+            speaking,
+            paused,
+            preview,
+            call,
+            self_view: self_view.clone(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn sync(
+        &mut self,
+        member: VoiceMember,
+        show_watch_stream: bool,
+        stream: CardStream,
+        previews: &Entity<StreamPreviews>,
+        cx: &mut Context<Self>,
+    ) {
+        let preview = match &stream {
+            CardStream::None => None,
+            CardStream::Theirs(_) => previews.read(cx).preview(member.connection_id.as_ref()),
+            CardStream::Ours => self.self_view.read(cx).image(),
+        };
+        let changed = self.member.muted != member.muted
+            || self.member.deafened != member.deafened
+            || self.member.author.name != member.author.name
+            || self.member.author.avatar != member.author.avatar
+            || self.show_watch_stream != show_watch_stream
+            || self.stream != stream
+            || !same_image(&self.preview, &preview);
+        self.member = member;
+        self.show_watch_stream = show_watch_stream;
+        self.stream = stream;
+        self.preview = preview;
+        if changed {
+            cx.notify();
+        }
+    }
+}
+
+impl Render for LiveVoiceMemberCard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let card = VoiceMemberCard::new(self.member.clone(), self.speaking, self.show_watch_stream);
+        match &self.stream {
+            CardStream::None => card,
+            CardStream::Ours => {
+                if !self.paused {
+                    self.self_view.read(cx).want_next();
+                }
+                card.own_stream(self.paused).preview(self.preview.clone())
+            }
+            CardStream::Theirs(streamer) => {
+                let call = self.call.clone();
+                let streamer = streamer.clone();
+                card.preview(self.preview.clone())
+                    .on_watch(move |_, _, cx| {
+                        let streamer = Some(streamer.clone());
+                        call.update(cx, |call, cx| call.watch(streamer, cx));
+                    })
+            }
+        }
+    }
+}
+
+fn same_image(a: &Option<Arc<RenderImage>>, b: &Option<Arc<RenderImage>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 /// Someone in the call, as a tile in the call view.
@@ -168,25 +336,11 @@ impl Stream {
     fn action(self, ink: Hsla, cx: &App) -> AnyElement {
         match self {
             Stream::Theirs(on_watch) => {
-                let t = Tokens::get(cx);
-                h_flex()
-                    .id("watch-stream")
-                    .items_center()
-                    .gap(px(6.))
+                button::primary_with_icon("watch-stream", IconName::ScreenShare, "Watch stream", cx)
                     .h(px(32.))
                     .px(px(12.))
-                    .rounded(t.control_radius())
-                    .bg(t.accent)
-                    .text_color(t.accent_ink)
-                    .shadow(t.float_shadow())
                     .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.9))
-                    .active(|s| s.opacity(0.8))
                     .on_click(on_watch)
-                    .child(Icon::new(IconName::ScreenShare).size(px(15.)))
-                    .child("Watch stream")
                     .into_any_element()
             }
             Stream::Ours { paused: false } => Empty.into_any_element(),
@@ -225,7 +379,7 @@ fn live_badge(cx: &App) -> Div {
         .justify_center()
         .h(px(18.))
         .px(px(7.))
-        .rounded(t.radius(999.))
+        .rounded(px(999.))
         .bg(t.danger)
         .text_color(white())
         .text_size(px(10.5))

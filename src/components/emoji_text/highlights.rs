@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, UnderlineStyle, px, rgb};
+use gpui_kit::{FontStyle, FontWeight, HighlightStyle, rgb};
 
 use crate::markup::{Span, SpanKind};
 
@@ -72,23 +72,6 @@ pub fn highlights(spans: &[Span], styles: &Styles) -> Vec<(Range<usize>, Highlig
         }
     }
     result
-}
-
-/// Underlines the stretches of one link, the way a hovered link looks.
-pub fn underline(
-    highlights: &mut [(Range<usize>, HighlightStyle)],
-    link: &Range<usize>,
-    color: Hsla,
-) {
-    for (stretch, style) in highlights {
-        if link.start <= stretch.start && stretch.end <= link.end {
-            style.underline = Some(UnderlineStyle {
-                thickness: px(1.),
-                color: Some(color),
-                wavy: false,
-            });
-        }
-    }
 }
 
 fn style(kind: &SpanKind, styles: &Styles) -> HighlightStyle {

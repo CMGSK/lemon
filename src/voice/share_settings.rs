@@ -1,6 +1,34 @@
+use serde::{Deserialize, Serialize};
 use str0m::format::Codec;
 
 use crate::api::ShareLimits;
+
+/// What the user asks a share to look like, saved across launches. A call
+/// lowers it to what its server allows without forgetting the wish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct StreamQuality {
+    pub resolution: Resolution,
+    pub frame_rate: FrameRate,
+    pub encoder: Encoder,
+}
+
+impl Default for StreamQuality {
+    fn default() -> Self {
+        Self {
+            resolution: Resolution::P1080,
+            frame_rate: FrameRate::Fps60,
+            encoder: Encoder::H264Gpu,
+        }
+    }
+}
+
+impl StreamQuality {
+    /// Whether a server with `limits` would send it as asked.
+    pub fn fits(self, limits: ShareLimits) -> bool {
+        ShareSettings::new(self, limits).quality() == self
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShareSettings {
@@ -11,14 +39,22 @@ pub struct ShareSettings {
 }
 
 impl ShareSettings {
-    pub fn new(limits: ShareLimits) -> Self {
+    pub fn new(quality: StreamQuality, limits: ShareLimits) -> Self {
         Self {
-            resolution: Resolution::P1080,
-            frame_rate: FrameRate::Fps60,
-            encoder: Encoder::H264Gpu,
+            resolution: quality.resolution,
+            frame_rate: quality.frame_rate,
+            encoder: quality.encoder,
             limits,
         }
         .with_limits(limits)
+    }
+
+    pub fn quality(&self) -> StreamQuality {
+        StreamQuality {
+            resolution: self.resolution,
+            frame_rate: self.frame_rate,
+            encoder: self.encoder,
+        }
     }
 
     pub fn with_limits(mut self, limits: ShareLimits) -> Self {
@@ -36,10 +72,6 @@ impl ShareSettings {
         });
         self
     }
-
-    pub fn allowed(&self) -> bool {
-        self.with_limits(self.limits) == *self
-    }
 }
 
 const BITRATE_1080P60: f64 = 12_000_000.0;
@@ -55,7 +87,8 @@ impl ShareSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Resolution {
     P480,
     P720,
@@ -65,14 +98,6 @@ pub enum Resolution {
 }
 
 impl Resolution {
-    pub const ALL: [Self; 5] = [
-        Self::P480,
-        Self::P720,
-        Self::P1080,
-        Self::P1440,
-        Self::Source,
-    ];
-
     /// Scales a captured frame down to fit, keeping its shape. Sizes are
     /// even, as the encoders keep a chroma sample per two pixels.
     pub fn fit(self, width: u32, height: u32) -> (u32, u32) {
@@ -102,7 +127,8 @@ impl Resolution {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FrameRate {
     Fps15,
     Fps30,
@@ -111,8 +137,6 @@ pub enum FrameRate {
 }
 
 impl FrameRate {
-    pub const ALL: [Self; 4] = [Self::Fps15, Self::Fps30, Self::Fps60, Self::Fps120];
-
     pub fn fps(self) -> u32 {
         match self {
             Self::Fps15 => 15,
@@ -123,7 +147,8 @@ impl FrameRate {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Encoder {
     /// Falls back to the CPU where the GPU cannot encode H264.
     H264Gpu,
@@ -135,6 +160,7 @@ pub enum Encoder {
 }
 
 impl Encoder {
+    #[cfg(test)]
     pub const ALL: [Self; 4] = [Self::H264Gpu, Self::H264Cpu, Self::Vp9, Self::Av1];
 
     pub(super) fn codec(self) -> Codec {
@@ -160,11 +186,14 @@ impl Encoder {
 impl ShareSettings {
     /// A synthetic instance that permits the full benchmark matrix.
     pub(super) fn for_test_instance() -> Self {
-        Self::new(ShareLimits {
-            bitrate: 50_000_000,
-            height: 2160,
-            fps: 120,
-        })
+        Self::new(
+            StreamQuality::default(),
+            ShareLimits {
+                bitrate: 50_000_000,
+                height: 2160,
+                fps: 120,
+            },
+        )
     }
 }
 
@@ -207,6 +236,27 @@ mod tests {
         assert!(at(FrameRate::Fps30).bitrate(1280, 720) < 12_000_000);
         assert_eq!(at(FrameRate::Fps15).bitrate(640, 360), 1_000_000);
         assert_eq!(at(FrameRate::Fps120).bitrate(3840, 2160), 50_000_000);
+    }
+
+    #[test]
+    fn a_wish_above_the_server_limit_is_lowered_not_forgotten() {
+        let limits = ShareLimits {
+            bitrate: 9_000_000,
+            height: 720,
+            fps: 30,
+        };
+        let wish = StreamQuality {
+            resolution: Resolution::P1440,
+            frame_rate: FrameRate::Fps60,
+            encoder: Encoder::Av1,
+        };
+        let sent = ShareSettings::new(wish, limits);
+        assert_eq!(
+            (sent.resolution, sent.frame_rate, sent.encoder),
+            (Resolution::P720, FrameRate::Fps30, Encoder::Av1)
+        );
+        assert!(!wish.fits(limits));
+        assert!(sent.quality().fits(limits));
     }
 
     #[test]

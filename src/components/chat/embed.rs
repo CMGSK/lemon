@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui_kit::SharedString;
 
 use super::clip::{Clip, Playback};
@@ -30,7 +32,7 @@ pub enum EmbedView {
     Media(Picture),
     /// A gifv without text, looping in place.
     Clip(Clip),
-    Card(Box<Card>),
+    Card(Arc<Card>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,6 +106,25 @@ pub fn views(embeds: &[Embed]) -> Vec<EmbedView> {
         .collect()
 }
 
+/// How many `EmbedView`s [`views`] would produce, without parsing markdown or
+/// allocating cards.
+pub fn view_count(embeds: &[Embed]) -> usize {
+    embeds
+        .iter()
+        .enumerate()
+        .filter(|(index, embed)| !embeds[..*index].iter().any(|other| same_url(other, embed)))
+        .filter(|(_, embed)| {
+            if has_text(embed) {
+                return true;
+            }
+            match media_only(embed) {
+                Some(media) => picture(media, MEDIA).is_some(),
+                None => embed.video.is_some(),
+            }
+        })
+        .count()
+}
+
 /// Whether `content` is just a link whose embed shows it as a picture, so
 /// the link itself need not show.
 pub fn replaces_text(content: &str, embeds: &[Embed]) -> bool {
@@ -150,7 +171,7 @@ fn view<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Opti
         }
         embed.video.as_ref()?;
     }
-    Some(EmbedView::Card(Box::new(card(embed, siblings))))
+    Some(EmbedView::Card(Arc::new(card(embed, siblings))))
 }
 
 /// Fluxer's `hasRichEmbedContent`.

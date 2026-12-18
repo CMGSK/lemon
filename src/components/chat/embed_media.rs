@@ -5,7 +5,7 @@ use super::clip_frame::ClipFrame;
 use super::embed::CardMedia;
 use super::external_video::ExternalVideo;
 use super::picture_frame::{ImagePreviewHandler, PictureFrame};
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{CONTROL_RADIUS, Tokens};
 
 /// Matches the 2px the gallery cells leave between them.
 const GAP: Pixels = px(2.);
@@ -52,8 +52,9 @@ impl RenderOnce for EmbedMedia {
         div()
             .relative()
             .flex_none()
+            .overflow_hidden()
             .child(content)
-            .child(corners(t.control_radius(), t.raised))
+            .child(corners(t.radius(CONTROL_RADIUS), t.bar()))
     }
 }
 
@@ -62,7 +63,9 @@ impl RenderOnce for EmbedMedia {
 /// a still and the video playing over it are rounded the same way.
 ///
 /// It is a ring whose inner edge is the media's rounded outline. It has to
-/// reach the media's square corner, `radius * (√2 - 1)` beyond the curve.
+/// reach the media's square corner, `radius * (√2 - 1)` beyond the curve. The
+/// media clips it, so only the corners get painted and the translucent card
+/// around the media is not painted twice.
 fn corners(radius: Pixels, color: Hsla) -> Div {
     let ring = radius * 0.5 + px(1.);
     div()

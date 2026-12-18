@@ -4,13 +4,7 @@ mod member_list;
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui_kit::component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    spinner::Spinner,
-    v_flex,
-};
+use gpui_kit::component::{h_flex, spinner::Spinner, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -25,9 +19,9 @@ use crate::components::profile_trigger::{
 };
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::corner;
+use crate::design::button;
 use crate::design::tokens::{CONTROL_RADIUS, Tokens};
 use crate::guild_roles::GuildRoles;
-use crate::image_lru::ImageLru;
 use crate::remembered::Remembered;
 
 /// Every row in the uniform list, section labels included.
@@ -42,10 +36,10 @@ const REMEMBERED: usize = 8;
 pub struct MemberListView {
     session: Session,
     guild: GuildId,
-    images: Entity<ImageLru>,
     roles: Entity<GuildRoles>,
     user_menu: UserMenu,
     channel: Option<ChannelMemberList>,
+    subscribed: bool,
     remembered: Remembered<ChannelId, ChannelMemberList>,
     _roles_loaded: Subscription,
 }
@@ -69,44 +63,67 @@ impl MemberListView {
         session: Session,
         guild: GuildId,
         roles: Entity<GuildRoles>,
-        images: Entity<ImageLru>,
-        user_menu: UserMenu,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             session,
             guild,
-            images,
-            _roles_loaded: cx.observe(&roles, |_, _, cx| cx.notify()),
+            _roles_loaded: cx.observe(&roles, |this, roles, cx| {
+                let roles = roles.read(cx).roles();
+                if let Some(channel) = &mut this.channel {
+                    channel.list.recolor(roles);
+                }
+                cx.notify();
+            }),
             roles,
             user_menu,
             channel: None,
+            subscribed: false,
             remembered: Remembered::new(REMEMBERED),
         }
     }
 
     pub fn show_channel(&mut self, id: ChannelId, cx: &mut Context<Self>) {
-        if self.channel.as_ref().is_none_or(|channel| channel.id != id) {
-            self.hide();
-            self.channel = Some(
-                self.remembered
-                    .take(&id)
-                    .unwrap_or_else(|| ChannelMemberList {
-                        id,
-                        scroll: UniformListScrollHandle::new(),
-                        list: MemberList::default(),
-                        timed_out: false,
-                        sync_timeout: None,
-                    }),
-            );
+        if self
+            .channel
+            .as_ref()
+            .is_some_and(|channel| channel.id == id)
+        {
+            if !self.subscribed {
+                self.request_ranges(false, cx);
+            }
+            return;
         }
+        self.hide();
+        let mut channel = self
+            .remembered
+            .take(&id)
+            .unwrap_or_else(|| ChannelMemberList {
+                id,
+                scroll: UniformListScrollHandle::new(),
+                list: MemberList::default(),
+                timed_out: false,
+                sync_timeout: None,
+            });
+        channel.list.recolor(self.roles.read(cx).roles());
+        self.channel = Some(channel);
         self.roles.update(cx, |roles, cx| roles.load(cx));
-        self.request_ranges(cx);
+        self.request_ranges(true, cx);
+    }
+
+    /// Marks the gateway subscription paused while keeping the current rows
+    /// mounted (e.g. while the drawer slides shut), so reopening re-subscribes.
+    pub fn pause(&mut self) {
+        self.subscribed = false;
+        if let Some(channel) = &mut self.channel {
+            channel.sync_timeout = None;
+        }
     }
 
     /// Keeps the list for when its channel is shown again. Only the shown
     /// channel gets live updates, so it is resynced then.
     pub fn hide(&mut self) {
+        self.subscribed = false;
         let Some(mut channel) = self.channel.take() else {
             return;
         };
@@ -134,7 +151,8 @@ impl MemberListView {
         if !update.is_member_list_update(&self.guild, &channel.id) {
             return;
         }
-        channel.list.apply(update, self.session.media());
+        let roles = self.roles.read(cx).roles().clone();
+        channel.list.apply(update, self.session.media(), &roles);
         if channel.list.is_complete() {
             channel.sync_timeout = None;
             channel.timed_out = false;
@@ -142,11 +160,12 @@ impl MemberListView {
         cx.notify();
     }
 
-    fn request_ranges(&mut self, cx: &mut Context<Self>) {
+    fn request_ranges(&mut self, notify: bool, cx: &mut Context<Self>) {
         let Some(channel) = &mut self.channel else {
             return;
         };
-        channel.timed_out = false;
+        self.subscribed = true;
+        let cleared_timeout = std::mem::replace(&mut channel.timed_out, false);
         channel.sync_timeout = None;
         cx.emit(MemberRangesChanged(
             channel.id.clone(),
@@ -177,7 +196,9 @@ impl MemberListView {
                 .ok();
             }));
         }
-        cx.notify();
+        if notify || cleared_timeout {
+            cx.notify();
+        }
     }
 
     fn render_rows(&self, channel: &ChannelMemberList, cx: &Context<Self>) -> impl IntoElement {
@@ -197,7 +218,6 @@ impl MemberListView {
         .with_decoration(Viewport {
             view: cx.weak_entity(),
             channel: channel.id.clone(),
-            ranges: channel.list.ranges.clone(),
         })
         .flex_1()
         .min_h_0()
@@ -228,7 +248,7 @@ impl MemberListView {
                         .rounded(corner(px(AVATAR), cx))
                         .bg(t.hover),
                 )
-                .child(div().h(px(10.)).w_24().rounded(t.radius(999.)).bg(t.hover))
+                .child(div().h(px(10.)).w_24().rounded(px(999.)).bg(t.hover))
                 .into_any_element();
         };
         match item {
@@ -276,32 +296,17 @@ impl MemberListView {
         let offline = matches!(member.presence, Presence::Offline);
         let name_color = match member.presence {
             Presence::Offline => t.ink_muted,
-            _ => {
-                let roles = self.roles.read(cx).roles();
-                member
-                    .roles
-                    .iter()
-                    .filter_map(|id| roles.get(id))
-                    .filter(|role| role.color != 0)
-                    .max_by(|a, b| {
-                        a.position
-                            .cmp(&b.position)
-                            .then_with(|| b.id.len().cmp(&a.id.len()))
-                            .then_with(|| b.id.cmp(&a.id))
-                    })
-                    .map_or(t.ink, |role| rgb(role.color).into())
-            }
+            _ => member.color.map_or(t.ink, |color| rgb(color).into()),
         };
 
-        // UniformList lays out rows in prepaint, outside the outer image cache.
         let hover = t.hover;
         let row = h_flex()
-            .id(SharedString::from(member.user.id.as_str().to_owned()))
+            .id(member.element_id.clone())
             .mx(px(8.))
             .px(px(8.))
             .h(px(CARD_HEIGHT))
             .gap(px(10.))
-            .rounded(t.radius(CONTROL_RADIUS + 2.))
+            .rounded(px(CONTROL_RADIUS + 2.))
             .cursor_pointer()
             // Offline members recede, and come back while pointed at.
             .when(offline, |row| row.opacity(0.5))
@@ -323,15 +328,11 @@ impl MemberListView {
                     .child(EmojiText::new(member.user.name.clone())),
             );
         let row = opens_profile(row, member.user.clone(), on_profile);
-        image_cache(self.images.clone())
+        v_flex()
+            .h(px(ROW_HEIGHT))
             .w_full()
-            .child(
-                v_flex()
-                    .h(px(ROW_HEIGHT))
-                    .w_full()
-                    .justify_center()
-                    .child(self.user_menu.attach(row, &member.user)),
-            )
+            .justify_center()
+            .child(UserMenu::attach(row, &member.user))
             .into_any_element()
     }
 }
@@ -373,11 +374,11 @@ impl Render for MemberListView {
                     .text_color(muted)
                     .child("Member list unavailable")
                     .child(
-                        Button::new("retry-members")
-                            .ghost()
-                            .xsmall()
-                            .label("Retry")
-                            .on_click(cx.listener(|this, _, _, cx| this.request_ranges(cx))),
+                        button::raised("retry-members", "Retry", cx)
+                            .h(px(24.))
+                            .px(px(9.))
+                            .text_size(px(11.5))
+                            .on_click(cx.listener(|this, _, _, cx| this.request_ranges(true, cx))),
                     )
             }))
             .child(body)
@@ -387,7 +388,6 @@ impl Render for MemberListView {
 struct Viewport {
     view: WeakEntity<MemberListView>,
     channel: ChannelId,
-    ranges: Vec<MemberRange>,
 }
 
 impl UniformListDecoration for Viewport {
@@ -403,7 +403,15 @@ impl UniformListDecoration for Viewport {
     ) -> AnyElement {
         if !visible.is_empty() {
             let ranges = viewport_ranges(visible, count);
-            if ranges != self.ranges {
+            let unchanged = self
+                .view
+                .read_with(cx, |this, _| {
+                    this.channel.as_ref().is_none_or(|channel| {
+                        channel.id != self.channel || channel.list.ranges == ranges
+                    })
+                })
+                .unwrap_or(true);
+            if !unchanged {
                 let (view, id) = (self.view.clone(), self.channel.clone());
                 // Prepaint can read the view; publish the subscription after the frame.
                 window.defer(cx, move |_, cx| {
@@ -413,7 +421,7 @@ impl UniformListDecoration for Viewport {
                             && channel.list.ranges != ranges
                         {
                             channel.list.set_ranges(ranges);
-                            this.request_ranges(cx);
+                            this.request_ranges(false, cx);
                         }
                     })
                     .ok();

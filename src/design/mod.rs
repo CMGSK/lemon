@@ -1,8 +1,15 @@
 //! Lemon's look: frosted glass over themed surfaces, floating sheets, and
 //! the controls drawn on them. `docs/design.md` explains the decisions.
 
+pub mod brand;
+pub mod button;
+pub mod glide;
 pub mod hue;
+mod lemon;
+pub mod segmented;
 pub mod surface;
+pub mod switch;
+pub mod theme_import;
 pub mod tokens;
 pub mod waveform;
 pub mod window_chrome;
@@ -11,9 +18,9 @@ use std::time::Duration;
 
 use gpui_kit::base::{ScrollbarEntrance, ScrollbarMode, ScrollbarMotion};
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, WindowBackgroundAppearance};
+use gpui_kit::{App, Hsla, WindowBackgroundAppearance, px};
 
-use tokens::{Look, Mode, Tokens, WINDOW_RADIUS};
+use tokens::{Look, Mode, Palette, Tokens, WINDOW_RADIUS};
 
 /// How long scrollbars stay visible after scrolling stops before fading out.
 const SCROLLBAR_IDLE: Duration = Duration::from_millis(900);
@@ -34,11 +41,12 @@ pub fn install(look: Look, cx: &mut App) {
         cx,
     );
     Theme::update(cx, |theme| {
+        theme.font_family = crate::fonts::sans(look.palette == Palette::Lemon).into();
         theme.focus_ring = false;
         theme.shadow = false;
         theme.radius = tokens.control_radius();
         theme.radius_lg = tokens.card_radius();
-        theme.window_radius = tokens.radius(WINDOW_RADIUS);
+        theme.window_radius = px(WINDOW_RADIUS);
         theme.scrollbar_mode = ScrollbarMode::Scrolling;
         let opaque = |color: Hsla| Hsla { a: 1., ..color };
         let colors = &mut theme.colors;

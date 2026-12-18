@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -102,7 +102,7 @@ fn render_tile(tile: Tile, cx: &App) -> Stateful<Div> {
         .opacity(opacity)
         .overflow_hidden()
         .rounded(radius)
-        .bg(cx.theme().muted)
+        .bg(t.well)
         .shadow(t.capsule_shadow())
         .child(tile.preview)
         .when(tile.failed, |tile| {
