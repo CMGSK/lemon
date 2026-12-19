@@ -1,5 +1,6 @@
 mod guild_button;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, spinner::Spinner, tooltip::Tooltip};
 use gpui_kit::*;
 
@@ -11,6 +12,7 @@ use guild_button::GuildButton;
 pub struct GuildRail {
     guilds: Loadable<Vec<GuildSelected>>,
     selected: Option<GuildId>,
+    home_selected: bool,
     _load: Task<()>,
 }
 
@@ -24,6 +26,10 @@ pub struct GuildSelected {
 }
 
 impl EventEmitter<GuildSelected> for GuildRail {}
+
+pub struct HomeSelected;
+
+impl EventEmitter<HomeSelected> for GuildRail {}
 
 impl GuildRail {
     pub fn new(session: Session, window: &Window, cx: &mut Context<Self>) -> Self {
@@ -40,7 +46,8 @@ impl GuildRail {
                         .collect::<Vec<_>>()
                 });
                 this.guilds = guilds.into();
-                if let Loadable::Loaded(guilds) = &this.guilds
+                if !this.home_selected
+                    && let Loadable::Loaded(guilds) = &this.guilds
                     && let Some(first) = guilds.first().cloned()
                 {
                     this.select(first, cx);
@@ -51,6 +58,7 @@ impl GuildRail {
         Self {
             guilds: Loadable::Loading,
             selected: None,
+            home_selected: false,
             _load: load,
         }
     }
@@ -60,7 +68,15 @@ impl GuildRail {
             return;
         }
         self.selected = Some(guild.id.clone());
+        self.home_selected = false;
         cx.emit(guild);
+        cx.notify();
+    }
+
+    fn select_home(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.home_selected = true;
+        cx.emit(HomeSelected);
         cx.notify();
     }
 }
@@ -117,8 +133,26 @@ impl Render for GuildRail {
             .items_center()
             .gap_2()
             .py_3()
-            .overflow_y_scroll()
             .bg(cx.theme().sidebar)
-            .children(content)
+            .child(
+                GuildButton::new("home", "Friends and direct messages".into(), None)
+                    .symbol(IconName::MessageCircle)
+                    .selected(self.home_selected)
+                    .on_click(cx.listener(|this, _, _, cx| this.select_home(cx))),
+            )
+            .child(div().w_8().h_px().flex_none().bg(cx.theme().sidebar_border))
+            .child(
+                div()
+                    .id("guild-tiles")
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .overflow_y_scroll()
+                    .children(content),
+            )
     }
 }

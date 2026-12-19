@@ -45,10 +45,10 @@ pub(super) struct ProfileCard {
     presence: Option<Presence>,
     profile: Loadable<Profile>,
     banner: Option<SharedString>,
-    roles: Entity<GuildRoles>,
+    roles: Option<Entity<GuildRoles>>,
     focus: FocusHandle,
     _load: Task<()>,
-    _roles_loaded: Subscription,
+    _roles_loaded: Option<Subscription>,
 }
 
 impl EventEmitter<OverlayCloseRequested> for ProfileCard {}
@@ -57,25 +57,30 @@ impl ProfileCard {
     pub(super) fn new(
         request: ProfileRequested,
         session: Session,
-        guild: GuildId,
-        roles: Entity<GuildRoles>,
+        guild: Option<(GuildId, Entity<GuildRoles>)>,
         focus: FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let ProfileRequested { user, beside } = request;
-        roles.update(cx, |roles, cx| roles.load(cx));
+        let (guild, roles) = guild.unzip();
+        let roles_loaded = roles.as_ref().map(|roles| {
+            roles.update(cx, |roles, cx| roles.load(cx));
+            cx.observe(roles, |_, _, cx| cx.notify())
+        });
         let media = session.media().clone();
         let load = spawn_request(
             window,
             cx,
             {
                 let (guild, user) = (guild.clone(), user.id.clone());
-                async move { session.profile(&guild, &user).await }
+                async move { session.profile(guild.as_ref(), &user).await }
             },
             move |this, result, _, cx| {
                 if let Ok(profile) = &result {
-                    this.banner = media.profile_banner(profile, &guild).map(Into::into);
+                    this.banner = media
+                        .profile_banner(profile, guild.as_ref())
+                        .map(Into::into);
                 }
                 this.profile = result.into();
                 cx.notify();
@@ -87,7 +92,7 @@ impl ProfileCard {
             presence: None,
             profile: Loadable::Loading,
             banner: None,
-            _roles_loaded: cx.observe(&roles, |_, _, cx| cx.notify()),
+            _roles_loaded: roles_loaded,
             roles,
             focus,
             _load: load,
@@ -213,7 +218,7 @@ impl ProfileCard {
 
     fn render_roles(&self, member: &ProfileMember, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
-        let roles = self.roles.read(cx).roles();
+        let roles = self.roles.as_ref()?.read(cx).roles();
         let mut roles: Vec<&GuildRole> =
             member.roles.iter().filter_map(|id| roles.get(id)).collect();
         if roles.is_empty() {

@@ -10,12 +10,14 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gpui_kit::component::{ActiveTheme as _, spinner::Spinner};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, h_flex, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Session};
 use crate::components::chat::Author;
+use crate::components::context_menu::UserMenu;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
@@ -31,7 +33,9 @@ use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 pub struct ChannelList {
     session: Session,
     me: Author,
+    user_menu: UserMenu,
     guild: Option<GuildView>,
+    home: bool,
     voice: Entity<VoiceMembers>,
     call: Option<(Entity<VoiceCall>, Subscription)>,
     /// Isolated leaf views for members in our currently joined voice channel so
@@ -92,13 +96,18 @@ pub(super) struct SettingsRequested;
 
 impl EventEmitter<SettingsRequested> for ChannelList {}
 
+pub(super) struct FriendsSelected;
+
+impl EventEmitter<FriendsSelected> for ChannelList {}
+
 impl EventEmitter<ProfileRequested> for ChannelList {}
 
 impl ChannelList {
-    pub fn new(
+    pub(super) fn new(
         session: Session,
         me: Author,
         voice: Entity<VoiceMembers>,
+        user_menu: UserMenu,
         cx: &mut Context<Self>,
     ) -> Self {
         let voice_subscribed = cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
@@ -114,7 +123,9 @@ impl ChannelList {
         Self {
             session,
             me,
+            user_menu,
             guild: None,
+            home: false,
             _voice_subscribed: voice_subscribed,
             voice,
             call: None,
@@ -138,6 +149,7 @@ impl ChannelList {
     }
 
     pub fn show_guild(&mut self, guild: &GuildSelected, window: &Window, cx: &mut Context<Self>) {
+        self.home = false;
         let (session, id) = (self.session.clone(), guild.id.clone());
         let load = spawn_request(
             window,
@@ -164,6 +176,45 @@ impl ChannelList {
             _load: load,
         });
         cx.notify();
+    }
+
+    pub(super) fn show_home(&mut self, cx: &mut Context<Self>) {
+        self.guild = None;
+        self.home = true;
+        cx.notify();
+    }
+
+    fn home_sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_2()
+            .py_2()
+            .child(
+                h_flex()
+                    .id("friends")
+                    .h_9()
+                    .px_2()
+                    .gap_2()
+                    .rounded_md()
+                    .bg(theme.sidebar_accent)
+                    .text_color(theme.sidebar_foreground)
+                    .text_sm()
+                    .font_semibold()
+                    .cursor_pointer()
+                    .child(Icon::new(IconName::Users))
+                    .child("Friends")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FriendsSelected))),
+            )
+            .child(
+                div()
+                    .mt_3()
+                    .px_2()
+                    .py_2()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(theme.muted_foreground)
+                    .child("Direct Messages"),
+            )
     }
 
     fn select(&mut self, channel: ChannelSelected, cx: &mut Context<Self>) {
@@ -280,6 +331,7 @@ impl ChannelList {
                             LiveVoiceMemberRow::new(
                                 m,
                                 on_profile,
+                                self.user_menu.clone(),
                                 current,
                                 show_watch_stream,
                                 speaking_state,
@@ -400,6 +452,7 @@ impl ChannelList {
                                     member.connection_id.clone(),
                                     member.author.clone(),
                                     on_profile,
+                                    self.user_menu.clone(),
                                 )
                                 .muted(member.muted, member.deafened),
                             )
@@ -449,6 +502,7 @@ impl Render for ChannelList {
                 Some(GuildHeader::new(guild.name.clone(), guild.banner.clone())),
                 Some(self.render_body(guild, cx)),
             ),
+            None if self.home => (None, Some(self.home_sidebar(cx).into_any_element())),
             None => (None, None),
         };
         div()
@@ -466,6 +520,7 @@ impl Render for ChannelList {
             .child(UserPanel::new(
                 self.me.clone(),
                 self.call.as_ref().map(|(call, _)| call.clone()),
+                self.user_menu.clone(),
                 cx.listener(|_, _, _, cx| cx.emit(SettingsRequested)),
             ))
     }
@@ -650,9 +705,18 @@ mod bench {
                         ..Default::default()
                     },
                     cx,
-                    move |_window, cx| {
+                    move |window, cx| {
+                        let friends = cx.new(|cx| {
+                            crate::components::friends::FriendsView::new(
+                                session.clone(),
+                                window,
+                                cx,
+                            )
+                        });
+                        let user_menu = super::UserMenu::new(me.id.clone(), friends.downgrade());
                         let entity = cx.new(|cx| {
-                            let mut list = ChannelList::new(session, me, voice_clone, cx);
+                            let mut list =
+                                ChannelList::new(session, me, voice_clone, user_menu.clone(), cx);
                             list.render_count = Some(renders_view);
                             list.guild = Some(GuildView {
                                 id: guild_id("g0"),
@@ -677,7 +741,13 @@ mod bench {
                                         let op = on_profile.clone();
                                         *live = Some(cx.new(|cx| {
                                             super::LiveVoiceMemberRow::new(
-                                                m, op, false, true, &sp, cx,
+                                                m,
+                                                op,
+                                                user_menu.clone(),
+                                                false,
+                                                true,
+                                                &sp,
+                                                cx,
                                             )
                                         }));
                                         break;

@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::call_controls;
-use crate::components::context_menu::stream_menu;
+use crate::components::context_menu::{UserMenu, stream_menu};
 use crate::components::stream_stats;
 #[cfg(target_os = "linux")]
 use crate::components::stream_surface::stream_surface;
@@ -57,6 +57,7 @@ pub struct VoiceView {
     call: Entity<VoiceCall>,
     voice: Entity<VoiceMembers>,
     speaking: Entity<SpeakingState>,
+    user_menu: UserMenu,
     stream_volume: Entity<StreamVolume>,
     /// Kept while switching streams.
     show_stats: bool,
@@ -68,9 +69,10 @@ pub struct VoiceView {
 }
 
 impl VoiceView {
-    pub fn new(
+    pub(super) fn new(
         call: Entity<VoiceCall>,
         voice: Entity<VoiceMembers>,
+        user_menu: UserMenu,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -125,6 +127,7 @@ impl VoiceView {
             call,
             voice,
             speaking,
+            user_menu,
             show_stats: false,
             stats_overlay,
             video: None,
@@ -183,7 +186,12 @@ impl VoiceView {
                 let connection_id = member.connection_id.clone();
                 let is_speaking = speaking.contains(connection_id.as_ref());
                 let current = call.connection_id() == Some(connection_id.as_ref());
-                let card = VoiceMemberCard::new(member.clone(), is_speaking, !current);
+                let card = VoiceMemberCard::new(
+                    member.clone(),
+                    is_speaking,
+                    !current,
+                    self.user_menu.clone(),
+                );
                 if call.live_share() == Some(connection_id.as_ref()) {
                     let paused = !self.focus.read(cx).is_focused();
                     if !paused {

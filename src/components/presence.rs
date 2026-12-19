@@ -16,11 +16,24 @@ impl Presence {
             .presence
             .as_ref()
             .and_then(|presence| presence.status.as_deref());
+        Self::from_status(status)
+    }
+
+    pub fn from_status(status: Option<&str>) -> Self {
         match status {
             Some("online") => Self::Online,
             Some("idle") => Self::Idle,
             Some("dnd") => Self::Busy,
             _ => Self::Offline,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Online => "Online",
+            Self::Idle => "Idle",
+            Self::Busy => "Do Not Disturb",
+            Self::Offline => "Offline",
         }
     }
 }

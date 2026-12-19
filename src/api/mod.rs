@@ -10,6 +10,7 @@ mod members;
 mod models;
 mod profile;
 mod share_limits;
+mod social;
 mod voice_bitrate;
 
 pub(crate) use account_limits::{AccountLimits, CallLimits};
@@ -31,3 +32,4 @@ pub use models::{
     Message, MessageId, MessageKind, StreamKey, User, UserId, VoiceState,
 };
 pub use profile::{Profile, ProfileBanner, ProfileMember};
+pub use social::{Relationship, RelationshipKind, UserPresence};
