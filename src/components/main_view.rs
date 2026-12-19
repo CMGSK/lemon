@@ -11,7 +11,9 @@ use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
     GuildRole, MessageEvent, RelationshipKind, Session, UserId,
 };
-use crate::components::channel_list::{ChannelList, ChannelSelected, FriendsSelected};
+use crate::components::channel_list::{
+    ChannelList, ChannelSelected, CloseDmRequested, FriendsSelected,
+};
 use crate::components::chat::{
     Author, ChannelView, ImagePreview, LemonWish, MentionContext, SendFinished, SendQueue, Stage,
     Theater, Typed,
@@ -117,7 +119,7 @@ pub struct MainView {
     /// The chat to reopen once its guild's channels arrive on startup.
     pending_restore: Option<(GuildId, ChannelId)>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 14],
+    _subscriptions: [Subscription; 15],
 }
 
 enum Pane {
@@ -215,7 +217,8 @@ impl MainView {
             cx.new(|cx| GuildRail::new(auth.session.clone(), preferred_guild, window, cx));
         let voice = cx.new(|_| VoiceMembers::new(me.clone()));
         let directory = cx.new(|_| MemberDirectory::new(auth.session.media().clone()));
-        let channels = cx.new(|cx| ChannelList::new(voice.clone(), cx));
+        let channels =
+            cx.new(|cx| ChannelList::new(voice.clone(), auth.session.media().clone(), cx));
         let dock = cx.new(|cx| Dock::new(me.clone(), cx));
         let sends = cx.new(|_| SendQueue::new(auth.session.clone(), me.id.clone()));
         let friends = cx.new(|_| Friends::new(auth.session.clone()));
@@ -238,6 +241,15 @@ impl MainView {
                 &channels,
                 window,
                 |this, _, _: &FriendsSelected, window, cx| this.show_friends(window, cx),
+            ),
+            cx.subscribe_in(
+                &channels,
+                window,
+                |this, channels, request: &CloseDmRequested, window, cx| {
+                    channels.update(cx, |channels, cx| {
+                        channels.close_dm(request, this.session.clone(), window, cx)
+                    });
+                },
             ),
             cx.subscribe(&servers, |this, _, pointing: &Pointing<GuildId>, cx| {
                 this.point(Aim::Guild(pointing.at.clone()), pointing.entered, cx)
@@ -272,10 +284,10 @@ impl MainView {
         ];
 
         let (gateway, mut events) = Gateway::connect(&auth.session);
-        let live = cx.spawn_in(window, async move |this, cx| {
+        let live = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
-                    .update_in(cx, |this, window, cx| this.apply_live(event, window, cx))
+                    .update(cx, |this, cx| this.apply_live(event, cx))
                     .is_err()
                 {
                     break;
@@ -875,7 +887,7 @@ impl MainView {
         }
     }
 
-    fn apply_live(&mut self, event: GatewayEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
         match event {
             GatewayEvent::UserTraits(user) => {
                 if user.id == self.me.id
@@ -923,12 +935,8 @@ impl MainView {
                     .update(cx, |channels, cx| channels.upsert_dm(channel, cx));
             }
             GatewayEvent::ChannelRemoved(id) => {
-                if self
-                    .channels
-                    .update(cx, |channels, cx| channels.remove_dm(&id, cx))
-                {
-                    self.show_friends(window, cx);
-                }
+                self.channels
+                    .update(cx, |channels, cx| channels.remove_dm(&id, cx));
             }
             GatewayEvent::RelationshipChanged(relationship) => {
                 self.friends.update(cx, |friends, cx| {

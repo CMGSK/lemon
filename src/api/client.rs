@@ -379,6 +379,13 @@ impl Session {
         .await
     }
 
+    pub async fn close_direct_message(&self, channel: &ChannelId) -> Result<()> {
+        self.send_expecting_nothing(
+            self.request(Method::DELETE, &format!("/channels/{}", channel.as_str())),
+        )
+        .await
+    }
+
     pub async fn relationships(&self) -> Result<Vec<Relationship>> {
         self.get("/users/@me/relationships").await
     }
@@ -820,6 +827,7 @@ mod tests {
                     "last_message_id": null
                 }),
             ),
+            ("DELETE /v1/channels/43 HTTP/1.1", Some(""), json!(null)),
         ];
         let server = std::thread::spawn(move || {
             for (request, payload, body) in responses {
@@ -836,6 +844,14 @@ mod tests {
                     let mut request_body = vec![0; payload.len()];
                     reader.read_exact(&mut request_body).unwrap();
                     assert_eq!(request_body, payload.as_bytes());
+                }
+                if body.is_null() {
+                    write!(
+                        socket,
+                        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    continue;
                 }
                 let body = body.to_string();
                 write!(
@@ -860,6 +876,7 @@ mod tests {
             assert_eq!(channel.id.as_str(), "43");
             assert_eq!(channel.kind, crate::api::ChannelKind::DirectMessage);
             assert_eq!(channel.recipients[0].id, target);
+            session.close_direct_message(&channel.id).await.unwrap();
         });
         server.join().unwrap();
     }

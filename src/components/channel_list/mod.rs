@@ -13,25 +13,30 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gpui_kit::component::spinner::Spinner;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{WindowExt as _, notification::Notification, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::api::{
-    Channel, ChannelId, ChannelKind, ChannelTree, GuildId, MessageId, PermissionOverwrite, UserId,
+    Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Media, MessageId, PermissionOverwrite,
+    Session, UserId,
 };
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
 use crate::components::profile_trigger::{ProfileHandler, ProfileRequested, emit_from};
 use crate::components::smooth_scroll::SmoothScroll;
+use crate::components::user_avatar::UserAvatar;
 use crate::components::voice_members::{VoiceMember, VoiceMembers, VoiceMembersChanged};
 use crate::design::glide::Glide;
 use crate::design::motion;
+use crate::design::surface::{Tip as _, plain_button_sized};
 use crate::design::tokens::{Radius, Tokens};
 use crate::prefetch::{self, Pointing};
+use crate::runtime::spawn_request;
 use crate::voice::{CallState, VoiceCall};
 use category_header::CategoryHeader;
-use channel_row::{ChannelRow, ROW_GAP};
+use channel_row::{ChannelRow, ROW_GAP, ROW_HOVER_GROUP};
 use fold::Fold;
 use guild_header::GuildHeader;
 use home::HomeSidebar;
@@ -41,6 +46,8 @@ pub struct ChannelList {
     guild: Option<GuildView>,
     home: bool,
     direct_messages: HashMap<ChannelId, Channel>,
+    closing_dms: HashMap<ChannelId, Task<()>>,
+    media: Media,
     selected_dm: Option<ChannelId>,
     voice: Entity<VoiceMembers>,
     call: Option<(Entity<VoiceCall>, Subscription)>,
@@ -223,12 +230,16 @@ pub struct FriendsSelected;
 
 impl EventEmitter<FriendsSelected> for ChannelList {}
 
+pub(super) struct CloseDmRequested(ChannelId);
+
+impl EventEmitter<CloseDmRequested> for ChannelList {}
+
 impl EventEmitter<ProfileRequested> for ChannelList {}
 
 impl EventEmitter<Pointing<ChannelId>> for ChannelList {}
 
 impl ChannelList {
-    pub fn new(voice: Entity<VoiceMembers>, cx: &mut Context<Self>) -> Self {
+    pub fn new(voice: Entity<VoiceMembers>, media: Media, cx: &mut Context<Self>) -> Self {
         let voice_subscribed = cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
             if this
                 .guild
@@ -243,6 +254,8 @@ impl ChannelList {
             guild: None,
             home: false,
             direct_messages: HashMap::new(),
+            closing_dms: HashMap::new(),
+            media,
             selected_dm: None,
             _voice_subscribed: voice_subscribed,
             voice,
@@ -362,11 +375,47 @@ impl ChannelList {
         }
     }
 
-    pub(super) fn remove_dm(&mut self, id: &ChannelId, cx: &mut Context<Self>) -> bool {
+    pub(super) fn close_dm(
+        &mut self,
+        request: &CloseDmRequested,
+        session: Session,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = &request.0;
+        if !self.direct_messages.contains_key(id) || self.closing_dms.contains_key(id) {
+            return;
+        }
+        let (channel, closing) = (id.clone(), id.clone());
+        let task = spawn_request(
+            window,
+            cx,
+            async move { session.close_direct_message(&channel).await },
+            move |this, result, window, cx| match result {
+                Ok(()) => this.remove_dm(&closing, cx),
+                Err(error) => {
+                    this.closing_dms.remove(&closing);
+                    window.push_notification(
+                        Notification::error(format!("Couldn't close direct message: {error}")),
+                        cx,
+                    );
+                    cx.notify();
+                }
+            },
+        );
+        self.closing_dms.insert(id.clone(), task);
+        cx.notify();
+    }
+
+    pub(super) fn remove_dm(&mut self, id: &ChannelId, cx: &mut Context<Self>) {
+        self.closing_dms.remove(id);
         if self.direct_messages.remove(id).is_some() && self.home {
+            if self.selected_dm.as_ref() == Some(id) {
+                self.set_selected(None, cx);
+                cx.emit(FriendsSelected);
+            }
             cx.notify();
         }
-        self.home && self.selected_dm.as_ref() == Some(id)
     }
 
     pub(super) fn direct_message_with(&self, user: &UserId) -> Option<ChannelSelected> {
@@ -403,22 +452,49 @@ impl ChannelList {
         let mut messages: Vec<_> = self.direct_messages.values().collect();
         messages
             .sort_unstable_by_key(|channel| (Reverse(dm_activity(channel)), channel.id.as_str()));
-        let rows = messages.into_iter().map(|channel| {
+        let rows = messages.into_iter().filter_map(|channel| {
+            let recipient = channel.dm_recipient()?;
             let selection = ChannelSelected::from(channel);
             let id = SharedString::from(channel.id.as_str().to_owned());
             let at = selection.id.clone();
-            ChannelRow::new(id, selection.kind, selection.name.clone())
-                .selected(
-                    (self.selected_dm.as_ref() == Some(&channel.id)).then(|| self.glide.clone()),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)))
-                .on_hover(cx.listener(move |_, entered: &bool, _, cx| {
-                    cx.emit(Pointing {
-                        at: at.clone(),
-                        entered: *entered,
-                    })
-                }))
-                .into_any_element()
+            let closing = self.closing_dms.contains_key(&channel.id);
+            let close = channel.id.clone();
+            let avatar = UserAvatar::new(
+                selection.name.clone(),
+                self.media.avatar(recipient).map(Into::into),
+            )
+            .size(px(20.));
+            let t = Tokens::get(cx);
+            let button = plain_button_sized("close-dm", IconName::X, 12., cx)
+                .invisible()
+                .group_hover(ROW_HOVER_GROUP, |button| button.visible())
+                .hover(move |button| button.bg(t.hover).text_color(t.danger))
+                .tip("Close direct message")
+                .when(closing, |button| button.opacity(0.4).cursor_default())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    if !closing {
+                        cx.emit(CloseDmRequested(close.clone()));
+                    }
+                }));
+            Some(
+                ChannelRow::new(id, selection.kind, selection.name.clone())
+                    .leading(avatar)
+                    .trailing(button)
+                    .selected(
+                        (self.selected_dm.as_ref() == Some(&channel.id))
+                            .then(|| self.glide.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)))
+                    .on_hover(cx.listener(move |_, entered: &bool, _, cx| {
+                        cx.emit(Pointing {
+                            at: at.clone(),
+                            entered: *entered,
+                        })
+                    }))
+                    .into_any_element(),
+            )
         });
         HomeSidebar {
             friends: self.selected_dm.is_none(),
@@ -1117,7 +1193,8 @@ mod bench {
         let window_handle: gpui_kit::AnyWindowHandle = cx
             .open_window(size(px(240.), px(800.)), move |window, cx| {
                 let entity = cx.new(|cx| {
-                    let mut list = ChannelList::new(voice_clone, cx);
+                    let mut list =
+                        ChannelList::new(voice_clone, Media::new("https://media.example.test"), cx);
                     list.render_count = Some(renders_view);
                     list.guild = Some(GuildView {
                         id: guild_id("g0"),
