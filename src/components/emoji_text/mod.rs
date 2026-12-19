@@ -686,18 +686,7 @@ fn render_prepared(
                     div()
                         .id(ElementId::NamedChild(id_arc, "links".into()))
                         .on_mouse_move(move |event, _, cx| {
-                            let link =
-                                layout
-                                    .index_for_position(event.position)
-                                    .ok()
-                                    .and_then(|index| {
-                                        let i = ranges.partition_point(|range| range.end <= index);
-                                        ranges
-                                            .get(i)
-                                            .filter(|range| range.contains(&index))
-                                            .map(|_| i)
-                                    });
-                            hover_link(&hovered, link, cx);
+                            hover_link(&hovered, link_at(&ranges, &layout, event.position), cx);
                         })
                         .on_hover(move |hovering, _, cx| {
                             if !hovering {
@@ -897,6 +886,16 @@ fn paint_link_underline(
 }
 
 /// Underlines `link`, or none, re-rendering only the leaf `LinkHover` view.
+/// The link under `position`, by its index in `ranges`.
+fn link_at(ranges: &[Range<usize>], layout: &TextLayout, position: Point<Pixels>) -> Option<usize> {
+    let index = layout.index_for_position(position).ok()?;
+    let i = ranges.partition_point(|range| range.end <= index);
+    ranges
+        .get(i)
+        .filter(|range| range.contains(&index))
+        .map(|_| i)
+}
+
 fn hover_link(hovered: &Entity<LinkHover>, link: Option<usize>, cx: &mut App) {
     hovered.update(cx, |hovered, cx| {
         if hovered.hovered != link {
