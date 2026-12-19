@@ -3,6 +3,7 @@ mod appearance;
 mod door;
 mod layout;
 mod links;
+mod mic_test;
 mod profile;
 mod profile_preview;
 mod screen_share;
@@ -35,6 +36,7 @@ use crate::design::tokens::{GUTTER, Radius, Tokens};
 use crate::prefetch;
 use crate::settings::AppSettings;
 pub(super) use door::SettingsDoor;
+use mic_test::MicTestControl;
 use profile_preview::OwnProfile;
 pub(super) use profile_preview::ProfileSource;
 use theme_importer::{ThemeImporter, ThemeImporterClosed};
@@ -107,6 +109,7 @@ pub(super) struct SettingsOverlay {
     _own_load: Option<Task<()>>,
     page: Page,
     search: Entity<InputState>,
+    mic_test: Entity<MicTestControl>,
     scroll: ScrollHandle,
     entrance: Entrance,
     theme_picker: Entity<ThemePicker>,
@@ -128,11 +131,18 @@ impl SettingsOverlay {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let mic_test = cx.new(MicTestControl::new);
         let theme_picker = cx.new(|cx| ThemePicker::new(window, cx));
         let subscriptions = [
             cx.observe_global::<AppSettings>(|_, cx| cx.notify()),
-            cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    let query = search.read(cx).value().trim().to_ascii_lowercase();
+                    if (query.is_empty() && this.page != Page::Voice)
+                        || !voice::matches_mic_test(&query)
+                    {
+                        this.mic_test.update(cx, MicTestControl::stop);
+                    }
                     cx.notify();
                 }
             }),
@@ -150,6 +160,7 @@ impl SettingsOverlay {
             _own_load: None,
             page,
             search,
+            mic_test,
             scroll: ScrollHandle::new(),
             entrance: Entrance::new(Duration::from_millis(180)),
             theme_picker,
@@ -195,6 +206,9 @@ impl SettingsOverlay {
     }
 
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if page != Page::Voice {
+            self.mic_test.update(cx, MicTestControl::stop);
+        }
         if self.page != page {
             self.page = page;
             self.scroll.set_offset(point(px(0.), px(0.)));
@@ -216,7 +230,7 @@ impl SettingsOverlay {
         match page {
             Page::Profile => profile::sections(&self.user, &self.own, query, cx),
             Page::Appearance => appearance::sections(query, &self.theme_picker, window, cx),
-            Page::Voice => voice::sections(query, window, cx),
+            Page::Voice => voice::sections(query, &self.mic_test, window, cx),
             Page::ScreenShare => screen_share::sections(query, window, cx),
             Page::Links => links::sections(query, window, cx),
             Page::Advanced => advanced::sections(query, cx),

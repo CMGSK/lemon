@@ -68,6 +68,11 @@ impl MicProcessor {
             device_generation: 0,
         }
     }
+
+    /// Make-up gain the leveler is currently applying.
+    pub(in crate::voice) fn leveler_gain(&self) -> f32 {
+        self.leveler.gain()
+    }
 }
 
 pub(in crate::voice) struct MicFrame {
@@ -79,6 +84,14 @@ pub(in crate::voice) struct MicFrame {
 }
 
 impl MicFrame {
+    pub(in crate::voice) fn captured_at(&self) -> std::time::Instant {
+        self.captured
+    }
+
+    pub(in crate::voice) fn input_gain(&self) -> f32 {
+        f32::from_bits(self.shared.input_gain_bits.load(Ordering::Relaxed))
+    }
+
     pub fn permission(&self) -> Transmission {
         Transmission::Mic(self.shared.gate.clone(), self.epoch)
     }
@@ -90,6 +103,14 @@ impl MicFrame {
     }
 
     pub fn process(&mut self, processor: &mut MicProcessor) -> Option<[f32; FRAME_SAMPLES]> {
+        self.process_with(processor, denoise::process_mic_frame)
+    }
+
+    pub(in crate::voice) fn process_with(
+        &mut self,
+        processor: &mut MicProcessor,
+        mut denoise: impl FnMut(&mut [f32], u32) -> bool,
+    ) -> Option<[f32; FRAME_SAMPLES]> {
         if !self.current() {
             return None;
         }
@@ -98,13 +119,13 @@ impl MicFrame {
             processor.device_generation = self.device_generation;
         }
         for hop in self.samples.as_chunks_mut::<DENOISE_HOP>().0 {
-            let denoised = denoise::process_mic_frame(hop, SAMPLE_RATE);
+            let denoised = denoise(hop, SAMPLE_RATE);
             processor.leveler.apply(hop, denoised);
         }
         if !self.current() {
             return None;
         }
-        let input_gain = f32::from_bits(self.shared.input_gain_bits.load(Ordering::Relaxed));
+        let input_gain = self.input_gain();
         if input_gain <= 0.0 {
             self.samples.fill(0.0);
         } else if (input_gain - 1.0).abs() > 1e-6 {

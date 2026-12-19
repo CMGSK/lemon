@@ -12,6 +12,8 @@ mod model;
 mod stft;
 mod vocal_guard;
 
+use std::cell::OnceCell;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 
@@ -63,6 +65,7 @@ impl NoiseSuppression {
 static MODE: AtomicU8 = AtomicU8::new(NoiseSuppression::Natural as u8);
 static LAST_ACTIVE: AtomicU8 = AtomicU8::new(NoiseSuppression::Natural as u8);
 static DENOISER: OnceLock<Mutex<Denoiser>> = OnceLock::new();
+static MODEL_PATH: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn mode() -> NoiseSuppression {
     NoiseSuppression::from_u8(MODE.load(Ordering::Relaxed))
@@ -117,7 +120,35 @@ pub fn process_mic_frame(samples: &mut [f32], sample_rate: u32) -> bool {
 
 async fn install() -> anyhow::Result<()> {
     let path = fetch::model().await?;
-    let model = tokio::task::spawn_blocking(move || Dpdfnet::load(&path)).await??;
+    let model_path = path.clone();
+    let model = tokio::task::spawn_blocking(move || Dpdfnet::load(&model_path)).await??;
     let _ = DENOISER.set(Mutex::new(Denoiser::new(model)));
+    let _ = MODEL_PATH.set(path);
     Ok(())
+}
+
+/// The loopback uses its own recurrent state and delay buffers so its
+/// samples never enter the denoiser used by the call.
+#[derive(Default)]
+pub(super) struct PreviewDenoiser(OnceCell<Option<Denoiser>>);
+
+impl PreviewDenoiser {
+    pub(super) fn process(&mut self, samples: &mut [f32], sample_rate: u32) -> bool {
+        let current = mode();
+        let Some(path) = MODEL_PATH.get().filter(|_| current.is_on()) else {
+            return false;
+        };
+        self.0.get_or_init(|| {
+            Dpdfnet::load(path)
+                .map(Denoiser::new)
+                .inspect_err(|error| eprintln!("voice: mic test noise suppression: {error:#}"))
+                .ok()
+        });
+        self.0
+            .get_mut()
+            .and_then(Option::as_mut)
+            .is_some_and(|denoiser| {
+                denoiser.process(samples, sample_rate, current == NoiseSuppression::Natural)
+            })
+    }
 }

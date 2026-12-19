@@ -14,6 +14,7 @@ mod frame_pixels;
 mod lifecycle;
 #[cfg(test)]
 mod live_tests;
+mod mic_test;
 mod nv12_frame;
 mod opus;
 mod playback;
@@ -42,6 +43,10 @@ pub use call::{
 pub use denoise::NoiseSuppression;
 pub use devices::AudioDevices;
 pub use forward::Frame;
+#[cfg(test)]
+pub(crate) use mic_test::MicMeterFrame;
+pub use mic_test::MicTest;
+pub(crate) use mic_test::MicTrace;
 pub use nv12_frame::Nv12Frame;
 #[cfg(test)]
 pub(crate) use nv12_frame::nv12_to_bgra;
@@ -53,6 +58,6 @@ pub use screenshare::LiveStream;
 pub use self_view::SelfView;
 pub use share_settings::{Encoder, FrameRate, Resolution, StreamQuality};
 pub use stream_previews::StreamPreviews;
-pub use switches::VoiceSwitches;
+pub use switches::{DeafenHold, VoiceSwitches};
 pub use types::{Colorimetry, DmaBufFrame, DmaBufPlane, ParticipantIdentity};
 pub use viewers::StreamViewer;

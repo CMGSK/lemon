@@ -10,6 +10,7 @@ use gpui_kit::*;
 use super::layout::{
     dropdown, field, field_button, field_slot, matches_query, reset_button, row, section,
 };
+use super::mic_test::MicTestControl;
 use super::slider_field::{SliderSpec, slider_field};
 use crate::design::segmented::segmented;
 use crate::design::surface::Tip as _;
@@ -17,7 +18,31 @@ use crate::runtime::RUNTIME;
 use crate::settings::{AppSettings, DeviceSettings};
 use crate::voice::{AudioDevices, NoiseSuppression};
 
-pub(super) fn sections(query: &str, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub(super) fn matches_mic_test(query: &str) -> bool {
+    matches_query(
+        query,
+        &[
+            "voice",
+            "audio",
+            "input",
+            "microphone",
+            "microphone test",
+            "mic",
+            "test",
+            "level",
+            "loopback",
+            "noise",
+            "suppression",
+        ],
+    )
+}
+
+pub(super) fn sections(
+    query: &str,
+    mic_test: &Entity<MicTestControl>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     // Empty until the sound server answers.
     let devices = window.use_keyed_state("audio-devices", cx, |_, cx| {
         refresh(cx);
@@ -51,6 +76,9 @@ pub(super) fn sections(query: &str, window: &mut Window, cx: &mut App) -> Vec<An
         cx,
     ) {
         out.push(input);
+    }
+    if matches_mic_test(query) {
+        out.push(section(None, vec![mic_test.clone().into_any_element()], cx));
     }
     if let Some(output) = side_section(
         Side::Output,

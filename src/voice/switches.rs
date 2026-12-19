@@ -12,6 +12,20 @@ pub struct VoiceSwitches {
 
 impl Global for VoiceSwitches {}
 
+#[must_use = "release the hold to restore the switches"]
+pub struct DeafenHold {
+    before: VoiceSwitches,
+    during: VoiceSwitches,
+}
+
+impl DeafenHold {
+    pub fn release(self, cx: &mut App) {
+        if VoiceSwitches::get(cx) == self.during {
+            cx.set_global(self.before);
+        }
+    }
+}
+
 impl VoiceSwitches {
     pub fn get(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
@@ -42,6 +56,18 @@ impl VoiceSwitches {
             ..now
         });
     }
+
+    /// Deafens until the hold is released. A switch flipped in the meantime
+    /// wins over the restore.
+    pub fn hold_deafened(cx: &mut App) -> DeafenHold {
+        let before = Self::get(cx);
+        let during = Self {
+            deafened: true,
+            ..before
+        };
+        cx.set_global(during);
+        DeafenHold { before, during }
+    }
 }
 
 #[cfg(test)]
@@ -65,6 +91,33 @@ mod tests {
             VoiceSwitches::toggle_mute(cx);
             let now = VoiceSwitches::get(cx);
             assert!(!now.muted() && !now.deafened(), "unmuting undeafens");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_deafen_hold_restores_the_switches_unless_you_changed_them(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            VoiceSwitches::toggle_mute(cx);
+            let hold = VoiceSwitches::hold_deafened(cx);
+            assert!(VoiceSwitches::get(cx).deafened());
+            hold.release(cx);
+            let now = VoiceSwitches::get(cx);
+            assert!(now.muted() && !now.deafened(), "back to just muted");
+
+            let hold = VoiceSwitches::hold_deafened(cx);
+            VoiceSwitches::toggle_deafen(cx);
+            hold.release(cx);
+            assert!(!VoiceSwitches::get(cx).deafened(), "your undeafen sticks");
+
+            VoiceSwitches::toggle_deafen(cx);
+            let hold = VoiceSwitches::hold_deafened(cx);
+            hold.release(cx);
+            assert!(
+                VoiceSwitches::get(cx).deafened(),
+                "already deafened stays deafened"
+            );
         });
     }
 }
