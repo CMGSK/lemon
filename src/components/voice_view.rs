@@ -449,7 +449,12 @@ impl Render for VoiceView {
             .min_w_0()
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
-            .child(call_controls::bar(&self.call, &self.stream_volume, cx))
+            .child(call_controls::bar(
+                &self.call,
+                &self.stream_volume,
+                window,
+                cx,
+            ))
     }
 }
 

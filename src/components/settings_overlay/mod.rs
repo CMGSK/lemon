@@ -28,6 +28,7 @@ use crate::components::sign_out_button::SignOutButton;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::UserAvatar;
 use crate::design::glide::Glide;
+use crate::design::motion;
 use crate::design::surface::{Tip as _, icon_button, sheet};
 use crate::design::tokens::{GUTTER, Radius, Tokens};
 use crate::prefetch;
@@ -402,6 +403,13 @@ impl SettingsOverlay {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Each page, and the search results, fades in as it replaces the last.
+        let key = if query.is_empty() {
+            ElementId::from(("settings-page", self.page as usize))
+        } else {
+            ElementId::from("settings-search")
+        };
+        let shown = motion::presence(key, true, motion::STANDARD, window, cx).unwrap_or(1.);
         let t = Tokens::get(cx);
         let (ink, muted) = (t.ink, t.ink_muted);
 
@@ -497,8 +505,9 @@ impl SettingsOverlay {
                             .max_w(CONTENT_MAX_WIDTH)
                             .mx_auto()
                             .px(px(36.))
-                            .pt(px(32.))
+                            .pt(px(32. + 6. * (1. - shown)))
                             .pb(px(40.))
+                            .opacity(shown)
                             .gap(px(18.))
                             .children(body),
                     ),

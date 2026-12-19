@@ -1,5 +1,4 @@
 mod call_controls;
-mod call_faces;
 pub mod channel_list;
 pub mod chat;
 mod context_menu;

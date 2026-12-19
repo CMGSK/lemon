@@ -17,6 +17,8 @@ const OUTLINE: f32 = 2.;
 /// Lines the avatar up with the channel name above it: the channel row's
 /// own padding, icon and gap.
 const INDENT: f32 = 36.;
+/// A voice member row's height, under the same gap as a channel row.
+pub const ROW_HEIGHT: f32 = 28.;
 
 /// Someone in a voice channel, listed under its channel. No fill of its own:
 /// the name brightens and the face rings green while they talk, and a `LIVE`
@@ -61,7 +63,7 @@ impl RenderOnce for VoiceMemberRow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(28.))
+            .h(px(ROW_HEIGHT))
             .pl(px(INDENT))
             .pr(px(8.))
             .rounded(t.radius(Radius::Control))

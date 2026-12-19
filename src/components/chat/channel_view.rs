@@ -18,6 +18,7 @@ use super::mention_completion::{MentionCompletion, MentionContext};
 use super::mention_query::MAX_MEMBERS;
 use super::message_row::MessageRow;
 use super::picture_frame::ImagePreview;
+use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
 use crate::api::{self, AttachmentLimits, ChannelId, MessageEvent, Session};
@@ -56,6 +57,8 @@ pub struct ChannelView {
     /// Isolated leaf views for rows that animate on hover (animated avatar,
     /// GIF, looping clip), so row hover never re-renders `ChannelView`.
     animated_rows: RefCell<HashMap<RowKey, Entity<AnimatedMessageRow>>>,
+    /// Rows arriving, settling after a send, or showing why one failed.
+    row_motions: RowMotions<RowKey>,
     _catching_up: Option<Task<()>>,
     _subscriptions: [Subscription; 4],
     _roles_loaded: Option<Subscription>,
@@ -164,7 +167,7 @@ impl AnimatedMessageRow {
 }
 
 impl Render for AnimatedMessageRow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(channel) = self.channel.upgrade() else {
             return Empty.into_any_element();
         };
@@ -200,7 +203,11 @@ impl Render for AnimatedMessageRow {
         let Some(entry) = this.timeline.get(self.index) else {
             return Empty.into_any_element();
         };
+        let pose = this
+            .row_motions
+            .pose(&RowKey::of(&entry.delivery), window, cx);
         let row = build_message_row(this, &channel, entry, self.index)
+            .pose(pose)
             .playing(playing)
             .highlighted(self.hovered)
             .on_hover(on_hover);
@@ -309,6 +316,7 @@ impl ChannelView {
             composer,
             history: History::Idle,
             animated_rows: RefCell::new(HashMap::new()),
+            row_motions: RowMotions::default(),
             _catching_up: None,
             _subscriptions: subscriptions,
             _roles_loaded: None,
@@ -460,6 +468,8 @@ impl ChannelView {
     fn send(&mut self, submission: Submit, cx: &mut Context<Self>) {
         let send = Pending::new(submission);
         self.timeline.push_pending(self.me.clone(), &send);
+        self.row_motions
+            .start(RowKey::Pending(send.nonce.clone()), Motion::Arrive);
         let at = self.scroller.item_count();
         self.splice_scroller(at..at, 1);
         self.scroller.set_follow_mode(FollowMode::Tail);
@@ -484,12 +494,25 @@ impl ChannelView {
         if event.channel != self.channel {
             return;
         }
+        let pending = RowKey::Pending(event.nonce.clone());
         let change = match &event.result {
             Ok(message) => {
-                self.timeline
-                    .confirm(&event.nonce, message.clone(), self.session.media())
+                let change =
+                    self.timeline
+                        .confirm(&event.nonce, message.clone(), self.session.media());
+                if let Some(Change::Replaced(at)) = change
+                    && let Some(entry) = self.timeline.get(at)
+                {
+                    let sent = RowKey::of(&entry.delivery);
+                    self.row_motions.rekey(&pending, sent.clone());
+                    self.row_motions.start(sent, Motion::Settle);
+                }
+                change
             }
-            Err(error) => self.timeline.fail(&event.nonce, error.clone()),
+            Err(error) => {
+                self.row_motions.start(pending, Motion::Fail);
+                self.timeline.fail(&event.nonce, error.clone())
+            }
         };
         if let Some(change) = change {
             self.apply_change(change, cx);
@@ -506,6 +529,13 @@ impl ChannelView {
                 let change = self.timeline.receive(message, media);
                 match change {
                     Change::Inserted(at) if at + 1 == self.timeline.len() => {
+                        // Rises in only where you'd watch it land.
+                        if !self.scrolled_up
+                            && let Some(entry) = self.timeline.get(at)
+                        {
+                            self.row_motions
+                                .start(RowKey::of(&entry.delivery), Motion::Arrive);
+                        }
                         if self.composer.read(cx).has_mentions()
                             && let Some(speaker) =
                                 self.timeline.get(at).and_then(Entry::mention_target)
@@ -667,12 +697,15 @@ impl ChannelView {
         }
         let view = cx.entity();
         let item_count = self.timeline.len();
-        let message_list = list(self.scroller.clone(), move |index, _, cx| {
-            let (welcome, divider, row) = {
+        let message_list = list(self.scroller.clone(), move |index, window, cx| {
+            let (welcome, divider, row, pose) = {
                 let this = view.read(cx);
                 let Some(entry) = this.timeline.get(index) else {
                     return div().into_any_element();
                 };
+                let pose = this
+                    .row_motions
+                    .pose(&RowKey::of(&entry.delivery), window, cx);
                 let welcome = (index == 0 && matches!(this.history, History::Complete))
                     .then(|| ChannelWelcome::new(this.name.clone()));
                 let divider = this
@@ -687,9 +720,11 @@ impl ChannelView {
                         None => Err(key),
                     }
                 } else {
-                    Ok(build_message_row(this, &view, entry, index).into_any_element())
+                    Ok(build_message_row(this, &view, entry, index)
+                        .pose(pose)
+                        .into_any_element())
                 };
-                (welcome, divider, row)
+                (welcome, divider, row, pose)
             };
             let row = match row {
                 Ok(element) => element,
@@ -726,7 +761,16 @@ impl ChannelView {
                 .when(index + 1 == item_count, |this| this.pb_4())
                 .children(welcome)
                 .children(divider)
-                .child(row)
+                .child(if pose.arrive < 1. {
+                    div()
+                        .relative()
+                        .top(px(8. * (1. - pose.arrive)))
+                        .opacity(pose.arrive)
+                        .child(row)
+                        .into_any_element()
+                } else {
+                    row
+                })
                 .into_any_element()
         })
         .size_full()

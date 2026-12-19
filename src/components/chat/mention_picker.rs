@@ -8,6 +8,7 @@ use super::mention_query::heading;
 use super::mention_target::MentionTarget;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::smooth_scroll::SmoothScroll;
+use crate::design::motion;
 use crate::design::surface::{capsule, raised};
 use crate::design::tokens::{Radius, Tokens};
 
@@ -39,7 +40,10 @@ impl MentionPicker {
 }
 
 impl RenderOnce for MentionPicker {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Rises into place over the composer as it opens.
+        let shown =
+            motion::presence("mention-picker", true, motion::STANDARD, window, cx).unwrap_or(1.);
         let t = Tokens::get(cx);
         let (ink, faint, hover, hairline, ring) = (
             t.ink,
@@ -125,7 +129,8 @@ impl RenderOnce for MentionPicker {
             .bottom_full()
             .left_0()
             .right_0()
-            .mb(px(8.))
+            .mb(px(2. + 6. * shown))
+            .opacity(shown)
             .py(px(8.))
             .gap(px(4.))
             .text_color(ink)

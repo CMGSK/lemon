@@ -5,11 +5,20 @@ use gpui_kit::*;
 
 use crate::components::share_settings_menu;
 use crate::components::stream_volume::StreamVolume;
-use crate::design::surface::{Tip as _, plain_button, raised};
+use crate::design::surface::{Tip as _, plain_button, raised, toggled};
 use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
-use crate::voice::{CallState, Sharing, VoiceCall};
+use crate::voice::{CallState, Sharing, VoiceCall, VoiceSwitches};
 
-pub fn bar(call: &Entity<VoiceCall>, stream_volume: &Entity<StreamVolume>, cx: &App) -> Div {
+pub fn bar(
+    call: &Entity<VoiceCall>,
+    stream_volume: &Entity<StreamVolume>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let state = call.read(cx);
+    let (muted, deafened) = (state.muted(), state.deafened());
+    let mute = mute_button(muted, window, cx);
+    let deafen = deafen_button(deafened, window, cx);
     let t = Tokens::get(cx);
     let state = call.read(cx);
     let live = match state.state() {
@@ -25,8 +34,8 @@ pub fn bar(call: &Entity<VoiceCall>, stream_volume: &Entity<StreamVolume>, cx: &
         .h(px(BAR_HEIGHT))
         .px(px(10.))
         .gap(px(6.))
-        .child(mute_button(call, state.muted(), cx))
-        .child(deafen_button(call, state.deafened(), cx))
+        .child(mute)
+        .child(deafen)
         .child(share_button(call, live.map(|live| live.sharing()), cx))
         .child(div().w(px(1.)).h(px(22.)).mx(px(4.)).bg(t.hairline))
         .child(leave_button(call, cx))
@@ -71,13 +80,18 @@ pub fn bar(call: &Entity<VoiceCall>, stream_volume: &Entity<StreamVolume>, cx: &
         )
 }
 
+/// A call bar button before any hover or fill.
+fn shell(id: &'static str, icon: IconName, cx: &App) -> Stateful<Div> {
+    plain_button(id, icon, cx)
+        .size(px(36.))
+        .rounded(Tokens::get(cx).radius(Radius::Control))
+}
+
 /// A call control in the dock's language.
 fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Stateful<Div> {
     let t = Tokens::get(cx);
     let (hover, ink, well) = (t.hover, t.ink, t.well);
-    let button = plain_button(id, icon, cx)
-        .size(px(36.))
-        .rounded(t.radius(Radius::Control));
+    let button = shell(id, icon, cx);
     match lit {
         Some(color) => button
             .bg(color.opacity(0.16))
@@ -87,38 +101,38 @@ fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Sta
     }
 }
 
-fn mute_button(call: &Entity<VoiceCall>, muted: bool, cx: &App) -> impl IntoElement {
-    let t = Tokens::get(cx);
-    let call = call.clone();
-    control(
-        "mute",
-        if muted {
-            IconName::MicOff
-        } else {
-            IconName::Mic
-        },
-        muted.then_some(t.danger),
-        cx,
-    )
-    .tip(if muted { "Unmute" } else { "Mute" })
-    .on_click(move |_, _, cx| call.update(cx, |call, cx| call.toggle_mute(cx)))
+fn mute_button(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx)
+        .tip(if muted { "Unmute" } else { "Mute" })
+        .on_click(|_, _, cx| VoiceSwitches::toggle_mute(cx))
 }
 
-fn deafen_button(call: &Entity<VoiceCall>, deafened: bool, cx: &App) -> impl IntoElement {
-    let t = Tokens::get(cx);
-    let call = call.clone();
-    control(
+fn deafen_button(deafened: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    switch(
         "deafen",
-        if deafened {
-            IconName::HeadphoneOff
-        } else {
-            IconName::Headphones
-        },
-        deafened.then_some(t.danger),
+        deafened,
+        IconName::HeadphoneOff,
+        IconName::Headphones,
+        window,
         cx,
     )
     .tip(if deafened { "Undeafen" } else { "Deafen" })
-    .on_click(move |_, _, cx| call.update(cx, |call, cx| call.toggle_deafen(cx)))
+    .on_click(|_, _, cx| VoiceSwitches::toggle_deafen(cx))
+}
+
+/// A mic or headphone control, easing to red while it cuts you off.
+fn switch(
+    id: &'static str,
+    off: bool,
+    off_icon: IconName,
+    on_icon: IconName,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let t = Tokens::get(cx);
+    let (danger, well) = (t.danger, t.well);
+    let button = shell(id, if off { off_icon } else { on_icon }, cx);
+    toggled(button, id, off, danger, well, window, cx)
 }
 
 /// `sharing` is `None` while the call is not live, which can't share yet.

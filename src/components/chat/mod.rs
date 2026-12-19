@@ -27,6 +27,7 @@ mod message_row;
 mod picture;
 mod picture_frame;
 mod play_button;
+mod row_motion;
 mod scrub_track;
 mod send_queue;
 mod theater;

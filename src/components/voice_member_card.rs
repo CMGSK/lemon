@@ -12,8 +12,8 @@ use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
 use crate::components::window_focus::WindowFocus;
-use crate::design::button;
 use crate::design::tokens::{Radius, Tokens};
+use crate::design::{button, motion};
 use crate::voice::{ParticipantIdentity, SelfView, SpeakingState, StreamPreviews, VoiceCall};
 
 /// Width over height.
@@ -252,7 +252,22 @@ impl VoiceMemberCard {
 }
 
 impl RenderOnce for VoiceMemberCard {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shown = motion::presence(
+            ElementId::from(self.member.connection_id.clone()),
+            true,
+            motion::STANDARD,
+            window,
+            cx,
+        )
+        .unwrap_or(1.);
+        let ring = motion::fade(
+            ElementId::from(self.member.connection_id.clone()),
+            self.speaking,
+            motion::QUICK,
+            window,
+            cx,
+        );
         let t = Tokens::get(cx);
         let card_r = t.radius(Radius::Card);
         let VoiceMember {
@@ -299,7 +314,8 @@ impl RenderOnce for VoiceMemberCard {
             .justify_center()
             .rounded(card_r)
             .bg(t.well)
-            .shadow(vec![t.edge()]);
+            .shadow(vec![t.edge()])
+            .when(shown < 1., |card| card.opacity(shown));
         let card = match self.stream {
             // Fluxer shows the button where the avatar was.
             Some(stream) => {
@@ -315,7 +331,7 @@ impl RenderOnce for VoiceMemberCard {
                 .child(live_badge(cx))
                 .child(stream.action(ink, cx))
             }
-            None => card.child(avatar(&author, self.speaking, cx)),
+            None => card.child(avatar(&author, self.speaking, ring, cx)),
         };
         self.user_menu
             .attach_with_stream(card.child(label), &author, self.show_watch_stream)
@@ -411,8 +427,8 @@ fn paused_notice(ink: Hsla) -> Div {
         )
 }
 
-/// Their avatar, ringed while they speak.
-fn avatar(author: &Author, speaking: bool, cx: &App) -> Div {
+/// Their avatar, ringed while they speak. `ring` fades the ring in and out.
+fn avatar(author: &Author, speaking: bool, ring: f32, cx: &App) -> Div {
     div()
         .relative()
         .size(px(AVATAR))
@@ -421,7 +437,7 @@ fn avatar(author: &Author, speaking: bool, cx: &App) -> Div {
                 .playing(speaking)
                 .size(px(AVATAR)),
         )
-        .when(speaking, |avatar| {
+        .when(ring > 0., |avatar| {
             avatar.child(
                 div()
                     .absolute()
@@ -430,7 +446,7 @@ fn avatar(author: &Author, speaking: bool, cx: &App) -> Div {
                     .size(px(AVATAR + 2. * OUTLINE))
                     .rounded(corner(px(AVATAR + 2. * OUTLINE), cx))
                     .border(px(OUTLINE))
-                    .border_color(Tokens::get(cx).online),
+                    .border_color(Tokens::get(cx).online.opacity(ring)),
             )
         })
 }

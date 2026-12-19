@@ -5,6 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, tooltip::Tooltip};
 use gpui_kit::*;
 
+use crate::design::motion;
 use crate::design::tokens::{Radius, Tokens};
 
 /// A floating pane of glass over the window frost: the content sheet and the
@@ -40,13 +41,37 @@ pub fn press_guard<E: InteractiveElement>(el: E) -> E {
 
 /// A square, borderless icon button that lights up on hover.
 pub fn icon_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
+    icon_button_sized(id, icon, ICON_SIZE, cx)
+}
+
+/// An [`icon_button`] with a larger or smaller icon, its square growing to
+/// match.
+pub fn icon_button_sized(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    icon_size: f32,
+    cx: &App,
+) -> Stateful<Div> {
     let t = Tokens::get(cx);
     let (hover, ink) = (t.hover, t.ink);
-    plain_button(id, icon, cx).hover(move |s| s.bg(hover).text_color(ink))
+    plain_button_sized(id, icon, icon_size, cx).hover(move |s| s.bg(hover).text_color(ink))
 }
 
 /// An icon button with no hover style yet, for callers that set their own.
 pub fn plain_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
+    plain_button_sized(id, icon, ICON_SIZE, cx)
+}
+
+/// The icon size buttons use unless they ask for another.
+const ICON_SIZE: f32 = 16.;
+
+/// A [`plain_button`] with a larger or smaller icon.
+pub fn plain_button_sized(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    icon_size: f32,
+    cx: &App,
+) -> Stateful<Div> {
     let t = Tokens::get(cx);
     press_guard(
         div()
@@ -55,22 +80,42 @@ pub fn plain_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> State
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(30.))
+            .size(px(icon_size + 14.))
             .rounded(t.radius(Radius::Control))
             .text_color(t.ink_muted)
             .cursor_pointer()
             .active(move |s| s.opacity(0.75))
-            .child(Icon::new(icon).size(px(16.))),
+            .child(Icon::new(icon).size(px(icon_size))),
     )
 }
 
-/// Marks a button as switched on, such as a muted mic.
-pub fn toggled(button: Stateful<Div>, on: bool, color: Hsla) -> Stateful<Div> {
-    if on {
-        button.bg(color.opacity(0.16)).text_color(color)
-    } else {
-        button
-    }
+/// Marks a button as switched on, such as a muted mic, easing the tint in
+/// and out. Pass a button with no hover style: this owns it, so hovering a
+/// lit button deepens its tint rather than swapping in the plain hover.
+/// `rest` is the fill the button has while off, which the tint lays over.
+pub fn toggled(
+    button: Stateful<Div>,
+    key: impl Into<ElementId>,
+    on: bool,
+    color: Hsla,
+    rest: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let lit = motion::fade(key, on, motion::STANDARD, window, cx);
+    let t = Tokens::get(cx);
+    let deep = Hsla {
+        l: color.l * 0.82,
+        ..color
+    };
+    let fill = motion::mix(rest, color.opacity(0.16), lit);
+    let hover_fill = motion::mix(motion::mix(rest, t.hover, 1.), color.opacity(0.26), lit);
+    let text = motion::mix(t.ink_muted, color, lit);
+    let hover_text = motion::mix(t.ink, deep, lit);
+    button
+        .bg(fill)
+        .text_color(text)
+        .hover(move |s| s.bg(hover_fill).text_color(hover_text))
 }
 
 /// A plain-text tooltip on any interactive element.

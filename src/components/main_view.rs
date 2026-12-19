@@ -34,6 +34,7 @@ use crate::components::video_overlay::VideoOverlay;
 use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_panel::ShowCall;
 use crate::components::voice_view::VoiceView;
+use crate::design::motion;
 use crate::design::surface::{Tip as _, sheet};
 use crate::design::tokens::GUTTER;
 use crate::design::window_chrome::drag_region;
@@ -193,7 +194,7 @@ impl MainView {
         let voice = cx.new(|_| VoiceMembers::new(me.clone()));
         let directory = cx.new(|_| MemberDirectory::new(auth.session.media().clone()));
         let channels = cx.new(|cx| ChannelList::new(voice.clone(), cx));
-        let dock = cx.new(|_| Dock::new(me.clone(), voice.clone()));
+        let dock = cx.new(|cx| Dock::new(me.clone(), cx));
         let sends = cx.new(|_| SendQueue::new(auth.session.clone(), me.id.clone()));
         let subscriptions = [
             cx.subscribe(&sends, |this, _, event: &SendFinished, _| {
@@ -1097,6 +1098,16 @@ impl MainView {
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let app_shown = self.app_shown(window, cx);
+        // Each page fades in when it opens: keyed by the page, so a new one
+        // starts its own fade.
+        let page: ElementId = match &self.pane {
+            Some(Pane::Chat(OpenChat { view, .. })) => {
+                ("page", view.entity_id().as_u64() as usize).into()
+            }
+            Some(Pane::Voice) => "page-call".into(),
+            None => "page-empty".into(),
+        };
+        let page_shown = motion::presence(page, true, motion::QUICK, window, cx).unwrap_or(1.);
         let pane = match &self.pane {
             Some(Pane::Chat(OpenChat { view: chat, .. })) => {
                 let name = chat.read(cx).name().clone();
@@ -1161,7 +1172,12 @@ impl Render for MainView {
             .flex_1()
             .min_w_0()
             .ml(px(GUTTER))
-            .child(pane);
+            .child(
+                div()
+                    .size_full()
+                    .when(page_shown < 1., |page| page.opacity(page_shown))
+                    .child(pane),
+            );
         // `div().image_cache(...)` keeps the image cache active across
         // `request_layout`, `prepaint`, and `paint` (unlike `image_cache(...)`,
         // which omits `prepaint`), so views rebuilt during prepaint — such as

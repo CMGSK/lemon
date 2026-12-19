@@ -1,6 +1,6 @@
-//! "Voice connected": where your call is and how long it has run, with noise
-//! suppression and hang up; then who is in it, a meter that moves while they
-//! talk, and screen sharing with its stream settings.
+//! "Voice connected": where your call is, how long it has run, a meter that
+//! moves while you talk, and hang up; then noise suppression and screen
+//! sharing with its stream settings.
 //!
 //! Its own view, so speaking changes and the clock re-render the panel, not
 //! the dock.
@@ -12,28 +12,24 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::call_faces::call_faces;
 use crate::components::share_settings_menu;
-use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use crate::design::button;
-use crate::design::surface::{Tip as _, capsule, icon_button, plain_button, toggled};
+use crate::design::surface::{Tip as _, capsule, plain_button, toggled};
 use crate::design::tokens::{Radius, Tokens};
 use crate::design::waveform::Waveform;
 use crate::voice::{CallState, Sharing, VoiceCall, denoise};
 
-const TILE: f32 = 34.;
+const ACTION_HEIGHT: f32 = 30.;
 
 pub struct VoicePanel {
     call: Entity<VoiceCall>,
-    voice: Entity<VoiceMembers>,
     /// The server the call is in, which can differ from the one open.
     guild: SharedString,
-    /// Isolated leaf views so speaking rings, the 1 Hz elapsed clock, and the
+    /// Isolated leaf views so the 1 Hz elapsed clock, and the
     /// 60-144 Hz waveform never re-render the surrounding panel.
     clock: Entity<CallClock>,
-    faces: Entity<CallFaces>,
     waveform: Entity<Waveform>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 2],
 }
 
 struct CallClock {
@@ -84,75 +80,31 @@ impl Render for CallClock {
     }
 }
 
-struct CallFaces {
-    call: Entity<VoiceCall>,
-    voice: Entity<VoiceMembers>,
-    _subs: [Subscription; 3],
-}
-
-impl CallFaces {
-    fn new(call: Entity<VoiceCall>, voice: Entity<VoiceMembers>, cx: &mut Context<Self>) -> Self {
-        let speaking = call.read(cx).speaking_state().clone();
-        let _subs = [
-            cx.observe(&call, |_, _, cx| cx.notify()),
-            cx.observe(&speaking, |_, _, cx| cx.notify()),
-            cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
-                if event.affects_channel(this.call.read(cx).channel_id()) {
-                    cx.notify();
-                }
-            }),
-        ];
-        Self { call, voice, _subs }
-    }
-}
-
-impl Render for CallFaces {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.call.read(cx);
-        let speaking = state.speaking_state().read(cx);
-        let members = self.voice.read(cx).in_call(state);
-        call_faces(&members, speaking, cx)
-    }
-}
-
 /// Asks to show the call in the content sheet.
 pub struct ShowCall;
 
 impl EventEmitter<ShowCall> for VoicePanel {}
 
 impl VoicePanel {
-    pub fn new(
-        call: Entity<VoiceCall>,
-        voice: Entity<VoiceMembers>,
-        guild: SharedString,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(call: Entity<VoiceCall>, guild: SharedString, cx: &mut Context<Self>) -> Self {
         let clock = cx.new(|cx| CallClock::new(call.clone(), cx));
-        let faces = cx.new(|cx| CallFaces::new(call.clone(), voice.clone(), cx));
-        let waveform = cx.new(|_| Waveform::new(9, 16., "voice-panel-wave"));
+        let waveform = cx.new(|_| Waveform::new(5, 14., "voice-panel-wave"));
         let speaking = call.read(cx).speaking_state().clone();
         let subscriptions = [
             cx.observe(&call, |this, _, cx| {
                 this.sync_waveform(cx);
                 cx.notify();
             }),
-            // Speaking updates only drive the waveform leaf view; `CallFaces`
-            // observes `speaking` directly, so `VoicePanel` stays clean.
+            // Speaking updates only drive the waveform leaf view, so
+            // `VoicePanel` stays clean.
             cx.observe(&speaking, |this, _, cx| {
                 this.sync_waveform(cx);
-            }),
-            cx.subscribe(&voice, |this, _, event: &VoiceMembersChanged, cx| {
-                if event.affects_channel(this.call.read(cx).channel_id()) {
-                    this.sync_waveform(cx);
-                }
             }),
         ];
         let this = Self {
             call,
-            voice,
             guild,
             clock,
-            faces,
             waveform,
             _subscriptions: subscriptions,
         };
@@ -160,20 +112,21 @@ impl VoicePanel {
         this
     }
 
+    /// The meter moves only while you talk, and never while you're muted.
     fn sync_waveform(&self, cx: &mut Context<Self>) {
         let state = self.call.read(cx);
         let speaking = state.speaking_state().read(cx);
-        let members = self.voice.read(cx).in_call(state);
-        let talking = members
-            .iter()
-            .any(|member| speaking.contains(&member.connection_id));
+        let talking = !state.muted()
+            && state
+                .connected_connection_id()
+                .is_some_and(|me| speaking.contains(me));
         self.waveform
             .update(cx, |waveform, cx| waveform.set_talking(talking, cx));
     }
 }
 
 impl Render for VoicePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
         let state = self.call.read(cx);
         let (title, color, icon) = match state.state() {
@@ -181,6 +134,7 @@ impl Render for VoicePanel {
             CallState::Live(_) => ("Voice connected", t.online, IconName::SignalHigh),
             CallState::Failed(_) => ("Couldn't connect", t.danger, IconName::SignalLow),
         };
+        let live = matches!(state.state(), CallState::Live(_));
         let detail = match state.state() {
             CallState::Failed(error) => error.clone(),
             _ => format!("{} / {}", state.name(), self.guild).into(),
@@ -194,22 +148,35 @@ impl Render for VoicePanel {
         let (danger, hover) = (t.danger, t.hover);
         let (share, leave) = (self.call.clone(), self.call.clone());
 
-        let header = div()
+        // A live call shows its meter where the signal would be.
+        let badge = div()
             .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(32.))
+            .rounded(t.radius(Radius::Control))
+            .bg(color.opacity(0.16))
+            .text_color(color)
+            .map(|badge| match live {
+                true => badge.child(self.waveform.clone()),
+                false => badge.child(Icon::new(icon).size(px(16.))),
+            });
+
+        let place = div()
+            .id("show-call")
+            .flex()
+            .flex_1()
+            .min_w_0()
             .items_center()
             .gap(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(32.))
-                    .rounded(t.radius(Radius::Control))
-                    .bg(color.opacity(0.16))
-                    .text_color(color)
-                    .child(Icon::new(icon).size(px(16.))),
-            )
+            .p(px(4.))
+            .rounded(t.radius(Radius::Control))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tip("Show call")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCall)))
+            .child(badge)
             .child(
                 div()
                     .flex()
@@ -219,16 +186,19 @@ impl Render for VoicePanel {
                     .child(
                         div()
                             .flex()
-                            .items_baseline()
+                            .items_center()
                             .gap(px(6.))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(color)
                                     .child(title),
                             )
-                            .child(self.clock.clone()),
+                            .child(div().flex_none().child(self.clock.clone())),
                     )
                     .child(
                         div()
@@ -237,12 +207,25 @@ impl Render for VoicePanel {
                             .truncate()
                             .child(detail),
                     ),
-            )
+            );
+
+        let header = div().flex().items_center().gap(px(4.)).child(place).child(
+            plain_button("hang-up", IconName::PhoneOff, cx)
+                .hover(move |s| s.bg(danger.opacity(0.16)).text_color(danger))
+                .tip("Disconnect")
+                .on_click(move |_, _, cx| leave.update(cx, |call, cx| call.leave(cx))),
+        );
+
+        let actions = div()
+            .flex()
+            .gap(px(6.))
             .child(
-                toggled(
-                    icon_button("noise-suppression", IconName::AudioWaveform, cx),
+                action(
+                    "noise-suppression",
+                    IconName::AudioWaveform,
                     suppress,
-                    t.online,
+                    window,
+                    cx,
                 )
                 .tip(if suppress {
                     "Noise suppression on"
@@ -255,90 +238,71 @@ impl Render for VoicePanel {
                 })),
             )
             .child(
-                plain_button("hang-up", IconName::PhoneOff, cx)
-                    .hover(move |s| s.bg(danger.opacity(0.16)).text_color(danger))
-                    .tip("Disconnect")
-                    .on_click(move |_, _, cx| leave.update(cx, |call, cx| call.leave(cx))),
+                action(
+                    "share-tile",
+                    if share_on {
+                        IconName::ScreenShareOff
+                    } else {
+                        IconName::ScreenShare
+                    },
+                    share_on,
+                    window,
+                    cx,
+                )
+                .tip(match sharing {
+                    Some(Sharing::Live) => "Stop sharing",
+                    Some(Sharing::Starting) => "Cancel sharing",
+                    _ => "Share screen",
+                })
+                // Sharing waits for the call to go live.
+                .when(sharing.is_none(), |tile| tile.opacity(0.45))
+                .on_click(move |_, _, cx| {
+                    share.update(cx, |call, cx| {
+                        if share_on {
+                            call.stop_sharing(cx);
+                        } else {
+                            call.share(cx);
+                        }
+                    })
+                }),
+            )
+            .child(
+                capsule(div(), cx)
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .h(px(ACTION_HEIGHT))
+                    .rounded(Tokens::get(cx).radius(Radius::Control))
+                    .child(share_settings_menu::button(&self.call)),
             );
-
-        let room = div()
-            .id("show-call")
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(8.))
-            .h(px(TILE))
-            .px(px(6.))
-            .rounded(t.radius(Radius::Control))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .tip("Show call")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCall)))
-            .child(self.faces.clone())
-            .child(div().flex_1())
-            .child(self.waveform.clone());
 
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(10.))
-            .pb(px(10.))
+            .gap(px(6.))
+            .p(px(6.))
+            .pb(px(8.))
             .child(header)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(room)
-                    .child(
-                        tile(
-                            "share-tile",
-                            if share_on {
-                                IconName::ScreenShareOff
-                            } else {
-                                IconName::ScreenShare
-                            },
-                            share_on,
-                            cx,
-                        )
-                        .tip(match sharing {
-                            Some(Sharing::Live) => "Stop sharing",
-                            Some(Sharing::Starting) => "Cancel sharing",
-                            _ => "Share screen",
-                        })
-                        // Sharing waits for the call to go live.
-                        .when(sharing.is_none(), |tile| tile.opacity(0.45))
-                        .on_click(move |_, _, cx| {
-                            share.update(cx, |call, cx| {
-                                if share_on {
-                                    call.stop_sharing(cx);
-                                } else {
-                                    call.share(cx);
-                                }
-                            })
-                        }),
-                    )
-                    .child(
-                        capsule(div(), cx)
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(TILE))
-                            .rounded(t.radius(Radius::Control))
-                            .child(share_settings_menu::button(&self.call)),
-                    ),
-            )
+            .child(div().px(px(4.)).child(actions))
     }
 }
 
-/// A quick tile: a lit capsule that turns green while its switch is on.
-fn tile(id: &'static str, icon: IconName, on: bool, cx: &App) -> Stateful<Div> {
-    let online = Tokens::get(cx).online;
-    let tile = button::icon_tile(id, icon, cx).size(px(TILE));
-    toggled(tile, on, online)
+/// One of the call's equal-width actions: a lit capsule that turns green
+/// while its switch is on.
+fn action(
+    id: &'static str,
+    icon: IconName,
+    on: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let t = Tokens::get(cx);
+    let (online, rest) = (t.online, t.capsule);
+    let tile = button::plain_tile(id, icon, cx)
+        .flex_1()
+        .h(px(ACTION_HEIGHT));
+    toggled(tile, id, on, online, rest, window, cx)
 }
 
 /// `m:ss`, or `h:mm:ss` past an hour.

@@ -1,15 +1,18 @@
 mod category_header;
 mod channel_icon;
 mod channel_row;
+mod fold;
 mod guild_header;
 mod voice_member_row;
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, GuildId, PermissionOverwrite};
@@ -19,11 +22,13 @@ use crate::components::profile_trigger::{ProfileHandler, ProfileRequested, emit_
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::voice_members::{VoiceMember, VoiceMembers, VoiceMembersChanged};
 use crate::design::glide::Glide;
+use crate::design::motion;
 use crate::design::tokens::{Radius, Tokens};
 use crate::prefetch::{self, Pointing};
 use crate::voice::{CallState, VoiceCall};
 use category_header::CategoryHeader;
-use channel_row::ChannelRow;
+use channel_row::{ChannelRow, ROW_GAP};
+use fold::Fold;
 use guild_header::GuildHeader;
 use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 
@@ -58,7 +63,25 @@ struct GuildView {
     list_state: ListState,
     /// The channels have scrolled off the top, so the banner folds away.
     banner_folded: bool,
+    /// A category opening or closing.
+    fold: Option<Fold>,
     _load: Option<Task<()>>,
+}
+
+impl GuildView {
+    /// The flat rows under category `index`, up to the next category.
+    fn category_rows(&self, index: usize) -> Range<usize> {
+        let is_header = |row: &FlatRow, at: Option<usize>| matches!(row, FlatRow::Category { index, .. } if at.is_none_or(|at| *index == at));
+        let Some(header) = self.rows.iter().position(|row| is_header(row, Some(index))) else {
+            return 0..0;
+        };
+        let start = header + 1;
+        let end = self.rows[start..]
+            .iter()
+            .position(|row| is_header(row, None))
+            .map_or(self.rows.len(), |offset| start + offset);
+        start..end
+    }
 }
 
 enum FlatRow {
@@ -84,6 +107,17 @@ enum FlatRow {
 }
 
 impl FlatRow {
+    /// The row's full height with its gap, for rows a fold can shrink.
+    fn height(&self) -> f32 {
+        ROW_GAP
+            + match self {
+                FlatRow::Category { .. } | FlatRow::Channel { .. } => channel_row::ROW_HEIGHT,
+                FlatRow::LiveVoiceMember(_) | FlatRow::VoiceMember(_) => {
+                    voice_member_row::ROW_HEIGHT
+                }
+            }
+    }
+
     /// Whether `self` and `other` render identically in `ChannelList`'s list
     /// without re-splicing. `LiveVoiceMember` rows sync and notify themselves
     /// directly, so matching entity ids means the outer list row is unchanged.
@@ -217,6 +251,7 @@ impl ChannelList {
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
             banner_folded: false,
+            fold: None,
             _load: None,
         });
         let load = prefetch::deliver(self, tree, cx, |this, result, cx| {
@@ -393,13 +428,58 @@ impl ChannelList {
         cx.notify();
     }
 
+    /// Opening adds the rows at once and grows them in. Closing keeps them
+    /// while they shrink away, and `drive_fold` drops them after.
     fn toggle_category(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(guild) = &mut self.guild {
-            if !guild.collapsed.remove(&index) {
+        let Some(guild) = &mut self.guild else {
+            return;
+        };
+        let opening = guild.collapsed.remove(&index);
+        if opening {
+            self.rebuild_rows(cx);
+        } else {
+            // Settle a running fold first. The rows stay until this one ends,
+            // so the category counts as collapsed only after the rebuild.
+            if guild.fold.take().is_some() {
+                self.rebuild_rows(cx);
+            }
+            if let Some(guild) = &mut self.guild {
                 guild.collapsed.insert(index);
             }
+        }
+        let Some(guild) = &mut self.guild else {
+            return;
+        };
+        let rows = guild.category_rows(index);
+        if let Some(FlatRow::Category { collapsed, .. }) = rows
+            .start
+            .checked_sub(1)
+            .and_then(|header| guild.rows.get_mut(header))
+        {
+            *collapsed = !opening;
+        }
+        guild.fold = Some(Fold::new(rows, opening));
+        cx.notify();
+    }
+
+    /// Re-lays out a running fold's rows each frame, and drops a closed
+    /// category's rows once they have shrunk away.
+    fn drive_fold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(guild) = &mut self.guild else {
+            return;
+        };
+        let Some(fold) = &guild.fold else {
+            return;
+        };
+        let header = fold.rows.start.saturating_sub(1);
+        guild.list_state.remeasure_items(header..fold.rows.end);
+        if fold.progress(window, cx) < 1. {
+            return;
+        }
+        let closed = !fold.opening;
+        guild.fold = None;
+        if closed {
             self.rebuild_rows(cx);
-            cx.notify();
         }
     }
 
@@ -410,6 +490,8 @@ impl ChannelList {
             self.live_rows.clear();
             return false;
         };
+        // Rows move under a running fold, so it ends here.
+        guild.fold = None;
         let Loadable::Loaded(tree) = &guild.channels else {
             let old_len = guild.list_state.item_count();
             guild.rows.clear();
@@ -673,9 +755,26 @@ impl ChannelList {
                 let weak = cx.weak_entity();
                 let on_profile = emit_from(weak.clone());
                 let glide = glide.clone();
-                let rows = list(guild.list_state.clone(), move |index, _, cx| {
-                    view.read(cx)
-                        .render_flat_row(index, &weak, &on_profile, &glide)
+                let rows = list(guild.list_state.clone(), move |index, window, cx| {
+                    let this = view.read(cx);
+                    let row = this.render_flat_row(index, &weak, &on_profile, &glide);
+                    let Some(guild) = &this.guild else {
+                        return row;
+                    };
+                    let Some(shown) = guild
+                        .fold
+                        .as_ref()
+                        .and_then(|fold| fold.shown(&guild.rows, index, window, cx))
+                    else {
+                        return row;
+                    };
+                    // Folding rows grow or shrink in place as they fade.
+                    div()
+                        .h(px(guild.rows[index].height() * shown))
+                        .overflow_hidden()
+                        .opacity(shown)
+                        .child(row)
+                        .into_any_element()
                 })
                 .size_full()
                 .py_2();
@@ -691,14 +790,24 @@ impl ChannelList {
 }
 
 impl Render for ChannelList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         if let Some(counter) = &self.render_count {
             counter.fetch_add(1, Ordering::Relaxed);
         }
+        self.drive_fold(window, cx);
         let Some(guild) = &self.guild else {
             return div().size_full();
         };
+        // Another server's channels fade in over the last one's.
+        let shown = motion::presence(
+            SharedString::from(format!("channels-shown-{}", guild.id.as_str())),
+            true,
+            motion::QUICK,
+            window,
+            cx,
+        )
+        .unwrap_or(1.);
         let glide = self.glide.clone().scrolled_by(&guild.list_state);
         let body = self.render_body(guild, &glide, cx);
         // Keyed by guild, so the capsule appears on another server's channel
@@ -715,6 +824,7 @@ impl Render for ChannelList {
             .size_full()
             .flex()
             .flex_col()
+            .when(shown < 1., |list| list.opacity(shown))
             .child(
                 GuildHeader::new(guild.name.clone(), guild.banner.clone())
                     .folded(guild.banner_folded),
@@ -894,6 +1004,7 @@ mod bench {
                         rows: Vec::new(),
                         list_state: ListState::new(0, ListAlignment::Top, px(200.)),
                         banner_folded: false,
+                        fold: None,
                         _load: None,
                     });
                     list.rebuild_rows(cx);

@@ -11,6 +11,7 @@ use super::clip_frame::ClipFrame;
 use super::embed::EmbedView;
 use super::embed_card::EmbedCard;
 use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
+use super::row_motion::Pose;
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
 use crate::components::context_menu::{UserMenu, message_menu};
 use crate::components::emoji_text::EmojiText;
@@ -18,6 +19,7 @@ use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
 use crate::components::{ClickHandler, HoverHandler};
 use crate::design::button;
+use crate::design::motion;
 use crate::design::tokens::{Radius, Tokens};
 
 /// The avatar, and the gutter follow-ups keep free under it.
@@ -48,7 +50,8 @@ pub struct MessageRow {
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
     on_profile: Option<ProfileHandler>,
-    user_menu: UserMenu,
+    /// Where its send motions stand: the text firming, the failure fading in.
+    pose: Pose,
 }
 
 enum Status {
@@ -88,7 +91,7 @@ impl MessageRow {
             on_hover: None,
             on_image_preview: None,
             on_profile: None,
-            user_menu,
+            pose: Pose::SETTLED,
         }
     }
 
@@ -99,6 +102,11 @@ impl MessageRow {
 
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
+        self
+    }
+
+    pub fn pose(mut self, pose: Pose) -> Self {
+        self.pose = pose;
         self
     }
 
@@ -175,7 +183,8 @@ impl RenderOnce for MessageRow {
             Body::Text(content) => body_text()
                 .text_color(match self.status {
                     Status::Sending => faint,
-                    Status::Sent | Status::Failed(_) => ink.opacity(0.88),
+                    Status::Sent => motion::mix(faint, ink.opacity(0.88), self.pose.settle),
+                    Status::Failed(_) => ink.opacity(0.88),
                 })
                 .child(EmojiText::message("content", content).selectable(self.order)),
             Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
@@ -234,6 +243,7 @@ impl RenderOnce for MessageRow {
                     .gap_2()
                     .text_xs()
                     .text_color(danger)
+                    .opacity(self.pose.fail)
                     .child(format!("Couldn't send. {error}"))
                     .when_some(self.on_retry, |this, on_retry| {
                         this.child(

@@ -4,6 +4,7 @@ use gpui_kit::*;
 
 use crate::components::ClickHandler;
 use crate::components::emoji_text::EmojiText;
+use crate::design::motion;
 use crate::design::tokens::Tokens;
 
 #[derive(IntoElement)]
@@ -31,14 +32,21 @@ impl CategoryHeader {
 }
 
 impl RenderOnce for CategoryHeader {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The chevron turns from down to right as the category folds.
+        let folded = motion::ease(
+            self.id.clone(),
+            self.collapsed,
+            motion::STANDARD,
+            window,
+            cx,
+        );
         let t = Tokens::get(cx);
         let ink = t.ink_muted;
-        let chevron = if self.collapsed {
-            IconName::ChevronRight
-        } else {
-            IconName::ChevronDown
-        };
+        let chevron = Icon::new(IconName::ChevronDown)
+            .size_3()
+            .flex_none()
+            .rotate(radians(-std::f32::consts::FRAC_PI_2 * folded));
         // Spacing above is padding on a wrapper, not a margin: `list()` measures
         // each row as a layout root, which drops the root's own margin.
         div().pt(px(14.)).child(
@@ -58,7 +66,7 @@ impl RenderOnce for CategoryHeader {
                 .hover(move |this| this.text_color(ink))
                 .cursor_pointer()
                 .child(div().truncate().child(EmojiText::new(self.name)))
-                .child(Icon::new(chevron).size_3().flex_none())
+                .child(chevron)
                 .on_click(self.on_toggle),
         )
     }

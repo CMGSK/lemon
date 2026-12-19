@@ -5,6 +5,7 @@
 use gpui_kit::component::{Sizable as _, h_flex, spinner::Spinner};
 use gpui_kit::*;
 
+use crate::design::motion;
 use crate::design::tokens::Tokens;
 
 pub(super) struct HistoryPill {
@@ -25,14 +26,18 @@ impl HistoryPill {
 }
 
 impl Render for HistoryPill {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.shown {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Drops in and fades as loading starts, and back out as it ends.
+        let Some(shown) =
+            motion::presence("history-pill", self.shown, motion::STANDARD, window, cx)
+        else {
             return Empty.into_any_element();
-        }
+        };
         let t = Tokens::get(cx);
         h_flex()
             .absolute()
-            .top_2()
+            .top(px(8. * shown - 4. * (1. - shown)))
+            .opacity(shown)
             .left_0()
             .right_0()
             .justify_center()

@@ -7,23 +7,26 @@ use gpui_kit::*;
 
 use crate::components::chat::Author;
 use crate::components::user_dock::UserDock;
-use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_panel::{ShowCall, VoicePanel};
+use crate::design::motion;
 use crate::design::tokens::{GUTTER, Radius, Tokens};
-use crate::voice::VoiceCall;
+use crate::voice::{VoiceCall, VoiceSwitches};
 
 pub struct Dock {
     me: Author,
-    voice: Entity<VoiceMembers>,
     call: Option<DockedCall>,
+    _switches: Subscription,
 }
 
+/// Room the call card may take while it grows in or folds away: a little more
+/// than it needs, so it never clips at rest.
+const CALL_CARD_ROOM: f32 = 110.;
+
 struct DockedCall {
-    call: Entity<VoiceCall>,
     panel: Entity<VoicePanel>,
-    muted: bool,
-    deafened: bool,
-    _subscriptions: [Subscription; 2],
+    /// False once you hang up: the card stays until it has folded away.
+    joined: bool,
+    _show: Subscription,
 }
 
 /// Asks to open settings.
@@ -33,11 +36,12 @@ impl EventEmitter<SettingsRequested> for Dock {}
 impl EventEmitter<ShowCall> for Dock {}
 
 impl Dock {
-    pub fn new(me: Author, voice: Entity<VoiceMembers>) -> Self {
+    pub fn new(me: Author, cx: &mut Context<Self>) -> Self {
         Self {
             me,
-            voice,
             call: None,
+            // The mic and headphone switches in the user row.
+            _switches: cx.observe_global::<VoiceSwitches>(|_, cx| cx.notify()),
         }
     }
 
@@ -47,43 +51,35 @@ impl Dock {
         call: Option<(Entity<VoiceCall>, SharedString)>,
         cx: &mut Context<Self>,
     ) {
-        self.call = call.map(|(call, guild)| {
-            let voice = self.voice.clone();
-            let panel = cx.new(|cx| VoicePanel::new(call.clone(), voice, guild, cx));
-            let (muted, deafened) = {
-                let state = call.read(cx);
-                (state.muted(), state.deafened())
-            };
-            DockedCall {
-                _subscriptions: [
-                    // Mute and deafen in the user row follow the call; ignore
-                    // unrelated call updates so `Dock` doesn't re-render.
-                    cx.observe(&call, |this, call, cx| {
-                        let Some(docked) = &mut this.call else {
-                            return;
-                        };
-                        let state = call.read(cx);
-                        let (muted, deafened) = (state.muted(), state.deafened());
-                        if docked.muted != muted || docked.deafened != deafened {
-                            docked.muted = muted;
-                            docked.deafened = deafened;
-                            cx.notify();
-                        }
-                    }),
-                    cx.subscribe(&panel, |_, _, _: &ShowCall, cx| cx.emit(ShowCall)),
-                ],
-                call,
-                panel,
-                muted,
-                deafened,
+        match call {
+            Some((call, guild)) => {
+                let panel = cx.new(|cx| VoicePanel::new(call.clone(), guild, cx));
+                self.call = Some(DockedCall {
+                    _show: cx.subscribe(&panel, |_, _, _: &ShowCall, cx| cx.emit(ShowCall)),
+                    panel,
+                    joined: true,
+                });
             }
-        });
+            None => {
+                if let Some(docked) = &mut self.call {
+                    docked.joined = false;
+                }
+            }
+        }
         cx.notify();
     }
 }
 
 impl Render for Dock {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The call card grows in when you join and folds away when you leave.
+        let shown = self.call.as_ref().and_then(|docked| {
+            motion::presence("dock-call", docked.joined, motion::EXPRESSIVE, window, cx)
+        });
+        if shown.is_none() {
+            self.call = None;
+        }
+        let in_voice = self.call.as_ref().is_some_and(|docked| docked.joined);
         let t = Tokens::get(cx);
         // A filled bar inside the sidebar panel: no frame or lift of its own.
         div()
@@ -92,13 +88,20 @@ impl Render for Dock {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .when_some(self.call.as_ref(), |dock, docked| {
-                dock.child(docked.panel.clone())
-                    .child(div().h(px(1.)).mx(px(10.)).bg(t.hairline))
+            .when_some(self.call.as_ref().zip(shown), |dock, (docked, shown)| {
+                dock.child(
+                    div()
+                        .flex_none()
+                        .max_h(px(CALL_CARD_ROOM * shown))
+                        .overflow_hidden()
+                        .opacity(shown)
+                        .child(docked.panel.clone())
+                        .child(div().h(px(1.)).mx(px(10.)).bg(t.hairline)),
+                )
             })
             .child(UserDock::new(
                 self.me.clone(),
-                self.call.as_ref().map(|docked| docked.call.clone()),
+                in_voice,
                 cx.listener(|_, _, _, cx| cx.emit(SettingsRequested)),
             ))
     }

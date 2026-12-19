@@ -6,6 +6,7 @@ pub mod button;
 pub mod glide;
 pub mod hue;
 mod lemon;
+pub mod motion;
 pub mod segmented;
 pub mod surface;
 pub mod switch;

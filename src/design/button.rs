@@ -112,14 +112,18 @@ pub fn tinted_with_icon(
     )
 }
 
+/// An icon tile with no hover style yet, for callers that set their own.
+pub fn plain_tile(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
+    capsule(plain_button(id, icon, cx), cx)
+        .flex_none()
+        .rounded(Tokens::get(cx).radius(Radius::Control))
+}
+
 /// A raised square icon tile (e.g. voice call quick controls).
 pub fn icon_tile(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
     let t = Tokens::get(cx);
     let (hover_bg, ink) = (t.capsule.blend(t.hover), t.ink);
-    capsule(plain_button(id, icon, cx), cx)
-        .flex_none()
-        .rounded(t.radius(Radius::Control))
-        .hover(move |s| s.bg(hover_bg).text_color(ink))
+    plain_tile(id, icon, cx).hover(move |s| s.bg(hover_bg).text_color(ink))
 }
 
 fn raised_shell(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
