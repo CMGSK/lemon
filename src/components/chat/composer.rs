@@ -1,4 +1,3 @@
-use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -13,6 +12,7 @@ use gpui_kit::*;
 
 use super::attachment_tray::{Tile, TrayBounds, Well, attachment_tray};
 use super::clipboard;
+use super::composer_markdown::{self, Look};
 use super::draft_attachment::DraftAttachment;
 use super::lemon_phrase::wish;
 use super::mention::Named;
@@ -26,7 +26,6 @@ use crate::design::button;
 use crate::design::surface::{Tip as _, icon_button_sized};
 use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 use crate::link_rewrite::rewrite;
-use crate::markup::link;
 use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
 
@@ -49,17 +48,7 @@ pub struct Composer {
     mentions: Option<Mentions>,
     /// The text's length in bytes, to tell typing from deleting.
     typed: usize,
-    /// Last applied decoration signature so plain typing skips redundant
-    /// `TextareaState::set_decorations` updates on every keystroke.
-    last_decorations: DecorationsCache,
     _input_events: Subscription,
-}
-
-#[derive(PartialEq)]
-enum DecorationsCache {
-    Empty,
-    Wish(usize),
-    Links(Vec<Range<usize>>, Hsla),
 }
 
 struct AttachmentTray {
@@ -338,7 +327,6 @@ impl Composer {
             attachment_error: None,
             mentions: None,
             typed: 0,
-            last_decorations: DecorationsCache::Empty,
             _input_events: input_events,
         }
     }
@@ -405,40 +393,13 @@ impl Composer {
         }
     }
 
-    /// Tints the draft's links the color they take once sent, or lights the
-    /// whole draft up lemon yellow when it says the Lemon mode words.
+    /// Styles the draft's markdown and links the way they read once sent, or
+    /// lights the whole draft up lemon yellow when it says the Lemon mode words.
     fn decorate(&mut self, value: &str, lemon: bool, cx: &mut Context<Self>) {
-        let next = if wish(value, lemon).is_some() {
-            DecorationsCache::Wish(value.len())
-        } else if value.contains("://") || value.contains("www.") {
-            let ranges = link::ranges(value);
-            if ranges.is_empty() {
-                DecorationsCache::Empty
-            } else {
-                DecorationsCache::Links(ranges, Tokens::get(cx).link)
-            }
-        } else {
-            DecorationsCache::Empty
+        let decorations = match wish(value, lemon) {
+            Some(_) => vec![TextDecoration::new(0..value.len(), LEMON_WORDS)],
+            None => composer_markdown::decorations(value, &Look::new(Tokens::get(cx))),
         };
-        if self.last_decorations == next {
-            return;
-        }
-        let decorations = match &next {
-            DecorationsCache::Empty => Vec::new(),
-            DecorationsCache::Wish(len) => vec![TextDecoration::new(0..*len, LEMON_WORDS)],
-            DecorationsCache::Links(ranges, color) => {
-                let link_style = HighlightStyle {
-                    color: Some(*color),
-                    ..Default::default()
-                };
-                ranges
-                    .iter()
-                    .cloned()
-                    .map(|range| TextDecoration::new(range, link_style))
-                    .collect()
-            }
-        };
-        self.last_decorations = next;
         self.input
             .update(cx, |input, cx| input.set_decorations(decorations, cx));
     }
