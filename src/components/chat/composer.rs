@@ -13,7 +13,6 @@ use gpui_kit::*;
 
 use super::attachment_tray::{Tile, TrayBounds, Well, attachment_tray};
 use super::clipboard;
-use super::composer_caret::ComposerCaret;
 use super::draft_attachment::DraftAttachment;
 use super::lemon_phrase::wish;
 use super::mention::Named;
@@ -38,8 +37,6 @@ pub struct Composer {
     /// doesn't re-render `Composer` (`InputGroup`, `Textarea`, buttons) at
     /// 60–144 FPS.
     tray: Entity<AttachmentTray>,
-    /// Our own gliding caret, painted over the text field.
-    caret: Entity<ComposerCaret>,
     /// Whether files from outside are being dragged over the window.
     files_dragged: bool,
     /// Where dropped files that are still loading were let go, in tray space.
@@ -328,10 +325,8 @@ impl Composer {
             }
         })
         .detach();
-        let caret = cx.new(|cx| ComposerCaret::new(input.clone(), cx));
         Self {
             input,
-            caret,
             attachments: Vec::new(),
             tray,
             files_dragged: false,
@@ -854,7 +849,6 @@ impl Render for Composer {
             }))
             .capture_action(cx.listener(|this, _: &Escape, _, cx| this.dismiss_mentions(cx)))
             .child(input)
-            .child(self.caret.clone())
             .children(picker);
         v_flex()
             .w_full()

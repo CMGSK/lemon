@@ -7,7 +7,6 @@ mod clip_controls;
 mod clip_frame;
 pub(super) mod clipboard;
 mod composer;
-mod composer_caret;
 mod content;
 mod day_divider;
 mod draft_attachment;
