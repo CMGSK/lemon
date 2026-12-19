@@ -141,11 +141,12 @@ impl Convert<'_> {
             ),
             B::Code(code) => Block::Code {
                 language: code.language.clone().map(Into::into),
+                // Four spaces a tab, so indented code keeps its shape.
                 text: code
                     .text
                     .strip_suffix('\n')
                     .unwrap_or(&code.text)
-                    .to_owned()
+                    .replace('\t', "    ")
                     .into(),
             },
             B::Spoiler { blocks, .. } => {
@@ -385,6 +386,16 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn code_tabs_become_four_spaces() {
+        let document = read("```\n\tx\n```");
+
+        let [Block::Code { text, .. }] = &*document.blocks else {
+            panic!("{document:?}");
+        };
+        assert_eq!(text.as_ref(), "    x");
     }
 
     #[test]
