@@ -403,6 +403,9 @@ impl ChannelList {
         };
         guild.restore = None;
         if guild.selected.as_ref() == Some(&channel.id) {
+            if channel.kind == ChannelKind::Voice {
+                cx.emit(channel);
+            }
             return;
         }
         let previous = guild.selected.replace(channel.id.clone());
@@ -690,7 +693,9 @@ impl ChannelList {
                     kind,
                     ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Voice
                 );
-                if !opens || *selected {
+                // A selected voice channel still joins: after leaving its
+                // call it stays open, ready to join again.
+                if !opens || (*selected && *kind != ChannelKind::Voice) {
                     return row.into_any_element();
                 }
                 let selection = ChannelSelected {

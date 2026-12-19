@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::*;
 
 use crate::components::ClickHandler;
+use crate::components::avatar_tint::avatar_tint;
 use crate::components::chat::Author;
 use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
@@ -268,8 +269,26 @@ impl RenderOnce for VoiceMemberCard {
             window,
             cx,
         );
+        let tint = avatar_tint(
+            &self.member.author.name,
+            self.member.author.avatar.as_ref(),
+            window,
+            cx,
+        );
+        // The tile takes its avatar's colour, eased in once the picture loads.
+        let tinted = motion::fade(
+            ElementId::NamedChild(
+                Arc::new(ElementId::from(self.member.connection_id.clone())),
+                "tint".into(),
+            ),
+            tint.is_some(),
+            motion::STANDARD,
+            window,
+            cx,
+        );
         let t = Tokens::get(cx);
         let card_r = t.radius(Radius::Card);
+        let fill = tint.map_or(t.well, |tint| motion::mix(t.well, tint, tinted));
         let VoiceMember {
             connection_id,
             author,
@@ -313,7 +332,7 @@ impl RenderOnce for VoiceMemberCard {
             .items_center()
             .justify_center()
             .rounded(card_r)
-            .bg(t.well)
+            .bg(fill)
             .shadow(vec![t.edge()])
             .when(shown < 1., |card| card.opacity(shown));
         let card = match self.stream {

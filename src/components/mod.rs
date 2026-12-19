@@ -1,3 +1,4 @@
+mod avatar_tint;
 mod call_controls;
 pub mod channel_list;
 pub mod chat;
@@ -38,6 +39,7 @@ mod stream_volume;
 pub mod user_avatar;
 mod user_dock;
 mod video_overlay;
+mod voice_lobby;
 mod voice_member_card;
 mod voice_members;
 mod voice_panel;

@@ -3,6 +3,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::api::{
@@ -31,6 +32,7 @@ use crate::components::sidebar_resize::{self, SidebarDrag};
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::stream_pip::{ExpandPip, StreamPip};
 use crate::components::video_overlay::VideoOverlay;
+use crate::components::voice_lobby::{LobbyChannel, VoiceLobby};
 use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_panel::ShowCall;
 use crate::components::voice_view::VoiceView;
@@ -108,6 +110,8 @@ enum Pane {
     Chat(OpenChat),
     /// Shows the call.
     Voice,
+    /// A voice channel we are not in, kept open after leaving its call.
+    Lobby(Entity<VoiceLobby>),
 }
 
 struct OpenChat {
@@ -527,6 +531,16 @@ impl MainView {
             cx.notify();
             return;
         }
+        let channel = LobbyChannel {
+            id: channel.id.clone(),
+            name: channel.name.clone(),
+            bitrate: channel.bitrate,
+        };
+        self.join(channel, window, cx);
+    }
+
+    /// Joins the voice `channel`, unless already in it, and shows the call.
+    fn join(&mut self, channel: LobbyChannel, window: &mut Window, cx: &mut Context<Self>) {
         // A second view of the joined channel would rejoin it, and the old
         // view's leave, sent on release, would then disconnect both.
         let joined = self
@@ -538,8 +552,8 @@ impl MainView {
                 return;
             };
             let (gateway, session) = (&self.gateway, self.session.clone());
-            let (id, name) = (channel.id.clone(), channel.name.clone());
-            let limits = self.limits.for_call(&guild, channel.bitrate);
+            let LobbyChannel { id, name, bitrate } = channel;
+            let limits = self.limits.for_call(&guild, bitrate);
             let call =
                 cx.new(|cx| VoiceCall::new(gateway, session, guild.clone(), id, name, limits, cx));
             let voice = self.voice.clone();
@@ -555,7 +569,7 @@ impl MainView {
                     .self_hosted()
                     .then(|| self.watch_instance_limits(cx)),
                 guild,
-                channel_bitrate: channel.bitrate,
+                channel_bitrate: bitrate,
                 call,
                 view,
                 pip,
@@ -587,12 +601,32 @@ impl MainView {
         cx.notify();
     }
 
+    /// Leaving the call on screen keeps its channel open, ready to join again.
     fn leave(&mut self, cx: &mut Context<Self>) {
+        let left = self
+            .call
+            .as_ref()
+            .filter(|_| matches!(self.pane, Some(Pane::Voice)))
+            .map(|call| {
+                let voice = call.call.read(cx);
+                LobbyChannel {
+                    id: voice.channel_id().clone(),
+                    name: voice.name().clone(),
+                    bitrate: call.channel_bitrate,
+                }
+            });
         self.replace_call(None, cx);
-        if matches!(self.pane, Some(Pane::Voice)) {
-            self.pane = None;
-            self.channels
-                .update(cx, |channels, cx| channels.set_selected(None, cx));
+        if let Some(channel) = left {
+            let (voice, this) = (self.voice.clone(), cx.weak_entity());
+            let on_join = Rc::new(
+                move |channel: &LobbyChannel, window: &mut Window, cx: &mut App| {
+                    let channel = channel.clone();
+                    this.update(cx, |this, cx| this.join(channel, window, cx))
+                        .ok();
+                },
+            );
+            let lobby = cx.new(|cx| VoiceLobby::new(channel, voice, on_join, cx));
+            self.set_pane(Some(Pane::Lobby(lobby)), cx);
         }
         cx.notify();
     }
@@ -1105,6 +1139,7 @@ impl Render for MainView {
                 ("page", view.entity_id().as_u64() as usize).into()
             }
             Some(Pane::Voice) => "page-call".into(),
+            Some(Pane::Lobby(lobby)) => ("page-lobby", lobby.entity_id().as_u64() as usize).into(),
             None => "page-empty".into(),
         };
         let page_shown = motion::presence(page, true, motion::QUICK, window, cx).unwrap_or(1.);
@@ -1131,6 +1166,7 @@ impl Render for MainView {
                 Some(call) => call.view.clone().into_any_element(),
                 None => empty_pane(),
             },
+            Some(Pane::Lobby(lobby)) => lobby.clone().into_any_element(),
             None => empty_pane(),
         };
         // Two floating panels on the window frost: the sidebar, which holds
