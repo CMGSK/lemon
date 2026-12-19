@@ -19,6 +19,8 @@ use crate::markup::markdown::{self, Block, Format, Inline, Style};
 pub struct Look {
     pub marker: HighlightStyle,
     pub muted: HighlightStyle,
+    /// A quote's `>`, standing in for the bar the sent message draws.
+    pub quote: HighlightStyle,
     pub link: HighlightStyle,
     pub code: HighlightStyle,
     pub spoiler: HighlightStyle,
@@ -33,6 +35,11 @@ impl Look {
         Self {
             marker: color(t.ink_faint),
             muted: color(t.ink_muted),
+            quote: HighlightStyle {
+                color: Some(t.ink_muted),
+                font_weight: Some(FontWeight::BOLD),
+                ..Default::default()
+            },
             link: color(t.link),
             code: color(t.tint(25.).1),
             spoiler: HighlightStyle {
@@ -123,7 +130,14 @@ impl Paint<'_> {
                 markers, blocks, ..
             } => {
                 for marker in markers {
-                    self.marker(marker.clone());
+                    // `>>> ` quotes the rest of the draft, `> ` its own line.
+                    let quoted = match self.source[marker.clone()].starts_with(">>>") {
+                        true => marker.end..self.source.len(),
+                        false => self.line_from(marker.end),
+                    };
+                    self.style(quoted, self.look.muted);
+                    self.markers
+                        .push(TextDecoration::new(marker.clone(), self.look.quote));
                 }
                 self.blocks(blocks);
             }
@@ -239,6 +253,7 @@ mod tests {
         Look {
             marker: color(0.1),
             muted: color(0.2),
+            quote: color(0.6),
             link: color(0.3),
             code: color(0.4),
             spoiler: color(0.5),
@@ -256,6 +271,8 @@ mod tests {
                     "marker"
                 } else if style == look.muted {
                     "muted"
+                } else if style == look.quote {
+                    "quote"
                 } else if style == look.link {
                     "link"
                 } else if style == look.code {
@@ -326,10 +343,22 @@ mod tests {
     }
 
     #[test]
-    fn quotes_lists_and_escapes_dim_their_markers() {
+    fn lists_and_escapes_dim_their_markers() {
         assert_eq!(
-            painted("> quoted\n- item\n\\*kept"),
-            [("> ", "marker"), ("- ", "marker"), ("\\", "marker")]
+            painted("- item\n\\*kept"),
+            [("- ", "marker"), ("\\", "marker")]
+        );
+    }
+
+    #[test]
+    fn a_quote_marks_its_line_and_a_block_quote_the_rest() {
+        assert_eq!(
+            painted("> quoted\nplain"),
+            [("quoted", "muted"), ("> ", "quote")]
+        );
+        assert_eq!(
+            painted(">>> all\nof it"),
+            [("all\nof it", "muted"), (">>> ", "quote")]
         );
     }
 
