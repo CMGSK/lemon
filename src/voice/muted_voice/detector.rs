@@ -1,10 +1,11 @@
 //! Tells sustained talking from clicks and room noise on raw, muted mic
 //! frames, and turns it into a smoothed 0 to 1 level.
 
-/// Quieter than this is never voice, whatever the room.
-const MIN_RMS: f32 = 0.005;
+/// Quieter than this is never voice, whatever the room. Raw mic audio, before
+/// the make-up gain that lifts quiet mics by up to 24 dB once you unmute.
+const MIN_RMS: f32 = 0.0015;
 /// How far above the room's noise floor a frame must be to count as voice.
-const OVER_FLOOR: f32 = 3.;
+const OVER_FLOOR: f32 = 2.;
 /// The floor follows a quieter room within a few frames and a louder one
 /// over about ten seconds, so talking barely lifts it.
 const FLOOR_FALL: f32 = 0.5;
@@ -17,8 +18,8 @@ const MOST: u8 = 25;
 const ATTACK: f32 = 0.4;
 const RELEASE: f32 = 0.12;
 /// Level at the voice threshold, and how many dB above it reach full level.
-const QUIETEST: f32 = 0.4;
-const FULL_RANGE_DB: f32 = 18.;
+const QUIETEST: f32 = 0.6;
+const FULL_RANGE_DB: f32 = 24.;
 /// Below this a fading level settles to exactly zero.
 const SILENT: f32 = 0.02;
 
@@ -128,8 +129,26 @@ mod tests {
     fn louder_voice_shows_stronger() {
         let mut quiet = settled();
         let mut loud = settled();
-        let quiet = run(&mut quiet, [0.01; 30]);
+        let quiet = run(&mut quiet, [0.003; 30]);
         let loud = run(&mut loud, [0.2; 30]);
         assert!(loud[29] > quiet[29] + 0.2, "{quiet:?} {loud:?}");
+    }
+
+    #[test]
+    fn quiet_talking_into_a_quiet_mic_shows_clearly() {
+        // Around -48 dBFS raw: normal speech on a quiet mic, which make-up
+        // gain lifts to full level once you unmute.
+        let mut detector = MutedVoiceDetector::default();
+        run(&mut detector, [0.0004; 50]);
+        let levels = run(&mut detector, [0.004; 15]);
+        assert!(levels[14] > 0.5, "{levels:?}");
+    }
+
+    #[test]
+    fn gaps_between_syllables_do_not_stop_it() {
+        let mut detector = settled();
+        let syllables = [VOICE * 0.3, VOICE * 0.3, VOICE * 0.3, ROOM];
+        let levels = run(&mut detector, syllables.iter().copied().cycle().take(20));
+        assert!(levels[19] > 0.4, "{levels:?}");
     }
 }
