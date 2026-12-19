@@ -3,6 +3,7 @@
 
 pub mod brand;
 pub mod button;
+pub mod caret_glide;
 pub mod glide;
 pub mod hue;
 mod lemon;
