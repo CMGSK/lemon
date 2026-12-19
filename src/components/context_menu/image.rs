@@ -8,14 +8,14 @@ use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _};
 use gpui_kit::http_client::{AsyncBody, HttpClient};
 use gpui_kit::*;
 
-use super::message::message_items;
+use super::message::{MessageActions, message_items};
 use super::style::{card, row};
 use crate::components::chat::clipboard::write_image;
 use crate::runtime::RUNTIME;
 
 pub(in crate::components) fn image_menu(
     element: Stateful<Div>,
-    message_text: SharedString,
+    actions: MessageActions,
     name: SharedString,
     original: SharedString,
     preview: SharedString,
@@ -38,7 +38,7 @@ pub(in crate::components) fn image_menu(
                 })
                 .disabled(missing)
         };
-        message_items(card(menu), &message_text)
+        message_items(card(menu), &actions)
             .separator()
             .item(copy)
             .item(download)

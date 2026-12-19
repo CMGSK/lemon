@@ -4,7 +4,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 
 use bytes::Bytes;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::GuildMember;
 use super::embed::Embed;
@@ -334,6 +334,33 @@ pub struct Message {
     pub nonce: Option<String>,
     #[serde(default, deserialize_with = "super::embed::or_default")]
     pub reactions: Vec<super::Reaction>,
+    /// The message a reply answers.
+    #[serde(default)]
+    pub message_reference: Option<MessageReference>,
+    /// That message as it is now: `Some(None)` once it was deleted, and
+    /// `None` when the server left it out.
+    #[serde(default, deserialize_with = "present")]
+    pub referenced_message: Option<Option<Box<Message>>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessageReference {
+    pub message_id: MessageId,
+}
+
+/// What a message being sent answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub message: MessageId,
+    /// Whether its author gets pinged.
+    pub mention: bool,
+}
+
+/// Tells a field that was sent as `null` from one that was left out.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -424,12 +451,6 @@ pub(crate) struct LoginRequest<'a> {
 pub(crate) struct TotpRequest<'a> {
     pub code: &'a str,
     pub ticket: &'a str,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct SendMessageRequest<'a> {
-    pub content: &'a str,
-    pub nonce: &'a str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -579,6 +600,35 @@ mod tests {
         assert_eq!(message.attachments[0].filename, "notes.txt");
         assert_eq!(message.attachments[0].content_type, None);
         assert_eq!(message.timestamp.as_second(), 1_788_167_642);
+        assert!(message.referenced_message.is_none());
+    }
+
+    #[test]
+    fn tells_a_deleted_original_from_one_left_out() {
+        let reply = |original: Option<serde_json::Value>| -> Message {
+            let mut message = json!({
+                "id": "101", "channel_id": "5", "type": 19, "content": "same",
+                "author": {"id": "1", "username": "ame"}, "timestamp": "2026-08-31T09:14:02Z",
+                "message_reference": {"channel_id": "5", "message_id": "100", "type": 0},
+            });
+            if let Some(original) = original {
+                message["referenced_message"] = original;
+            }
+            serde_json::from_value(message).expect("reply")
+        };
+        let loaded = reply(Some(json!({
+            "id": "100", "channel_id": "5", "type": 0, "content": "hi",
+            "author": {"id": "2", "username": "aria"}, "timestamp": "2026-08-31T09:13:00Z",
+        })));
+        assert_eq!(loaded.message_reference.unwrap().message_id.as_str(), "100");
+        assert!(
+            matches!(loaded.referenced_message, Some(Some(message)) if message.content == "hi")
+        );
+        assert!(matches!(
+            reply(Some(json!(null))).referenced_message,
+            Some(None)
+        ));
+        assert!(reply(None).referenced_message.is_none());
     }
 
     #[test]

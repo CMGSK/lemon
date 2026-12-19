@@ -1,15 +1,12 @@
 use super::mention::{Names, mention};
 use crate::guild_roles::Roles;
-use crate::markup::{Document, Reader};
+use crate::markup::document::Mentioned;
+use crate::markup::{Document, Reader, Rich, inline_with};
 
 /// A message's text as it reads: its markdown rendered, mentions as labels,
 /// links clickable.
 pub fn content(source: &str, names: &Names, roles: &Roles) -> Document {
-    let name = |tag: &str| {
-        mention(tag, names, roles)
-            .filter(|found| found.len == tag.len())
-            .map(|found| (found.label, found.color))
-    };
+    let name = |tag: &str| named(tag, names, roles);
     Document::new(
         source,
         &Reader {
@@ -17,6 +14,24 @@ pub fn content(source: &str, names: &Names, roles: &Roles) -> Document {
             ..Reader::local()
         },
     )
+}
+
+/// The same for one line, with no blocks: block markup stays as written.
+pub fn inline_content(source: &str, names: &Names, roles: &Roles) -> Rich {
+    let name = |tag: &str| named(tag, names, roles);
+    inline_with(
+        source,
+        &Reader {
+            mention: &name,
+            ..Reader::local()
+        },
+    )
+}
+
+fn named(tag: &str, names: &Names, roles: &Roles) -> Option<Mentioned> {
+    mention(tag, names, roles)
+        .filter(|found| found.len == tag.len())
+        .map(|found| (found.label, found.color))
 }
 
 #[cfg(test)]

@@ -9,18 +9,18 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::clip::{Clip, Playback};
-use super::content::content;
+use super::content::{content, inline_content};
 use super::embed::{self, EmbedView};
 use super::mention::Names;
 use super::mention_target::MentionTarget;
 use super::picture::{Frame, Picture, Source};
 use super::reactions::Reactions;
 use super::send_queue::{Nonce, Pending};
-use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
+use crate::api::{self, Media, MessageId, MessageKind, ReplyTo, User, UserId};
 use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
-use crate::markup::Document;
+use crate::markup::{Document, Rich, SpanKind};
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
 const ATTACHMENT: Frame = Frame::Fit(400, 300);
@@ -42,6 +42,8 @@ pub struct Entry {
     author_username: SharedString,
     /// A webhook has no profile.
     pub by_webhook: bool,
+    /// What it answers, shown above it.
+    pub reply: Option<Reply>,
     /// `None` only when there are attachments or embeds to show instead.
     pub body: Option<Body>,
     /// Original text, including markup and links that may be replaced by an embed.
@@ -67,8 +69,9 @@ pub struct Entry {
     /// attachments and embeds every frame.
     animates: bool,
     pub reactions: Reactions,
-    /// Kept to relabel role mentions once the roles load.
-    mentions_roles: Option<Box<api::Message>>,
+    /// Kept while its text has mention tags, to name them again: when the
+    /// roles load, and when a reply being sent quotes it.
+    tagged: Option<Box<api::Message>>,
 }
 
 #[derive(Clone)]
@@ -76,6 +79,34 @@ pub struct Author {
     pub id: UserId,
     pub name: SharedString,
     pub avatar: Option<AvatarSource>,
+}
+
+/// The message a reply answers.
+#[derive(Clone)]
+pub struct Reply {
+    pub id: MessageId,
+    pub original: Original,
+    /// Whether the reply pinged its author.
+    pub pinged: bool,
+    /// Kept to relabel role mentions in the quote once the roles load.
+    mentions_roles: Option<Box<api::Message>>,
+}
+
+#[derive(Clone)]
+pub enum Original {
+    Shown(Quote),
+    Deleted,
+    /// The server left it out.
+    Unknown,
+}
+
+/// A message as a reply shows it, on one line.
+#[derive(Clone)]
+pub struct Quote {
+    pub author: Author,
+    pub by_webhook: bool,
+    /// `None` when it has only attachments or embeds.
+    pub text: Option<Rich>,
 }
 
 #[derive(Clone)]
@@ -118,6 +149,65 @@ impl Author {
     }
 }
 
+impl Reply {
+    fn of(message: &api::Message, media: &Media, roles: &Roles) -> Option<Self> {
+        let reference = message.message_reference.as_ref()?;
+        if message.kind != MessageKind::Reply {
+            return None;
+        }
+        let (original, mentions_roles) = match &message.referenced_message {
+            Some(Some(original)) => (
+                Original::Shown(Quote::of(original, media, roles)),
+                original.content.contains("<@&").then(|| original.clone()),
+            ),
+            Some(None) => (Original::Deleted, None),
+            None => (Original::Unknown, None),
+        };
+        let pinged = match &original {
+            Original::Shown(quote) => message
+                .mentions
+                .iter()
+                .any(|user| user.id == quote.author.id),
+            Original::Deleted | Original::Unknown => false,
+        };
+        Some(Self {
+            id: reference.message_id.clone(),
+            original,
+            pinged,
+            mentions_roles,
+        })
+    }
+}
+
+impl Quote {
+    fn of(message: &api::Message, media: &Media, roles: &Roles) -> Self {
+        Self {
+            author: Author::new(&message.author, media),
+            by_webhook: message.webhook_id.is_some(),
+            text: quote_text(&message.content, &Names::sent(message), roles),
+        }
+    }
+}
+
+/// A message's text on one line, as a reply quotes it, or `None` when it has
+/// none. As in Fluxer, only inline markup renders: block markup such as
+/// `# Title` or `> text` stays as written. Links stay text, so a click on the
+/// quote always jumps to the message.
+fn quote_text(source: &str, names: &Names, roles: &Roles) -> Option<Rich> {
+    if source.is_empty() {
+        return None;
+    }
+    let rich = inline_content(&source.replace(['\n', '\r'], " "), names, roles);
+    let spans = rich
+        .spans
+        .iter()
+        .filter(|span| !matches!(span.kind, SpanKind::Link(_)));
+    Some(Rich {
+        spans: spans.cloned().collect(),
+        text: rich.text,
+    })
+}
+
 impl Entry {
     /// Whether this already shows `message` as it is now, so redrawing it
     /// would change nothing.
@@ -140,6 +230,7 @@ impl Entry {
     fn new(mut message: api::Message, media: &Media, roles: &Roles) -> Self {
         let reactions = Reactions::new(std::mem::take(&mut message.reactions));
         let author = Author::new(&message.author, media);
+        let reply = Reply::of(&message, media, roles);
         let mentions = message
             .mentions
             .iter()
@@ -157,8 +248,8 @@ impl Entry {
             _ if !message.attachments.is_empty() || !embeds.is_empty() => None,
             _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
         };
-        let mentions_roles = (matches!(body, Some(Body::Text(_)))
-            && message.content.contains("<@&"))
+        let tagged = (matches!(body, Some(Body::Text(_)))
+            && (message.content.contains("<@") || message.content.contains("<#")))
         .then(|| Box::new(message.clone()));
         let attachments: Arc<[Attachment]> = message
             .attachments
@@ -177,6 +268,7 @@ impl Entry {
             author,
             author_username,
             by_webhook: message.webhook_id.is_some(),
+            reply,
             body,
             source_text: message.content.into(),
             attachments,
@@ -191,7 +283,7 @@ impl Entry {
             group,
             delivery: Delivery::Sent(message.id),
             animates,
-            mentions_roles,
+            tagged,
             reactions,
         }
     }
@@ -226,6 +318,7 @@ impl Entry {
             author,
             author_username,
             by_webhook: false,
+            reply: None,
             body: (!text.is_empty()).then(|| {
                 let names = Names::drafted(&send.submission.mentioned);
                 Body::Text(content(text, &names, roles))
@@ -243,7 +336,7 @@ impl Entry {
             group,
             delivery,
             animates,
-            mentions_roles: None,
+            tagged: None,
             reactions: Reactions::default(),
         }
     }
@@ -265,6 +358,20 @@ impl Entry {
             avatar: self.author.avatar.clone(),
             presence: Presence::Offline,
         })
+    }
+
+    /// How a reply to it shows it, the same as the server's copy will.
+    fn quote(&self, roles: &Roles) -> Quote {
+        // Untagged text has nothing to name.
+        let text = match &self.tagged {
+            Some(message) => quote_text(&message.content, &Names::sent(message), roles),
+            None => quote_text(&self.source_text, &Names::drafted(&[]), roles),
+        };
+        Quote {
+            author: self.author.clone(),
+            by_webhook: self.by_webhook,
+            text,
+        }
     }
 
     fn is_notice(&self) -> bool {
@@ -297,6 +404,10 @@ impl Timeline {
 
     pub fn get(&self, index: usize) -> Option<&Entry> {
         self.entries.get(index)
+    }
+
+    pub fn index_of(&self, id: &MessageId) -> Option<usize> {
+        self.find(id)
     }
 
     pub fn oldest_id(&self) -> Option<&MessageId> {
@@ -362,12 +473,27 @@ impl Timeline {
         let roles = &self.roles;
         let mut changed = Vec::new();
         for (index, entry) in self.entries.iter_mut().enumerate() {
-            if let Some(message) = &entry.mentions_roles {
+            let mut relabeled = false;
+            if let Some(message) = entry
+                .tagged
+                .as_ref()
+                .filter(|message| message.content.contains("<@&"))
+            {
                 entry.body = Some(Body::Text(content(
                     &message.content,
                     &Names::sent(message),
                     roles,
                 )));
+                relabeled = true;
+            }
+            if let Some(reply) = &mut entry.reply
+                && let (Some(original), Original::Shown(quote)) =
+                    (&reply.mentions_roles, &mut reply.original)
+            {
+                quote.text = quote_text(&original.content, &Names::sent(original), roles);
+                relabeled = true;
+            }
+            if relabeled {
                 changed.push(index);
             }
         }
@@ -429,8 +555,8 @@ impl Timeline {
         Some(changes)
     }
 
-    /// Starts over from `page`, the newest messages oldest first, keeping
-    /// only what is still being sent.
+    /// Starts over from `page`, oldest first, keeping only what is still
+    /// being sent.
     pub fn restart(&mut self, page: Vec<api::Message>, media: &Media) {
         self.entries.retain(|entry| entry.id().is_none());
         self.pending_count = self.entries.len();
@@ -451,7 +577,7 @@ impl Timeline {
         if self.known_ids.contains(&message.id)
             && let Some(index) = self.find(&message.id)
         {
-            self.entries[index] = Entry::new(message, media, &self.roles);
+            self.replace(index, message, media);
             return Change::Replaced(index);
         }
         let index = if self.pending_count == 0 {
@@ -482,11 +608,10 @@ impl Timeline {
             .reactions
             .is_empty()
             .then(|| self.entries[index].reactions.clone());
-        let mut entry = Entry::new(message, media, &self.roles);
+        self.replace(index, message, media);
         if let Some(kept) = kept {
-            entry.reactions = kept;
+            self.entries[index].reactions = kept;
         }
-        self.entries[index] = entry;
         Some(Change::Replaced(index))
     }
 
@@ -505,6 +630,31 @@ impl Timeline {
         change(&mut self.entries[index].reactions).then_some(Change::Replaced(index))
     }
 
+    /// Shows `original` in the replies to it, or that it was deleted when
+    /// `None`, returning the entries it changed.
+    pub fn refresh_replies(
+        &mut self,
+        id: &MessageId,
+        original: Option<&api::Message>,
+        media: &Media,
+    ) -> Vec<usize> {
+        let mut changed = Vec::new();
+        for (index, entry) in self.entries.iter_mut().enumerate() {
+            let Some(reply) = entry.reply.as_mut().filter(|reply| reply.id == *id) else {
+                continue;
+            };
+            reply.original = match original {
+                Some(original) => Original::Shown(Quote::of(original, media, &self.roles)),
+                None => Original::Deleted,
+            };
+            reply.mentions_roles = original
+                .filter(|original| original.content.contains("<@&"))
+                .map(|original| Box::new(original.clone()));
+            changed.push(index);
+        }
+        changed
+    }
+
     pub fn remove(&mut self, id: &MessageId) -> Option<Change> {
         if !self.known_ids.remove(id) {
             return None;
@@ -516,8 +666,28 @@ impl Timeline {
 
     pub fn push_pending(&mut self, author: Author, send: &Pending) {
         self.pending_count += 1;
-        self.entries
-            .push_back(Entry::pending(author, send, &self.roles));
+        let mut entry = Entry::pending(author, send, &self.roles);
+        entry.reply = send
+            .submission
+            .reply
+            .as_ref()
+            .map(|reply| self.reply_to(reply));
+        self.entries.push_back(entry);
+    }
+
+    /// A reply being sent quotes the message as this timeline shows it.
+    fn reply_to(&self, reply: &ReplyTo) -> Reply {
+        let original = self
+            .find(&reply.message)
+            .map_or(Original::Unknown, |index| {
+                Original::Shown(self.entries[index].quote(&self.roles))
+            });
+        Reply {
+            id: reply.message.clone(),
+            original,
+            pinged: reply.mention,
+            mentions_roles: None,
+        }
     }
 
     pub fn confirm(
@@ -536,8 +706,21 @@ impl Timeline {
             return Change::Removed(index);
         }
         self.known_ids.insert(message.id.clone());
-        self.entries[index] = Entry::new(message, media, &self.roles);
+        self.replace(index, message, media);
         Change::Replaced(index)
+    }
+
+    /// An edit can leave the original out, so the quote already shown stays.
+    fn replace(&mut self, index: usize, message: api::Message, media: &Media) {
+        let mut entry = Entry::new(message, media, &self.roles);
+        let previous = &mut self.entries[index];
+        if let Some(reply) = &mut entry.reply
+            && matches!(reply.original, Original::Unknown)
+            && let Some(known) = previous.reply.take().filter(|known| known.id == reply.id)
+        {
+            *reply = known;
+        }
+        *previous = entry;
     }
 
     pub fn remove_pending(&mut self, nonce: &Nonce) -> Option<Change> {
@@ -571,6 +754,7 @@ impl Timeline {
         };
         !previous.is_notice()
             && !entry.is_notice()
+            && entry.reply.is_none()
             && previous.author.id == entry.author.id
             && previous.day == entry.day
             && entry.sent_at.duration_since(previous.sent_at) < GROUP_WINDOW
@@ -792,6 +976,7 @@ mod tests {
             text: text.to_owned().into(),
             uploads: Vec::new(),
             mentioned: Vec::new(),
+            reply: None,
         });
         timeline.push_pending(me(), &send);
         send.nonce
@@ -805,6 +990,144 @@ mod tests {
                 None => String::new(),
             })
             .collect()
+    }
+
+    /// `id` answering `original`, which the server sent as `referenced`.
+    fn reply(id: &str, original: &str, referenced: Option<serde_json::Value>) -> api::Message {
+        let mut reply = json!({
+            "id": id, "channel_id": "5", "type": 19, "content": "agreed",
+            "timestamp": "2026-01-01T10:05:00Z", "author": {"id": "3", "username": "user3"},
+            "message_reference": {"channel_id": "5", "message_id": original, "type": 0},
+            "mentions": [{"id": "2", "username": "user2"}],
+        });
+        if let Some(referenced) = referenced {
+            reply["referenced_message"] = referenced;
+        }
+        serde_json::from_value(reply).expect("reply")
+    }
+
+    fn quote(timeline: &Timeline, index: usize) -> Option<String> {
+        let reply = timeline.get(index)?.reply.as_ref()?;
+        Some(match &reply.original {
+            Original::Shown(quote) => format!(
+                "{}{}: {}",
+                if reply.pinged { "@" } else { "" },
+                quote.author.name,
+                quote
+                    .text
+                    .as_ref()
+                    .map_or("<media>", |text| text.text.as_ref()),
+            ),
+            Original::Deleted => "deleted".into(),
+            Original::Unknown => "unknown".into(),
+        })
+    }
+
+    #[test]
+    fn a_reply_quotes_its_original_on_one_line_and_starts_a_group() {
+        let original = message("1", "2", "2026-01-01T10:00:00Z", "see\nhttps://a.test");
+        let mut timeline = Timeline::default();
+        timeline.prepend(
+            vec![
+                original.clone(),
+                reply("2", "1", Some(json!({
+                    "id": "1", "channel_id": "5", "type": 0, "content": "see\nhttps://a.test",
+                    "timestamp": "2026-01-01T10:00:00Z", "author": {"id": "2", "username": "user2"},
+                }))),
+                reply("3", "0", Some(json!(null))),
+                reply("4", "0", None),
+            ],
+            &media(),
+        );
+        assert_eq!(
+            quote(&timeline, 1).as_deref(),
+            Some("@user2: see https://a.test")
+        );
+        let shown = timeline.get(1).unwrap().reply.as_ref().unwrap();
+        let Original::Shown(Quote {
+            text: Some(text), ..
+        }) = &shown.original
+        else {
+            panic!("expected a quote");
+        };
+        assert!(text.spans.is_empty(), "links in a quote stay text");
+        assert_eq!(quote(&timeline, 2).as_deref(), Some("deleted"));
+        assert_eq!(quote(&timeline, 3).as_deref(), Some("unknown"));
+        assert!(!timeline.continues_group(1));
+        assert_eq!(timeline.index_of(&shown.id), Some(0));
+    }
+
+    #[test]
+    fn a_quote_renders_inline_markup_and_leaves_blocks_as_written() {
+        let quote = quote_text(
+            "# Title\n> quoted **bold** `code` [site](https://a.test)",
+            &Names::drafted(&[]),
+            &Roles::default(),
+        )
+        .expect("text");
+        assert_eq!(quote.text, "# Title > quoted bold code site");
+        let kinds: Vec<_> = quote
+            .spans
+            .iter()
+            .map(|span| (&quote.text[span.range.clone()], span.kind.clone()))
+            .collect();
+        assert_eq!(kinds, [("bold", SpanKind::Bold), ("code", SpanKind::Code)]);
+        assert_eq!(
+            quote_text("", &Names::drafted(&[]), &Roles::default()),
+            None
+        );
+    }
+
+    #[test]
+    fn replies_follow_their_original_being_edited_or_deleted() {
+        let media = media();
+        let original = message("1", "2", "2026-01-01T10:00:00Z", "first");
+        let mut timeline = Timeline::default();
+        timeline.prepend(
+            vec![reply(
+                "2",
+                "1",
+                Some(json!({
+                    "id": "1", "channel_id": "5", "type": 0, "content": "first",
+                    "timestamp": "2026-01-01T10:00:00Z", "author": {"id": "2", "username": "user2"},
+                })),
+            )],
+            &media,
+        );
+        let id = original.id.clone();
+        let mut edited = original;
+        edited.content = "second".into();
+        assert_eq!(timeline.refresh_replies(&id, Some(&edited), &media), [0]);
+        assert_eq!(quote(&timeline, 0).as_deref(), Some("@user2: second"));
+
+        // An edit of the reply that leaves the original out keeps the quote.
+        let mut again = reply("2", "1", None);
+        again.content = "agreed, edited".into();
+        assert_eq!(timeline.update(again, &media), Some(Change::Replaced(0)));
+        assert_eq!(quote(&timeline, 0).as_deref(), Some("@user2: second"));
+
+        assert_eq!(timeline.refresh_replies(&id, None, &media), [0]);
+        assert_eq!(quote(&timeline, 0).as_deref(), Some("deleted"));
+    }
+
+    #[test]
+    fn a_reply_being_sent_quotes_the_message_as_shown() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(
+            vec![message("1", "2", "2026-01-01T10:00:00Z", "hello")],
+            &media(),
+        );
+        let send = Pending::new(Submit {
+            text: "hi back".into(),
+            uploads: Vec::new(),
+            mentioned: Vec::new(),
+            reply: Some(ReplyTo {
+                message: serde_json::from_value(json!("1")).unwrap(),
+                mention: false,
+            }),
+        });
+        timeline.push_pending(me(), &send);
+        assert_eq!(quote(&timeline, 1).as_deref(), Some("user2: hello"));
     }
 
     #[test]
@@ -983,6 +1306,7 @@ mod tests {
             text: "hi <@7>".into(),
             uploads: Vec::new(),
             mentioned: vec![Named::pill("<@7>", "@Ami").expect("a user pill")],
+            reply: None,
         });
         timeline.push_pending(me(), &send);
         assert_eq!(unpadded(&texts(&timeline)[0]), "hi @Ami");
@@ -1275,6 +1599,7 @@ mod tests {
             text: "".into(),
             uploads,
             mentioned: Vec::new(),
+            reply: None,
         });
         send.error = Some("offline".into());
         timeline.push_pending(me(), &send);
