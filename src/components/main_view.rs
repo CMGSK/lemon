@@ -15,6 +15,7 @@ use crate::components::chat::{
     Author, ChannelView, ImagePreview, LemonWish, MentionContext, SendFinished, SendQueue, Stage,
     Theater, Typed,
 };
+use crate::components::context_menu::CurrentUser;
 use crate::components::dock::{Dock, SettingsRequested};
 use crate::components::guild_rail::{GuildRail, GuildSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
@@ -174,6 +175,7 @@ impl MainView {
     ) -> Self {
         emoji::set_cdn(auth.session.static_cdn(), cx);
         let me = Author::new(&auth.user, auth.session.media());
+        cx.set_global(CurrentUser(me.id.clone()));
         let mut lookahead = Lookahead::new(auth.session.clone());
         let pending_restore = AppSettings::get(cx)
             .last_chat

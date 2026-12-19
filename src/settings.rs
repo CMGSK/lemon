@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::{App, Global, WindowAppearance};
@@ -10,7 +11,7 @@ use crate::design::{
     self,
     tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius},
 };
-use crate::voice::{NoiseSuppression, StreamQuality, denoise};
+use crate::voice::{NoiseSuppression, StreamQuality, UserAudio, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
 
 /// Which family of themes shows: one the user picked, or whichever the
@@ -87,6 +88,38 @@ pub(crate) struct AudioSettings {
     pub(crate) input: DeviceSettings,
     pub(crate) output: DeviceSettings,
     pub(crate) noise_suppression: NoiseSuppression,
+    /// Per-user local volume and mute overrides, keyed by user ID.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) users: HashMap<String, UserAudio>,
+}
+
+impl AudioSettings {
+    pub(crate) fn user_audio(&self, user_id: &str) -> UserAudio {
+        let mut audio = self.users.get(user_id).copied().unwrap_or_default();
+        audio.volume = audio.volume.min(UserAudio::MAX_VOLUME);
+        audio
+    }
+
+    pub(crate) fn set_user_volume(&mut self, user_id: &str, volume: u8) {
+        let volume = volume.min(UserAudio::MAX_VOLUME);
+        let mut audio = self.user_audio(user_id);
+        audio.volume = volume;
+        self.store_user_audio(user_id, audio);
+    }
+
+    pub(crate) fn toggle_user_mute(&mut self, user_id: &str) {
+        let mut audio = self.user_audio(user_id);
+        audio.muted = !audio.muted;
+        self.store_user_audio(user_id, audio);
+    }
+
+    fn store_user_audio(&mut self, user_id: &str, audio: UserAudio) {
+        if audio.is_default() {
+            self.users.remove(user_id);
+        } else {
+            self.users.insert(user_id.to_owned(), audio);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -360,5 +393,20 @@ mod tests {
         settings.show(Mode::Light);
         assert_eq!(settings.theme, ThemeChoice::Light);
         assert_eq!(settings.mode(), Mode::Light);
+    }
+
+    #[test]
+    fn per_user_mute_keeps_volume_and_prunes_default_overrides() {
+        let mut audio = super::AudioSettings::default();
+        audio.toggle_user_mute("u1");
+        assert!(audio.user_audio("u1").muted);
+        audio.set_user_volume("u1", 150);
+        assert_eq!(audio.user_audio("u1").volume, 150);
+        assert!(audio.user_audio("u1").muted);
+        audio.toggle_user_mute("u1");
+        assert!(!audio.user_audio("u1").muted);
+        assert_eq!(audio.user_audio("u1").volume, 150);
+        audio.set_user_volume("u1", 100);
+        assert!(audio.users.is_empty());
     }
 }

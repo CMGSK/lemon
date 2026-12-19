@@ -248,7 +248,7 @@ impl SessionAudio {
             _ => {}
         }
     }
-    pub(super) async fn set_audio(&mut self, settings: AudioSettings) {
+    pub(super) fn set_audio(&mut self, settings: AudioSettings) {
         if let Some(audio) = &self.audio {
             if settings.input.device != self.settings.input.device {
                 audio.set_input_device(settings.input.device.clone());
@@ -258,8 +258,14 @@ impl SessionAudio {
             }
             audio.set_input_volume(settings.input.volume);
         }
+        let playback_changed = settings.output.volume != self.settings.output.volume
+            || settings.users != self.settings.users;
         self.settings = settings;
-        self.update_playback().await;
+        if playback_changed {
+            for worker in self.remote_audio.values() {
+                self.set_playback_gain(&worker.publication);
+            }
+        }
     }
 
     async fn update_playback(&mut self) {
@@ -275,15 +281,27 @@ impl SessionAudio {
     }
 
     async fn play(&mut self, publication: &RemotePublication) {
+        self.set_playback_gain(publication);
+        if publication.source == TrackSource::ScreenshareAudio {
+            self.room
+                .set_track_enabled(&publication.sid, !self.deafened && !self.stream_audio.muted)
+                .await;
+        }
+    }
+
+    fn set_playback_gain(&self, publication: &RemotePublication) {
+        let Some(audio) = &self.audio else { return };
+        let user_audio = parse_identity(publication.participant_identity.as_str())
+            .map(|(user_id, _)| self.settings.user_audio(user_id.as_str()))
+            .unwrap_or_default();
         playback::apply(
-            &self.room,
-            self.audio.as_ref(),
+            audio,
             publication,
             self.deafened,
             self.settings.output.volume,
             self.stream_audio,
-        )
-        .await;
+            user_audio,
+        );
     }
 
     pub(super) async fn mute(&mut self, muted: bool, deafened: bool) {

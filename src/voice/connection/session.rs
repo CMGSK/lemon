@@ -197,7 +197,7 @@ impl ActiveCall {
                     Some(Request::StopSharing) => self.share = None,
 
                     Some(Request::StreamAudio(audio)) => self.audio.set_stream_audio(audio).await,
-                    Some(Request::Audio(settings)) => self.audio.set_audio(settings).await,
+                    Some(Request::Audio(settings)) => self.audio.set_audio(settings),
                     Some(Request::MicBitrate(bitrate)) => self.audio.set_bitrate(bitrate),
                     None => break,
                 },

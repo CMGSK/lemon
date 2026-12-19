@@ -1,8 +1,36 @@
 //! How loud a call plays.
 
+use serde::{Deserialize, Serialize};
+
 use super::audio_io::AudioEngine;
-use super::rtc::room::{LiveKitRoom, RemotePublication};
+use super::rtc::room::RemotePublication;
 use super::types::TrackSource;
+
+/// Per-user local playback level and mute, remembered across calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct UserAudio {
+    /// Percent, up to [`MAX_VOLUME`](Self::MAX_VOLUME).
+    pub volume: u8,
+    pub muted: bool,
+}
+
+impl UserAudio {
+    pub const MAX_VOLUME: u8 = 200;
+
+    pub fn is_default(self) -> bool {
+        self == Self::default()
+    }
+}
+
+impl Default for UserAudio {
+    fn default() -> Self {
+        Self {
+            volume: 100,
+            muted: false,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamAudio {
@@ -20,28 +48,25 @@ impl Default for StreamAudio {
     }
 }
 
-/// Plays at the output volume, and a stream at its own on top. A silenced
-/// stream's audio is paused on the server so it isn't downloaded.
-pub(super) async fn apply(
-    room: &LiveKitRoom,
-    audio: Option<&AudioEngine>,
+/// Updates the local mixer independently of the stream's server subscription.
+pub(super) fn apply(
+    audio: &AudioEngine,
     publication: &RemotePublication,
     deafened: bool,
     output_volume: u8,
     stream: StreamAudio,
+    user: UserAudio,
 ) {
-    let mut volume = gain(output_volume);
-    let enabled = if publication.source == TrackSource::ScreenshareAudio {
-        let enabled = !deafened && !stream.muted;
-        room.set_track_enabled(&publication.sid, enabled).await;
-        volume *= gain(stream.volume);
-        enabled
+    let (volume, muted) = if publication.source == TrackSource::ScreenshareAudio {
+        (stream.volume, stream.muted)
     } else {
-        !deafened
+        (user.volume.min(UserAudio::MAX_VOLUME), user.muted)
     };
-    if let Some(audio) = audio {
-        audio.set_track_gain(&publication.sid, volume, enabled);
-    }
+    audio.set_track_gain(
+        &publication.sid,
+        gain(output_volume) * gain(volume),
+        !deafened && !muted,
+    );
 }
 
 /// Fluxer's curve, under which each step sounds about as loud as the last:

@@ -241,6 +241,15 @@ mod tests {
                     },
                     output: DeviceSettings::default(),
                     noise_suppression: crate::voice::NoiseSuppression::Strong,
+                    users: [(
+                        "u2".to_owned(),
+                        crate::voice::UserAudio {
+                            volume: 140,
+                            muted: false,
+                        },
+                    )]
+                    .into_iter()
+                    .collect(),
                 },
                 stream: StreamQuality {
                     resolution: Resolution::P1440,

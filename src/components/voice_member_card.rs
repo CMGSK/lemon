@@ -8,13 +8,14 @@ use gpui_kit::*;
 use crate::components::ClickHandler;
 use crate::components::avatar_tint::avatar_tint;
 use crate::components::chat::Author;
-use crate::components::context_menu::UserMenu;
+use crate::components::context_menu::{CurrentUser, UserMenu};
 use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
 use crate::components::window_focus::WindowFocus;
 use crate::design::tokens::{Radius, Tokens};
 use crate::design::{button, motion};
+use crate::settings::AppSettings;
 use crate::voice::{ParticipantIdentity, SelfView, SpeakingState, StreamPreviews, VoiceCall};
 
 /// Width over height.
@@ -58,7 +59,7 @@ pub struct LiveVoiceMemberCard {
     preview: Option<Arc<RenderImage>>,
     call: Entity<VoiceCall>,
     self_view: Entity<SelfView>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl LiveVoiceMemberCard {
@@ -124,6 +125,7 @@ impl LiveVoiceMemberCard {
                     }
                 }
             }),
+            cx.observe_global::<AppSettings>(|_, cx| cx.notify()),
         ];
         Self {
             member,
@@ -296,6 +298,9 @@ impl RenderOnce for VoiceMemberCard {
             deafened,
             streaming: _,
         } = self.member;
+        let locally_muted = !CurrentUser::is_me(&author.id, cx)
+            && AppSettings::try_get(cx)
+                .is_some_and(|s| s.audio.user_audio(author.id.as_str()).muted);
         let status_icon = |icon: IconName| Icon::new(icon).size_3p5().text_color(t.danger);
         let label = div()
             .absolute()
@@ -319,6 +324,9 @@ impl RenderOnce for VoiceMemberCard {
                     .truncate()
                     .child(EmojiText::new(author.name.clone())),
             )
+            .when(locally_muted, |label| {
+                label.child(status_icon(IconName::VolumeX))
+            })
             .when(muted, |label| label.child(status_icon(IconName::MicOff)))
             .when(deafened, |label| {
                 label.child(status_icon(IconName::HeadphoneOff))
@@ -352,8 +360,7 @@ impl RenderOnce for VoiceMemberCard {
             }
             None => card.child(avatar(&author, self.speaking, ring, cx)),
         };
-        self.user_menu
-            .attach_with_stream(card.child(label), &author, self.show_watch_stream)
+        UserMenu::attach_voice(card.child(label), &author, self.show_watch_stream)
     }
 }
 

@@ -4,12 +4,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::chat::Author;
-use crate::components::context_menu::UserMenu;
+use crate::components::context_menu::{CurrentUser, UserMenu};
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
 use crate::design::tokens::{Radius, Tokens};
+use crate::settings::AppSettings;
 use crate::voice::SpeakingState;
 
 const AVATAR: f32 = 20.;
@@ -59,6 +60,9 @@ impl RenderOnce for VoiceMemberRow {
         let avatar = UserAvatar::new(self.author.name.clone(), self.author.avatar.clone())
             .playing(self.speaking)
             .size(px(AVATAR));
+        let locally_muted = !CurrentUser::is_me(&self.author.id, cx)
+            && AppSettings::try_get(cx)
+                .is_some_and(|s| s.audio.user_audio(self.author.id.as_str()).muted);
         let row = opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
             .flex()
             .items_center()
@@ -98,7 +102,7 @@ impl RenderOnce for VoiceMemberRow {
                     .font_weight(FontWeight::MEDIUM)
                     .child(EmojiText::new(self.author.name.clone())),
             )
-            .when(self.muted || self.deafened, |row| {
+            .when(locally_muted || self.muted || self.deafened, |row| {
                 row.child(
                     div()
                         .flex()
@@ -106,6 +110,13 @@ impl RenderOnce for VoiceMemberRow {
                         .items_center()
                         .gap_1()
                         .text_color(faint)
+                        .when(locally_muted, |icons| {
+                            icons.child(
+                                Icon::new(IconName::VolumeX)
+                                    .size(px(14.))
+                                    .text_color(danger),
+                            )
+                        })
                         .when(self.muted, |icons| {
                             icons.child(Icon::new(IconName::MicOff).size(px(14.)))
                         })
@@ -132,8 +143,7 @@ impl RenderOnce for VoiceMemberRow {
                         .child("LIVE"),
                 )
             });
-        self.user_menu
-            .attach_with_stream(row, &self.author, self.show_watch_stream)
+        UserMenu::attach_voice(row, &self.author, self.show_watch_stream)
     }
 }
 
@@ -148,7 +158,7 @@ pub(super) struct LiveVoiceMemberRow {
     streaming: bool,
     show_watch_stream: bool,
     speaking: bool,
-    _speaking: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl LiveVoiceMemberRow {
@@ -163,20 +173,23 @@ impl LiveVoiceMemberRow {
         let initial = speaking_state
             .read(cx)
             .contains(member.connection_id.as_ref());
-        let subscription = cx.observe(speaking_state, |this, state, cx| {
-            let now = state.read(cx).contains(this.member.connection_id.as_ref());
-            if now != this.speaking {
-                this.speaking = now;
-                cx.notify();
-            }
-        });
+        let subscriptions = [
+            cx.observe(speaking_state, |this, state, cx| {
+                let now = state.read(cx).contains(this.member.connection_id.as_ref());
+                if now != this.speaking {
+                    this.speaking = now;
+                    cx.notify();
+                }
+            }),
+            cx.observe_global::<AppSettings>(|_, cx| cx.notify()),
+        ];
         Self {
             member,
             on_profile,
             streaming,
             show_watch_stream,
             speaking: initial,
-            _speaking: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
