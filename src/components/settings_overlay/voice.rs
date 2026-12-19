@@ -11,10 +11,11 @@ use super::layout::{
     dropdown, field, field_button, field_slot, matches_query, reset_button, row, section,
 };
 use super::slider_field::{SliderSpec, slider_field};
+use crate::design::segmented::segmented;
 use crate::design::surface::Tip as _;
 use crate::runtime::RUNTIME;
 use crate::settings::{AppSettings, DeviceSettings};
-use crate::voice::AudioDevices;
+use crate::voice::{AudioDevices, NoiseSuppression};
 
 pub(super) fn sections(query: &str, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     // Empty until the sound server answers.
@@ -37,6 +38,12 @@ pub(super) fn sections(query: &str, window: &mut Window, cx: &mut App) -> Vec<An
             "mic",
             "device",
             "volume",
+            "noise",
+            "suppression",
+            "denoise",
+            "background",
+            "natural",
+            "strong",
         ],
         &devices,
         query,
@@ -134,6 +141,28 @@ fn side_section(
             )
             .into_any_element(),
         );
+        if matches!(side, Side::Input) {
+            let current = AppSettings::get(cx).audio.noise_suppression;
+            let picker = segmented(
+                "settings-noise-suppression",
+                NoiseSuppression::ALL.map(|mode| (mode, mode.label())),
+                current,
+            )
+            .build(cx, |mode, _, cx| {
+                AppSettings::update(cx, |settings| settings.audio.noise_suppression = mode);
+            });
+            rows.push(
+                row(
+                    "Noise suppression",
+                    Some(
+                        "Natural preserves laughs and expressive sounds; Strong suppresses aggressively for noisy rooms.",
+                    ),
+                    picker,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
     }
 
     (!rows.is_empty()).then(|| section(Some(title), rows, cx))

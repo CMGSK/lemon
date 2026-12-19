@@ -10,7 +10,7 @@ use crate::design::{
     self,
     tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius},
 };
-use crate::voice::StreamQuality;
+use crate::voice::{NoiseSuppression, StreamQuality, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
 
 /// Which family of themes shows: one the user picked, or whichever the
@@ -86,6 +86,7 @@ pub(crate) struct LastChat {
 pub(crate) struct AudioSettings {
     pub(crate) input: DeviceSettings,
     pub(crate) output: DeviceSettings,
+    pub(crate) noise_suppression: NoiseSuppression,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -279,6 +280,7 @@ impl AppSettings {
     pub(crate) fn install(mut self, cx: &mut App) {
         self.current.system = mode_of(cx.window_appearance());
         cx.set_reduce_motion(!self.current.animations);
+        denoise::set_mode(self.current.audio.noise_suppression);
         design::install(self.current.look(), cx);
         cx.set_global(self);
     }
@@ -296,11 +298,16 @@ impl AppSettings {
         let settings = cx.global_mut::<Self>();
         let old_look = settings.current.look();
         let old_animations = settings.current.animations;
+        let old_denoise = settings.current.audio.noise_suppression;
         change(&mut settings.current);
         let look = settings.current.look();
         let animations = settings.current.animations;
+        let denoise_mode = settings.current.audio.noise_suppression;
         if let Some((pending, _)) = &settings.writer {
             pending.send_replace(settings.current.clone());
+        }
+        if denoise_mode != old_denoise {
+            denoise::set_mode(denoise_mode);
         }
         if animations != old_animations {
             cx.set_reduce_motion(!animations);

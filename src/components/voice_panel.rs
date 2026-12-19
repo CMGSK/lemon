@@ -17,7 +17,8 @@ use crate::design::button;
 use crate::design::surface::{Tip as _, plain_button, toggled};
 use crate::design::tokens::{Radius, Tokens};
 use crate::design::waveform::Waveform;
-use crate::voice::{CallState, VoiceCall, denoise};
+use crate::settings::AppSettings;
+use crate::voice::{CallState, NoiseSuppression, VoiceCall, denoise};
 
 const ACTION_HEIGHT: f32 = 30.;
 
@@ -29,7 +30,7 @@ pub struct VoicePanel {
     /// 60-144 Hz waveform never re-render the surrounding panel.
     clock: Entity<CallClock>,
     waveform: Entity<Waveform>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 struct CallClock {
@@ -100,6 +101,7 @@ impl VoicePanel {
             cx.observe(&speaking, |this, _, cx| {
                 this.sync_waveform(cx);
             }),
+            cx.observe_global::<AppSettings>(|_, cx| cx.notify()),
         ];
         let this = Self {
             call,
@@ -143,7 +145,8 @@ impl Render for VoicePanel {
             CallState::Live(live) => Some(live.sharing()),
             _ => None,
         };
-        let suppress = denoise::active();
+        let suppress_mode = AppSettings::get(cx).audio.noise_suppression;
+        let suppress = suppress_mode.is_on();
         let (danger, hover) = (t.danger, t.hover);
         let leave = self.call.clone();
 
@@ -226,14 +229,16 @@ impl Render for VoicePanel {
                     window,
                     cx,
                 )
-                .tip(if suppress {
-                    "Noise suppression on"
-                } else {
-                    "Noise suppression off"
+                .tip(match suppress_mode {
+                    NoiseSuppression::Off => "Noise suppression off",
+                    NoiseSuppression::Natural => "Noise suppression: Natural",
+                    NoiseSuppression::Strong => "Noise suppression: Strong",
                 })
                 .on_click(cx.listener(move |_, _, _, cx| {
-                    denoise::set_active(!suppress);
-                    cx.notify();
+                    let next = denoise::toggled_mode(suppress_mode);
+                    AppSettings::update(cx, |settings| {
+                        settings.audio.noise_suppression = next;
+                    });
                 })),
             )
             .child(share_split(&self.call, sharing, Place::Dock, window, cx));

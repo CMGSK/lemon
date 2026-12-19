@@ -25,6 +25,7 @@ use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::modal_overlay::OverlayCloseRequested;
 use crate::components::page_cover::{PageCover, PageCovered};
 use crate::components::pane_header::{PaneHeader, tool_button};
+use crate::components::presence::Presence;
 use crate::components::profile_card::ProfileCard;
 use crate::components::profile_trigger::{Gesture, ProfileRequested};
 use crate::components::settings_overlay::{Page, ProfileSource, SettingsDoor, SettingsOverlay};
@@ -103,7 +104,7 @@ pub struct MainView {
     /// The chat to reopen once its guild's channels arrive on startup.
     pending_restore: Option<(GuildId, ChannelId)>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 11],
+    _subscriptions: [Subscription; 12],
 }
 
 enum Pane {
@@ -235,6 +236,7 @@ impl MainView {
                 }
             }),
             cx.subscribe(&dock, |this, _, _: &ShowCall, cx| this.show_call(cx)),
+            cx.subscribe_in(&dock, window, Self::open_profile),
             cx.subscribe_in(&channels, window, Self::open_profile),
             cx.subscribe_in(&servers, window, |this, _, _: &HomeSelected, window, cx| {
                 this.show_home(window, cx);
@@ -981,7 +983,8 @@ impl MainView {
         let presence = self
             .members
             .as_ref()
-            .and_then(|members| members.view.read(cx).presence(&request.user.id));
+            .and_then(|members| members.view.read(cx).presence(&request.user.id))
+            .or_else(|| (request.user.id == self.me.id).then_some(Presence::Online));
         if let Some(card) = self.show_overlay(window, cx, |focus, _, cx| {
             let request = request.clone();
             ProfileCard::new(request, profile, media, guild, roles, focus, cx).presence(presence)

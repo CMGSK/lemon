@@ -240,6 +240,7 @@ mod tests {
                         volume: 150,
                     },
                     output: DeviceSettings::default(),
+                    noise_suppression: crate::voice::NoiseSuppression::Strong,
                 },
                 stream: StreamQuality {
                     resolution: Resolution::P1440,

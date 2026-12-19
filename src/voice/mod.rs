@@ -39,6 +39,7 @@ pub use call::{
     CallEvent, CallState, Sharing, SpeakingState, StreamFrameChanged, StreamStatsState, VoiceCall,
     Watching,
 };
+pub use denoise::NoiseSuppression;
 pub use devices::AudioDevices;
 pub use forward::Frame;
 pub use nv12_frame::Nv12Frame;

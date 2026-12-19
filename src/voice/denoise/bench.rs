@@ -162,12 +162,12 @@ fn denoise_and_mixer_benchmark() {
             // Warmup
             for _ in 0..5 {
                 hop.copy_from_slice(&base_hop);
-                denoiser.process(&mut hop, 48_000);
+                denoiser.process(&mut hop, 48_000, true);
             }
             let t_sp = Instant::now();
             for _ in 0..200 {
                 hop.copy_from_slice(&base_hop);
-                denoiser.process(&mut hop, 48_000);
+                denoiser.process(&mut hop, 48_000, true);
                 black_box(&hop);
             }
             let sp_ms = t_sp.elapsed().as_secs_f64() * 1e3;
@@ -176,7 +176,7 @@ fn denoise_and_mixer_benchmark() {
             let t_si = Instant::now();
             for _ in 0..200 {
                 silent.fill(0.0);
-                denoiser.process(&mut silent, 48_000);
+                denoiser.process(&mut silent, 48_000, true);
                 black_box(&silent);
             }
             let si_ms = t_si.elapsed().as_secs_f64() * 1e3;

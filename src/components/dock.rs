@@ -6,6 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::chat::Author;
+use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::user_dock::UserDock;
 use crate::components::voice_panel::{ShowCall, VoicePanel};
 use crate::design::motion;
@@ -34,6 +35,7 @@ pub struct SettingsRequested;
 
 impl EventEmitter<SettingsRequested> for Dock {}
 impl EventEmitter<ShowCall> for Dock {}
+impl EventEmitter<ProfileRequested> for Dock {}
 
 impl Dock {
     pub fn new(me: Author, cx: &mut Context<Self>) -> Self {
@@ -102,6 +104,7 @@ impl Render for Dock {
             .child(UserDock::new(
                 self.me.clone(),
                 in_voice,
+                emit_from(cx.weak_entity()),
                 cx.listener(|_, _, _, cx| cx.emit(SettingsRequested)),
             ))
     }

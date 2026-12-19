@@ -47,6 +47,7 @@ const POP_DAMPING: f32 = 34.;
 pub(super) struct ProfileCard {
     user: Author,
     beside: Bounds<Pixels>,
+    placement: Placement,
     /// `None` when it isn't known.
     presence: Option<Presence>,
     profile: Loadable<Arc<Profile>>,
@@ -77,11 +78,17 @@ impl ProfileCard {
         focus: FocusHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        let ProfileRequested { user, beside, .. } = request;
+        let ProfileRequested {
+            user,
+            beside,
+            placement,
+            ..
+        } = request;
         roles.update(cx, |roles, cx| roles.load(cx));
         let mut this = Self {
             user,
             beside,
+            placement,
             presence: None,
             profile: Loadable::Loading,
             banner: None,
@@ -356,9 +363,16 @@ impl Render for ProfileCard {
         let t = Tokens::get(cx);
         let viewport = window.viewport_size();
         let height = px(MAX_HEIGHT).min(viewport.height - GAP * 2.);
-        let opens_right = self.beside.right() + GAP + px(WIDTH) + GAP <= viewport.width;
-        let dx = (1. - p) * if opens_right { -16. } else { 16. };
-        let dy = (1. - p) * 6.;
+        let (dx, dy) = match self.placement {
+            Placement::Top => (0., (1. - p) * 14.),
+            _ => {
+                let opens_right = self.beside.right() + GAP + px(WIDTH) + GAP <= viewport.width;
+                (
+                    (1. - p) * if opens_right { -16. } else { 16. },
+                    (1. - p) * 6.,
+                )
+            }
+        };
         let card = raised(cx)
             .id("profile-card")
             .relative()
@@ -394,7 +408,7 @@ impl Render for ProfileCard {
                     .child(self.render_details(cx)),
             ));
         Positioner::side(self.beside)
-            .placement(Placement::Right)
+            .placement(self.placement)
             .align(Align::Start)
             .offset(GAP)
             .margin(GAP)

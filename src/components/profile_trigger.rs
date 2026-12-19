@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::{ElementExt as _, Placement};
 use gpui_kit::*;
 
 use crate::components::chat::Author;
@@ -13,6 +13,8 @@ pub struct ProfileRequested {
     pub user: Author,
     /// Where the clicked element is in the window.
     pub beside: Bounds<Pixels>,
+    /// Which side of `beside` the card prefers to open on.
+    pub placement: Placement,
     pub gesture: Gesture,
 }
 
@@ -31,11 +33,30 @@ pub fn emit_from<T: EventEmitter<ProfileRequested>>(view: WeakEntity<T>) -> Prof
     })
 }
 
-/// Makes clicking `element` request `user`'s profile, and pointing at it
-/// say so ahead of the click.
+/// Makes clicking `element` request `user`'s profile beside it, and pointing
+/// at it say so ahead of the click.
 pub fn opens_profile(
     element: Stateful<Div>,
     user: Author,
+    on_request: ProfileHandler,
+) -> Stateful<Div> {
+    opens_profile_at(element, user, Placement::Right, on_request)
+}
+
+/// Same as [`opens_profile`], preferring to open the card above `element`
+/// (e.g. from the bottom user dock).
+pub fn opens_profile_above(
+    element: Stateful<Div>,
+    user: Author,
+    on_request: ProfileHandler,
+) -> Stateful<Div> {
+    opens_profile_at(element, user, Placement::Top, on_request)
+}
+
+fn opens_profile_at(
+    element: Stateful<Div>,
+    user: Author,
+    placement: Placement,
     on_request: ProfileHandler,
 ) -> Stateful<Div> {
     // A click reports the pointer but not the element, so its place is kept
@@ -45,6 +66,7 @@ pub fn opens_profile(
     let request = move |gesture| ProfileRequested {
         user: user.clone(),
         beside: bounds.get(),
+        placement,
         gesture,
     };
     let (pointed, clicked) = (Rc::new(request), on_request.clone());
