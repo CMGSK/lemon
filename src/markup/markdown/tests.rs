@@ -116,6 +116,8 @@ fn nests_different_markers() {
     assert_eq!(line("*it **bold** it*"), "i[it b[bold] it]");
     assert_eq!(line("__**a** ~~b~~__"), "u[b[a] s[b]]");
     assert_eq!(line("||**x**||"), "spoiler[b[x]]");
+    assert_eq!(line("**b *c***"), "b[b i[c]]");
+    assert_eq!(line("__u _i___"), "u[u i[i]]");
 }
 
 #[test]

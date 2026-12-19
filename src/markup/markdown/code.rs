@@ -134,7 +134,7 @@ pub fn unescaped_fence(line: &str) -> Option<usize> {
     while let Some(offset) = line[from..].find("```") {
         let at = from + offset;
         let slashes = line[..at].len() - line[..at].trim_end_matches('\\').len();
-        if slashes % 2 == 0 {
+        if slashes.is_multiple_of(2) {
             return Some(at);
         }
         from = at + 1;

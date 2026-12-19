@@ -1,6 +1,10 @@
 //! Fluxer-flavoured markdown: what a message's source says, as a tree of
 //! blocks and inline nodes. Every node keeps the byte ranges of its source,
 //! so the composer can paint markers and the chat can render the content.
+#![allow(
+    clippy::single_range_in_vec_init,
+    reason = "markers are lists of source ranges, often of one"
+)]
 
 mod angle;
 mod block;

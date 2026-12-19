@@ -417,6 +417,12 @@ impl Scanner<'_> {
                     continue;
                 }
                 Marker::Triple if repeats(position, 2) => nested += 1,
+                // `**` and `__` close with the last two of a longer run, so
+                // emphasis inside can close just before them.
+                Marker::Double(Style::Strong | Style::Underline) if repeats(position, 2) => {
+                    let run = run_end(self.text, position, delimiter).min(end);
+                    return Some((run - 2, run));
+                }
                 Marker::Double(_) if repeats(position, 2) => return Some((position, position + 2)),
                 _ => {}
             }
@@ -475,10 +481,10 @@ fn unescape_code(code: &str) -> String {
         out.push_str(&rest[..slash]);
         let run = rest[slash..].len() - rest[slash..].trim_start_matches('\\').len();
         let after = &rest[slash + run..];
-        if after.starts_with('`') {
+        if let Some(tail) = after.strip_prefix('`') {
             out.extend(std::iter::repeat_n('\\', run / 2));
             out.push('`');
-            rest = &after[1..];
+            rest = tail;
         } else {
             out.extend(std::iter::repeat_n('\\', run));
             rest = after;
