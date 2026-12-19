@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::sync::Arc;
 use std::time::Instant;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{h_flex, skeleton::Skeleton, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,13 +14,14 @@ use crate::api::{GuildId, GuildRole, Media, Profile, ProfileMember};
 use crate::components::chat::Author;
 use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
+use crate::components::main_view::MainView;
 use crate::components::modal_overlay::{OverlayCloseRequested, close_on_escape};
 use crate::components::presence::Presence;
 use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_trigger::ProfileRequested;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
-use crate::design::surface::raised;
+use crate::design::surface::{Tip as _, icon_button, raised};
 use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::markup::inline;
@@ -403,6 +405,19 @@ impl Render for ProfileCard {
             .max_h(height)
             .text_color(t.ink)
             .child(self.render_header(window, cx))
+            .when_some(
+                MainView::message_action(&self.user.id, cx),
+                |card, message| {
+                    card.child(
+                        icon_button("profile-message", IconName::MessageCircle, cx)
+                            .absolute()
+                            .top(px(BANNER_HEIGHT + 8.))
+                            .right(px(12.))
+                            .tip("Message")
+                            .on_click(message),
+                    )
+                },
+            )
             .child(SmoothScroll::new(
                 "profile-details-smooth",
                 &self.scroll,

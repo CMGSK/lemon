@@ -163,6 +163,7 @@ impl PermissionOverwrite {
 #[serde(from = "u16")]
 pub enum ChannelKind {
     Text,
+    DirectMessage,
     Voice,
     Category,
     Announcement,
@@ -176,6 +177,7 @@ impl From<u16> for ChannelKind {
     fn from(kind: u16) -> Self {
         match kind {
             0 => Self::Text,
+            1 => Self::DirectMessage,
             2 => Self::Voice,
             4 => Self::Category,
             5 => Self::Announcement,
@@ -201,6 +203,17 @@ pub struct Channel {
     pub bitrate: Option<i64>,
     #[serde(default)]
     pub permission_overwrites: Vec<PermissionOverwrite>,
+    #[serde(default)]
+    pub recipients: Vec<User>,
+    pub last_message_id: Option<MessageId>,
+}
+
+impl Channel {
+    pub fn dm_recipient(&self) -> Option<&User> {
+        self.recipients
+            .first()
+            .filter(|_| self.kind == ChannelKind::DirectMessage)
+    }
 }
 
 #[derive(Debug, Default)]

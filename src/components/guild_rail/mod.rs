@@ -101,9 +101,15 @@ impl GuildRail {
         if self.open == Some(Open::Home) {
             return;
         }
-        self.open = Some(Open::Home);
+        self.mark_home(cx);
         cx.emit(HomeSelected);
-        cx.notify();
+    }
+
+    pub fn mark_home(&mut self, cx: &mut Context<Self>) {
+        if self.open != Some(Open::Home) {
+            self.open = Some(Open::Home);
+            cx.notify();
+        }
     }
 }
 

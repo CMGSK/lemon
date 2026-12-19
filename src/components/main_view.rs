@@ -1,5 +1,6 @@
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -8,9 +9,11 @@ use std::time::{Duration, Instant};
 
 use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
-    GuildRole, Session, UserId,
+    GuildRole, MessageEvent, RelationshipKind, Session, UserId,
 };
-use crate::components::channel_list::{ChannelList, ChannelSelected, FriendsSelected};
+use crate::components::channel_list::{
+    ChannelList, ChannelSelected, CloseDmRequested, FriendsSelected,
+};
 use crate::components::chat::{
     Author, ChannelView, ImagePreview, LemonWish, MentionContext, SendFinished, SendQueue, Stage,
     Theater, Typed,
@@ -50,6 +53,7 @@ use crate::lookahead::Lookahead;
 use crate::member_directory::MemberDirectory;
 use crate::prefetch::{Intent, Pointing};
 use crate::remembered::Remembered;
+use crate::runtime::spawn_request;
 use crate::settings::{AppSettings, LastChat};
 use crate::voice::{CallEvent, VoiceCall};
 
@@ -59,6 +63,10 @@ const KEPT_CHATS: usize = 8;
 const KEPT_GUILDS: usize = 2;
 /// Lemons that tumble into a fresh pile once the juice drains.
 const WELCOME_LEMONS: usize = 8;
+
+struct ActiveMainView(WeakEntity<MainView>);
+
+impl Global for ActiveMainView {}
 
 pub struct MainView {
     session: Session,
@@ -78,6 +86,7 @@ pub struct MainView {
     directory: Entity<MemberDirectory>,
     /// Friends and requests, kept live by the gateway.
     friends: Entity<Friends>,
+    opening_dm: Option<(UserId, Task<()>)>,
     /// Made the first time Home shows friends.
     friends_pane: Option<(Entity<FriendsPane>, Subscription)>,
     /// Guild role snapshots received in `READY`/`GUILD_CREATE` before the guild
@@ -110,7 +119,7 @@ pub struct MainView {
     /// The chat to reopen once its guild's channels arrive on startup.
     pending_restore: Option<(GuildId, ChannelId)>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 14],
+    _subscriptions: [Subscription; 16],
 }
 
 enum Pane {
@@ -183,6 +192,7 @@ impl MainView {
         emoji::set_cdn(auth.session.static_cdn(), cx);
         let me = Author::new(&auth.user, auth.session.media());
         cx.set_global(CurrentUser(me.id.clone()));
+        cx.set_global(ActiveMainView(cx.weak_entity()));
         let mut lookahead = Lookahead::new(auth.session.clone());
         let pending_restore = AppSettings::get(cx)
             .last_chat
@@ -207,12 +217,17 @@ impl MainView {
             cx.new(|cx| GuildRail::new(auth.session.clone(), preferred_guild, window, cx));
         let voice = cx.new(|_| VoiceMembers::new(me.clone()));
         let directory = cx.new(|_| MemberDirectory::new(auth.session.media().clone()));
-        let channels = cx.new(|cx| ChannelList::new(voice.clone(), cx));
+        let channels =
+            cx.new(|cx| ChannelList::new(voice.clone(), auth.session.media().clone(), cx));
         let dock = cx.new(|cx| Dock::new(me.clone(), cx));
         let sends = cx.new(|_| SendQueue::new(auth.session.clone(), me.id.clone()));
         let friends = cx.new(|_| Friends::new(auth.session.clone()));
         Friends::share(&friends, cx);
         let subscriptions = [
+            cx.observe(&friends, |this, _, cx| {
+                this.channels
+                    .update(cx, |channels, cx| channels.refresh_presences(cx));
+            }),
             cx.subscribe(&sends, |this, _, event: &SendFinished, _| {
                 if event.result.is_ok() {
                     this.lookahead.channel_changed(&event.channel);
@@ -230,6 +245,15 @@ impl MainView {
                 &channels,
                 window,
                 |this, _, _: &FriendsSelected, window, cx| this.show_friends(window, cx),
+            ),
+            cx.subscribe_in(
+                &channels,
+                window,
+                |this, channels, request: &CloseDmRequested, window, cx| {
+                    channels.update(cx, |channels, cx| {
+                        channels.close_dm(request, this.session.clone(), window, cx)
+                    });
+                },
             ),
             cx.subscribe(&servers, |this, _, pointing: &Pointing<GuildId>, cx| {
                 this.point(Aim::Guild(pointing.at.clone()), pointing.entered, cx)
@@ -290,6 +314,7 @@ impl MainView {
             directory,
             friends,
             friends_pane: None,
+            opening_dm: None,
             ready_roles: HashMap::new(),
             guild: None,
             roles: None,
@@ -352,6 +377,7 @@ impl MainView {
     }
 
     fn select_guild(&mut self, guild: &GuildSelected, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening_dm = None;
         self.gateway.focus_guild(guild.id.clone());
         self.limits.know_guild_features(&guild.id, &guild.features);
         self.set_pane(None, cx);
@@ -399,7 +425,12 @@ impl MainView {
 
     /// Leaves the open guild for Home, which opens on friends.
     fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_pane(None, cx);
+        self.enter_home(None, cx);
+        self.show_friends(window, cx);
+    }
+
+    fn enter_home(&mut self, dm: Option<ChannelId>, cx: &mut Context<Self>) {
+        self.servers.update(cx, |rail, cx| rail.mark_home(cx));
         self.hide_members(cx);
         if let (Some(left), Some(roles)) = (self.guild.take(), self.roles.take()) {
             let members = self.members.take();
@@ -409,12 +440,16 @@ impl MainView {
             drawer.set_view(None, cx);
             drawer.set_open(false, true, cx);
         });
-        self.channels
-            .update(cx, |channels, cx| channels.show_home(cx));
-        self.show_friends(window, cx);
+        self.channels.update(cx, |channels, cx| {
+            channels.show_home(cx);
+            channels.set_selected(dm, cx);
+        });
     }
 
     fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening_dm = None;
+        self.channels
+            .update(cx, |channels, cx| channels.set_selected(None, cx));
         self.friends
             .update(cx, |friends, cx| friends.load(window, cx));
         if self.friends_pane.is_none() {
@@ -425,6 +460,70 @@ impl MainView {
         }
         self.set_pane(Some(Pane::Friends), cx);
         cx.notify();
+    }
+
+    pub(super) fn message_action(
+        user: &UserId,
+        cx: &App,
+    ) -> Option<crate::components::ClickHandler> {
+        let view = cx.try_global::<ActiveMainView>()?.0.clone();
+        let friends = Friends::shared(cx)?;
+        if CurrentUser::is_me(user, cx)
+            || friends.read(cx).kind(user) == Some(RelationshipKind::Other)
+        {
+            return None;
+        }
+        let user = user.clone();
+        Some(Box::new(move |_, window, cx| {
+            view.update(cx, |this, cx| this.open_dm(&user, window, cx))
+                .ok();
+        }))
+    }
+
+    fn open_dm(&mut self, user: &UserId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.friends.read(cx).kind(user) == Some(RelationshipKind::Other) {
+            return;
+        }
+        if self
+            .active_profile
+            .as_ref()
+            .is_some_and(|(_, id, _)| id == user)
+        {
+            self.close_overlay(window, cx);
+        }
+        if let Some(channel) = self.channels.read(cx).direct_message_with(user) {
+            self.open(&channel, window, cx);
+            return;
+        }
+        if self
+            .opening_dm
+            .as_ref()
+            .is_some_and(|(pending, _)| pending == user)
+        {
+            return;
+        }
+        let (session, recipient) = (self.session.clone(), user.clone());
+        let task = spawn_request(
+            window,
+            cx,
+            async move { session.open_direct_message(&recipient).await },
+            |this, result, window, cx| {
+                this.opening_dm = None;
+                let failure = match result {
+                    Ok(channel) if channel.dm_recipient().is_some() => {
+                        let selection = ChannelSelected::from(&channel);
+                        this.channels
+                            .update(cx, |channels, cx| channels.upsert_dm(channel, cx));
+                        this.open(&selection, window, cx);
+                        return;
+                    }
+                    Ok(_) => "The server returned a direct message without a recipient.".into(),
+                    Err(error) => format!("Couldn't open direct message: {error}"),
+                };
+                window.push_notification(Notification::error(failure), cx);
+            },
+        );
+        self.opening_dm = Some((user.clone(), task));
     }
 
     /// Fetches what the pointer settles on, so opening it finds it in.
@@ -494,7 +593,7 @@ impl MainView {
                 call.pip.update(cx, |pip, cx| pip.activate(video, cx));
             }
         }
-        let open_drawer = now_chat && self.members_open;
+        let open_drawer = now_chat && self.members_open && self.members.is_some();
         self.member_drawer
             .update(cx, |drawer, cx| drawer.set_open(open_drawer, true, cx));
     }
@@ -557,6 +656,11 @@ impl MainView {
     }
 
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening_dm = None;
+        if channel.kind == ChannelKind::DirectMessage {
+            self.enter_home(Some(channel.id.clone()), cx);
+            self.pending_restore = None;
+        }
         if channel.kind != ChannelKind::Voice {
             let shown = self
                 .shown_chat()
@@ -642,12 +746,13 @@ impl MainView {
         else {
             return;
         };
+        self.opening_dm = None;
         if self.members_open && self.shown_chat().is_some() {
             self.hide_members(cx);
         }
         self.set_pane(Some(Pane::Voice), cx);
         self.channels.update(cx, |channels, cx| {
-            channels.set_selected(Some(call_channel), cx)
+            channels.set_selected(self.guild.as_ref().map(|_| call_channel), cx)
         });
         cx.notify();
     }
@@ -690,7 +795,7 @@ impl MainView {
         };
         call.call
             .update(cx, |call, cx| call.moved(channel.clone(), cx));
-        if matches!(self.pane, Some(Pane::Voice)) {
+        if self.guild.is_some() && matches!(self.pane, Some(Pane::Voice)) {
             self.channels.update(cx, |channels, cx| {
                 channels.set_selected(Some(channel.clone()), cx)
             });
@@ -800,6 +905,11 @@ impl MainView {
                 self.guild_features_changed(guild.id, guild.features, cx)
             }
             GatewayEvent::Message(event) => {
+                if let MessageEvent::Created(message) = &event {
+                    self.channels.update(cx, |channels, cx| {
+                        channels.dm_activity(&message.channel_id, &message.id, cx);
+                    });
+                }
                 self.sends.update(cx, |sends, _| sends.apply_live(&event));
                 let channel = event.channel_id().clone();
                 self.lookahead.channel_changed(&channel);
@@ -812,12 +922,26 @@ impl MainView {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
                 }
             }
-            GatewayEvent::SocialReady(ready) => self.friends.update(cx, |friends, cx| {
-                if let Some(relationships) = ready.relationships {
-                    friends.replace(relationships, ready.users, cx);
+            GatewayEvent::SocialReady(ready) => {
+                if let Some(snapshot) = ready.private_channels {
+                    self.channels
+                        .update(cx, |channels, cx| channels.sync_dms(snapshot, cx));
                 }
-                friends.replace_presences(ready.presences, cx);
-            }),
+                self.friends.update(cx, |friends, cx| {
+                    if let Some(relationships) = ready.relationships {
+                        friends.replace(relationships, ready.users, cx);
+                    }
+                    friends.replace_presences(ready.presences, cx);
+                });
+            }
+            GatewayEvent::PrivateChannelChanged(channel) => {
+                self.channels
+                    .update(cx, |channels, cx| channels.upsert_dm(channel, cx));
+            }
+            GatewayEvent::ChannelRemoved(id) => {
+                self.channels
+                    .update(cx, |channels, cx| channels.remove_dm(&id, cx));
+            }
             GatewayEvent::RelationshipChanged(relationship) => {
                 self.friends.update(cx, |friends, cx| {
                     friends.relationship_changed(relationship, cx)
@@ -826,9 +950,9 @@ impl MainView {
             GatewayEvent::RelationshipRemoved(user) => self
                 .friends
                 .update(cx, |friends, cx| friends.relationship_removed(user, cx)),
-            GatewayEvent::PresenceChanged(presence) => self
+            GatewayEvent::PresencesChanged(presences) => self
                 .friends
-                .update(cx, |friends, cx| friends.presence_changed(presence, cx)),
+                .update(cx, |friends, cx| friends.presences_changed(&presences, cx)),
             GatewayEvent::MembersChunk(chunk) => {
                 let guild_id = chunk
                     .guild_id
@@ -836,11 +960,16 @@ impl MainView {
                     .or_else(|| self.guild.as_ref().map(|guild| guild.id.clone()));
                 if let Some(guild_id) = guild_id {
                     let members = chunk.into_members();
+                    self.friends
+                        .update(cx, |friends, cx| friends.member_presences(&members, cx));
                     self.directory
                         .update(cx, |dir, cx| dir.ingest_members(&guild_id, &members, cx));
                 }
             }
             GatewayEvent::MemberList(update) => {
+                self.friends.update(cx, |friends, cx| {
+                    friends.member_presences(update.members(), cx)
+                });
                 self.directory
                     .update(cx, |dir, cx| dir.ingest_member_list(&update, cx));
                 if let Some(members) = &self.members {
@@ -973,6 +1102,9 @@ impl MainView {
     }
 
     fn chat_header(&self, name: SharedString, cx: &mut Context<Self>) -> PaneHeader {
+        if self.guild.is_none() {
+            return PaneHeader::new(IconName::MessageCircle, name);
+        }
         let tooltip = if self.members_open {
             "Hide member list"
         } else {

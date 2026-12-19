@@ -12,7 +12,9 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use super::members::{ChunkPresence, GuildMember, GuildRole};
-use super::models::{ChannelId, GuildId, Message, MessageId, StreamKey, UserId, VoiceState};
+use super::models::{
+    Channel, ChannelId, GuildId, Message, MessageId, StreamKey, UserId, VoiceState,
+};
 use super::{
     MemberListUpdate, MemberRange, MembersChunk, Relationship, Session, User, UserPresence,
 };
@@ -31,9 +33,11 @@ pub enum GatewayEvent {
     GuildFeatures(GuildFeatures),
     Message(MessageEvent),
     SocialReady(SocialReady),
+    PrivateChannelChanged(Channel),
+    ChannelRemoved(ChannelId),
     RelationshipChanged(Relationship),
     RelationshipRemoved(UserId),
-    PresenceChanged(UserPresence),
+    PresencesChanged(Vec<UserPresence>),
     MemberList(MemberListUpdate),
     /// Members found by a [`MemberSearch`].
     MembersChunk(MembersChunk),
@@ -327,10 +331,16 @@ struct ReadyPayload {
 #[derive(Deserialize)]
 pub struct SocialReady {
     pub relationships: Option<Vec<Relationship>>,
+    pub private_channels: Option<Vec<Channel>>,
     #[serde(default)]
     pub presences: Vec<UserPresence>,
     #[serde(default)]
     pub users: Vec<User>,
+}
+
+#[derive(Deserialize)]
+struct PresenceBatch {
+    presences: Vec<UserPresence>,
 }
 
 #[derive(Deserialize)]
@@ -628,10 +638,16 @@ impl Connection {
             }
             Some("RELATIONSHIP_REMOVE") => serde_json::from_str(raw_d)
                 .map(|Removed { id }| GatewayEvent::RelationshipRemoved(id)),
-            Some("PRESENCE_UPDATE") => match serde_json::from_str::<UserPresence>(raw_d) {
-                Ok(presence) if presence.guild_id.is_some() => return Ok(()),
-                result => result.map(GatewayEvent::PresenceChanged),
-            },
+            Some("PRESENCE_UPDATE") => serde_json::from_str(raw_d)
+                .map(|presence| GatewayEvent::PresencesChanged(vec![presence])),
+            Some("PRESENCE_UPDATE_BULK") => serde_json::from_str::<PresenceBatch>(raw_d)
+                .map(|batch| GatewayEvent::PresencesChanged(batch.presences)),
+            Some("CHANNEL_CREATE" | "CHANNEL_UPDATE") => {
+                serde_json::from_str(raw_d).map(GatewayEvent::PrivateChannelChanged)
+            }
+            Some("CHANNEL_DELETE") => {
+                serde_json::from_str(raw_d).map(|Removed { id }| GatewayEvent::ChannelRemoved(id))
+            }
             Some("GUILD_UPDATE") => serde_json::from_str(raw_d).map(GatewayEvent::GuildFeatures),
             Some("MESSAGE_CREATE") => serde_json::from_str(raw_d)
                 .map(|message| GatewayEvent::Message(MessageEvent::Created(message))),
@@ -888,7 +904,7 @@ mod tests {
     use crate::api::RelationshipKind;
 
     #[test]
-    fn ready_carries_relationships_and_account_presence() {
+    fn ready_carries_relationships_presence_and_private_channels() {
         let ready: SocialReady = serde_json::from_value(json!({
             "relationships": [
                 {"id": "10", "type": 1, "user": {"id": "10", "username": "aria"}},
@@ -896,7 +912,13 @@ mod tests {
                 {"id": "12", "type": 4}
             ],
             "users": [{"id": "11", "username": "finn"}, {"id": "12", "username": "river"}],
-            "presences": [{"user": {"id": "10"}, "status": "idle"}]
+            "presences": [{"user": {"id": "10"}, "status": "idle"}],
+            "private_channels": [{
+                "id": "100",
+                "type": 1,
+                "recipients": [{"id": "10", "username": "aria"}],
+                "last_message_id": "101"
+            }]
         }))
         .unwrap();
         let relationships = ready.relationships.unwrap();
@@ -906,6 +928,33 @@ mod tests {
         assert_eq!(relationships[1].id, ready.users[0].id);
         assert_eq!(ready.presences[0].user.id, relationships[0].id);
         assert_eq!(ready.presences[0].status.as_deref(), Some("idle"));
+        let channels = ready.private_channels.unwrap();
+        assert_eq!(channels[0].kind, super::super::ChannelKind::DirectMessage);
+        assert_eq!(channels[0].recipients[0].id, relationships[0].id);
+        assert_eq!(
+            channels[0].last_message_id.as_ref().unwrap().as_str(),
+            "101"
+        );
+    }
+
+    #[test]
+    fn presence_batches_keep_guild_statuses_and_ignore_missing_status() {
+        let batch: PresenceBatch = serde_json::from_value(json!({
+            "guild_id": "1",
+            "presences": [
+                {"user": {"id": "10"}, "guild_id": "1", "status": "online"},
+                {"user": {"id": "11"}, "status": "offline"},
+                {"user": {"id": "12"}, "custom_status": null}
+            ]
+        }))
+        .unwrap();
+        let statuses: Vec<_> = batch
+            .presences
+            .iter()
+            .filter_map(UserPresence::reported_status)
+            .map(|(user, status)| (user.as_str(), status))
+            .collect();
+        assert_eq!(statuses, [("10", "online"), ("11", "offline")]);
     }
 
     #[test]

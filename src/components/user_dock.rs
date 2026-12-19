@@ -12,9 +12,13 @@ use crate::components::muted_voice_cue::muted_voice_cue;
 use crate::components::presence::Presence;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile_above};
-use crate::design::surface::{Tip as _, icon_button, plain_button, press_guard, toggled};
+use crate::design::surface::{
+    Tip as _, icon_button_sized, plain_button_sized, press_guard, toggled,
+};
 use crate::design::tokens::{BAR_HEIGHT, Radius, Tokens};
 use crate::voice::VoiceSwitches;
+
+const CONTROL_ICON_SIZE: f32 = 18.;
 
 #[derive(IntoElement)]
 pub struct UserDock {
@@ -70,7 +74,7 @@ impl RenderOnce for UserDock {
                 .gap(px(4.))
                 .text_color(t.online)
                 .min_w_0()
-                .child(Icon::new(IconName::Volume2).size(px(12.)).flex_none())
+                .child(Icon::new(IconName::Volume2).size(px(14.)).flex_none())
                 .child(div().truncate().child("In voice")),
             false => div().truncate().text_color(t.ink_faint).child("Online"),
         };
@@ -81,8 +85,8 @@ impl RenderOnce for UserDock {
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .h(px(42.))
-                .px(px(6.))
+                .h(px(46.))
+                .px(px(5.))
                 .items_center()
                 .gap(px(8.))
                 .rounded(t.radius(Radius::Control))
@@ -92,7 +96,7 @@ impl RenderOnce for UserDock {
                     self.me.name.clone(),
                     self.me.avatar.clone(),
                     Presence::Online,
-                    px(32.),
+                    px(36.),
                     t.bar(),
                 ))
                 .child(
@@ -103,7 +107,8 @@ impl RenderOnce for UserDock {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(13.5))
+                                .text_size(px(14.5))
+                                .line_height(px(21.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.ink)
                                 .child(self.me.name.clone()),
@@ -111,7 +116,8 @@ impl RenderOnce for UserDock {
                         .child(
                             status
                                 .debug_selector(|| "dock-status".to_owned())
-                                .text_size(px(11.5)),
+                                .text_size(px(12.5))
+                                .line_height(px(18.)),
                         ),
                 ),
         );
@@ -121,14 +127,14 @@ impl RenderOnce for UserDock {
             .flex_none()
             .items_center()
             .gap(px(2.))
-            .h(px(BAR_HEIGHT))
-            .pl(px(4.))
-            .pr(px(10.))
+            .h(px(BAR_HEIGHT + 4.))
+            .pl(px(2.))
+            .pr(px(6.))
             .child(UserMenu::attach(who, &self.me))
             .child(mute)
             .child(deafen)
             .child(
-                icon_button("open-settings", IconName::Settings, cx)
+                icon_button_sized("open-settings", IconName::Settings, CONTROL_ICON_SIZE, cx)
                     .tip("Settings")
                     .on_click(self.on_settings),
             )
@@ -145,7 +151,12 @@ fn switch(
     cx: &mut App,
 ) -> Stateful<Div> {
     let danger = Tokens::get(cx).danger;
-    let button = plain_button(id, if off { off_icon } else { on_icon }, cx);
+    let button = plain_button_sized(
+        id,
+        if off { off_icon } else { on_icon },
+        CONTROL_ICON_SIZE,
+        cx,
+    );
     toggled(button, id, off, danger, transparent_black(), window, cx)
 }
 

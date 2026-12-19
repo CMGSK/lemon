@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::{Context, EventEmitter};
 
 use crate::api::{
-    ChunkPresence, GuildId, GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate,
-    UserId, VoiceState, attach_presences,
+    ChunkPresence, GuildId, GuildMember, Media, MemberListUpdate, UserId, VoiceState,
+    attach_presences,
 };
 use crate::components::chat::mention_target::MentionTarget;
 use crate::components::presence::Presence;
@@ -134,14 +134,8 @@ impl MemberDirectory {
     pub fn ingest_member_list(&mut self, update: &MemberListUpdate, cx: &mut Context<Self>) {
         let entry = self.guilds.entry(update.guild_id.clone()).or_default();
         let mut changed = false;
-        for op in &update.ops {
-            if let MemberListOp::Sync { items, .. } = op {
-                for item in items {
-                    if let MemberListItem::Member(member) = item {
-                        changed |= upsert_member(entry, member, false);
-                    }
-                }
-            }
+        for member in update.members() {
+            changed |= upsert_member(entry, member, false);
         }
         if changed {
             cx.emit(GuildDirectoryUpdated(update.guild_id.clone()));

@@ -9,7 +9,7 @@ use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, spinner::Spinn
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::channel_welcome::ChannelWelcome;
+use super::channel_welcome::{ChannelWelcome, channel_label};
 use super::composer::{Composer, Submit};
 pub use super::composer::{LemonWish, Typed};
 use super::day_divider::DayDivider;
@@ -22,7 +22,9 @@ use super::message_row::MessageRow;
 use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
-use crate::api::{self, AttachmentLimits, ChannelId, MessageEvent, MessagePage, Session};
+use crate::api::{
+    self, AttachmentLimits, ChannelId, ChannelKind, MessageEvent, MessagePage, Session,
+};
 use crate::components::channel_list::ChannelSelected;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::smooth_scroll::SmoothScroll;
@@ -48,6 +50,7 @@ pub struct ChannelView {
     sends: Entity<SendQueue>,
     channel: ChannelId,
     name: SharedString,
+    kind: ChannelKind,
     me: Author,
     timeline: Timeline,
     scroller: ListState,
@@ -296,8 +299,8 @@ impl ChannelView {
             channel: jump_channel,
         });
         let history_pill = cx.new(|_| HistoryPill::new());
-        let composer =
-            cx.new(|cx| Composer::new(format!("Message #{}", channel.name), limits, window, cx));
+        let target = channel_label(&channel.name, channel.kind);
+        let composer = cx.new(|cx| Composer::new(format!("Message {target}"), limits, window, cx));
 
         let subscriptions = [
             cx.subscribe(&composer, |this, _, submission: &Submit, cx| {
@@ -317,6 +320,7 @@ impl ChannelView {
             sends,
             channel: channel.id.clone(),
             name: channel.name.clone(),
+            kind: channel.kind,
             me,
             timeline,
             scroller,
@@ -853,7 +857,7 @@ impl ChannelView {
                     .row_motions
                     .pose(&RowKey::of(&entry.delivery), window, cx);
                 let welcome = (index == 0 && matches!(this.history, History::Complete))
-                    .then(|| ChannelWelcome::new(this.name.clone()));
+                    .then(|| ChannelWelcome::new(this.name.clone(), this.kind));
                 let divider = this
                     .timeline
                     .starts_day(index)
@@ -1012,7 +1016,7 @@ impl ChannelView {
                     .size_full()
                     .justify_end()
                     .pb_4()
-                    .child(ChannelWelcome::new(self.name.clone()))
+                    .child(ChannelWelcome::new(self.name.clone(), self.kind))
                     .into_any_element();
             }
         };

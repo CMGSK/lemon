@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::*;
 
-use crate::api::{Media, Relationship, RelationshipKind, Session, User, UserId, UserPresence};
+use crate::api::{
+    GuildMember, Media, Relationship, RelationshipKind, Session, User, UserId, UserPresence,
+};
 use crate::components::loadable::Loadable;
 use crate::components::presence::Presence;
 use crate::runtime::spawn_request;
@@ -163,15 +165,34 @@ impl Friends {
 
     pub fn replace_presences(&mut self, presences: Vec<UserPresence>, cx: &mut Context<Self>) {
         self.presences.clear();
-        for presence in presences {
-            self.update_presence(presence);
-        }
+        self.update_presences(
+            presences.iter().filter_map(UserPresence::reported_status),
+            cx,
+        );
         cx.notify();
     }
 
-    pub fn presence_changed(&mut self, presence: UserPresence, cx: &mut Context<Self>) {
-        self.update_presence(presence);
-        cx.notify();
+    pub fn presences_changed(&mut self, presences: &[UserPresence], cx: &mut Context<Self>) {
+        self.update_presences(
+            presences.iter().filter_map(UserPresence::reported_status),
+            cx,
+        );
+    }
+
+    pub fn member_presences<'a>(
+        &mut self,
+        members: impl IntoIterator<Item = &'a GuildMember>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_presences(
+            members.into_iter().filter_map(|member| {
+                Some((
+                    &member.user.id,
+                    member.presence.as_ref()?.status.as_deref()?,
+                ))
+            }),
+            cx,
+        );
     }
 
     pub fn media(&self) -> &Media {
@@ -192,13 +213,12 @@ impl Friends {
         }
     }
 
-    /// Someone on the list's presence. `None` for anyone not on it.
+    /// The presence Fluxer has made visible to this session.
     pub fn presence(&self, user: &UserId) -> Option<Presence> {
-        self.relationships.contains_key(user).then(|| {
-            self.presences
-                .get(user)
-                .copied()
-                .unwrap_or(Presence::Offline)
+        self.presences.get(user).copied().or_else(|| {
+            self.relationships
+                .contains_key(user)
+                .then_some(Presence::Offline)
         })
     }
 
@@ -300,15 +320,26 @@ impl Friends {
             .insert(relationship.id.clone(), relationship);
     }
 
-    /// Only presences outside any guild say whether a friend is online.
-    fn update_presence(&mut self, presence: UserPresence) {
-        if presence.guild_id.is_some() {
-            return;
+    fn update_presences<'a>(
+        &mut self,
+        statuses: impl IntoIterator<Item = (&'a UserId, &'a str)>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        for (user, status) in statuses {
+            let presence = Presence::from_status(Some(status));
+            changed |= if presence == Presence::Offline {
+                self.presences.remove(user).is_some()
+            } else if self.presences.get(user) != Some(&presence) {
+                self.presences.insert(user.clone(), presence);
+                true
+            } else {
+                false
+            };
         }
-        match Presence::from_status(presence.status.as_deref()) {
-            Presence::Offline => self.presences.remove(&presence.user.id),
-            status => self.presences.insert(presence.user.id, status),
-        };
+        if changed {
+            cx.notify();
+        }
     }
 
     fn run(&mut self, action: Action, told: Told, window: &Window, cx: &mut Context<Self>) {

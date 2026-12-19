@@ -9,6 +9,7 @@ use super::style::{card, row};
 use crate::api::{RelationshipKind, UserId};
 use crate::components::chat::Author;
 use crate::components::friends::Friends;
+use crate::components::main_view::MainView;
 use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::settings::AppSettings;
@@ -73,7 +74,9 @@ impl UserMenu {
 
     fn profile_items(menu: PopupMenu, user: &UserId, cx: &App) -> PopupMenu {
         menu.item(row("View profile", IconName::CircleUser).disabled())
-            .item(row("Message", IconName::MessageCircle).disabled())
+            .when_some(MainView::message_action(user, cx), |menu, message| {
+                menu.item(row("Message", IconName::MessageCircle).on_click(message))
+            })
             .when_some(friend_item(user, cx), |menu, item| menu.item(item))
     }
 }

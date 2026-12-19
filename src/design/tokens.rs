@@ -373,6 +373,10 @@ impl Tokens {
         self.look.mode() == Mode::Dark
     }
 
+    pub fn offline(&self) -> Hsla {
+        hsla(0., 0., if self.is_dark() { 0.55 } else { 0.45 }, 1.)
+    }
+
     fn is_lemon(&self) -> bool {
         self.look.palette == Palette::Lemon
     }

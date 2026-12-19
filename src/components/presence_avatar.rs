@@ -41,14 +41,9 @@ impl RenderOnce for PresenceAvatar {
             .child(UserAvatar::new(self.name, self.source).size(self.size))
             // Hangs just off the corner, so it doesn't eat into the face.
             .child(
-                presence_dot(
-                    self.presence,
-                    (self.size * 0.36).max(px(10.)),
-                    self.ring,
-                    cx,
-                )
-                .bottom(px(-2.))
-                .right(px(-2.)),
+                presence_dot(self.presence, (self.size * 0.4).max(px(8.)), self.ring, cx)
+                    .bottom(px(-2.))
+                    .right(px(-2.)),
             )
     }
 }
@@ -60,7 +55,7 @@ pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> D
         Presence::Online => t.online,
         Presence::Idle => t.idle,
         Presence::Busy => t.danger,
-        Presence::Offline => t.ink_faint,
+        Presence::Offline => t.offline(),
     };
     div()
         .absolute()
