@@ -954,8 +954,8 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let images = self.images.clone();
-        self.show_overlay(window, cx, |focus, _, _| {
-            ImagePreviewOverlay::new(image.clone(), images, focus)
+        self.show_overlay(window, cx, |focus, _, cx| {
+            ImagePreviewOverlay::new(image.clone(), images, focus, cx)
         });
     }
 

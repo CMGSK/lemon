@@ -4,7 +4,8 @@ use gpui_kit::*;
 use super::clip_frame::ClipFrame;
 use super::embed::CardMedia;
 use super::external_video::ExternalVideo;
-use super::picture_frame::{ImagePreviewHandler, PictureFrame};
+use super::image_preview::ImagePreviewHandler;
+use super::picture_frame::PictureFrame;
 use crate::design::tokens::{Radius, Tokens};
 
 /// Matches the 2px the gallery cells leave between them.
@@ -22,10 +23,13 @@ pub struct EmbedMedia {
 
 impl RenderOnce for EmbedMedia {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Tokens::get(cx);
+        let rounded = t.radius(Radius::Control);
         let frame = |id: ElementId, picture| {
             PictureFrame::new(id, picture)
                 .radius(px(0.))
                 .playing(self.playing)
+                .shown_radius(rounded)
                 .on_preview(self.on_preview.clone())
                 .with_message_menu(self.message_text.clone())
         };
@@ -43,18 +47,19 @@ impl RenderOnce for EmbedMedia {
                 .into_any_element(),
             CardMedia::Clip(clip) => ClipFrame::new("clip", clip)
                 .playing(self.playing)
+                .shown_radius(rounded)
+                .on_preview(self.on_preview.clone())
                 .into_any_element(),
             CardMedia::External { still, url } => {
                 ExternalVideo::new("video", still, url).into_any_element()
             }
         };
-        let t = Tokens::get(cx);
         div()
             .relative()
             .flex_none()
             .overflow_hidden()
             .child(content)
-            .child(corners(t.radius(Radius::Control), t.bar()))
+            .child(corners(rounded, t.bar()))
     }
 }
 

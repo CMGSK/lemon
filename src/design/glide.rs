@@ -171,7 +171,7 @@ fn offset_of(list: Option<&ListState>) -> Pixels {
     list.map_or(px(0.), |list| list.scroll_px_offset_for_scrollbar().y)
 }
 
-fn lerp(from: Bounds<Pixels>, to: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
+pub(super) fn lerp(from: Bounds<Pixels>, to: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
     let mix = |a: Pixels, b: Pixels| a + (b - a) * by;
     Bounds {
         origin: point(

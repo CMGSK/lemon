@@ -14,7 +14,9 @@ mod embed;
 mod embed_card;
 mod embed_media;
 mod external_video;
+mod gif_badge;
 mod history_pill;
+mod image_preview;
 mod lemon_phrase;
 #[cfg(test)]
 mod live_tests;
@@ -34,10 +36,11 @@ mod theater;
 mod timeline;
 mod tray_physics;
 mod watched_clip;
+mod zoom_origin;
 
 pub use channel_view::{ChannelView, LemonWish, NewestPage, Typed, newest_page};
+pub use image_preview::ImagePreview;
 pub use mention_completion::MentionContext;
-pub use picture_frame::ImagePreview;
 pub use send_queue::{SendFinished, SendQueue};
 pub use theater::{Stage, Theater};
 pub use timeline::Author;

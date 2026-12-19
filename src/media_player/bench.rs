@@ -117,6 +117,7 @@ impl ChatTimelineView {
                 animated: None,
                 size: size(px(400.), px(225.)),
                 full: None,
+                natural: None,
             },
             mode: Playback::Loop,
             page: None,

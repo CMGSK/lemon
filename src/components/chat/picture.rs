@@ -11,6 +11,8 @@ pub struct Picture {
     pub animated: Option<SharedString>,
     pub size: Size<Pixels>,
     pub full: Option<SharedString>,
+    /// The full image's size, when the source gives it.
+    pub natural: Option<Size<Pixels>>,
 }
 
 /// How a picture takes its box.
@@ -53,6 +55,9 @@ impl Picture {
         let full = source.url.or(source.proxy_url);
         let original = source.proxy_url.or(full)?;
         let natural = source.width.zip(source.height);
+        let natural_size = natural
+            .filter(|&(width, height)| width > 0 && height > 0)
+            .map(|(width, height)| size(px(width as f32), px(height as f32)));
         let (shown, requested) = match frame {
             Frame::Fit(max_width, max_height) => {
                 let shown = display_size(natural, (max_width, max_height));
@@ -77,6 +82,7 @@ impl Picture {
             animated,
             size: size(px(shown.0 as f32), px(shown.1 as f32)),
             full: full.map(|url| url.to_owned().into()),
+            natural: natural_size,
         })
     }
 }

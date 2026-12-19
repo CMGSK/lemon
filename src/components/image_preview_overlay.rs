@@ -1,14 +1,25 @@
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::Instant;
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::image_fit::{self, Placement};
 use crate::components::chat::ImagePreview;
-use crate::components::modal_overlay::{self, Entrance, OverlayCloseRequested};
+use crate::components::modal_overlay::OverlayCloseRequested;
+use crate::design::tokens::{Radius, Tokens};
+use crate::design::zoom::{Shape, Zoom};
 use crate::image_lru::ImageLru;
 
 const IMAGE_DRAG_THRESHOLD: f64 = 4.0;
+const CLOSE_BUTTON: Pixels = px(36.);
+const CLOSE_INSET: Pixels = px(16.);
 
+/// A picture grown from its thumbnail to the middle of the window, which
+/// shrinks back into it before the overlay goes.
 pub(super) struct ImagePreviewOverlay {
     image: ImagePreview,
     images: Entity<ImageLru>,
@@ -16,7 +27,9 @@ pub(super) struct ImagePreviewOverlay {
     pan_offset: Point<Pixels>,
     drag: Option<ImageDrag>,
     focus: FocusHandle,
-    entrance: Entrance,
+    zoom: Zoom,
+    last_frame: Instant,
+    gone: bool,
 }
 
 struct ImageDrag {
@@ -28,7 +41,13 @@ struct ImageDrag {
 impl EventEmitter<OverlayCloseRequested> for ImagePreviewOverlay {}
 
 impl ImagePreviewOverlay {
-    pub(super) fn new(image: ImagePreview, images: Entity<ImageLru>, focus: FocusHandle) -> Self {
+    pub(super) fn new(
+        image: ImagePreview,
+        images: Entity<ImageLru>,
+        focus: FocusHandle,
+        cx: &App,
+    ) -> Self {
+        let zoom = Zoom::open(image.origin.shape(cx), cx.reduce_motion());
         Self {
             image,
             images,
@@ -36,11 +55,28 @@ impl ImagePreviewOverlay {
             pan_offset: Point::default(),
             drag: None,
             focus,
-            entrance: Entrance::new(Duration::from_millis(150)),
+            zoom,
+            last_frame: Instant::now(),
+            gone: false,
         }
     }
 
+    /// Shrinks back into the thumbnail, wherever it is now; the overlay goes
+    /// once it lands.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.zoom.is_closing() {
+            return;
+        }
+        self.drag = None;
+        self.zoom
+            .close(self.image.origin.shape(cx), cx.reduce_motion());
+        cx.notify();
+    }
+
     fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
+        if self.zoom.is_closing() {
+            return;
+        }
         self.zoomed = !self.zoomed;
         self.pan_offset = Point::default();
         self.drag = None;
@@ -76,92 +112,193 @@ impl ImagePreviewOverlay {
             self.toggle_zoom(cx);
         }
     }
+
+    /// Moves the zoom on by the time since the last frame, and lets the
+    /// overlay go once it has closed.
+    fn step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.zoom.advance(now - self.last_frame);
+        self.last_frame = now;
+        if !self.zoom.settled() {
+            window.request_animation_frame();
+        }
+        if self.zoom.closed() && !self.gone {
+            self.gone = true;
+            cx.defer_in(window, |_, _, cx| cx.emit(OverlayCloseRequested));
+        }
+    }
+
+    fn load(
+        &self,
+        url: &SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let resource = Resource::Uri(url.clone().into());
+        self.images
+            .update(cx, |cache, cx| cache.load(&resource, window, cx))
+            .and_then(Result::ok)
+    }
 }
 
 impl Render for ImagePreviewOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.entrance.progress(window, cx);
+        self.step(window, cx);
         let full_size = Resource::Uri(self.image.full_size_url.clone().into());
         let decoded = self
             .images
             .update(cx, |cache, cx| cache.load(&full_size, window, cx));
-        let mut backdrop = modal_overlay::backdrop("image-backdrop", cx).opacity(p);
-        // avoid triggering backdrop effect when clicking the image
-        let content = div()
-            .id("image-preview-content")
-            .flex_none()
-            .occlude()
-            .opacity(p);
-        let content = match decoded {
-            Some(Ok(decoded)) => {
-                let natural = decoded.size(0).map(|side| px(side.0 as f32));
-                let viewport = window.viewport_size();
-                let fit_scale = (viewport.width * 0.7 / natural.width)
-                    .min(viewport.height * 0.7 / natural.height)
-                    .min(1.0);
-                let scale = if self.zoomed {
-                    fit_scale * 2.5
-                } else {
-                    fit_scale
-                };
-                let width = natural.width * scale;
-                let height = natural.height * scale;
-                let pan_limit = point(
-                    (width - viewport.width).max(px(0.0)) * 0.5,
-                    (height - viewport.height).max(px(0.0)) * 0.5,
-                );
-                let offset = self
-                    .pan_offset
-                    .clamp(&pan_limit.map(|axis| -axis), &pan_limit);
-                let content = content
-                    .relative()
-                    .left(offset.x)
-                    .top(offset.y)
-                    .w(width)
-                    .h(height)
-                    .cursor_pointer()
-                    .child(img(decoded).id("preview-image").size_full());
-
-                if pan_limit == Point::default() {
-                    content.on_click(cx.listener(|this, _, _, cx| this.toggle_zoom(cx)))
-                } else {
-                    let pan =
-                        || cx.listener(move |this, event, _, cx| this.pan(event, pan_limit, cx));
-                    // Keep panning if the pointer moves off the image onto the backdrop.
-                    backdrop = backdrop.on_mouse_move(pan());
-                    content
-                        .on_mouse_move(pan())
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                                this.drag = Some(ImageDrag {
-                                    start_pointer: event.position,
-                                    start_offset: offset,
-                                    moved: false,
-                                });
-                            }),
-                        )
-                        .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_drag))
-                        .on_mouse_up_out(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, _| this.drag = None),
-                        )
-                }
-            }
-            Some(Err(_)) => content.child(
-                crate::design::surface::raised(cx)
-                    .p_4()
-                    .text_color(crate::design::tokens::Tokens::get(cx).ink)
-                    .child("Couldn't load this image."),
-            ),
-            None => content.child(Spinner::new()),
+        let still = self.load(&self.image.still, window, cx);
+        let failed = matches!(decoded, Some(Err(_))) && still.is_none();
+        let natural = match &decoded {
+            Some(Ok(decoded)) => decoded.size(0).map(|side| px(side.0 as f32)),
+            _ => self.image.size,
         };
+        let Placement {
+            bounds,
+            pan,
+            pan_limit,
+        } = image_fit::place(
+            natural,
+            window.viewport_size(),
+            self.zoomed,
+            self.pan_offset,
+        );
+        let t = Tokens::get(cx);
+        let pose = self.zoom.pose(Shape {
+            bounds,
+            radius: t.radius(Radius::Sheet),
+        });
+        let (shape, radius) = (pose.shape.bounds, pose.shape.radius);
+        let open = !self.zoom.is_closing();
 
-        modal_overlay::render(
-            div().id("image-preview").track_focus(&self.focus),
-            backdrop,
-            content,
-            cx,
+        let mut backdrop = div()
+            .id("image-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(rgba(0x000000cc))
+            .opacity(pose.dim)
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+
+        let picture = |source: Arc<RenderImage>| {
+            img(source)
+                .absolute()
+                .inset_0()
+                .object_fit(ObjectFit::Cover)
+                .rounded(radius)
+        };
+        let full = match decoded {
+            Some(Ok(decoded)) => Some(picture(decoded).id("preview-image")),
+            _ => None,
+        };
+        let loading = full.is_none() && !failed && open;
+        let mut content = div()
+            .id("image-preview-content")
+            .absolute()
+            .left(shape.origin.x)
+            .top(shape.origin.y)
+            .w(shape.size.width)
+            .h(shape.size.height)
+            .occlude()
+            .opacity(pose.opacity)
+            // The thumbnail shows while the full size loads, and stays
+            // under it: `img` draws nothing for its first moments.
+            .children(still.map(|still| picture(still).id("preview-still")))
+            .children(full)
+            .when(loading, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Spinner::new()),
+                )
+            });
+        if open && !failed {
+            content = content.cursor_pointer();
+            if pan_limit == Point::default() {
+                content = content.on_click(cx.listener(|this, _, _, cx| this.toggle_zoom(cx)));
+            } else {
+                let follow =
+                    || cx.listener(move |this, event, _, cx| this.pan(event, pan_limit, cx));
+                // Keep panning if the pointer moves off the image onto the backdrop.
+                backdrop = backdrop.on_mouse_move(follow());
+                content = content
+                    .on_mouse_move(follow())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                            this.drag = Some(ImageDrag {
+                                start_pointer: event.position,
+                                start_offset: pan,
+                                moved: false,
+                            });
+                        }),
+                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_drag))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.drag = None),
+                    );
+            }
+        }
+
+        let error = failed.then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(pose.dim)
+                .child(
+                    crate::design::surface::raised(cx)
+                        .p_4()
+                        .text_color(t.ink)
+                        .occlude()
+                        .child("Couldn't load this image."),
+                )
+        });
+
+        let close = div()
+            .id("image-preview-close")
+            .absolute()
+            .top(CLOSE_INSET)
+            .right(CLOSE_INSET)
+            .size(CLOSE_BUTTON)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(white().opacity(0.12))
+            .hover(|s| s.bg(white().opacity(0.2)))
+            .text_color(white())
+            .cursor_pointer()
+            .opacity(pose.dim)
+            .occlude()
+            .child(Icon::new(IconName::Close).size(px(18.)))
+            .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+
+        deferred(
+            div()
+                .id("image-preview")
+                .track_focus(&self.focus)
+                .absolute()
+                .inset_0()
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.close(cx);
+                    }
+                }))
+                .child(backdrop)
+                .when(!failed, |this| this.child(content))
+                .children(error)
+                .child(close),
         )
+        .with_priority(1)
     }
 }

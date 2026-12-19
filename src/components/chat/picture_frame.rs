@@ -1,18 +1,11 @@
-use std::rc::Rc;
-
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::gif_badge::gif_badge;
+use super::image_preview::{ImagePreviewHandler, previewable};
 use super::picture::Picture;
 use crate::components::context_menu::image_menu;
 use crate::design::tokens::{Radius, Tokens};
-
-pub type ImagePreviewHandler = Rc<dyn Fn(ImagePreview, &mut App)>;
-
-#[derive(Clone)]
-pub struct ImagePreview {
-    pub full_size_url: SharedString,
-}
 
 /// A picture in the box it was sized for, animating while `playing`.
 #[derive(IntoElement)]
@@ -23,6 +16,8 @@ pub struct PictureFrame {
     radius: Option<Pixels>,
     on_preview: Option<ImagePreviewHandler>,
     message_text: Option<SharedString>,
+    gif_badge: Option<bool>,
+    shown_radius: Option<Pixels>,
 }
 
 impl PictureFrame {
@@ -34,6 +29,8 @@ impl PictureFrame {
             radius: None,
             on_preview: None,
             message_text: None,
+            gif_badge: None,
+            shown_radius: None,
         }
     }
 
@@ -56,22 +53,58 @@ impl PictureFrame {
         self.message_text = Some(message_text);
         self
     }
+
+    /// The corners the picture shows, when something drawn over it rounds it
+    /// rather than the frame. The viewer opens from and closes into them.
+    pub fn shown_radius(mut self, radius: Pixels) -> Self {
+        self.shown_radius = Some(radius);
+        self
+    }
+
+    /// Whether to tag the picture "GIF". Animated pictures are tagged unless
+    /// told otherwise, for when whatever holds the frame tags itself.
+    pub fn gif_badge(mut self, show: bool) -> Self {
+        self.gif_badge = Some(show);
+        self
+    }
 }
 
 impl RenderOnce for PictureFrame {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Tokens::get(cx);
+        let (muted, well) = (t.ink_muted, t.well);
+        let radius = self.radius.unwrap_or_else(|| t.radius(Radius::Card));
+        let badge = self
+            .gif_badge
+            .unwrap_or(self.picture.animated.is_some())
+            .then(|| gif_badge(cx));
+        let frame = div()
+            .id(self.id.clone())
+            .w(self.picture.size.width)
+            .h(self.picture.size.height)
+            .flex_none()
+            .relative()
+            .overflow_hidden()
+            .rounded(radius)
+            .bg(well);
+        let frame = previewable(
+            frame,
+            self.id,
+            &self.picture,
+            self.shown_radius.unwrap_or(radius),
+            self.on_preview,
+            window,
+            cx,
+        );
         let Picture {
             name,
             still,
             animated,
-            size,
             full,
+            ..
         } = self.picture;
-        let t = Tokens::get(cx);
-        let (muted, well) = (t.ink_muted, t.well);
-        let radius = self.radius.unwrap_or_else(|| t.radius(Radius::Card));
         // `overflow_hidden` clips to a rectangle, so the image rounds itself.
-        let frame = move |url: SharedString| {
+        let image = move |url: SharedString| {
             img(url)
                 .size_full()
                 .object_fit(ObjectFit::Cover)
@@ -80,7 +113,7 @@ impl RenderOnce for PictureFrame {
         // The animation plays over the still, which shows through while it
         // loads: `img` draws nothing for its first moments.
         let playing = self.playing.then_some(animated).flatten().map(|animated| {
-            frame(animated)
+            image(animated)
                 // `img` keeps its current frame in element state, which needs an id.
                 .id("playing")
                 .absolute()
@@ -88,30 +121,12 @@ impl RenderOnce for PictureFrame {
         });
         let preview = still.clone();
         let original = full
-            .clone()
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| preview.clone());
         let image_name = name.clone();
-        let frame = div()
-            .id(self.id)
-            .w(size.width)
-            .h(size.height)
-            .flex_none()
-            .relative()
-            .overflow_hidden()
-            .rounded(radius)
-            .bg(well)
-            .when_some(
-                full.zip(self.on_preview),
-                |this, (full_size_url, on_preview)| {
-                    let preview = ImagePreview { full_size_url };
-                    this.cursor_pointer().on_click(move |_, _, cx| {
-                        on_preview(preview.clone(), cx);
-                    })
-                },
-            )
+        let frame = frame
             .when(!still.is_empty(), |this| {
-                this.child(frame(still).id("picture").with_fallback(move || {
+                this.child(image(still).id("picture").with_fallback(move || {
                     div()
                         .size_full()
                         .flex()
@@ -124,7 +139,8 @@ impl RenderOnce for PictureFrame {
                         .into_any_element()
                 }))
             })
-            .children(playing);
+            .children(playing)
+            .children(badge);
         match self.message_text {
             Some(text) => image_menu(frame, text, image_name, original, preview).into_any_element(),
             None => frame.into_any_element(),

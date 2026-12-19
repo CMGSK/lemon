@@ -7,6 +7,7 @@ mod dock;
 pub mod emoji_text;
 mod friends;
 pub mod guild_rail;
+mod image_fit;
 mod image_preview_overlay;
 pub mod lemon_flood;
 pub mod lemon_juice;

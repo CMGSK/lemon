@@ -10,7 +10,8 @@ use super::author_line::AuthorLine;
 use super::clip_frame::ClipFrame;
 use super::embed::EmbedView;
 use super::embed_card::EmbedCard;
-use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
+use super::image_preview::{ImagePreview, ImagePreviewHandler};
+use super::picture_frame::PictureFrame;
 use super::row_motion::Pose;
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
 use crate::components::context_menu::{UserMenu, message_menu};
@@ -207,6 +208,7 @@ impl RenderOnce for MessageRow {
                             }
                             Attachment::Clip(clip) => {
                                 ClipFrame::new(("attachment", index), clip.clone())
+                                    .on_preview(self.on_image_preview.clone())
                                     .into_any_element()
                             }
                             Attachment::File { name, size, url } => {
@@ -226,6 +228,7 @@ impl RenderOnce for MessageRow {
                         EmbedView::Media(picture) => frame(("embed", index), picture.clone()),
                         EmbedView::Clip(clip) => ClipFrame::new(("embed", index), clip.clone())
                             .playing(self.playing)
+                            .on_preview(self.on_image_preview.clone())
                             .into_any_element(),
                         EmbedView::Card(card) => {
                             EmbedCard::new(("embed", index), card.clone(), self.source_text.clone())

@@ -7,7 +7,8 @@ use gpui_kit::*;
 
 use super::embed::{Byline, Card, Field, Footer, Site};
 use super::embed_media::EmbedMedia;
-use super::picture_frame::{ImagePreviewHandler, PictureFrame};
+use super::image_preview::ImagePreviewHandler;
+use super::picture_frame::PictureFrame;
 use crate::components::emoji_text::EmojiText;
 use crate::design::tokens::{Radius, Tokens};
 use crate::markup::Block;

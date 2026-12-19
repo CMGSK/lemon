@@ -14,6 +14,7 @@ pub mod theme_import;
 pub mod tokens;
 pub mod waveform;
 pub mod window_chrome;
+pub mod zoom;
 
 use std::time::Duration;
 
