@@ -6,7 +6,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::channel_row::ROW_HEIGHT;
+use super::channel_row::HOME_ROW_HEIGHT;
 use super::guild_header::GuildHeader;
 use crate::components::ClickHandler;
 use crate::design::surface::capsule;
@@ -29,17 +29,17 @@ impl RenderOnce for HomeSidebar {
             .when(!self.friends, |row| row.hover(move |row| row.bg(t.hover)))
             .flex()
             .items_center()
-            .h(px(ROW_HEIGHT))
+            .h(px(HOME_ROW_HEIGHT))
             .px(px(10.))
             .gap(px(10.))
             .rounded(t.radius(Radius::Control))
             .text_color(t.ink)
             .cursor_pointer()
-            .child(Icon::new(IconName::Users).size(px(16.)).flex_none())
+            .child(Icon::new(IconName::Users).size(px(18.)).flex_none())
             .child(
                 div()
-                    .text_size(px(15.))
-                    .line_height(px(20.))
+                    .text_size(px(16.))
+                    .line_height(px(22.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Friends"),
             )

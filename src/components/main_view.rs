@@ -119,7 +119,7 @@ pub struct MainView {
     /// The chat to reopen once its guild's channels arrive on startup.
     pending_restore: Option<(GuildId, ChannelId)>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 15],
+    _subscriptions: [Subscription; 16],
 }
 
 enum Pane {
@@ -224,6 +224,10 @@ impl MainView {
         let friends = cx.new(|_| Friends::new(auth.session.clone()));
         Friends::share(&friends, cx);
         let subscriptions = [
+            cx.observe(&friends, |this, _, cx| {
+                this.channels
+                    .update(cx, |channels, cx| channels.refresh_presences(cx));
+            }),
             cx.subscribe(&sends, |this, _, event: &SendFinished, _| {
                 if event.result.is_ok() {
                     this.lookahead.channel_changed(&event.channel);

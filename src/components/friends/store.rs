@@ -192,13 +192,12 @@ impl Friends {
         }
     }
 
-    /// Someone on the list's presence. `None` for anyone not on it.
+    /// The presence Fluxer has made visible to this session.
     pub fn presence(&self, user: &UserId) -> Option<Presence> {
-        self.relationships.contains_key(user).then(|| {
-            self.presences
-                .get(user)
-                .copied()
-                .unwrap_or(Presence::Offline)
+        self.presences.get(user).copied().or_else(|| {
+            self.relationships
+                .contains_key(user)
+                .then_some(Presence::Offline)
         })
     }
 

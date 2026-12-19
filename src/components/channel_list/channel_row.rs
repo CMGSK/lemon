@@ -13,6 +13,7 @@ use crate::design::tokens::{Radius, Tokens};
 /// A channel row's height, and the gap above it that keeps rows apart.
 pub const ROW_HEIGHT: f32 = 32.;
 pub const ROW_GAP: f32 = 2.;
+pub(super) const HOME_ROW_HEIGHT: f32 = 38.;
 pub(super) const ROW_HOVER_GROUP: &str = "channel-row";
 
 #[derive(IntoElement)]
@@ -77,11 +78,15 @@ impl RenderOnce for ChannelRow {
         let t = Tokens::get(cx);
         let (hover, ink) = (t.hover, t.ink);
         let selected = self.selected.is_some();
+        let (height, text_size, line_height) = match self.kind {
+            ChannelKind::DirectMessage => (HOME_ROW_HEIGHT, 16., 22.),
+            _ => (ROW_HEIGHT, 15., 20.),
+        };
         let row = div()
             .id(self.id)
             .when(self.trailing.is_some(), |row| row.group(ROW_HOVER_GROUP))
             .px(px(10.))
-            .h(px(ROW_HEIGHT))
+            .h(px(height))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -106,8 +111,8 @@ impl RenderOnce for ChannelRow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(15.))
-                    .line_height(px(20.))
+                    .text_size(px(text_size))
+                    .line_height(px(line_height))
                     .font_weight(if selected {
                         FontWeight::SEMIBOLD
                     } else {

@@ -22,11 +22,13 @@ use crate::api::{
     Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Media, MessageId, PermissionOverwrite,
     Session, UserId,
 };
+use crate::components::friends::Friends;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
+use crate::components::presence::Presence;
+use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, ProfileRequested, emit_from};
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::components::user_avatar::UserAvatar;
 use crate::components::voice_members::{VoiceMember, VoiceMembers, VoiceMembersChanged};
 use crate::design::glide::Glide;
 use crate::design::motion;
@@ -448,7 +450,15 @@ impl ChannelList {
         }
     }
 
+    pub(super) fn refresh_presences(&self, cx: &mut Context<Self>) {
+        if self.home && !self.direct_messages.is_empty() {
+            cx.notify();
+        }
+    }
+
     fn render_home(&self, cx: &Context<Self>) -> HomeSidebar {
+        let friends = Friends::shared(cx);
+        let ring = Tokens::get(cx).sheet.opacity(1.);
         let mut messages: Vec<_> = self.direct_messages.values().collect();
         messages
             .sort_unstable_by_key(|channel| (Reverse(dm_activity(channel)), channel.id.as_str()));
@@ -459,13 +469,19 @@ impl ChannelList {
             let at = selection.id.clone();
             let closing = self.closing_dms.contains_key(&channel.id);
             let close = channel.id.clone();
-            let avatar = UserAvatar::new(
+            let presence = friends
+                .as_ref()
+                .and_then(|friends| friends.read(cx).presence(&recipient.id))
+                .unwrap_or(Presence::Offline);
+            let avatar = PresenceAvatar::new(
                 selection.name.clone(),
                 self.media.avatar(recipient).map(Into::into),
-            )
-            .size(px(20.));
+                presence,
+                px(28.),
+                ring,
+            );
             let t = Tokens::get(cx);
-            let button = plain_button_sized("close-dm", IconName::X, 12., cx)
+            let button = plain_button_sized("close-dm", IconName::X, 14., cx)
                 .invisible()
                 .group_hover(ROW_HOVER_GROUP, |button| button.visible())
                 .hover(move |button| button.bg(t.hover).text_color(t.danger))
