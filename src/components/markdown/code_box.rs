@@ -1,21 +1,20 @@
 //! A code block drawn like an editor: a header with its language and a copy
-//! button, line numbers down the side, and long lines that scroll sideways
-//! instead of wrapping.
+//! button over the code, which wraps inside a box no wider than a message
+//! reads well at.
 
-use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::copy_button::CopyButton;
 use crate::design::tokens::{Radius, Tokens};
 
-/// Line height of the code, so the numbers beside it line up.
-const LINE_HEIGHT: f32 = 1.5;
+/// The widest a code block grows, however wide the chat.
+const MAX_WIDTH: Pixels = px(640.);
 
 pub struct CodeBox {
     pub id: ElementId,
     pub language: Option<SharedString>,
-    /// The code as written, for copying and counting its lines.
+    /// The code as written, for copying.
     pub source: SharedString,
     /// The code drawn, highlighted.
     pub code: AnyElement,
@@ -27,10 +26,7 @@ pub struct CodeBox {
 impl CodeBox {
     pub fn render(self, cx: &App) -> AnyElement {
         let t = Tokens::get(cx);
-        let id = |part: &'static str| {
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), part.into())
-        };
-        let lines = self.source.lines().count().max(1);
+        let copy = ElementId::NamedChild(std::sync::Arc::new(self.id), "copy".into());
         let header = h_flex()
             .justify_between()
             .h(px(30.))
@@ -42,29 +38,11 @@ impl CodeBox {
             .text_size(self.size * 0.8)
             .text_color(t.ink_faint)
             .child(div().children(self.language))
-            .child(CopyButton::new(id("copy"), self.source));
-        let gutter = (lines > 1).then(|| {
-            v_flex()
-                .flex_none()
-                .py_2()
-                .pl_3()
-                .items_end()
-                .text_color(t.ink_faint.opacity(0.7))
-                .children((1..=lines).map(|line| div().child(line.to_string())))
-        });
-        // The scrollbar floats over the bottom padding, clear of the last line.
-        let code = div().flex_1().min_w_0().child(
-            div()
-                .pt_2()
-                .pb_3()
-                .px_3()
-                .whitespace_nowrap()
-                .child(self.code)
-                .overflow_x_scrollbar()
-                .id(id("scroll")),
-        );
+            .child(CopyButton::new(copy, self.source));
         v_flex()
             .debug_selector(|| "code-box".to_owned())
+            .w_full()
+            .max_w(MAX_WIDTH)
             .my(px(2.))
             .rounded(t.radius(Radius::Control))
             .border_1()
@@ -73,13 +51,13 @@ impl CodeBox {
             .overflow_hidden()
             .child(header)
             .child(
-                h_flex()
-                    .items_start()
+                div()
+                    .py_2()
+                    .px_3()
                     .font_family(self.font)
                     .text_size(self.size * 0.9)
-                    .line_height(relative(LINE_HEIGHT))
-                    .when_some(gutter, |this, gutter| this.child(gutter))
-                    .child(code),
+                    .line_height(relative(1.5))
+                    .child(self.code),
             )
             .into_any_element()
     }
@@ -89,19 +67,19 @@ impl CodeBox {
 mod tests {
     use gpui_kit::base::Root;
     use gpui_kit::{
-        AppContext as _, Context, ElementId, IntoElement, ParentElement as _, Render, Styled as _,
-        TestAppContext, Window, div, px,
+        AppContext as _, Context, ElementId, IntoElement, ParentElement as _, Pixels, Render,
+        Styled as _, TestAppContext, Window, div, px,
     };
 
-    use super::CodeBox;
+    use super::{CodeBox, MAX_WIDTH};
     use crate::settings::AppSettings;
 
-    struct Message;
+    struct Message(Pixels);
 
     impl Render for Message {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let long = format!("let line = \"{}\";\nok();", "x".repeat(400));
-            div().w(px(300.)).child(
+            let long = format!("let line = \"{}\";\nok();", "word ".repeat(100));
+            div().w(self.0).child(
                 CodeBox {
                     id: ElementId::Name("code".into()),
                     language: Some("rust".into()),
@@ -115,17 +93,27 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn a_long_line_scrolls_inside_the_box_instead_of_widening_it(cx: &mut TestAppContext) {
+    fn code_box(width: Pixels, cx: &mut TestAppContext) -> gpui_kit::Size<Pixels> {
         cx.update(|cx| {
             gpui_kit::init(cx);
             AppSettings::default().install(cx);
         });
-        let (_, cx) = cx.add_window_view(|window, cx| Root::new(cx.new(|_| Message), window, cx));
+        let (_, cx) =
+            cx.add_window_view(|window, cx| Root::new(cx.new(|_| Message(width)), window, cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let code = cx.debug_bounds("code-box").unwrap();
-        assert_eq!(code.size.width, px(300.));
-        // A header and two unwrapped lines, not a wall of wrapped ones.
-        assert!(code.size.height < px(100.), "{:?}", code.size);
+        cx.debug_bounds("code-box").unwrap().size
+    }
+
+    #[gpui_kit::test]
+    fn a_long_line_wraps_inside_the_box(cx: &mut TestAppContext) {
+        let size = code_box(px(300.), cx);
+        assert_eq!(size.width, px(300.));
+        // Wrapped onto many rows, not left as two.
+        assert!(size.height > px(150.), "{size:?}");
+    }
+
+    #[gpui_kit::test]
+    fn the_box_stops_short_of_a_wide_chat(cx: &mut TestAppContext) {
+        assert_eq!(code_box(px(1200.), cx).width, MAX_WIDTH);
     }
 }
