@@ -3,6 +3,7 @@
 
 mod catalog;
 pub mod recents;
+mod search;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, Placement, Positioner};
@@ -154,7 +155,7 @@ impl EmojiPicker {
             });
             catalog::sections(&recents::recent(cx), community, tone)
         } else {
-            vec![catalog::search(&query, &custom, tone)]
+            vec![search::search(&query, &custom, &recents::recent(cx), tone)]
         };
         self.layout = catalog::layout(&self.sections);
         if query.is_empty() {
@@ -380,10 +381,10 @@ impl EmojiPicker {
     /// A tile's emoji: drawn from the font or CDN, or the community's picture.
     fn glyph(&self, tile: &Tile, size: Pixels) -> EmojiGlyph {
         match tile {
-            Tile::Unicode(emoji) => EmojiGlyph::new(emoji.as_str(), size),
             Tile::Custom(emoji) => {
                 EmojiGlyph::new(emoji.name.clone(), size).picture(self.media.emoji(emoji))
             }
+            unicode => EmojiGlyph::new(unicode.text().unwrap_or_default(), size),
         }
     }
 
@@ -419,8 +420,9 @@ impl EmojiPicker {
                         .truncate()
                         .child(format!(":{}:", emoji.name)),
                 ),
-                Some(Tile::Unicode(emoji)) => {
-                    el.child(EmojiGlyph::new(emoji.as_str(), px(28.))).child(
+                Some(tile) => {
+                    let names = tile.names();
+                    el.child(self.glyph(tile, px(28.))).child(
                         v_flex()
                             .min_w_0()
                             .child(
@@ -429,9 +431,9 @@ impl EmojiPicker {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.ink)
                                     .truncate()
-                                    .child(sentence_case(emoji.name())),
+                                    .child(sentence_case(&tile.description())),
                             )
-                            .when_some(emoji.shortcode(), |el, code| {
+                            .when_some(names.first(), |el, code| {
                                 el.child(
                                     div()
                                         .text_size(px(12.))

@@ -1,5 +1,5 @@
-//! What the picker lists: its sections, the rows of tiles they lay out into,
-//! and what a search finds.
+//! What the picker lists: its tiles, the sections and the rows of tiles they
+//! lay out into.
 
 use emojis::{Emoji, Group, SkinTone};
 use gpui_kit::SharedString;
@@ -10,10 +10,14 @@ use crate::api::ReactionEmoji;
 /// Tiles in a row.
 pub const COLUMNS: usize = 9;
 
-/// One emoji in the grid: a unicode one, or one of the community's own.
+/// One emoji in the grid: a unicode one, a regional indicator letter, or one
+/// of the community's own.
 #[derive(Clone)]
 pub enum Tile {
     Unicode(&'static Emoji),
+    /// The regional indicator for this lowercase ASCII letter, which the
+    /// emoji list leaves out because it only pairs them into flags.
+    Letter(char),
     Custom(ReactionEmoji),
 }
 
@@ -21,6 +25,7 @@ impl Tile {
     pub fn same(&self, other: &Tile) -> bool {
         match (self, other) {
             (Self::Unicode(a), Self::Unicode(b)) => std::ptr::eq(*a, *b),
+            (Self::Letter(a), Self::Letter(b)) => a == b,
             (Self::Custom(a), Self::Custom(b)) => a.id == b.id,
             _ => false,
         }
@@ -28,10 +33,93 @@ impl Tile {
 
     pub fn reaction(&self) -> ReactionEmoji {
         match self {
-            Self::Unicode(emoji) => ReactionEmoji::unicode(emoji.as_str()),
             Self::Custom(emoji) => emoji.clone(),
+            unicode => ReactionEmoji::unicode(unicode.text().unwrap_or_default()),
         }
     }
+
+    /// The characters a unicode tile draws.
+    pub fn text(&self) -> Option<String> {
+        match self {
+            Self::Unicode(emoji) => Some(emoji.as_str().to_owned()),
+            Self::Letter(letter) => {
+                let offset = u32::from(*letter) - u32::from('a');
+                char::from_u32(0x1F1E6 + offset).map(String::from)
+            }
+            Self::Custom(_) => None,
+        }
+    }
+
+    /// The names a search matches and the footer shows, the primary first:
+    /// the shortcodes, with a gender ahead as in `man_genie`, and a country's
+    /// flag as `flag_` and its letters.
+    pub fn names(&self) -> Vec<String> {
+        match self {
+            Self::Unicode(emoji) => {
+                if let Some(code) = country(emoji) {
+                    return vec![format!("flag_{code}")];
+                }
+                let codes: Vec<String> = emoji.shortcodes().map(gendered_first).collect();
+                if codes.is_empty() {
+                    vec![emoji.name().replace([' ', ':'], "_")]
+                } else {
+                    codes
+                }
+            }
+            Self::Letter(letter) => vec![format!("regional_indicator_{letter}")],
+            Self::Custom(emoji) => vec![emoji.name.to_string()],
+        }
+    }
+
+    /// What it is, in words.
+    pub fn description(&self) -> String {
+        match self {
+            Self::Unicode(emoji) => emoji.name().to_owned(),
+            Self::Letter(letter) => format!("regional indicator {letter}"),
+            Self::Custom(emoji) => emoji.name.to_string(),
+        }
+    }
+
+    /// The weaker words a search also matches: the description, and the
+    /// shortcodes as the emoji list spells them.
+    pub fn keywords(&self) -> Vec<String> {
+        let mut keywords = vec![self.description()];
+        if let Self::Unicode(emoji) = self {
+            keywords.extend(emoji.shortcodes().map(str::to_owned));
+        }
+        keywords
+    }
+}
+
+/// A shortcode with its gender ahead, as chat apps spell them: `genie_man`
+/// as `man_genie`, so the men and women don't crowd out searches for what
+/// they are.
+fn gendered_first(code: &str) -> String {
+    ["man", "woman"]
+        .iter()
+        .find_map(|gender| {
+            let base = code.strip_suffix(gender)?.strip_suffix('_')?;
+            Some(format!("{gender}_{base}"))
+        })
+        .unwrap_or_else(|| code.to_owned())
+}
+
+/// A country flag's two letters, from the regional indicators it is made of.
+fn country(emoji: &Emoji) -> Option<String> {
+    let letters: Option<String> = emoji
+        .as_str()
+        .chars()
+        .map(|it| {
+            let offset = u32::from(it).checked_sub(0x1F1E6).filter(|it| *it < 26)?;
+            char::from_u32(u32::from('a') + offset)
+        })
+        .collect();
+    letters.filter(|it| it.len() == 2)
+}
+
+/// The regional indicator letters, A to Z.
+pub(super) fn letters() -> impl Iterator<Item = Tile> {
+    ('a'..='z').map(Tile::Letter)
 }
 
 /// What stands for a section on the rail.
@@ -65,7 +153,7 @@ pub struct Layout {
 /// emoji would show as blank tiles.
 const NEWEST: (u32, u32) = (15, 1);
 
-fn drawable(emoji: &&'static Emoji) -> bool {
+pub(super) fn drawable(emoji: &&'static Emoji) -> bool {
     let version = emoji.emoji_version();
     (version.major(), version.minor()) <= NEWEST
 }
@@ -115,50 +203,21 @@ pub fn sections(recent: &[String], community: Option<Community>, tone: SkinTone)
         });
     let groups = Group::iter().map(|group| {
         let (title, icon) = describe(group);
+        let emojis = group
+            .emojis()
+            .filter(drawable)
+            .map(|emoji| Tile::Unicode(toned(emoji, tone)));
+        let letters = (group == Group::Symbols)
+            .then(letters)
+            .into_iter()
+            .flatten();
         Section {
             title: title.into(),
             mark: Mark::Icon(icon),
-            tiles: group
-                .emojis()
-                .filter(drawable)
-                .map(|emoji| Tile::Unicode(toned(emoji, tone)))
-                .collect(),
+            tiles: emojis.chain(letters).collect(),
         }
     });
     recent.into_iter().chain(community).chain(groups).collect()
-}
-
-/// The community's emoji whose name holds `query`, then the emoji whose name
-/// or shortcode holds every word of it, those whose shortcode starts with it
-/// first.
-pub fn search(query: &str, custom: &[ReactionEmoji], tone: SkinTone) -> Section {
-    let query = query.trim().trim_matches(':').to_lowercase();
-    let words: Vec<&str> = query.split_whitespace().collect();
-    let custom = custom
-        .iter()
-        .filter(|emoji| emoji.name.to_lowercase().contains(&query))
-        .cloned()
-        .map(Tile::Custom);
-    let mut found: Vec<(bool, &'static Emoji)> = emojis::iter()
-        .filter(drawable)
-        .filter(|emoji| {
-            words.iter().all(|word| {
-                emoji.name().contains(word) || emoji.shortcodes().any(|code| code.contains(word))
-            })
-        })
-        .map(|emoji| {
-            let leads = emoji.shortcodes().any(|code| code.starts_with(&query));
-            (!leads, toned(emoji, tone))
-        })
-        .collect();
-    found.sort_by_key(|(trails, _)| *trails);
-    Section {
-        title: "Results".into(),
-        mark: Mark::Icon(IconName::Search),
-        tiles: custom
-            .chain(found.into_iter().map(|(_, emoji)| Tile::Unicode(emoji)))
-            .collect(),
-    }
 }
 
 pub fn layout(sections: &[Section]) -> Layout {
@@ -178,7 +237,7 @@ pub fn layout(sections: &[Section]) -> Layout {
 }
 
 /// `emoji` in `tone`, when it comes in skin tones.
-fn toned(emoji: &'static Emoji, tone: SkinTone) -> &'static Emoji {
+pub(super) fn toned(emoji: &'static Emoji, tone: SkinTone) -> &'static Emoji {
     match tone {
         SkinTone::Default => emoji,
         tone => emoji.with_skin_tone(tone).unwrap_or(emoji),
@@ -207,7 +266,7 @@ mod tests {
         fn emoji(&self) -> &'static Emoji {
             match self {
                 Self::Unicode(emoji) => emoji,
-                Self::Custom(_) => panic!("a custom emoji"),
+                _ => panic!("not an emoji from the list"),
             }
         }
     }
@@ -230,13 +289,12 @@ mod tests {
                     section
                         .tiles
                         .iter()
-                        .map(Tile::emoji)
-                        .any(|it| it.as_str() == emoji)
+                        .filter_map(Tile::text)
+                        .any(|it| it == emoji)
                 })
         };
         assert!(listed("🫠"));
         assert!(!listed("🫫"));
-        assert!(search("cracking", &[], SkinTone::Default).tiles.is_empty());
     }
 
     #[test]
@@ -252,22 +310,11 @@ mod tests {
     }
 
     #[test]
-    fn search_finds_by_name_and_shortcode() {
-        let found = search("lemon", &[], SkinTone::Default);
-        assert_eq!(found.tiles[0].emoji().as_str(), "🍋");
-        let thumbs = search("thumbs up", &[], SkinTone::Default);
-        assert!(
-            thumbs
-                .tiles
-                .iter()
-                .map(Tile::emoji)
-                .any(|emoji| emoji.as_str() == "👍")
-        );
-        assert!(
-            search("zzzznothing", &[], SkinTone::Default)
-                .tiles
-                .is_empty()
-        );
+    fn symbols_end_with_the_letters() {
+        let sections = sections(&[], None, SkinTone::Default);
+        let symbols = sections.iter().find(|it| it.title == "Symbols").unwrap();
+        let last = symbols.tiles.last().unwrap();
+        assert_eq!(last.text().as_deref(), Some("🇿"));
     }
 
     #[test]
