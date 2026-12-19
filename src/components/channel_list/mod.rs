@@ -6,6 +6,7 @@ mod guild_header;
 mod home;
 mod voice_member_row;
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -16,7 +17,9 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::{Channel, ChannelId, ChannelKind, ChannelTree, GuildId, PermissionOverwrite};
+use crate::api::{
+    Channel, ChannelId, ChannelKind, ChannelTree, GuildId, MessageId, PermissionOverwrite, UserId,
+};
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
 use crate::components::profile_trigger::{ProfileHandler, ProfileRequested, emit_from};
@@ -36,8 +39,9 @@ use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 
 pub struct ChannelList {
     guild: Option<GuildView>,
-    /// Home is open, so the sidebar leads to friends instead of channels.
     home: bool,
+    direct_messages: HashMap<ChannelId, Channel>,
+    selected_dm: Option<ChannelId>,
     voice: Entity<VoiceMembers>,
     call: Option<(Entity<VoiceCall>, Subscription)>,
     /// Isolated leaf views for members in our currently joined voice channel so
@@ -185,6 +189,33 @@ pub struct ChannelSelected {
     pub overwrites: Arc<[PermissionOverwrite]>,
 }
 
+impl From<&Channel> for ChannelSelected {
+    fn from(channel: &Channel) -> Self {
+        Self {
+            id: channel.id.clone(),
+            kind: channel.kind,
+            name: channel
+                .name
+                .as_deref()
+                .or_else(|| channel.dm_recipient().map(crate::api::User::display_name))
+                .unwrap_or_default()
+                .to_owned()
+                .into(),
+            bitrate: channel.bitrate,
+            overwrites: channel.permission_overwrites.clone().into(),
+        }
+    }
+}
+
+fn dm_activity(channel: &Channel) -> u64 {
+    channel
+        .last_message_id
+        .as_ref()
+        .map_or_else(|| channel.id.as_str(), MessageId::as_str)
+        .parse()
+        .unwrap_or_default()
+}
+
 impl EventEmitter<ChannelSelected> for ChannelList {}
 
 /// The Friends row in the Home sidebar was clicked.
@@ -211,6 +242,8 @@ impl ChannelList {
         Self {
             guild: None,
             home: false,
+            direct_messages: HashMap::new(),
+            selected_dm: None,
             _voice_subscribed: voice_subscribed,
             voice,
             call: None,
@@ -294,10 +327,116 @@ impl ChannelList {
 
     /// Leaves the open guild for Home.
     pub fn show_home(&mut self, cx: &mut Context<Self>) {
+        if self.home {
+            return;
+        }
         self.live_rows.clear();
         self.guild = None;
         self.home = true;
         cx.notify();
+    }
+
+    pub(super) fn sync_dms(&mut self, snapshot: Vec<Channel>, cx: &mut Context<Self>) {
+        self.direct_messages = snapshot
+            .into_iter()
+            .filter(|channel| channel.dm_recipient().is_some())
+            .map(|channel| (channel.id.clone(), channel))
+            .collect();
+        if self.home {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn upsert_dm(&mut self, mut channel: Channel, cx: &mut Context<Self>) {
+        if channel.dm_recipient().is_none() {
+            return;
+        }
+        if let Some(old) = self.direct_messages.get(&channel.id)
+            && dm_activity(old) > dm_activity(&channel)
+        {
+            channel.last_message_id = old.last_message_id.clone();
+        }
+        self.direct_messages.insert(channel.id.clone(), channel);
+        if self.home {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn remove_dm(&mut self, id: &ChannelId, cx: &mut Context<Self>) -> bool {
+        if self.direct_messages.remove(id).is_some() && self.home {
+            cx.notify();
+        }
+        self.home && self.selected_dm.as_ref() == Some(id)
+    }
+
+    pub(super) fn direct_message_with(&self, user: &UserId) -> Option<ChannelSelected> {
+        self.direct_messages
+            .values()
+            .find(|channel| {
+                channel
+                    .dm_recipient()
+                    .is_some_and(|recipient| &recipient.id == user)
+            })
+            .map(ChannelSelected::from)
+    }
+
+    pub(super) fn dm_activity(
+        &mut self,
+        id: &ChannelId,
+        message: &MessageId,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dm) = self.direct_messages.get_mut(id)
+            && message
+                .as_str()
+                .parse::<u64>()
+                .is_ok_and(|id| id > dm_activity(dm))
+        {
+            dm.last_message_id = Some(message.clone());
+            if self.home {
+                cx.notify();
+            }
+        }
+    }
+
+    fn render_home(&self, cx: &Context<Self>) -> HomeSidebar {
+        let mut messages: Vec<_> = self.direct_messages.values().collect();
+        messages
+            .sort_unstable_by_key(|channel| (Reverse(dm_activity(channel)), channel.id.as_str()));
+        let rows = messages.into_iter().map(|channel| {
+            let selection = ChannelSelected::from(channel);
+            let id = SharedString::from(channel.id.as_str().to_owned());
+            let at = selection.id.clone();
+            ChannelRow::new(id, selection.kind, selection.name.clone())
+                .selected(
+                    (self.selected_dm.as_ref() == Some(&channel.id)).then(|| self.glide.clone()),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)))
+                .on_hover(cx.listener(move |_, entered: &bool, _, cx| {
+                    cx.emit(Pointing {
+                        at: at.clone(),
+                        entered: *entered,
+                    })
+                }))
+                .into_any_element()
+        });
+        HomeSidebar {
+            friends: self.selected_dm.is_none(),
+            empty: self.direct_messages.is_empty(),
+            conversations: self
+                .glide
+                .clone()
+                .track(
+                    div(),
+                    "home-glide",
+                    &self.selected_dm,
+                    Tokens::get(cx).radius(Radius::Control),
+                    cx,
+                    rows,
+                )
+                .into_any_element(),
+            on_friends: Box::new(cx.listener(|_, _, _, cx| cx.emit(FriendsSelected))),
+        }
     }
 
     /// Folds the banner once the channels leave the top and opens it when
@@ -332,13 +471,7 @@ impl ChannelList {
                 .filter(|channel| {
                     matches!(channel.kind, ChannelKind::Text | ChannelKind::Announcement)
                 })
-                .map(|channel| ChannelSelected {
-                    id: channel.id.clone(),
-                    kind: channel.kind,
-                    name: channel.name.clone().unwrap_or_default().into(),
-                    bitrate: channel.bitrate,
-                    overwrites: channel.permission_overwrites.clone().into(),
-                })
+                .map(ChannelSelected::from)
         };
         if let Some(selection) = selection {
             self.select(selection, cx);
@@ -350,6 +483,10 @@ impl ChannelList {
     /// floating call bar), without re-emitting `ChannelSelected`.
     pub fn set_selected(&mut self, channel: Option<ChannelId>, cx: &mut Context<Self>) {
         let Some(guild) = &mut self.guild else {
+            if self.home && self.selected_dm != channel {
+                self.selected_dm = channel;
+                cx.notify();
+            }
             return;
         };
         if guild.selected == channel {
@@ -377,6 +514,10 @@ impl ChannelList {
 
     fn select(&mut self, channel: ChannelSelected, cx: &mut Context<Self>) {
         let Some(guild) = &mut self.guild else {
+            if self.home && self.selected_dm.as_ref() != Some(&channel.id) {
+                self.set_selected(Some(channel.id.clone()), cx);
+                cx.emit(channel);
+            }
             return;
         };
         guild.restore = None;
@@ -780,11 +921,9 @@ impl Render for ChannelList {
         }
         self.drive_fold(window, cx);
         let Some(guild) = &self.guild else {
-            return div().size_full().when(self.home, |list| {
-                list.child(HomeSidebar::new(
-                    cx.listener(|_, _, _, cx| cx.emit(FriendsSelected)),
-                ))
-            });
+            return div()
+                .size_full()
+                .when(self.home, |list| list.child(self.render_home(cx)));
         };
         // Another server's channels fade in over the last one's.
         let shown = motion::presence(

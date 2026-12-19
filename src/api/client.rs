@@ -15,8 +15,8 @@ use tokio::io::AsyncReadExt as _;
 use super::captcha;
 use super::limits::LimitConfig;
 use super::models::{
-    AttachmentFileMetadata, AttachmentSource, AttachmentUpload, ChannelId, ChannelTree, Guild,
-    GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
+    AttachmentFileMetadata, AttachmentSource, AttachmentUpload, Channel, ChannelId, ChannelTree,
+    Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
     TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
 use super::{ApiError, Error, GuildRole, Identity, Profile, ProfileBanner, Relationship, Result};
@@ -369,6 +369,14 @@ impl Session {
             request = request.query(&[("guild_id", guild.as_str())]);
         }
         self.send(request).await
+    }
+
+    pub async fn open_direct_message(&self, user: &UserId) -> Result<Channel> {
+        self.send(
+            self.request(Method::POST, "/users/@me/channels")
+                .json(&json!({"recipient_id": user.as_str()})),
+        )
+        .await
     }
 
     pub async fn relationships(&self) -> Result<Vec<Relationship>> {
@@ -785,12 +793,13 @@ mod tests {
     }
 
     #[test]
-    fn a_friend_request_from_a_user_menu_targets_the_user_id() {
+    fn user_menu_requests_target_the_selected_user_id() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let responses = [
             (
                 "GET /.well-known/fluxer HTTP/1.1",
+                None,
                 json!({
                     "api_code_version": 1,
                     "endpoints": {"api": origin, "media": origin, "gateway": origin},
@@ -798,11 +807,22 @@ mod tests {
             ),
             (
                 "POST /v1/users/@me/relationships/42 HTTP/1.1",
+                Some("{}"),
                 json!({"id": "42", "type": 4, "user": {"id": "42", "username": "aria"}}),
+            ),
+            (
+                "POST /v1/users/@me/channels HTTP/1.1",
+                Some(r#"{"recipient_id":"42"}"#),
+                json!({
+                    "id": "43",
+                    "type": 1,
+                    "recipients": [{"id": "42", "username": "aria"}],
+                    "last_message_id": null
+                }),
             ),
         ];
         let server = std::thread::spawn(move || {
-            for (request, body) in responses {
+            for (request, payload, body) in responses {
                 let (mut socket, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(&socket);
                 let mut lines = (&mut reader).lines().map(|line| line.unwrap());
@@ -811,11 +831,11 @@ mod tests {
                 let authenticated = headers
                     .iter()
                     .any(|line| line.eq_ignore_ascii_case("authorization: local-test"));
-                assert_eq!(authenticated, request.starts_with("POST "));
-                if authenticated {
-                    let mut request_body = [0; 2];
+                assert_eq!(authenticated, payload.is_some());
+                if let Some(payload) = payload {
+                    let mut request_body = vec![0; payload.len()];
                     reader.read_exact(&mut request_body).unwrap();
-                    assert_eq!(&request_body, b"{}");
+                    assert_eq!(request_body, payload.as_bytes());
                 }
                 let body = body.to_string();
                 write!(
@@ -836,6 +856,10 @@ mod tests {
                 relationship.kind,
                 crate::api::RelationshipKind::Outgoing
             ));
+            let channel = session.open_direct_message(&target).await.unwrap();
+            assert_eq!(channel.id.as_str(), "43");
+            assert_eq!(channel.kind, crate::api::ChannelKind::DirectMessage);
+            assert_eq!(channel.recipients[0].id, target);
         });
         server.join().unwrap();
     }

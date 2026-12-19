@@ -3,6 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::channel_row::ROW_HEIGHT;
@@ -13,22 +14,19 @@ use crate::design::tokens::{Radius, Tokens};
 
 #[derive(IntoElement)]
 pub(super) struct HomeSidebar {
-    on_friends: ClickHandler,
-}
-
-impl HomeSidebar {
-    pub fn new(on_friends: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        Self {
-            on_friends: Box::new(on_friends),
-        }
-    }
+    pub friends: bool,
+    pub conversations: AnyElement,
+    pub empty: bool,
+    pub on_friends: ClickHandler,
 }
 
 impl RenderOnce for HomeSidebar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
-        // Friends is all Home shows for now, so its row is always the chosen one.
-        let friends = capsule(div().id("home-friends"), cx)
+        let friends = div()
+            .id("home-friends")
+            .when(self.friends, |row| capsule(row, cx))
+            .when(!self.friends, |row| row.hover(move |row| row.bg(t.hover)))
             .flex()
             .items_center()
             .h(px(ROW_HEIGHT))
@@ -67,6 +65,14 @@ impl RenderOnce for HomeSidebar {
             .child(GuildHeader::new("Home".into(), None))
             .child(div().pt(px(10.)).px(px(6.)).child(friends))
             .child(heading)
-            .child(empty)
+            .child(
+                div()
+                    .id("home-conversations")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .when(self.empty, |list| list.child(empty))
+                    .child(self.conversations),
+            )
     }
 }

@@ -15,6 +15,7 @@ pub fn channel_icon(kind: ChannelKind) -> Icon {
         ChannelKind::Media => IconName::Image,
         ChannelKind::Link => IconName::Link,
         ChannelKind::Category => IconName::Folder,
+        ChannelKind::DirectMessage => IconName::MessageCircle,
         ChannelKind::Text | ChannelKind::Other(_) => IconName::Hash,
     };
     Icon::new(name)

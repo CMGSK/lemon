@@ -10,6 +10,7 @@ use crate::components::ClickHandler;
 use crate::components::chat::Author;
 use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
+use crate::components::main_view::MainView;
 use crate::components::presence::Presence;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
@@ -136,12 +137,15 @@ impl RenderOnce for FriendRow {
             .items_center()
             .gap(px(2.))
             .map(|actions| match self.kind {
-                RelationshipKind::Friend => actions.child(action(
-                    "message",
-                    IconName::MessageCircle,
-                    "Direct messages aren't here yet",
-                    false,
-                )),
+                RelationshipKind::Friend => actions.when_some(
+                    MainView::message_action(&self.author.id, cx),
+                    |actions, message| {
+                        actions.child(
+                            action("message", IconName::MessageCircle, "Message", true)
+                                .on_click(message),
+                        )
+                    },
+                ),
                 RelationshipKind::Incoming => actions.child(
                     action("accept", IconName::Check, "Accept", !busy)
                         .when(!busy, |button| button.on_click(on_accept)),
