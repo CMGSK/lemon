@@ -149,6 +149,7 @@ impl SessionAudio {
         let gate = control.gate.clone();
         let mixer = control.mixer.clone();
         let capture_gate = gate.clone();
+        let muted_voice = control.muted_voice.clone();
         let devices = settings.clone();
         let opened = tokio::task::spawn_blocking(move || {
             AudioEngine::start(
@@ -157,6 +158,7 @@ impl SessionAudio {
                 devices.output.device,
                 devices.input.volume,
                 capture_gate,
+                muted_voice,
                 mixer,
             )
         })

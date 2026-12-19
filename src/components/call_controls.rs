@@ -3,6 +3,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::components::muted_voice_cue::muted_voice_cue;
 use crate::components::share_split::{Place, share_split};
 use crate::components::stream_volume::StreamVolume;
 use crate::design::surface::{Tip as _, plain_button, raised, toggled};
@@ -17,11 +18,12 @@ pub fn bar(
 ) -> Div {
     let state = call.read(cx);
     let (muted, deafened) = (state.muted(), state.deafened());
+    let talking = state.muted_voice().read(cx).get();
     let sharing = match state.state() {
         CallState::Live(live) => Some(live.sharing()),
         _ => None,
     };
-    let mute = mute_button(muted, window, cx);
+    let mute = mute_button(muted, talking, window, cx);
     let deafen = deafen_button(deafened, window, cx);
     let share = share_split(call, sharing, Place::Bar, window, cx);
     let t = Tokens::get(cx);
@@ -106,8 +108,9 @@ fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Sta
     }
 }
 
-fn mute_button(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-    switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx)
+fn mute_button(muted: bool, talking: f32, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let button = switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx);
+    muted_voice_cue(button, muted, talking, window, cx)
         .tip(if muted { "Unmute" } else { "Mute" })
         .on_click(|_, _, cx| VoiceSwitches::toggle_mute(cx))
 }

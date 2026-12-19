@@ -17,6 +17,7 @@ pub mod main_view;
 mod member_drawer;
 mod member_list;
 mod modal_overlay;
+mod muted_voice_cue;
 mod page_cover;
 mod pane_header;
 pub(crate) mod perf_hud;

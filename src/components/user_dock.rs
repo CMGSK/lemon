@@ -8,6 +8,7 @@ use gpui_kit::*;
 use crate::components::ClickHandler;
 use crate::components::chat::Author;
 use crate::components::context_menu::UserMenu;
+use crate::components::muted_voice_cue::muted_voice_cue;
 use crate::components::presence::Presence;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile_above};
@@ -19,6 +20,8 @@ use crate::voice::VoiceSwitches;
 pub struct UserDock {
     me: Author,
     in_voice: bool,
+    /// How loudly you talk while muted, 0 to 1.
+    talking: f32,
     on_profile: ProfileHandler,
     on_settings: ClickHandler,
 }
@@ -27,12 +30,14 @@ impl UserDock {
     pub fn new(
         me: Author,
         in_voice: bool,
+        talking: f32,
         on_profile: ProfileHandler,
         on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             me,
             in_voice,
+            talking,
             on_profile,
             on_settings: Box::new(on_settings),
         }
@@ -43,7 +48,8 @@ impl RenderOnce for UserDock {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let switches = VoiceSwitches::get(cx);
         let (muted, deafened) = (switches.muted(), switches.deafened());
-        let mute = switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx)
+        let mute = switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx);
+        let mute = muted_voice_cue(mute, muted, self.talking, window, cx)
             .tip(if muted { "Unmute" } else { "Mute" })
             .on_click(|_, _, cx| VoiceSwitches::toggle_mute(cx));
         let deafen = switch(

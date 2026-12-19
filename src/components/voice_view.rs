@@ -54,7 +54,7 @@ pub struct VoiceView {
     /// Isolated leaf views for call tiles so speaking and preview updates only
     /// re-render the affected tile.
     cards: HashMap<SharedString, Entity<LiveVoiceMemberCard>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl VoiceView {
@@ -66,6 +66,7 @@ impl VoiceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let stream_stats = call.read(cx).stream_stats().clone();
+        let talking = call.read(cx).muted_voice().clone();
         let focus = cx.new(|cx| WindowFocus::new(window, cx));
         let weak = cx.weak_entity();
         let stats_overlay = cx.new(|cx| {
@@ -78,6 +79,8 @@ impl VoiceView {
             )
         });
         let subscriptions = [
+            // The mute button glows while you talk muted.
+            cx.observe(&talking, |_, _, cx| cx.notify()),
             cx.observe(&call, |this, _, cx| {
                 this.sync_stats_streamer(cx);
                 this.sync_cards(cx);

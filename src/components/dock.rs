@@ -11,7 +11,7 @@ use crate::components::user_dock::UserDock;
 use crate::components::voice_panel::{ShowCall, VoicePanel};
 use crate::design::motion;
 use crate::design::tokens::{GUTTER, Radius, Tokens};
-use crate::voice::{VoiceCall, VoiceSwitches};
+use crate::voice::{MutedVoiceLevel, VoiceCall, VoiceSwitches};
 
 pub struct Dock {
     me: Author,
@@ -25,9 +25,12 @@ const CALL_CARD_ROOM: f32 = 110.;
 
 struct DockedCall {
     panel: Entity<VoicePanel>,
+    /// For the mute button in the user row.
+    talking: Entity<MutedVoiceLevel>,
     /// False once you hang up: the card stays until it has folded away.
     joined: bool,
     _show: Subscription,
+    _talking: Subscription,
 }
 
 /// Asks to open settings.
@@ -56,8 +59,11 @@ impl Dock {
         match call {
             Some((call, guild)) => {
                 let panel = cx.new(|cx| VoicePanel::new(call.clone(), guild, cx));
+                let talking = call.read(cx).muted_voice().clone();
                 self.call = Some(DockedCall {
                     _show: cx.subscribe(&panel, |_, _, _: &ShowCall, cx| cx.emit(ShowCall)),
+                    _talking: cx.observe(&talking, |_, _, cx| cx.notify()),
+                    talking,
                     panel,
                     joined: true,
                 });
@@ -82,6 +88,10 @@ impl Render for Dock {
             self.call = None;
         }
         let in_voice = self.call.as_ref().is_some_and(|docked| docked.joined);
+        let talking = match &self.call {
+            Some(docked) if docked.joined => docked.talking.read(cx).get(),
+            _ => 0.,
+        };
         let t = Tokens::get(cx);
         // A filled bar inside the sidebar panel: no frame or lift of its own.
         div()
@@ -104,6 +114,7 @@ impl Render for Dock {
             .child(UserDock::new(
                 self.me.clone(),
                 in_voice,
+                talking,
                 emit_from(cx.weak_entity()),
                 cx.listener(|_, _, _, cx| cx.emit(SettingsRequested)),
             ))

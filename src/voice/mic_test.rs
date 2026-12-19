@@ -108,6 +108,7 @@ impl MicTest {
             settings.output.device.clone(),
             settings.input.volume,
             gate.clone(),
+            Default::default(),
             mixer.clone(),
         )?;
 

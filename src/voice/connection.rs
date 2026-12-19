@@ -15,6 +15,7 @@ use tokio::sync::{mpsc as tokio_mpsc, watch};
 use super::audio_io::{AudioEngine, DeviceStatus, PlaybackMixer};
 use super::forward::Frame;
 use super::lifecycle::MicrophoneGate;
+use super::muted_voice::MutedVoice;
 use super::opus::{OpusDecoder, OpusEncoder};
 use super::playback::{self, StreamAudio};
 use super::rtc::room::{LiveKitRoom, PublishedTrack, RemotePublication, RoomEvent};
@@ -146,6 +147,11 @@ impl VoiceConnection {
         self.requests
             .unbounded_send(Request::Mute { muted, deafened })
             .ok();
+    }
+
+    /// How loudly you talk while muted, measured on audio that is never sent.
+    pub(super) fn muted_voice(&self) -> MutedVoice {
+        self.control.muted_voice.clone()
     }
 
     pub fn share(&self, id: ShareId, settings: ShareSettings) {

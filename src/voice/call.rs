@@ -11,6 +11,7 @@ use tokio::sync::watch;
 use super::audio::StreamVolumes;
 use super::connection::{Microphone, VoiceConnection, VoiceEvent};
 use super::forward::{self, Frame, FrameSize};
+use super::muted_voice::MutedVoiceLevel;
 use super::playback::StreamAudio;
 use super::preview_uploader::PreviewUploader;
 use super::screenshare::LiveStream;
@@ -37,6 +38,9 @@ pub struct VoiceCall {
     /// The voice connection ids talking right now. Isolated in its own entity
     /// so 5–20 Hz speaking toggles never invalidate `VoiceCall` observers.
     speaking: Entity<SpeakingState>,
+    /// How loudly you talk while muted. Its own entity so only the mute
+    /// buttons redraw, and only while you talk.
+    muted_voice: Entity<MutedVoiceLevel>,
     /// Live stats for the watched stream. Isolated in its own entity so 1 Hz
     /// stats ticks only re-render the stats overlay.
     stream_stats: Entity<StreamStatsState>,
@@ -89,6 +93,7 @@ pub struct Live {
     sizes: watch::Receiver<FrameSize>,
     _events: Task<()>,
     _resized: Task<()>,
+    _muted_voice: Task<()>,
 }
 
 pub struct Watching {
@@ -257,6 +262,7 @@ impl VoiceCall {
             name,
             state: CallState::Joining,
             speaking: cx.new(|_| SpeakingState::default()),
+            muted_voice: cx.new(|_| MutedVoiceLevel::default()),
             stream_stats: cx.new(|_| StreamStatsState::default()),
             stream_audio: cx.new(|_| StreamAudioState::default()),
             switches,
@@ -299,6 +305,10 @@ impl VoiceCall {
 
     pub fn speaking_state(&self) -> &Entity<SpeakingState> {
         &self.speaking
+    }
+
+    pub fn muted_voice(&self) -> &Entity<MutedVoiceLevel> {
+        &self.muted_voice
     }
 
     pub fn stream_stats(&self) -> &Entity<StreamStatsState> {
@@ -398,6 +408,9 @@ impl VoiceCall {
                 }
             }
         });
+        let muted_voice = connection
+            .muted_voice()
+            .follow(self.muted_voice.downgrade(), cx);
         let sizes = forward::sizes(frames.clone());
         let mut changes = sizes.clone();
         let resized = cx.spawn(async move |this, cx| {
@@ -424,6 +437,7 @@ impl VoiceCall {
                 sizes,
                 _events: events,
                 _resized: resized,
+                _muted_voice: muted_voice,
             }),
             cx,
         );
@@ -654,6 +668,7 @@ impl VoiceCall {
     fn set_state(&mut self, state: CallState, cx: &mut Context<Self>) {
         if let CallState::Live(live) = &mut self.state {
             self.speaking.update(cx, |state, cx| state.clear(cx));
+            self.muted_voice.update(cx, |state, cx| state.set(0., cx));
             self.stream_stats.update(cx, |state, cx| state.clear(cx));
             self.stream_audio
                 .update(cx, |state, cx| state.set(None, cx));

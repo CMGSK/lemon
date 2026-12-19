@@ -20,6 +20,7 @@ pub(super) struct SessionControl {
     cancel: CancellationToken,
     pub(super) gate: MicrophoneGate,
     pub(super) mixer: Arc<PlaybackMixer>,
+    pub(super) muted_voice: MutedVoice,
 }
 impl SessionControl {
     pub(super) fn new(muted: bool, deafened: bool) -> Self {
@@ -33,6 +34,7 @@ impl SessionControl {
             cancel: CancellationToken::new(),
             gate: MicrophoneGate::new(muted || deafened),
             mixer,
+            muted_voice: MutedVoice::default(),
         }
     }
     fn active(&self) -> bool {

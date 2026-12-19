@@ -15,6 +15,7 @@ mod lifecycle;
 #[cfg(test)]
 mod live_tests;
 mod mic_test;
+mod muted_voice;
 mod nv12_frame;
 mod opus;
 mod playback;
@@ -47,6 +48,7 @@ pub use forward::Frame;
 pub(crate) use mic_test::MicMeterFrame;
 pub use mic_test::MicTest;
 pub(crate) use mic_test::MicTrace;
+pub use muted_voice::MutedVoiceLevel;
 pub use nv12_frame::Nv12Frame;
 #[cfg(test)]
 pub(crate) use nv12_frame::nv12_to_bgra;

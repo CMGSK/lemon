@@ -3,6 +3,7 @@ use super::{ActiveStream, audio_format};
 use crate::voice::{
     denoise::{self, MakeUpGain},
     lifecycle::{MicrophoneGate, Transmission},
+    muted_voice::{MutedVoice, MutedVoiceDetector},
     opus::{FRAME_SAMPLES, SAMPLE_RATE},
 };
 use pipewire::{self as pw, properties::properties, spa};
@@ -23,15 +24,22 @@ pub(super) struct MicrophoneInput {
     device_generation: AtomicU32,
     /// Latest local mic RMS (`f32::to_bits`), read by `Speaking`.
     mic_rms_bits: AtomicU32,
+    /// How loudly you talk while the gate is muted, for the UI only.
+    muted_voice: MutedVoice,
 }
 
 impl MicrophoneInput {
-    pub(super) fn new(input_volume_percent: u8, gate: MicrophoneGate) -> Self {
+    pub(super) fn new(
+        input_volume_percent: u8,
+        gate: MicrophoneGate,
+        muted_voice: MutedVoice,
+    ) -> Self {
         Self {
             input_gain_bits: AtomicU32::new((f32::from(input_volume_percent) / 100.0).to_bits()),
             gate,
             device_generation: AtomicU32::new(0),
             mic_rms_bits: AtomicU32::new(0.0f32.to_bits()),
+            muted_voice,
         }
     }
 
@@ -48,6 +56,10 @@ impl MicrophoneInput {
         let gain = f32::from(percent) / 100.0;
         self.input_gain_bits
             .store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    fn input_gain(&self) -> f32 {
+        f32::from_bits(self.input_gain_bits.load(Ordering::Relaxed))
     }
 
     pub fn mic_rms(&self) -> f64 {
@@ -89,7 +101,7 @@ impl MicFrame {
     }
 
     pub(in crate::voice) fn input_gain(&self) -> f32 {
-        f32::from_bits(self.shared.input_gain_bits.load(Ordering::Relaxed))
+        self.shared.input_gain()
     }
 
     pub fn permission(&self) -> Transmission {
@@ -157,6 +169,90 @@ fn soft_limit(sample: f32) -> f32 {
     }
 }
 
+/// Cuts captured samples into 20 ms frames for the encoder. While the gate is
+/// muted no frame is built or sent, and samples only feed the local level.
+struct Capture {
+    shared: Arc<MicrophoneInput>,
+    mic_tx: mpsc::Sender<MicFrame>,
+    epoch: u32,
+    samples: [f32; FRAME_SAMPLES],
+    filled: usize,
+    muted: MutedMeter,
+}
+
+impl Capture {
+    fn new(shared: Arc<MicrophoneInput>, mic_tx: mpsc::Sender<MicFrame>) -> Self {
+        Self {
+            shared,
+            mic_tx,
+            epoch: 0,
+            samples: [0.0; FRAME_SAMPLES],
+            filled: 0,
+            muted: MutedMeter::default(),
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        let current = self.shared.gate.epoch();
+        if self.epoch != current {
+            self.epoch = current;
+            self.filled = 0;
+            self.muted = MutedMeter::default();
+            self.shared.muted_voice.set(0.);
+        }
+        let samples = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&bytes| f32::from_le_bytes(bytes).clamp(-1.0, 1.0));
+        if !self.epoch.is_multiple_of(2) {
+            let gain = self.shared.input_gain();
+            for sample in samples {
+                if let Some(level) = self.muted.push(sample * gain) {
+                    self.shared.muted_voice.set(level);
+                }
+            }
+            return;
+        }
+        let device_generation = self.shared.device_generation.load(Ordering::Relaxed);
+        for sample in samples {
+            self.samples[self.filled] = sample;
+            self.filled += 1;
+            if self.filled == FRAME_SAMPLES {
+                self.filled = 0;
+                let _ = self.mic_tx.try_send(MicFrame {
+                    samples: self.samples,
+                    epoch: self.epoch,
+                    device_generation,
+                    captured: std::time::Instant::now(),
+                    shared: self.shared.clone(),
+                });
+            }
+        }
+    }
+}
+
+/// Measures 20 ms of muted audio at a time without keeping any of it.
+#[derive(Default)]
+struct MutedMeter {
+    power: f32,
+    count: usize,
+    detector: MutedVoiceDetector,
+}
+
+impl MutedMeter {
+    fn push(&mut self, sample: f32) -> Option<f32> {
+        self.power += sample * sample;
+        self.count += 1;
+        if self.count < FRAME_SAMPLES {
+            return None;
+        }
+        let rms = (self.power / FRAME_SAMPLES as f32).sqrt();
+        (self.power, self.count) = (0., 0);
+        Some(self.detector.frame(rms))
+    }
+}
+
 pub(super) fn open_mic_stream(
     core: &pw::core::CoreRc,
     target_object: Option<String>,
@@ -177,9 +273,7 @@ pub(super) fn open_mic_stream(
 
     let stream = pw::stream::StreamRc::new(core.clone(), "lemon-microphone", props)?;
 
-    let mut samples = [0.0; FRAME_SAMPLES];
-    let mut filled = 0;
-    let mut epoch = 0;
+    let mut capture = Capture::new(shared, mic_tx);
     let listener = stream
         .add_local_listener::<()>()
         .state_changed(move |_, _, _, state| {
@@ -195,32 +289,8 @@ pub(super) fn open_mic_stream(
             let chunk = data.chunk();
             let start = chunk.offset() as usize;
             let end = start + chunk.size() as usize;
-            let Some(bytes) = data.data().and_then(|d| d.get(start..end)) else {
-                return;
-            };
-
-            let current = shared.gate.epoch();
-            let device_generation = shared.device_generation.load(Ordering::Relaxed);
-            if epoch != current {
-                epoch = current;
-                filled = 0;
-            }
-            if epoch % 2 != 0 {
-                return;
-            }
-            for &bytes in bytes.as_chunks::<4>().0 {
-                samples[filled] = f32::from_le_bytes(bytes).clamp(-1.0, 1.0);
-                filled += 1;
-                if filled == FRAME_SAMPLES {
-                    filled = 0;
-                    let _ = mic_tx.try_send(MicFrame {
-                        samples,
-                        epoch,
-                        device_generation,
-                        captured: std::time::Instant::now(),
-                        shared: shared.clone(),
-                    });
-                }
+            if let Some(bytes) = data.data().and_then(|d| d.get(start..end)) {
+                capture.push(bytes);
             }
         })
         .register()?;
@@ -265,7 +335,7 @@ mod tests {
     #[test]
     fn input_volume_scales_output_after_leveling() {
         let gate = MicrophoneGate::new(false);
-        let shared = Arc::new(MicrophoneInput::new(100, gate));
+        let shared = Arc::new(MicrophoneInput::new(100, gate, MutedVoice::default()));
         let mut processor = MicProcessor::new();
 
         // Let the leveler settle at 100% input volume.
@@ -315,7 +385,7 @@ mod tests {
     #[test]
     fn switching_input_device_resets_leveler() {
         let gate = MicrophoneGate::new(false);
-        let shared = Arc::new(MicrophoneInput::new(100, gate));
+        let shared = Arc::new(MicrophoneInput::new(100, gate, MutedVoice::default()));
         let mut processor = MicProcessor::new();
 
         for _ in 0..200 {
@@ -328,5 +398,36 @@ mod tests {
             "leveler kept stale boost across device switch: {}",
             rms(&next)
         );
+    }
+
+    fn pipewire_bytes(level: f32, samples: usize) -> Vec<u8> {
+        (0..samples)
+            .flat_map(|i| (level * (i as f32 * 0.05).sin()).to_le_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn muted_capture_reports_your_voice_but_sends_nothing() {
+        let gate = MicrophoneGate::new(true);
+        let muted_voice = MutedVoice::default();
+        let shared = Arc::new(MicrophoneInput::new(100, gate.clone(), muted_voice.clone()));
+        let (mic_tx, mut mic_rx) = mpsc::channel(256);
+        let mut capture = Capture::new(shared, mic_tx);
+        // 10 ms buffers, as PipeWire delivers them: a quiet room, then talking.
+        for _ in 0..50 {
+            capture.push(&pipewire_bytes(0.0005, 480));
+        }
+        for _ in 0..60 {
+            capture.push(&pipewire_bytes(0.07, 480));
+        }
+        assert!(muted_voice.level() > 0.4, "{}", muted_voice.level());
+        assert!(mic_rx.try_recv().is_err(), "a muted frame left capture");
+
+        gate.set_muted(false);
+        capture.push(&pipewire_bytes(0.07, FRAME_SAMPLES));
+        assert_eq!(muted_voice.level(), 0., "unmuting clears the level");
+        let sent = mic_rx.try_recv().expect("unmuted audio is sent");
+        assert!(sent.current());
+        assert!(mic_rx.try_recv().is_err(), "only the unmuted frame is sent");
     }
 }
