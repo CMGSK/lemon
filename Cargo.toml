@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 # gpui-fast: retained rendering, and native window composition for stream video.
-gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler"] }
+gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "tree-sitter-rust", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-python", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-go", "tree-sitter-toml", "tree-sitter-yaml"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess = "2"
 bytes = "1"
@@ -67,7 +67,7 @@ gstreamer-app = { version = "0.24", features = ["v1_20"] }
 gstreamer-video = "0.24"
 
 [dev-dependencies]
-gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "test-support"] }
+gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "test-support", "tree-sitter-rust", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-python", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-go", "tree-sitter-toml", "tree-sitter-yaml"] }
 tempfile = "=3.27.0"
 
 # Dependencies do the per-frame work (layout, text shaping, rendering), so

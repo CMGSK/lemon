@@ -9,12 +9,16 @@ mod selectable;
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use gpui_kit::component::ActiveTheme as _;
+
 use crate::components::link_color::link_color;
+use crate::design::tokens::Tokens;
 use crate::emoji::{self, Segment};
 use crate::markup::{Rich, Span, SpanKind};
 use highlights::{Styles, highlights};
@@ -40,7 +44,11 @@ pub struct EmojiText {
     kind: Kind,
     /// Where the text sits among the window's selectable text, if it can be selected.
     order: Option<u64>,
+    on_reveal: Option<RevealHandler>,
 }
+
+/// Shows the spoiler of the given index when its hidden text is clicked.
+pub type RevealHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -91,6 +99,10 @@ struct SpanMetadata {
     pills: Arc<[Pill]>,
     links: Arc<[Range<usize>]>,
     urls: Arc<[SharedString]>,
+    /// Inline code, in the mono face.
+    mono: Arc<[(Range<usize>, SharedString)]>,
+    /// Hidden spoilers and their indices.
+    spoilers: Arc<[(Range<usize>, usize)]>,
     highlights_dark: bool,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
 }
@@ -198,6 +210,7 @@ impl EmojiText {
             rich: Rich::plain(text),
             kind: Kind::Name,
             order: None,
+            on_reveal: None,
         }
     }
 
@@ -208,6 +221,7 @@ impl EmojiText {
             rich,
             kind: Kind::Message,
             order: None,
+            on_reveal: None,
         }
     }
 
@@ -218,6 +232,7 @@ impl EmojiText {
             rich,
             kind: Kind::Prose,
             order: None,
+            on_reveal: None,
         }
     }
 
@@ -225,6 +240,12 @@ impl EmojiText {
     /// whose `order` falls between where it starts and ends.
     pub fn selectable(mut self, order: u64) -> Self {
         self.order = Some(order);
+        self
+    }
+
+    /// Lets a click on a hidden spoiler show it.
+    pub fn on_reveal(mut self, handler: RevealHandler) -> Self {
+        self.on_reveal = Some(handler);
         self
     }
 }
@@ -264,6 +285,7 @@ impl RenderOnce for EmojiText {
                 Sizing::Text,
                 &meta,
                 selection,
+                self.on_reveal,
                 font_size,
                 window,
                 cx,
@@ -327,6 +349,7 @@ impl RenderOnce for EmojiText {
             prepared.sizing,
             &prepared.meta,
             selection,
+            self.on_reveal,
             font_size,
             window,
             cx,
@@ -490,6 +513,8 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
             pills: Arc::default(),
             links: Arc::default(),
             urls: Arc::default(),
+            mono: Arc::default(),
+            spoilers: Arc::default(),
             highlights_dark: false,
             highlights: Vec::new(),
         };
@@ -497,12 +522,30 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
     let mut pills = Vec::new();
     let mut links = Vec::new();
     let mut urls = Vec::new();
+    let mut mono = Vec::new();
+    let spoilers: Vec<_> = spans
+        .iter()
+        .filter_map(|span| match span.kind {
+            SpanKind::Spoiler {
+                index,
+                shown: false,
+            } => Some((span.range.clone(), index)),
+            _ => None,
+        })
+        .collect();
+    let hidden = |range: &Range<usize>| {
+        spoilers
+            .iter()
+            .any(|(spoiler, _)| spoiler.start <= range.start && range.end <= spoiler.end)
+    };
+    let family = cx.theme().mono_font_family.clone();
 
     let is_dark = PillColors::is_dark(cx);
     let colors = PillColors::new(cx);
 
     for span in spans {
         match &span.kind {
+            SpanKind::Mention(_) if hidden(&span.range) => {}
             SpanKind::Mention(color) => pills.push(Pill {
                 range: span.range.clone(),
                 colors: match color {
@@ -514,10 +557,22 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
                 links.push(span.range.clone());
                 urls.push(url.clone());
             }
-            SpanKind::Bold | SpanKind::Italic => {}
+            SpanKind::Code => mono.push((span.range.clone(), family.clone())),
+            SpanKind::Bold
+            | SpanKind::Italic
+            | SpanKind::Underline
+            | SpanKind::Strike
+            | SpanKind::Spoiler { .. }
+            | SpanKind::Timestamp
+            | SpanKind::Color(_) => {}
         }
     }
     let link_color = link_color(cx);
+    let t = Tokens::get(cx);
+    let well = HighlightStyle {
+        background_color: Some(t.well),
+        ..Default::default()
+    };
     let styles = Styles {
         mention: HighlightStyle {
             color: Some(colors.text),
@@ -528,11 +583,17 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
             color: Some(link_color),
             ..Default::default()
         },
+        code: well,
+        timestamp: well,
+        shown: well,
+        hidden: t.sheet.blend(t.ink_faint),
     };
     SpanMetadata {
         pills: pills.into(),
         links: links.into(),
         urls: urls.into(),
+        mono: mono.into(),
+        spoilers: spoilers.into(),
         highlights_dark: is_dark,
         highlights: highlights(spans, &styles),
     }
@@ -547,18 +608,22 @@ fn render_prepared(
     sizing: Sizing,
     meta: &SpanMetadata,
     selection: Option<(ElementId, u64)>,
+    on_reveal: Option<RevealHandler>,
     font_size: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let id_with_links = id.filter(|_| !meta.links.is_empty());
+    let clickable = id.filter(|_| !meta.links.is_empty() || !meta.spoilers.is_empty());
+    let id_with_links = clickable.clone().filter(|_| !meta.links.is_empty());
     let id_arc = id_with_links.as_ref().map(|id| Arc::new(id.clone()));
 
-    let text = if meta.highlights.is_empty() {
-        StyledText::new(content.clone())
-    } else {
-        StyledText::new(content.clone()).with_highlights(meta.highlights.clone())
-    };
+    let mut text = StyledText::new(content.clone());
+    if !meta.highlights.is_empty() {
+        text = text.with_highlights(meta.highlights.clone());
+    }
+    if !meta.mono.is_empty() {
+        text = text.with_font_family_overrides(meta.mono.iter().cloned());
+    }
 
     let text_layout = text.layout().clone();
     let link_hover = id_arc.as_ref().map(|id_arc| {
@@ -591,40 +656,60 @@ fn render_prepared(
         entity
     });
 
-    let text = match id_with_links.zip(id_arc).zip(link_hover.clone()) {
-        // InteractiveText reports hovers only while the pointer is over
-        // it, never the exit, so the wrapper tracks the link instead.
-        Some(((id, id_arc), hovered)) => {
-            let (ranges, layout, left) = (meta.links.clone(), text_layout.clone(), hovered.clone());
-            let click_links = meta.links.to_vec();
-            let urls = meta.urls.clone();
-            div()
-                .id(ElementId::NamedChild(id_arc, "links".into()))
-                .on_mouse_move(move |event, _, cx| {
-                    let link = layout
-                        .index_for_position(event.position)
-                        .ok()
-                        .and_then(|index| {
-                            let i = ranges.partition_point(|range| range.end <= index);
-                            ranges
-                                .get(i)
-                                .filter(|range| range.contains(&index))
-                                .map(|_| i)
-                        });
-                    hover_link(&hovered, link, cx);
-                })
-                .on_hover(move |hovering, _, cx| {
-                    if !hovering {
-                        hover_link(&left, None, cx);
-                    }
-                })
-                .child(
-                    InteractiveText::new(id, text)
-                        .on_click(click_links, move |index, _, cx| cx.open_url(&urls[index])),
-                )
-                .into_any_element()
-        }
+    // Hidden spoilers come first, so a click on a link inside one shows it.
+    let text = match clickable {
         None => text.into_any_element(),
+        Some(id) => {
+            let spoilers = meta.spoilers.clone();
+            let urls = meta.urls.clone();
+            let ranges = spoilers
+                .iter()
+                .map(|(range, _)| range.clone())
+                .chain(meta.links.iter().cloned())
+                .collect();
+            let text = InteractiveText::new(id, text).on_click(ranges, move |index, window, cx| {
+                match spoilers.get(index) {
+                    Some(&(_, spoiler)) => {
+                        if let Some(reveal) = &on_reveal {
+                            reveal(spoiler, window, cx);
+                        }
+                    }
+                    None => cx.open_url(&urls[index - spoilers.len()]),
+                }
+            });
+            match id_arc.zip(link_hover.clone()) {
+                // InteractiveText reports hovers only while the pointer is over
+                // it, never the exit, so the wrapper tracks the link instead.
+                Some((id_arc, hovered)) => {
+                    let (ranges, layout, left) =
+                        (meta.links.clone(), text_layout.clone(), hovered.clone());
+                    div()
+                        .id(ElementId::NamedChild(id_arc, "links".into()))
+                        .on_mouse_move(move |event, _, cx| {
+                            let link =
+                                layout
+                                    .index_for_position(event.position)
+                                    .ok()
+                                    .and_then(|index| {
+                                        let i = ranges.partition_point(|range| range.end <= index);
+                                        ranges
+                                            .get(i)
+                                            .filter(|range| range.contains(&index))
+                                            .map(|_| i)
+                                    });
+                            hover_link(&hovered, link, cx);
+                        })
+                        .on_hover(move |hovering, _, cx| {
+                            if !hovering {
+                                hover_link(&left, None, cx);
+                            }
+                        })
+                        .child(text)
+                        .into_any_element()
+                }
+                None => text.into_any_element(),
+            }
+        }
     };
     let text = match selection {
         Some((id, order)) => Selectable::new(
@@ -639,6 +724,20 @@ fn render_prepared(
         None => text,
     };
 
+    // Emoji in a hidden spoiler stay unpainted, as its text does.
+    let placed: Arc<[Placed]> = match meta.spoilers.is_empty() {
+        true => placed,
+        false => placed
+            .iter()
+            .filter(|emoji| {
+                !meta
+                    .spoilers
+                    .iter()
+                    .any(|(range, _)| range.contains(&emoji.start))
+            })
+            .cloned()
+            .collect(),
+    };
     let has_pills = !meta.pills.is_empty();
     let needs_canvas = has_pills || !placed.is_empty();
     let grow_line = layout.filter(|_| sizing != Sizing::Text && !placed.is_empty());
@@ -844,6 +943,8 @@ mod tests {
                 pills: Arc::default(),
                 links: Arc::default(),
                 urls: Arc::default(),
+                mono: Arc::default(),
+                spoilers: Arc::default(),
                 highlights_dark: true,
                 highlights: Vec::new(),
             },

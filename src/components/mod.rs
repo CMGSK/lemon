@@ -15,6 +15,7 @@ pub mod link_color;
 mod loadable;
 pub mod login;
 pub mod main_view;
+pub mod markdown;
 mod member_drawer;
 mod member_list;
 mod modal_overlay;

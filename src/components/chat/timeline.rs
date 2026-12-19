@@ -19,7 +19,7 @@ use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
 use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
-use crate::markup::Rich;
+use crate::markup::Document;
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
 const ATTACHMENT: Frame = Frame::Fit(400, 300);
@@ -78,7 +78,7 @@ pub struct Author {
 
 #[derive(Clone)]
 pub enum Body {
-    Text(Rich),
+    Text(Document),
     Notice(SharedString),
 }
 
@@ -692,11 +692,15 @@ mod tests {
     use super::super::composer::Submit;
     use super::super::mention::Named;
     use super::super::mention::tests::unpadded;
-    use crate::markup::SpanKind;
+    use crate::markup::{Rich, SpanKind};
     use gpui_kit::{px, size};
     use serde_json::json;
 
     use super::*;
+
+    fn paragraph(document: &Document) -> &Rich {
+        document.paragraph().expect("one paragraph")
+    }
 
     fn message(id: &str, author: &str, at: &str, content: &str) -> api::Message {
         serde_json::from_value(json!({
@@ -731,7 +735,8 @@ mod tests {
     fn texts(timeline: &Timeline) -> Vec<String> {
         (0..timeline.entries.len())
             .map(|index| match &timeline.get(index).expect("entry").body {
-                Some(Body::Text(Rich { text, .. }) | Body::Notice(text)) => text.to_string(),
+                Some(Body::Text(document)) => paragraph(document).text.to_string(),
+                Some(Body::Notice(text)) => text.to_string(),
                 None => String::new(),
             })
             .collect()
@@ -868,7 +873,9 @@ mod tests {
             }]),
         );
 
-        assert!(matches!(&entry.body, Some(Body::Text(content)) if content.text == "look"));
+        assert!(
+            matches!(&entry.body, Some(Body::Text(content)) if paragraph(content).text == "look")
+        );
         assert!(!entry.animates());
         let picture = picture(&entry.attachments[0]);
         assert_eq!(picture.size, size(px(300.), px(200.)));
@@ -914,9 +921,10 @@ mod tests {
             json!([{"type": "link", "url": url, "title": "Post"}]),
         );
 
-        let Some(Body::Text(rich)) = &entry.body else {
+        let Some(Body::Text(document)) = &entry.body else {
             panic!("expected text");
         };
+        let rich = paragraph(document);
         let spans: Vec<_> = rich
             .spans
             .iter()
@@ -1268,9 +1276,10 @@ mod tests {
             ))),
             [1]
         );
-        let Some(Body::Text(rich)) = &timeline.get(1).expect("entry").body else {
+        let Some(Body::Text(document)) = &timeline.get(1).expect("entry").body else {
             panic!("text body");
         };
+        let rich = paragraph(document);
         assert!(rich.text.contains("@mods"));
     }
 

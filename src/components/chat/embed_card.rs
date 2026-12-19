@@ -10,8 +10,8 @@ use super::embed_media::EmbedMedia;
 use super::image_preview::ImagePreviewHandler;
 use super::picture_frame::PictureFrame;
 use crate::components::emoji_text::EmojiText;
+use crate::components::markdown::Markdown;
 use crate::design::tokens::{Radius, Tokens};
-use crate::markup::Block;
 
 const MAX_WIDTH: Pixels = px(432.);
 const PADDING: Pixels = px(12.);
@@ -57,7 +57,7 @@ impl RenderOnce for EmbedCard {
 
         let has_text = card.author.is_some()
             || card.title.is_some()
-            || !card.description.is_empty()
+            || !card.description.blocks.is_empty()
             || !card.fields.is_empty();
         let text = v_flex()
             .flex_1()
@@ -69,14 +69,13 @@ impl RenderOnce for EmbedCard {
                     .as_ref()
                     .map(|title| render_title(title.clone(), card.url.clone(), cx)),
             )
-            .when(!card.description.is_empty(), |this| {
+            .when(!card.description.blocks.is_empty(), |this| {
                 this.child(
-                    v_flex().gap_2().children(
-                        card.description
-                            .iter()
-                            .enumerate()
-                            .map(|(index, block)| render_block(index, block, cx)),
-                    ),
+                    div()
+                        .text_size(px(13.))
+                        .line_height(relative(1.45))
+                        .text_color(t.ink_muted)
+                        .child(Markdown::prose("description", card.description.clone())),
                 )
             })
             .when(!card.fields.is_empty(), |this| {
@@ -187,24 +186,6 @@ fn render_title(title: SharedString, url: Option<SharedString>, cx: &App) -> imp
                 .hover(|this| this.underline())
                 .on_click(move |_, _, cx| cx.open_url(&url))
         })
-}
-
-fn render_block(index: usize, block: &Block, cx: &App) -> AnyElement {
-    let t = Tokens::get(cx);
-    let prose = || div().text_size(px(13.)).line_height(relative(1.45));
-    match block {
-        Block::Paragraph(rich) => prose()
-            .text_color(t.ink_muted)
-            .child(EmojiText::rich(("paragraph", index), rich.clone()))
-            .into_any_element(),
-        Block::Quote(rich) => prose()
-            .pl_3()
-            .border_l_2()
-            .border_color(t.hairline)
-            .text_color(t.ink_faint)
-            .child(EmojiText::rich(("quote", index), rich.clone()))
-            .into_any_element(),
-    }
 }
 
 fn render_fields(rows: &[Vec<Field>], cx: &App) -> impl IntoElement {

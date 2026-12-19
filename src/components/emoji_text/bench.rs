@@ -347,6 +347,10 @@ fn bench_overlapping_highlights() -> f64 {
             color: Some(gpui_kit::red()),
             ..Default::default()
         },
+        code: gpui_kit::HighlightStyle::default(),
+        timestamp: gpui_kit::HighlightStyle::default(),
+        shown: gpui_kit::HighlightStyle::default(),
+        hidden: gpui_kit::black(),
     };
     let mut spans = Vec::with_capacity(120);
     for i in 0..40 {

@@ -6,7 +6,7 @@ use super::clip::{Clip, Playback};
 use super::picture::{Frame, Picture, Source};
 use super::timeline::time_label;
 use crate::api::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
-use crate::markup::{Block, Rich, blocks, inline, link};
+use crate::markup::{Document, Reader, Rich, inline, link};
 
 /// The attachment box, so a link to a picture shows like the picture.
 const MEDIA: Frame = Frame::Fit(400, 300);
@@ -41,7 +41,7 @@ pub struct Card {
     pub site: Option<Site>,
     pub author: Option<Byline>,
     pub title: Option<SharedString>,
-    pub description: Vec<Block>,
+    pub description: Document,
     /// Rows of fields, several to a row when they are inline.
     pub fields: Vec<Vec<Field>>,
     pub thumbnail: Option<Picture>,
@@ -234,7 +234,11 @@ fn card<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Card
         site,
         author,
         title: embed.title.clone().map(Into::into),
-        description: embed.description.as_deref().map(blocks).unwrap_or_default(),
+        description: embed
+            .description
+            .as_deref()
+            .map(|text| Document::new(text, &Reader::local()))
+            .unwrap_or_default(),
         fields: fields(&embed.fields),
         thumbnail,
         media,
@@ -468,9 +472,7 @@ mod tests {
         );
         assert_eq!(card.title, None);
 
-        let [Block::Paragraph(description)] = card.description.as_slice() else {
-            panic!("expected one paragraph: {:?}", card.description);
-        };
+        let description = card.description.paragraph().expect("one paragraph");
         assert_eq!(
             description.text,
             "Four more years. t.co/bAJE6Vom\n\n💬 47.0K"

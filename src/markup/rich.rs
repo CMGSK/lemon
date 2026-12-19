@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::SharedString;
+use gpui_kit::{Hsla, SharedString};
 
 /// Text with the parts of it that draw or act differently.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,6 +24,19 @@ pub enum SpanKind {
     Link(SharedString),
     Bold,
     Italic,
+    Underline,
+    Strike,
+    /// Inline code, drawn in the mono face.
+    Code,
+    /// Hidden until clicked; `index` counts the spoilers of its document.
+    Spoiler {
+        index: usize,
+        shown: bool,
+    },
+    /// A `<t:…>` tag written out as a time.
+    Timestamp,
+    /// A highlighted stretch of a code block.
+    Color(Hsla),
 }
 
 impl Rich {

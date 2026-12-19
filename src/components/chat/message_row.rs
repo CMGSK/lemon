@@ -15,7 +15,7 @@ use super::picture_frame::PictureFrame;
 use super::row_motion::Pose;
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
 use crate::components::context_menu::{UserMenu, message_menu};
-use crate::components::emoji_text::EmojiText;
+use crate::components::markdown::Markdown;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
 use crate::components::{ClickHandler, HoverHandler};
@@ -187,7 +187,7 @@ impl RenderOnce for MessageRow {
                     Status::Sent => motion::mix(faint, ink.opacity(0.88), self.pose.settle),
                     Status::Failed(_) => ink.opacity(0.88),
                 })
-                .child(EmojiText::message("content", content).selectable(self.order)),
+                .child(Markdown::message("content", content).selectable(self.order)),
             Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
         });
 
