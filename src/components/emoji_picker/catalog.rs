@@ -2,21 +2,56 @@
 //! and what a search finds.
 
 use emojis::{Emoji, Group, SkinTone};
+use gpui_kit::SharedString;
 use gpui_kit::assets::IconName;
+
+use crate::api::ReactionEmoji;
 
 /// Tiles in a row.
 pub const COLUMNS: usize = 9;
 
+/// One emoji in the grid: a unicode one, or one of the community's own.
+#[derive(Clone)]
+pub enum Tile {
+    Unicode(&'static Emoji),
+    Custom(ReactionEmoji),
+}
+
+impl Tile {
+    pub fn same(&self, other: &Tile) -> bool {
+        match (self, other) {
+            (Self::Unicode(a), Self::Unicode(b)) => std::ptr::eq(*a, *b),
+            (Self::Custom(a), Self::Custom(b)) => a.id == b.id,
+            _ => false,
+        }
+    }
+
+    pub fn reaction(&self) -> ReactionEmoji {
+        match self {
+            Self::Unicode(emoji) => ReactionEmoji::unicode(emoji.as_str()),
+            Self::Custom(emoji) => emoji.clone(),
+        }
+    }
+}
+
+/// What stands for a section on the rail.
+#[derive(Clone, Copy)]
+pub enum Mark {
+    Icon(IconName),
+    /// The community's own picture.
+    Community,
+}
+
 pub struct Section {
-    pub title: &'static str,
-    pub icon: IconName,
-    pub emojis: Vec<&'static Emoji>,
+    pub title: SharedString,
+    pub mark: Mark,
+    pub tiles: Vec<Tile>,
 }
 
 pub enum Row {
     /// The title of the section at this index.
     Header(usize),
-    Tiles(Vec<&'static Emoji>),
+    Tiles(Vec<Tile>),
 }
 
 /// The sections cut into rows of [`COLUMNS`], each under its title.
@@ -52,40 +87,58 @@ pub fn tone(index: u8) -> SkinTone {
         .unwrap_or(SkinTone::Default)
 }
 
-/// Every group, after the recent picks when there are any. Emoji that come
-/// in skin tones come in `tone`.
-pub fn sections(recent: &[String], tone: SkinTone) -> Vec<Section> {
+/// The community's emoji, as the picker shows them: under its name.
+pub struct Community {
+    pub name: SharedString,
+    pub emojis: Vec<ReactionEmoji>,
+}
+
+/// The recent picks when there are any, the community's emoji, then every
+/// group. Emoji that come in skin tones come in `tone`.
+pub fn sections(recent: &[String], community: Option<Community>, tone: SkinTone) -> Vec<Section> {
     let recent: Vec<_> = recent
         .iter()
         .filter_map(|emoji| emojis::get(emoji))
+        .map(Tile::Unicode)
         .collect();
-    let recent = (!recent.is_empty()).then_some(Section {
-        title: "Frequently used",
-        icon: IconName::Clock,
-        emojis: recent,
+    let recent = (!recent.is_empty()).then(|| Section {
+        title: "Frequently used".into(),
+        mark: Mark::Icon(IconName::Clock),
+        tiles: recent,
     });
-    recent
-        .into_iter()
-        .chain(Group::iter().map(|group| {
-            let (title, icon) = describe(group);
-            Section {
-                title,
-                icon,
-                emojis: group
-                    .emojis()
-                    .filter(drawable)
-                    .map(|emoji| toned(emoji, tone))
-                    .collect(),
-            }
-        }))
-        .collect()
+    let community = community
+        .filter(|community| !community.emojis.is_empty())
+        .map(|community| Section {
+            title: community.name,
+            mark: Mark::Community,
+            tiles: community.emojis.into_iter().map(Tile::Custom).collect(),
+        });
+    let groups = Group::iter().map(|group| {
+        let (title, icon) = describe(group);
+        Section {
+            title: title.into(),
+            mark: Mark::Icon(icon),
+            tiles: group
+                .emojis()
+                .filter(drawable)
+                .map(|emoji| Tile::Unicode(toned(emoji, tone)))
+                .collect(),
+        }
+    });
+    recent.into_iter().chain(community).chain(groups).collect()
 }
 
-/// The emoji whose name or shortcode holds every word of `query`, those
-/// whose shortcode starts with it first.
-pub fn search(query: &str, tone: SkinTone) -> Section {
-    let query = query.trim().to_lowercase();
+/// The community's emoji whose name holds `query`, then the emoji whose name
+/// or shortcode holds every word of it, those whose shortcode starts with it
+/// first.
+pub fn search(query: &str, custom: &[ReactionEmoji], tone: SkinTone) -> Section {
+    let query = query.trim().trim_matches(':').to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
+    let custom = custom
+        .iter()
+        .filter(|emoji| emoji.name.to_lowercase().contains(&query))
+        .cloned()
+        .map(Tile::Custom);
     let mut found: Vec<(bool, &'static Emoji)> = emojis::iter()
         .filter(drawable)
         .filter(|emoji| {
@@ -100,9 +153,11 @@ pub fn search(query: &str, tone: SkinTone) -> Section {
         .collect();
     found.sort_by_key(|(trails, _)| *trails);
     Section {
-        title: "Results",
-        icon: IconName::Search,
-        emojis: found.into_iter().map(|(_, emoji)| emoji).collect(),
+        title: "Results".into(),
+        mark: Mark::Icon(IconName::Search),
+        tiles: custom
+            .chain(found.into_iter().map(|(_, emoji)| Tile::Unicode(emoji)))
+            .collect(),
     }
 }
 
@@ -114,7 +169,7 @@ pub fn layout(sections: &[Section]) -> Layout {
         rows.push(Row::Header(index));
         rows.extend(
             section
-                .emojis
+                .tiles
                 .chunks(COLUMNS)
                 .map(|chunk| Row::Tiles(chunk.to_vec())),
         );
@@ -148,30 +203,45 @@ fn describe(group: Group) -> (&'static str, IconName) {
 mod tests {
     use super::*;
 
+    impl Tile {
+        fn emoji(&self) -> &'static Emoji {
+            match self {
+                Self::Unicode(emoji) => emoji,
+                Self::Custom(_) => panic!("a custom emoji"),
+            }
+        }
+    }
+
     #[test]
     fn recent_picks_come_first_when_there_are_any() {
-        let none = sections(&[], SkinTone::Default);
+        let none = sections(&[], None, SkinTone::Default);
         assert_eq!(none[0].title, "Smileys");
-        let some = sections(&["🍋".to_owned()], SkinTone::Default);
+        let some = sections(&["🍋".to_owned()], None, SkinTone::Default);
         assert_eq!(some[0].title, "Frequently used");
-        assert_eq!(some[0].emojis[0].as_str(), "🍋");
+        assert_eq!(some[0].tiles[0].emoji().as_str(), "🍋");
     }
 
     #[test]
     fn emoji_too_new_to_draw_are_left_out() {
         let listed = |emoji: &str| {
-            sections(&[], SkinTone::Default)
+            sections(&[], None, SkinTone::Default)
                 .iter()
-                .any(|section| section.emojis.iter().any(|it| it.as_str() == emoji))
+                .any(|section| {
+                    section
+                        .tiles
+                        .iter()
+                        .map(Tile::emoji)
+                        .any(|it| it.as_str() == emoji)
+                })
         };
         assert!(listed("🫠"));
         assert!(!listed("🫫"));
-        assert!(search("cracking", SkinTone::Default).emojis.is_empty());
+        assert!(search("cracking", &[], SkinTone::Default).tiles.is_empty());
     }
 
     #[test]
     fn sections_lay_out_under_their_titles() {
-        let sections = sections(&[], SkinTone::Default);
+        let sections = sections(&[], None, SkinTone::Default);
         let layout = layout(&sections);
         assert_eq!(layout.starts.len(), sections.len());
         assert!(matches!(layout.rows[layout.starts[1]], Row::Header(1)));
@@ -183,24 +253,35 @@ mod tests {
 
     #[test]
     fn search_finds_by_name_and_shortcode() {
-        let found = search("lemon", SkinTone::Default);
-        assert_eq!(found.emojis[0].as_str(), "🍋");
-        let thumbs = search("thumbs up", SkinTone::Default);
-        assert!(thumbs.emojis.iter().any(|emoji| emoji.as_str() == "👍"));
-        assert!(search("zzzznothing", SkinTone::Default).emojis.is_empty());
+        let found = search("lemon", &[], SkinTone::Default);
+        assert_eq!(found.tiles[0].emoji().as_str(), "🍋");
+        let thumbs = search("thumbs up", &[], SkinTone::Default);
+        assert!(
+            thumbs
+                .tiles
+                .iter()
+                .map(Tile::emoji)
+                .any(|emoji| emoji.as_str() == "👍")
+        );
+        assert!(
+            search("zzzznothing", &[], SkinTone::Default)
+                .tiles
+                .is_empty()
+        );
     }
 
     #[test]
     fn skin_tones_apply_where_they_exist() {
-        let toned = sections(&[], SkinTone::Dark);
+        let toned = sections(&[], None, SkinTone::Dark);
         let people = toned
             .iter()
             .find(|section| section.title == "People")
             .unwrap();
         assert!(
             people
-                .emojis
+                .tiles
                 .iter()
+                .map(Tile::emoji)
                 .any(|emoji| emoji.skin_tone() == Some(SkinTone::Dark))
         );
     }

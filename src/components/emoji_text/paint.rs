@@ -20,11 +20,16 @@ pub enum Draw {
     Glyph(emoji::Metrics),
     /// An image filling a square that sits on its bottom edge.
     Image,
+    Custom {
+        id: u64,
+        animated: bool,
+    },
 }
 
 pub fn paint(
     text: &TextLayout,
     placed: &[Placed],
+    custom_images: &[(usize, std::sync::Arc<RenderImage>)],
     layout: EmojiLayout,
     window: &mut Window,
     cx: &mut App,
@@ -52,6 +57,18 @@ pub fn paint(
                 paint_glyph(&emoji.emoji, metrics, pen, layout.size, window, cx)
             }
             Draw::Image => paint_image(&emoji.emoji, pen, layout, window, cx),
+            Draw::Custom { .. } => {
+                if let Ok(index) =
+                    custom_images.binary_search_by_key(&emoji.start, |(start, _)| *start)
+                {
+                    let origin = point(
+                        window.pixel_snap(pen.x),
+                        window.pixel_snap(pen.y + px(layout.drop - layout.size)),
+                    );
+                    let side = (layout.size * window.scale_factor()).round();
+                    draw(window, origin, side, side, custom_images[index].1.clone());
+                }
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use anyhow::Context as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
     MoveDown, MoveUp, Paste, TextDecoration, Textarea, TextareaState,
@@ -253,6 +254,10 @@ pub struct Submit {
 }
 
 impl EventEmitter<Submit> for Composer {}
+
+pub(super) struct EmojiPickRequested(pub Bounds<Pixels>);
+
+impl EventEmitter<EmojiPickRequested> for Composer {}
 
 /// Text was typed or pasted into the composer.
 pub struct Typed;
@@ -649,6 +654,27 @@ impl Composer {
         cx.notify();
     }
 
+    pub(super) fn insert_emoji(
+        &mut self,
+        emoji: crate::api::ReactionEmoji,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.checking_attachments.is_some() {
+            return;
+        }
+        let text = match emoji.id {
+            Some(id) => {
+                let marker = if emoji.animated { "a" } else { "" };
+                format!("<{marker}:{}:{id}>", emoji.name)
+            }
+            None => emoji.name,
+        };
+        self.input
+            .update(cx, |input, cx| input.insert(&text, window, cx));
+        self.focus(window, cx);
+    }
+
     fn picker_button(&self, picker: AttachmentPicker, cx: &mut Context<Self>) -> Stateful<Div> {
         let icon = match picker {
             AttachmentPicker::Media => gpui_kit::assets::IconName::Image,
@@ -926,6 +952,8 @@ impl Render for Composer {
         }
         let bar = t.bar();
         let card_r = t.radius_within(Radius::Sheet, GUTTER);
+        let emoji_bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+        let measure_emoji = emoji_bounds.clone();
         let input = InputGroup::new("composer-input")
             .large()
             .rounded(card_r)
@@ -949,6 +977,19 @@ impl Render for Composer {
                 InputGroupAddon::new("composer-actions")
                     .align(InputGroupAddonAlignment::InlineEnd)
                     .child(self.picker_button(AttachmentPicker::Media, cx))
+                    .child(
+                        icon_button_sized(
+                            "pick-message-emoji",
+                            IconName::FaceSlightlySmiling,
+                            ACTION_ICON,
+                            cx,
+                        )
+                        .tip("Insert emoji")
+                        .on_prepaint(move |bounds, _, _| measure_emoji.set(bounds))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(EmojiPickRequested(emoji_bounds.get()))
+                        })),
+                    )
                     .child(
                         icon_button_sized(
                             "mention",

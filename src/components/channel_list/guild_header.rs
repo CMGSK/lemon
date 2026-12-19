@@ -1,5 +1,14 @@
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
+    menu::DropdownMenu as _,
+};
 use gpui_kit::*;
 
+use crate::components::context_menu::style;
 use crate::components::emoji_text::EmojiText;
 use crate::design::motion;
 use crate::design::tokens::{HEADER_HEIGHT, Tokens};
@@ -14,11 +23,14 @@ const TITLE_OPEN_HEIGHT: f32 = 40.;
 /// when it has one. Both drag the window. The banner folds to the header
 /// height once the channels scroll, so the name lines up with the pane
 /// header beside it, easing between the two heights.
+type OpenEmojiSettings = Rc<dyn Fn(&mut Window, &mut App)>;
+
 #[derive(IntoElement)]
 pub struct GuildHeader {
     name: SharedString,
     banner: Option<SharedString>,
     folded: bool,
+    settings: Option<(SharedString, OpenEmojiSettings)>,
 }
 
 impl GuildHeader {
@@ -27,7 +39,17 @@ impl GuildHeader {
             name,
             banner,
             folded: false,
+            settings: None,
         }
+    }
+
+    pub fn emoji_settings(
+        mut self,
+        id: SharedString,
+        open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.settings = Some((id, Rc::new(open)));
+        self
     }
 
     pub fn folded(mut self, folded: bool) -> Self {
@@ -44,10 +66,40 @@ impl RenderOnce for GuildHeader {
             .px(px(14.))
             .flex()
             .items_center()
+            .justify_between()
+            .gap_2()
             .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
-            .truncate()
-            .child(EmojiText::new(self.name));
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .child(EmojiText::new(self.name)),
+            );
+        let title = if let Some((id, open)) = self.settings {
+            title.child(
+                Button::new(SharedString::from(format!("server-header-menu-{id}")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::ChevronDown)
+                    .text_color(if self.banner.is_some() {
+                        white()
+                    } else {
+                        t.ink
+                    })
+                    .accessibility_label("Server menu")
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let open = open.clone();
+                        style::card(menu).item(
+                            style::row("Community Settings", IconName::Settings)
+                                .on_click(move |_, window, cx| open(window, cx)),
+                        )
+                    }),
+            )
+        } else {
+            title
+        };
         let header = drag_region(div().id("guild-header")).flex_none();
         let Some(banner) = self.banner else {
             return header

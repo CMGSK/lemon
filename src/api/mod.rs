@@ -5,6 +5,7 @@ mod client;
 mod embed;
 mod error;
 mod gateway;
+mod guild_emoji;
 mod identity;
 mod limits;
 mod members;
@@ -15,7 +16,7 @@ mod share_limits;
 mod social;
 mod voice_bitrate;
 
-pub(crate) use account_limits::{AccountLimits, CallLimits};
+pub(crate) use account_limits::{AccountLimits, CallLimits, EmojiLimits};
 pub(crate) use share_limits::ShareLimits;
 
 pub use attachment_limits::AttachmentLimits;
@@ -27,6 +28,9 @@ pub use client::{
 pub use embed::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
 pub use error::{ApiError, Error, Result};
 pub use gateway::{Gateway, GatewayEvent, MemberSearch, MessageEvent, VoiceServer, VoiceSession};
+pub use guild_emoji::{
+    CREATE_EXPRESSIONS, GuildEmoji, MANAGE_EXPRESSIONS, valid_name as valid_emoji_name,
+};
 pub use identity::Identity;
 pub use members::{
     ChunkPresence, GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate,

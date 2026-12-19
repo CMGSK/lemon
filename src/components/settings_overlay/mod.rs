@@ -1,7 +1,7 @@
 mod advanced;
 mod appearance;
 mod door;
-mod layout;
+pub(in crate::components) mod layout;
 mod links;
 mod mic_test;
 mod profile;
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    FocusTrapElement as _, Icon, Sizable as _, h_flex,
+    Icon, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -25,14 +25,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::chat::Author;
-use crate::components::modal_overlay::{self, Entrance, OverlayCloseRequested};
+use crate::components::modal_overlay::{Entrance, OverlayCloseRequested};
 use crate::components::sign_out_button::SignOutButton;
-use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::UserAvatar;
 use crate::design::glide::Glide;
 use crate::design::motion;
-use crate::design::surface::sheet;
-use crate::design::tokens::{GUTTER, Radius, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 use crate::prefetch;
 use crate::settings::AppSettings;
 pub(super) use door::SettingsDoor;
@@ -287,32 +285,10 @@ impl SettingsOverlay {
 
     fn render_sidebar(&self, query: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let (hover, ink, muted, faint) = (t.hover, t.ink, t.ink_muted, t.ink_faint);
+        let faint = t.ink_faint;
         let hairline = t.hairline;
         let ctrl_r = t.radius(Radius::Control);
-        let back = h_flex()
-            .id("settings-back")
-            .h(px(34.))
-            .px(px(10.))
-            .gap(px(10.))
-            .rounded(ctrl_r)
-            .text_size(px(13.5))
-            .text_color(muted)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover).text_color(ink))
-            .on_click(modal_overlay::dismiss_listener(cx))
-            .child(Icon::new(IconName::ArrowLeft).size(px(15.)).flex_none())
-            .child(div().flex_1().child("Back to chats"))
-            .child(
-                div()
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(t.radius(Radius::Chip))
-                    .bg(t.hover)
-                    .text_size(px(10.5))
-                    .text_color(faint)
-                    .child("Esc"),
-            );
+        let back = layout::back_to_chats(cx);
 
         let search_box = h_flex()
             .h(px(32.))
@@ -338,53 +314,23 @@ impl SettingsOverlay {
                     .child(Input::new(&self.search).appearance(false).small()),
             );
 
-        let nav_heading = |label: &'static str| {
-            div()
-                .px(px(10.))
-                .pt(px(14.))
-                .pb(px(4.))
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(faint)
-                .child(label)
-        };
-
         let glide = Glide::new();
         let nav_item = |page: Page, cx: &mut Context<Self>| {
-            let active = query.is_empty() && self.page == page;
-            h_flex()
-                .id(("settings-nav", page as usize))
-                .h(px(34.))
-                .px(px(10.))
-                .gap(px(10.))
-                .rounded(ctrl_r)
-                .text_size(px(13.5))
-                .cursor_pointer()
-                .map(|row| {
-                    if active {
-                        row.relative()
-                            .text_color(ink)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(glide.mark())
-                    } else {
-                        row.text_color(ink)
-                            .hover(move |s| s.bg(hover).text_color(ink))
-                    }
-                })
-                .on_click(cx.listener(move |this, _, window, cx| this.select(page, window, cx)))
-                .child(
-                    Icon::new(page.icon())
-                        .size(px(15.))
-                        .flex_none()
-                        .text_color(if active { ink } else { faint }),
-                )
-                .child(page.title())
-                .into_any_element()
+            layout::nav_item(
+                ("settings-nav", page as usize),
+                page.icon(),
+                page.title(),
+                query.is_empty() && self.page == page,
+                &glide,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.select(page, window, cx)))
+            .into_any_element()
         };
 
         let items = vec![
             self.profile_item(query, &glide, cx),
-            nav_heading("App Settings").into_any_element(),
+            layout::nav_heading("App Settings", cx).into_any_element(),
             nav_item(Page::Appearance, cx),
             nav_item(Page::Voice, cx),
             nav_item(Page::ScreenShare, cx),
@@ -401,12 +347,7 @@ impl SettingsOverlay {
             items,
         );
 
-        v_flex()
-            .w(SIDEBAR_WIDTH)
-            .h_full()
-            .flex_none()
-            .p(px(12.))
-            .gap(px(10.))
+        layout::sidebar()
             .child(back)
             .child(search_box)
             .child(div().flex_1().min_h_0().child(nav))
@@ -431,44 +372,14 @@ impl SettingsOverlay {
         let (ink, muted) = (t.ink, t.ink_muted);
 
         let body: Vec<AnyElement> = if query.is_empty() {
-            let header = v_flex()
-                .gap(px(4.))
-                .mb(px(8.))
-                .child(
-                    div()
-                        .text_size(px(22.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink)
-                        .child(self.page.title()),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(muted)
-                        .child(self.page.subtitle()),
-                )
-                .into_any_element();
-            let mut items = vec![header];
+            let header = layout::page_header(self.page.title(), self.page.subtitle(), cx);
+            let mut items = vec![header.into_any_element()];
             items.extend(self.page_sections(self.page, "", window, cx));
             items
         } else {
-            let mut items = vec![
-                v_flex()
-                    .gap(px(4.))
-                    .mb(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(ink)
-                            .child("Search results"),
-                    )
-                    .child(div().text_size(px(13.)).text_color(muted).child(format!(
-                        "Matching “{}”",
-                        self.search.read(cx).value().trim()
-                    )))
-                    .into_any_element(),
-            ];
+            let matching = format!("Matching “{}”", self.search.read(cx).value().trim());
+            let header = layout::page_header("Search results", matching, cx);
+            let mut items = vec![header.into_any_element()];
             let mut found = false;
             for page in Page::ALL {
                 let matched = self.page_sections(page, query, window, cx);
@@ -499,61 +410,14 @@ impl SettingsOverlay {
             items
         };
 
-        div().flex_1().min_w_0().h_full().child(SmoothScroll::new(
-            "settings-body-smooth",
-            &self.scroll,
-            div()
-                .id("settings-body")
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(
-                    v_flex()
-                        .w_full()
-                        .max_w(CONTENT_MAX_WIDTH)
-                        .mx_auto()
-                        .px(px(36.))
-                        .pt(px(32. + 6. * (1. - shown)))
-                        .pb(px(40.))
-                        .opacity(shown)
-                        .gap(px(18.))
-                        .children(body),
-                ),
-        ))
+        layout::page_body("settings-body", &self.scroll, shown, body)
     }
 }
 
 impl Render for SettingsOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.entrance.progress(window, cx);
-        let t = Tokens::get(cx);
+        let entrance = self.entrance.progress(window, cx);
         let query = self.search.read(cx).value().trim().to_ascii_lowercase();
-        let backdrop = div().id("settings-backdrop").absolute().inset_0().occlude();
-
-        // A page that takes the window, as the app does: the sidebar rests on
-        // the window frost and the content on a sheet, while the app fades out
-        // underneath.
-        let pane = h_flex()
-            .id("settings-pane")
-            .size_full()
-            .py(px(GUTTER))
-            .pr(px(GUTTER))
-            .mt(px((1. - p) * 10.))
-            .opacity(p)
-            .text_color(t.ink)
-            .occlude()
-            .child(self.render_sidebar(&query, cx))
-            .child(
-                sheet(cx)
-                    .flex()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .ml(px(GUTTER))
-                    .child(self.render_content(&query, window, cx)),
-            )
-            .focus_trap("settings-overlay", &self.focus);
-
         let frame = div()
             .id("settings-overlay")
             .track_focus(&self.focus)
@@ -562,6 +426,16 @@ impl Render for SettingsOverlay {
                     .clone()
                     .map(|importer| deferred(importer).with_priority(2)),
             );
-        modal_overlay::render(frame, backdrop, pane, cx)
+        let sidebar = self.render_sidebar(&query, cx).into_any_element();
+        let content = self.render_content(&query, window, cx).into_any_element();
+        layout::window_page(
+            "settings-overlay",
+            frame,
+            &self.focus,
+            entrance,
+            sidebar,
+            content,
+            cx,
+        )
     }
 }

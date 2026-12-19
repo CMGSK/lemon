@@ -10,6 +10,8 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{0}")]
+    EmojiImport(String),
     #[error("Couldn't reach the server: {0}")]
     Network(#[from] reqwest::Error),
     #[error("Couldn't read attachment {filename}: {source}")]

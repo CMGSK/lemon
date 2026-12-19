@@ -20,8 +20,8 @@ use super::models::{
     TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
 use super::{
-    ApiError, Error, GuildRole, Identity, Profile, ProfileBanner, ReactionEmoji, Relationship,
-    Result,
+    ApiError, Error, GuildEmoji, GuildRole, Identity, Profile, ProfileBanner, ReactionEmoji,
+    Relationship, Result,
 };
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
@@ -96,13 +96,15 @@ impl Media {
         ))
     }
 
-    /// A custom emoji's still image. `None` for a unicode emoji.
     pub fn emoji(&self, emoji: &ReactionEmoji) -> Option<String> {
-        let id = emoji.id.as_deref()?;
-        Some(format!(
-            "{}/emojis/{id}.webp?size={EMOJI_PIXELS}&animated=false",
+        Some(self.emoji_image(emoji.id.as_deref()?, emoji.animated, EMOJI_PIXELS))
+    }
+
+    pub fn emoji_image(&self, id: &str, animated: bool, pixels: u32) -> String {
+        format!(
+            "{}/emojis/{id}.webp?size={pixels}&animated={animated}",
             self.0
-        ))
+        )
     }
 
     pub fn guild_banner(&self, guild: &Guild) -> Option<String> {
@@ -365,6 +367,47 @@ impl Session {
 
     pub async fn guilds(&self) -> Result<Vec<Guild>> {
         self.get("/users/@me/guilds?limit=200").await
+    }
+
+    pub async fn guild_emojis(&self, guild: &GuildId) -> Result<Vec<GuildEmoji>> {
+        self.get(&format!("/guilds/{}/emojis", guild.as_str()))
+            .await
+    }
+
+    pub async fn create_guild_emoji(
+        &self,
+        guild: &GuildId,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<GuildEmoji> {
+        let path = format!("/guilds/{}/emojis", guild.as_str());
+        let image = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
+        self.send(
+            self.request(Method::POST, &path)
+                .json(&json!({ "name": name, "image": image })),
+        )
+        .await
+    }
+
+    pub async fn rename_guild_emoji(
+        &self,
+        guild: &GuildId,
+        id: &str,
+        name: &str,
+    ) -> Result<GuildEmoji> {
+        let path = format!("/guilds/{}/emojis/{id}", guild.as_str());
+        self.send(
+            self.request(Method::PATCH, &path)
+                .json(&json!({ "name": name })),
+        )
+        .await
+    }
+
+    pub async fn delete_guild_emoji(&self, guild: &GuildId, id: &str) -> Result<()> {
+        let path = format!("/guilds/{}/emojis/{id}", guild.as_str());
+        self.send_expecting_nothing(self.request(Method::DELETE, &path))
+            .await
     }
 
     pub async fn channels(&self, guild: &GuildId) -> Result<ChannelTree> {

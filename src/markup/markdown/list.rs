@@ -177,7 +177,8 @@ fn end(node: &Inline) -> usize {
         Inline::Text(range) | Inline::Escape(range) | Inline::Mention(range) => range.end,
         Inline::Break(at) => at + 1,
         Inline::Format(format) => format.span.end,
-        Inline::Code { span, .. }
+        Inline::CustomEmoji { span, .. }
+        | Inline::Code { span, .. }
         | Inline::Link { span, .. }
         | Inline::AutoLink { span, .. }
         | Inline::Timestamp { span, .. } => span.end,

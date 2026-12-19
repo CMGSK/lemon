@@ -4,7 +4,6 @@
 mod catalog;
 pub mod recents;
 
-use emojis::Emoji;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
@@ -15,11 +14,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use catalog::{COLUMNS, Layout, Row, Section};
+use catalog::{COLUMNS, Layout, Mark, Row, Section, Tile};
 
+use crate::api::{Media, ReactionEmoji};
 use crate::components::emoji_glyph::EmojiGlyph;
 use crate::components::modal_overlay::{Entrance, OverlayCloseRequested, close_on_escape};
+use crate::components::server_emotes::GuildEmotes;
 use crate::components::smooth_scroll::SmoothScroll;
+use crate::components::user_avatar::{AvatarSource, UserAvatar};
 use crate::design::motion;
 use crate::design::surface::{Tip as _, raised};
 use crate::design::tokens::{Radius, Tokens};
@@ -29,13 +31,21 @@ const TILE: Pixels = px(36.);
 const GLYPH: Pixels = px(24.);
 const GRID_PADDING: Pixels = px(8.);
 const RAIL: Pixels = px(44.);
-/// Ten tiles: room for the rail's ten categories.
-const GRID_HEIGHT: Pixels = px(360.);
+/// Eleven tiles: room for the rail's recent picks, the community and the
+/// nine groups.
+const GRID_HEIGHT: Pixels = px(396.);
 const GAP: Pixels = px(8.);
 /// The hand the skin-tone button shows, in the chosen tone.
 const TONE_SAMPLE: &str = "✋";
 
-pub type OnPick = Box<dyn Fn(&'static Emoji, &mut Window, &mut App)>;
+pub type OnPick = Box<dyn Fn(ReactionEmoji, &mut Window, &mut App)>;
+
+/// The community whose emoji the picker offers beside the unicode ones.
+pub(super) struct Server {
+    pub emotes: Entity<GuildEmotes>,
+    pub name: SharedString,
+    pub icon: Option<SharedString>,
+}
 
 pub(super) struct EmojiPicker {
     beside: Bounds<Pixels>,
@@ -48,11 +58,14 @@ pub(super) struct EmojiPicker {
     sections: Vec<Section>,
     /// The categories the rail lists, kept from browsing while a search shows
     /// its results.
-    rail: Vec<(&'static str, IconName)>,
+    rail: Vec<(SharedString, Mark)>,
     layout: Layout,
-    hovered: Option<&'static Emoji>,
+    hovered: Option<Tile>,
     tone: u8,
     on_pick: OnPick,
+    server: Option<Server>,
+    media: Media,
+    _server_changed: Option<Subscription>,
     entrance: Entrance,
     _search_changed: Subscription,
 }
@@ -64,6 +77,8 @@ impl EmojiPicker {
         beside: Bounds<Pixels>,
         on_pick: OnPick,
         focus: FocusHandle,
+        server: Option<Server>,
+        media: Media,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -77,12 +92,15 @@ impl EmojiPicker {
                 }
                 InputEvent::PressEnter { .. } => {
                     if let Some(first) = this.first_found(cx) {
-                        this.pick(first, window, cx);
+                        this.pick(&first, window, cx);
                     }
                 }
                 _ => {}
             });
         let tone = AppSettings::try_get(cx).map_or(0, |settings| settings.emoji_skin_tone);
+        let server_changed = server
+            .as_ref()
+            .map(|server| cx.observe(&server.emotes, |this, _, cx| this.rebuild(cx)));
         let mut this = Self {
             beside,
             dismissed_on_trigger: false,
@@ -98,6 +116,9 @@ impl EmojiPicker {
             hovered: None,
             tone,
             on_pick,
+            server,
+            media,
+            _server_changed: server_changed,
             entrance: Entrance::new(motion::STANDARD),
             _search_changed: search_changed,
         };
@@ -120,31 +141,41 @@ impl EmojiPicker {
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let tone = catalog::tone(self.tone);
         let query = self.query(cx);
+        let custom: Vec<ReactionEmoji> = self
+            .server
+            .iter()
+            .flat_map(|server| &server.emotes.read(cx).emojis)
+            .map(|emoji| emoji.reaction())
+            .collect();
         self.sections = if query.is_empty() {
-            catalog::sections(&recents::recent(cx), tone)
+            let community = self.server.as_ref().map(|server| catalog::Community {
+                name: server.name.clone(),
+                emojis: custom,
+            });
+            catalog::sections(&recents::recent(cx), community, tone)
         } else {
-            vec![catalog::search(&query, tone)]
+            vec![catalog::search(&query, &custom, tone)]
         };
         self.layout = catalog::layout(&self.sections);
         if query.is_empty() {
             self.rail = self
                 .sections
                 .iter()
-                .map(|section| (section.title, section.icon))
+                .map(|section| (section.title.clone(), section.mark))
                 .collect();
         }
         cx.notify();
     }
 
-    fn first_found(&self, cx: &App) -> Option<&'static Emoji> {
+    fn first_found(&self, cx: &App) -> Option<Tile> {
         if !self.searching(cx) {
             return None;
         }
-        self.sections.first()?.emojis.first().copied()
+        self.sections.first()?.tiles.first().cloned()
     }
 
-    fn pick(&mut self, emoji: &'static Emoji, window: &mut Window, cx: &mut Context<Self>) {
-        (self.on_pick)(emoji, window, cx);
+    fn pick(&self, tile: &Tile, window: &mut Window, cx: &mut Context<Self>) {
+        (self.on_pick)(tile.reaction(), window, cx);
         cx.emit(OverlayCloseRequested);
     }
 
@@ -175,7 +206,7 @@ impl EmojiPicker {
                 emojis::SkinTone::Default => hand,
                 tone => hand.with_skin_tone(tone).unwrap_or(hand),
             })
-            .map_or(TONE_SAMPLE, Emoji::as_str);
+            .map_or(TONE_SAMPLE, emojis::Emoji::as_str);
         h_flex()
             .p(GAP)
             .gap(GAP)
@@ -233,7 +264,7 @@ impl EmojiPicker {
             .items_center()
             .border_r_1()
             .border_color(t.hairline)
-            .children(self.rail.iter().enumerate().map(|(index, (title, icon))| {
+            .children(self.rail.iter().enumerate().map(|(index, (title, mark))| {
                 let active = current == Some(index);
                 div()
                     .id(("emoji-section", index))
@@ -245,7 +276,7 @@ impl EmojiPicker {
                     .cursor_pointer()
                     .when(active, |el| el.bg(t.accent_wash))
                     .when(!active, |el| el.hover(|el| el.bg(t.hover)))
-                    .tip(*title)
+                    .tip(title.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.searching(cx) {
                             this.search
@@ -257,11 +288,13 @@ impl EmojiPicker {
                             cx.notify();
                         }
                     }))
-                    .child(Icon::new(*icon).size(px(16.)).text_color(if active {
-                        t.accent_text
-                    } else {
-                        t.ink_faint
-                    }))
+                    .child(match mark {
+                        Mark::Icon(icon) => Icon::new(*icon)
+                            .size(px(16.))
+                            .text_color(if active { t.accent_text } else { t.ink_faint })
+                            .into_any_element(),
+                        Mark::Community => self.community_avatar(px(20.)),
+                    })
             }))
     }
 
@@ -277,13 +310,13 @@ impl EmojiPicker {
                 .text_size(px(11.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink_faint)
-                .child(self.sections[*section].title)
+                .child(self.sections[*section].title.clone())
                 .into_any_element(),
             Row::Tiles(tiles) => h_flex()
                 .h(TILE)
-                .children(tiles.iter().enumerate().map(|(column, emoji)| {
-                    let emoji = *emoji;
-                    let hovered = self.hovered.is_some_and(|it| std::ptr::eq(it, emoji));
+                .children(tiles.iter().enumerate().map(|(column, tile)| {
+                    let hovered = self.hovered.as_ref().is_some_and(|it| it.same(tile));
+                    let (hover, pick) = (tile.clone(), tile.clone());
                     div()
                         .id(("emoji-tile", index * COLUMNS + column))
                         .size(TILE)
@@ -295,18 +328,17 @@ impl EmojiPicker {
                         .when(hovered, |el| el.bg(t.hover))
                         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                             if *over {
-                                this.hovered = Some(emoji);
+                                this.hovered = Some(hover.clone());
                                 cx.notify();
                             }
                         }))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.pick(emoji, window, cx);
+                            this.pick(&pick, window, cx);
                         }))
-                        .child(EmojiGlyph::new(emoji.as_str(), GLYPH).scale(if hovered {
-                            1.15
-                        } else {
-                            1.
-                        }))
+                        .child(
+                            self.glyph(tile, GLYPH)
+                                .scale(if hovered { 1.15 } else { 1. }),
+                        )
                 }))
                 .into_any_element(),
         }
@@ -345,6 +377,29 @@ impl EmojiPicker {
             .into_any_element()
     }
 
+    /// A tile's emoji: drawn from the font or CDN, or the community's picture.
+    fn glyph(&self, tile: &Tile, size: Pixels) -> EmojiGlyph {
+        match tile {
+            Tile::Unicode(emoji) => EmojiGlyph::new(emoji.as_str(), size),
+            Tile::Custom(emoji) => {
+                EmojiGlyph::new(emoji.name.clone(), size).picture(self.media.emoji(emoji))
+            }
+        }
+    }
+
+    fn community_avatar(&self, size: Pixels) -> AnyElement {
+        let Some(server) = &self.server else {
+            return div().into_any_element();
+        };
+        let icon = server.icon.clone().map(|still| AvatarSource {
+            still,
+            animated: None,
+        });
+        UserAvatar::new(server.name.clone(), icon)
+            .size(size)
+            .into_any_element()
+    }
+
     fn render_footer(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
         h_flex()
@@ -355,28 +410,38 @@ impl EmojiPicker {
             .border_t_1()
             .border_color(t.hairline)
             .bg(t.well)
-            .map(|el| match self.hovered {
-                Some(emoji) => el.child(EmojiGlyph::new(emoji.as_str(), px(28.))).child(
-                    v_flex()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.ink)
-                                .truncate()
-                                .child(sentence_case(emoji.name())),
-                        )
-                        .when_some(emoji.shortcode(), |el, code| {
-                            el.child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(t.ink_muted)
-                                    .truncate()
-                                    .child(format!(":{code}:")),
-                            )
-                        }),
+            .map(|el| match &self.hovered {
+                Some(tile @ Tile::Custom(emoji)) => el.child(self.glyph(tile, px(28.))).child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.ink)
+                        .truncate()
+                        .child(format!(":{}:", emoji.name)),
                 ),
+                Some(Tile::Unicode(emoji)) => {
+                    el.child(EmojiGlyph::new(emoji.as_str(), px(28.))).child(
+                        v_flex()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.ink)
+                                    .truncate()
+                                    .child(sentence_case(emoji.name())),
+                            )
+                            .when_some(emoji.shortcode(), |el, code| {
+                                el.child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(t.ink_muted)
+                                        .truncate()
+                                        .child(format!(":{code}:")),
+                                )
+                            }),
+                    )
+                }
                 None => el.child(
                     div()
                         .text_size(px(13.))

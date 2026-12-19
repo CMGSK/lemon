@@ -14,18 +14,18 @@ const ROW_PADDING_Y: f32 = 7.;
 const ICON_SIZE: f32 = 16.;
 
 /// Sizes a menu so its rows don't crowd their icons.
-pub(super) fn card(menu: PopupMenu) -> PopupMenu {
+pub(in crate::components) fn card(menu: PopupMenu) -> PopupMenu {
     menu.min_w(px(MIN_WIDTH))
 }
 
 /// One action in a context menu, finished by `on_click` or `disabled`.
-pub(super) struct Row {
+pub(in crate::components) struct Row {
     label: SharedString,
     icon: IconName,
     danger: bool,
 }
 
-pub(super) fn row(label: impl Into<SharedString>, icon: IconName) -> Row {
+pub(in crate::components) fn row(label: impl Into<SharedString>, icon: IconName) -> Row {
     Row {
         label: label.into(),
         icon,

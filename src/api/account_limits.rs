@@ -16,6 +16,12 @@ pub struct CallLimits {
     pub mic_bitrate: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmojiLimits {
+    pub max_bytes: usize,
+    pub slots: usize,
+}
+
 pub struct AccountLimits {
     rules: Arc<LimitConfig>,
     traits: Vec<String>,
@@ -43,6 +49,15 @@ impl AccountLimits {
     /// For a channel of `guild`, or a direct message without one.
     pub fn attachments(&self, guild: Option<&GuildId>) -> AttachmentLimits {
         AttachmentLimits::from_rules(&self.rules.matching(&self.traits, self.features(guild)))
+    }
+
+    /// How large each of `guild`'s emoji may be, and how many it holds.
+    pub fn emoji(&self, guild: &GuildId) -> EmojiLimits {
+        let rules = self.rules.matching(&self.traits, self.features(Some(guild)));
+        EmojiLimits {
+            max_bytes: rules.value("emoji_max_size", 512 * 1024) as usize,
+            slots: rules.value("max_guild_emojis", 500) as usize,
+        }
     }
 
     fn features(&self, guild: Option<&GuildId>) -> &[String] {

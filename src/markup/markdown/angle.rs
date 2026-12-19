@@ -7,8 +7,8 @@ use crate::markup::link;
 
 #[derive(Debug, PartialEq)]
 pub enum Tag {
-    /// `<:name:id>` or `<a:name:id>`, which stays as written.
-    Emoji,
+    /// `<:name:id>` or `<a:name:id>`.
+    Emoji(u64, bool),
     Timestamp(i64, TimestampStyle),
     Mention,
     /// The URL's range inside the tag.
@@ -18,8 +18,8 @@ pub enum Tag {
 /// Reads `tag`, which runs from a `<` through the first `>` after it.
 pub fn read(tag: &str) -> Option<Tag> {
     let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
-    if emoji(inner) {
-        return Some(Tag::Emoji);
+    if let Some((id, animated)) = emoji(inner) {
+        return Some(Tag::Emoji(id, animated));
     }
     if let Some((unix, style)) = timestamp(inner) {
         return Some(Tag::Timestamp(unix, style));
@@ -35,18 +35,21 @@ fn digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn emoji(inner: &str) -> bool {
-    let Some(rest) = inner.strip_prefix(':').or_else(|| inner.strip_prefix("a:")) else {
-        return false;
+fn emoji(inner: &str) -> Option<(u64, bool)> {
+    let (rest, animated) = match inner.strip_prefix("a:") {
+        Some(rest) => (rest, true),
+        None => (inner.strip_prefix(':')?, false),
     };
-    let Some((name, id)) = rest.split_once(':') else {
-        return false;
-    };
-    !name.is_empty()
-        && name
+    let (name, id) = rest.split_once(':')?;
+    if name.is_empty()
+        || !name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        && digits(id)
+        || !digits(id)
+    {
+        return None;
+    }
+    Some((id.parse().ok()?, animated))
 }
 
 fn mention(inner: &str) -> bool {

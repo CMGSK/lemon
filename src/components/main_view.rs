@@ -9,19 +9,21 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
-    GuildRole, MessageEvent, ReactionEmoji, RelationshipKind, Session, UserId,
+    AccountLimits, Authenticated, CREATE_EXPRESSIONS, ChannelId, ChannelKind, Gateway,
+    GatewayEvent, GuildId, GuildRole, MANAGE_EXPRESSIONS, MessageEvent, ReactionEmoji,
+    RelationshipKind, Session, UserId,
 };
 use crate::components::channel_list::{
-    ChannelList, ChannelSelected, CloseDmRequested, FriendsSelected,
+    ChannelList, ChannelSelected, CloseDmRequested, EmojiSettingsRequested, FriendsSelected,
 };
 use crate::components::chat::{
     Author, ChannelView, ImagePreview, LemonWish, MentionContext, ReactionPickRequested,
     SendFinished, SendQueue, Stage, Theater, Typed,
 };
+use crate::components::community_settings::{Access, Community, CommunitySettings, EmojiPage};
 use crate::components::context_menu::CurrentUser;
 use crate::components::dock::{Dock, SettingsRequested};
-use crate::components::emoji_picker::EmojiPicker;
+use crate::components::emoji_picker::{EmojiPicker, Server};
 use crate::components::friends::{Friends, FriendsPane};
 use crate::components::guild_rail::{GuildRail, GuildSelected, HomeSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
@@ -35,6 +37,7 @@ use crate::components::pane_header::{PaneHeader, tool_button};
 use crate::components::presence::Presence;
 use crate::components::profile_card::ProfileCard;
 use crate::components::profile_trigger::{Gesture, ProfileRequested};
+use crate::components::server_emotes::GuildEmotes;
 use crate::components::settings_overlay::{Page, ProfileSource, SettingsDoor, SettingsOverlay};
 use crate::components::sidebar_resize::{self, SidebarDrag};
 use crate::components::sign_out_button::SignOutButton;
@@ -96,6 +99,7 @@ pub struct MainView {
     /// was opened, so selecting a guild has roles immediately without HTTP.
     ready_roles: HashMap<GuildId, Vec<GuildRole>>,
     guild: Option<GuildSelected>,
+    emotes: Option<Entity<GuildEmotes>>,
     roles: Option<Entity<GuildRoles>>,
     pane: Option<Pane>,
     members: Option<GuildMembers>,
@@ -127,7 +131,8 @@ pub struct MainView {
     /// again. Starts with the chat open when the app last closed.
     last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 17],
+    _subscriptions: [Subscription; 19],
+    emoji_permissions_changed: Option<Subscription>,
 }
 
 enum Pane {
@@ -232,6 +237,14 @@ impl MainView {
         let friends = cx.new(|_| Friends::new(auth.session.clone()));
         Friends::share(&friends, cx);
         let subscriptions = [
+            cx.subscribe_in(
+                &channels,
+                window,
+                |this, _, _: &EmojiSettingsRequested, window, cx| {
+                    this.open_community_settings(window, cx);
+                },
+            ),
+            cx.observe(&directory, |this, _, cx| this.sync_emote_menu(cx)),
             cx.observe(&friends, |this, _, cx| {
                 this.channels
                     .update(cx, |channels, cx| channels.refresh_presences(cx));
@@ -326,6 +339,7 @@ impl MainView {
             opening_dm: None,
             ready_roles: HashMap::new(),
             guild: None,
+            emotes: None,
             roles: None,
             pane: None,
             members: None,
@@ -348,6 +362,7 @@ impl MainView {
             last_channels: last_chat.into_iter().collect(),
             _live: live,
             _subscriptions: subscriptions,
+            emoji_permissions_changed: None,
         }
     }
 
@@ -421,8 +436,13 @@ impl MainView {
             drawer.set_view(Some(member_view), cx);
             drawer.set_open(false, true, cx);
         });
+        self.emoji_permissions_changed =
+            Some(cx.observe(&roles, |this, _, cx| this.sync_emote_menu(cx)));
         self.roles = Some(roles);
         self.guild = Some(guild.clone());
+        self.sync_emote_menu(cx);
+        self.emotes =
+            Some(cx.new(|cx| GuildEmotes::new(guild.id.clone(), self.session.clone(), window, cx)));
         let restore = self.last_channels.get(&guild.id).cloned();
         let (tree, stale) = self.lookahead.tree(&guild.id);
         self.channels.update(cx, |channels, cx| {
@@ -439,6 +459,8 @@ impl MainView {
 
     fn enter_home(&mut self, dm: Option<ChannelId>, cx: &mut Context<Self>) {
         self.servers.update(cx, |rail, cx| rail.mark_home(cx));
+        self.emotes = None;
+        self.emoji_permissions_changed = None;
         self.hide_members(cx);
         if let (Some(left), Some(roles)) = (self.guild.take(), self.roles.take()) {
             let members = self.members.take();
@@ -638,7 +660,10 @@ impl MainView {
     ) -> OpenChat {
         let newest = self.lookahead.newest(&channel.id);
         if let Some(chat) = self.chats.take(&channel.id) {
-            chat.view.update(cx, |chat, cx| chat.catch_up(newest, cx));
+            chat.view.update(cx, |chat, cx| {
+                chat.set_emotes(self.emotes.clone(), cx);
+                chat.catch_up(newest, cx);
+            });
             return chat;
         }
         let (sends, me) = (self.sends.clone(), self.me.clone());
@@ -660,7 +685,8 @@ impl MainView {
                 directory: self.directory.clone(),
             });
         let view = cx.new(|cx| {
-            let view = ChannelView::new(sends, me, channel, limits, newest, window, cx);
+            let mut view = ChannelView::new(sends, me, channel, limits, newest, window, cx);
+            view.set_emotes(self.emotes.clone(), cx);
             match mentions {
                 Some(mentions) => view.in_guild(mentions, cx),
                 None => view,
@@ -931,6 +957,13 @@ impl MainView {
             GatewayEvent::GuildFeatures(guild) => {
                 self.guild_features_changed(guild.id, guild.features, cx)
             }
+            GatewayEvent::GuildEmojis(update) => {
+                if let Some(emotes) = &self.emotes
+                    && emotes.read(cx).id == update.guild_id
+                {
+                    emotes.update(cx, |emotes, cx| emotes.replace_live(update.emojis, cx));
+                }
+            }
             GatewayEvent::Message(event) => {
                 if let MessageEvent::Created(message) = &event {
                     self.channels.update(cx, |channels, cx| {
@@ -1006,6 +1039,12 @@ impl MainView {
                 }
             }
             GatewayEvent::GuildVoiceStates(guild) => {
+                if let Some(emotes) = &self.emotes
+                    && emotes.read(cx).id == guild.id
+                    && let Some(emojis) = guild.emojis
+                {
+                    emotes.update(cx, |emotes, cx| emotes.replace_live(emojis, cx));
+                }
                 let owner_id = guild
                     .properties
                     .as_ref()
@@ -1035,6 +1074,9 @@ impl MainView {
                 self.voice.update(cx, |voice, cx| {
                     voice.replace_guild(&guild.id, guild.voice_states, self.session.media(), cx)
                 });
+                if self.guild.as_ref().is_some_and(|open| open.id == guild.id) {
+                    cx.notify();
+                }
                 self.guild_features_changed(
                     guild.id,
                     guild.properties.and_then(|p| p.features),
@@ -1169,16 +1211,28 @@ impl MainView {
         {
             return;
         }
+        let server = chat
+            .read(cx)
+            .emotes()
+            .zip(self.guild.as_ref())
+            .map(|(emotes, guild)| Server {
+                emotes,
+                name: guild.name.clone(),
+                icon: guild.icon.clone(),
+            });
+        let media = self.session.media().clone();
         let (chat, message) = (chat.downgrade(), request.message.clone());
         let on_pick = Box::new(
-            move |emoji: &'static emojis::Emoji, window: &mut Window, cx: &mut App| {
-                let emoji = ReactionEmoji::unicode(emoji.as_str());
-                chat.update(cx, |chat, cx| chat.react(&message, emoji, true, window, cx))
-                    .ok();
+            move |emoji: ReactionEmoji, window: &mut Window, cx: &mut App| {
+                chat.update(cx, |chat, cx| match &message {
+                    Some(message) => chat.react(message, emoji, true, window, cx),
+                    None => chat.insert_emoji(emoji, window, cx),
+                })
+                .ok();
             },
         );
         if let Some(picker) = self.show_overlay(window, cx, |focus, window, cx| {
-            EmojiPicker::new(request.beside, on_pick, focus, window, cx)
+            EmojiPicker::new(request.beside, on_pick, focus, server, media, window, cx)
         }) {
             self.active_picker = Some((picker, request.beside));
         }
@@ -1221,6 +1275,65 @@ impl MainView {
             ProfileCard::new(request, profile, media, guild, focus, cx).presence(presence)
         }) {
             self.active_profile = Some((card, request.user.id.clone(), request.beside));
+        }
+    }
+
+    fn emote_permissions(&self, cx: &App) -> (bool, bool) {
+        let Some(guild) = &self.guild else {
+            return (false, false);
+        };
+        let directory = self.directory.read(cx);
+        let owner = guild
+            .owner_id
+            .as_ref()
+            .or_else(|| directory.owner_id(&guild.id));
+        let permissions = self.roles.as_ref().map_or_else(
+            || guild.permissions.unwrap_or_default(),
+            |roles| {
+                roles.read(cx).roles().guild_permissions(
+                    &guild.id,
+                    directory.member_roles(&guild.id, &self.me.id),
+                    guild.permissions,
+                )
+            },
+        );
+        let admin = owner == Some(&self.me.id) || permissions & (1 << 3) != 0;
+        (
+            admin || permissions & CREATE_EXPRESSIONS != 0,
+            admin || permissions & MANAGE_EXPRESSIONS != 0,
+        )
+    }
+
+    fn sync_emote_menu(&self, cx: &mut Context<Self>) {
+        let (create, manage) = self.emote_permissions(cx);
+        self.channels.update(cx, |channels, cx| {
+            channels.set_emoji_settings(create || manage, cx)
+        });
+    }
+
+    fn open_community_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (create, manage) = self.emote_permissions(cx);
+        let Some((guild, emotes)) = self.guild.as_ref().zip(self.emotes.clone()) else {
+            return;
+        };
+        if !create && !manage {
+            return;
+        }
+        let community = Community {
+            name: guild.name.clone(),
+            icon: guild.icon.clone(),
+        };
+        let limits = self.limits.emoji(&guild.id);
+        let (session, me) = (self.session.clone(), self.me.id.clone());
+        let access = Access { create, manage };
+        let emoji = cx.new(|cx| EmojiPage::new(emotes, session, me, access, limits, window, cx));
+        if self
+            .show_overlay(window, cx, |focus, _, _| {
+                CommunitySettings::new(focus, community, emoji)
+            })
+            .is_some()
+        {
+            self.page_cover = Some(PageCover::cover(Instant::now()));
         }
     }
 

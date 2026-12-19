@@ -114,6 +114,27 @@ impl Roles {
         }
     }
 
+    pub fn guild_permissions(
+        &self,
+        guild: &GuildId,
+        my_roles: Option<&[String]>,
+        fallback: Option<u64>,
+    ) -> u64 {
+        let everyone = self
+            .by_id
+            .get(guild.as_str())
+            .map_or(0, GuildRole::permission_bits);
+        if self.loaded
+            && let Some(my_roles) = my_roles
+        {
+            return my_roles
+                .iter()
+                .filter_map(|id| self.by_id.get(id))
+                .fold(everyone, |bits, role| bits | role.permission_bits());
+        }
+        fallback.unwrap_or(everyone)
+    }
+
     /// Whether `me` can mention `@everyone`, `@here`, and unmentionable roles
     /// in a channel with `overwrites`, matching Fluxer's `Permission.can`.
     pub fn can_mention_everyone(
@@ -128,28 +149,10 @@ impl Roles {
         if owner_id == Some(me) {
             return true;
         }
-        let mut perms = if self.loaded
-            && let Some(my_roles) = my_roles
-        {
-            let mut base = self
-                .by_id
-                .get(guild.as_str())
-                .map_or(0, GuildRole::permission_bits);
-            for role_id in my_roles {
-                if let Some(role) = self.by_id.get(role_id) {
-                    base |= role.permission_bits();
-                }
-            }
-            base
-        } else if let Some(perms) = fallback_guild_perms {
-            perms
-        } else if self.loaded {
-            self.by_id
-                .get(guild.as_str())
-                .map_or(0, GuildRole::permission_bits)
-        } else {
+        if !self.loaded && fallback_guild_perms.is_none() {
             return false;
-        };
+        }
+        let mut perms = self.guild_permissions(guild, my_roles, fallback_guild_perms);
 
         if (perms & ADMINISTRATOR) != 0 {
             return true;

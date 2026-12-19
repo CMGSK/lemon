@@ -23,8 +23,8 @@ use crate::design::motion;
 use crate::design::surface::{Tip as _, press_guard};
 use crate::design::tokens::Tokens;
 
-const CHIP_HEIGHT: Pixels = px(26.);
-const GLYPH: Pixels = px(16.);
+pub(in crate::components) const CHIP_HEIGHT: Pixels = px(26.);
+pub(in crate::components) const GLYPH: Pixels = px(16.);
 const COUNT_LINE: Pixels = px(16.);
 const GAP: Pixels = px(4.);
 /// The emoji's center within a chip, where sparks fly from.

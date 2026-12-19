@@ -184,7 +184,10 @@ impl Paint<'_> {
 
     fn inline(&mut self, inline: &Inline) {
         match inline {
-            Inline::Text(_) | Inline::Break(_) | Inline::Mention(_) => {}
+            Inline::Text(_)
+            | Inline::Break(_)
+            | Inline::Mention(_)
+            | Inline::CustomEmoji { .. } => {}
             Inline::Escape(span) => self.marker(span.start..span.start + 1),
             Inline::Format(format) => self.format(format),
             Inline::Code { span, inner, .. } => {
