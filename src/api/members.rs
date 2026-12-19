@@ -19,6 +19,20 @@ pub struct MemberListUpdate {
 }
 
 impl MemberListUpdate {
+    pub fn members(&self) -> impl Iterator<Item = &GuildMember> {
+        self.ops
+            .iter()
+            .filter_map(|op| match op {
+                MemberListOp::Sync { items, .. } => Some(items),
+                MemberListOp::Other => None,
+            })
+            .flatten()
+            .filter_map(|item| match item {
+                MemberListItem::Member(member) => Some(member),
+                MemberListItem::Group(_) => None,
+            })
+    }
+
     pub fn is_member_list_update(&self, guild: &GuildId, channel: &ChannelId) -> bool {
         &self.guild_id == guild
             && self

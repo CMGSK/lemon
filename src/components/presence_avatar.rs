@@ -55,7 +55,7 @@ pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> D
         Presence::Online => t.online,
         Presence::Idle => t.idle,
         Presence::Busy => t.danger,
-        Presence::Offline => t.ink_faint,
+        Presence::Offline => t.offline(),
     };
     div()
         .absolute()

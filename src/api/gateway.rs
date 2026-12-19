@@ -37,7 +37,7 @@ pub enum GatewayEvent {
     ChannelRemoved(ChannelId),
     RelationshipChanged(Relationship),
     RelationshipRemoved(UserId),
-    PresenceChanged(UserPresence),
+    PresencesChanged(Vec<UserPresence>),
     MemberList(MemberListUpdate),
     /// Members found by a [`MemberSearch`].
     MembersChunk(MembersChunk),
@@ -339,6 +339,11 @@ pub struct SocialReady {
 }
 
 #[derive(Deserialize)]
+struct PresenceBatch {
+    presences: Vec<UserPresence>,
+}
+
+#[derive(Deserialize)]
 struct Removed<Id> {
     id: Id,
 }
@@ -633,10 +638,10 @@ impl Connection {
             }
             Some("RELATIONSHIP_REMOVE") => serde_json::from_str(raw_d)
                 .map(|Removed { id }| GatewayEvent::RelationshipRemoved(id)),
-            Some("PRESENCE_UPDATE") => match serde_json::from_str::<UserPresence>(raw_d) {
-                Ok(presence) if presence.guild_id.is_some() => return Ok(()),
-                result => result.map(GatewayEvent::PresenceChanged),
-            },
+            Some("PRESENCE_UPDATE") => serde_json::from_str(raw_d)
+                .map(|presence| GatewayEvent::PresencesChanged(vec![presence])),
+            Some("PRESENCE_UPDATE_BULK") => serde_json::from_str::<PresenceBatch>(raw_d)
+                .map(|batch| GatewayEvent::PresencesChanged(batch.presences)),
             Some("CHANNEL_CREATE" | "CHANNEL_UPDATE") => {
                 serde_json::from_str(raw_d).map(GatewayEvent::PrivateChannelChanged)
             }
@@ -930,6 +935,26 @@ mod tests {
             channels[0].last_message_id.as_ref().unwrap().as_str(),
             "101"
         );
+    }
+
+    #[test]
+    fn presence_batches_keep_guild_statuses_and_ignore_missing_status() {
+        let batch: PresenceBatch = serde_json::from_value(json!({
+            "guild_id": "1",
+            "presences": [
+                {"user": {"id": "10"}, "guild_id": "1", "status": "online"},
+                {"user": {"id": "11"}, "status": "offline"},
+                {"user": {"id": "12"}, "custom_status": null}
+            ]
+        }))
+        .unwrap();
+        let statuses: Vec<_> = batch
+            .presences
+            .iter()
+            .filter_map(UserPresence::reported_status)
+            .map(|(user, status)| (user.as_str(), status))
+            .collect();
+        assert_eq!(statuses, [("10", "online"), ("11", "offline")]);
     }
 
     #[test]

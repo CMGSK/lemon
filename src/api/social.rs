@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{GuildId, User, UserId};
+use super::{User, UserId};
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(from = "u8")]
@@ -35,7 +35,12 @@ pub struct Relationship {
 pub struct UserPresence {
     pub user: PresenceUser,
     pub status: Option<String>,
-    pub guild_id: Option<GuildId>,
+}
+
+impl UserPresence {
+    pub fn reported_status(&self) -> Option<(&UserId, &str)> {
+        Some((&self.user.id, self.status.as_deref()?))
+    }
 }
 
 #[derive(Deserialize)]

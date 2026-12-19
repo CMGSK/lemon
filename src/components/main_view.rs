@@ -950,9 +950,9 @@ impl MainView {
             GatewayEvent::RelationshipRemoved(user) => self
                 .friends
                 .update(cx, |friends, cx| friends.relationship_removed(user, cx)),
-            GatewayEvent::PresenceChanged(presence) => self
+            GatewayEvent::PresencesChanged(presences) => self
                 .friends
-                .update(cx, |friends, cx| friends.presence_changed(presence, cx)),
+                .update(cx, |friends, cx| friends.presences_changed(&presences, cx)),
             GatewayEvent::MembersChunk(chunk) => {
                 let guild_id = chunk
                     .guild_id
@@ -960,11 +960,16 @@ impl MainView {
                     .or_else(|| self.guild.as_ref().map(|guild| guild.id.clone()));
                 if let Some(guild_id) = guild_id {
                     let members = chunk.into_members();
+                    self.friends
+                        .update(cx, |friends, cx| friends.member_presences(&members, cx));
                     self.directory
                         .update(cx, |dir, cx| dir.ingest_members(&guild_id, &members, cx));
                 }
             }
             GatewayEvent::MemberList(update) => {
+                self.friends.update(cx, |friends, cx| {
+                    friends.member_presences(update.members(), cx)
+                });
                 self.directory
                     .update(cx, |dir, cx| dir.ingest_member_list(&update, cx));
                 if let Some(members) = &self.members {
