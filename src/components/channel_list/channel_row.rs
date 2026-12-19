@@ -1,20 +1,28 @@
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::channel_icon::channel_icon;
 use crate::api::ChannelKind;
-use crate::components::ClickHandler;
 use crate::components::context_menu::channel_menu;
 use crate::components::emoji_text::EmojiText;
+use crate::components::{ClickHandler, HoverHandler};
+use crate::design::glide::Glide;
+use crate::design::motion::{self, HoverFade};
+use crate::design::tokens::{Radius, Tokens};
+
+/// A channel row's height, and the gap above it that keeps rows apart.
+pub const ROW_HEIGHT: f32 = 32.;
+pub const ROW_GAP: f32 = 2.;
 
 #[derive(IntoElement)]
 pub struct ChannelRow {
     id: ElementId,
     kind: ChannelKind,
     name: EmojiText,
-    selected: bool,
+    /// The list's glide, when this is the chosen channel.
+    selected: Option<Glide>,
     on_click: Option<ClickHandler>,
+    on_hover: Option<HoverHandler>,
 }
 
 impl ChannelRow {
@@ -23,12 +31,13 @@ impl ChannelRow {
             id: id.into(),
             kind,
             name: EmojiText::new(name),
-            selected: false,
+            selected: None,
             on_click: None,
+            on_hover: None,
         }
     }
 
-    pub fn selected(mut self, selected: bool) -> Self {
+    pub fn selected(mut self, selected: Option<Glide>) -> Self {
         self.selected = selected;
         self
     }
@@ -40,45 +49,69 @@ impl ChannelRow {
         self.on_click = Some(Box::new(handler));
         self
     }
+
+    pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Box::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for ChannelRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let (accent, foreground) = (theme.sidebar_accent, theme.foreground);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let fade = HoverFade::new(self.id.clone(), window, cx);
+        let t = Tokens::get(cx);
+        let (hover, ink) = (t.hover, t.ink);
+        let selected = self.selected.is_some();
         let row = div()
             .id(self.id)
-            .px_2()
-            .h_8()
+            .px(px(10.))
+            .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
-            .gap_1p5()
-            .rounded_md()
-            .text_color(theme.muted_foreground)
-            .map(|row| {
-                if self.selected {
-                    row.bg(accent).text_color(foreground)
-                } else {
-                    row.hover(|row| row.bg(accent.opacity(0.5)).text_color(foreground))
+            .gap(px(10.))
+            .rounded(t.radius(Radius::Control))
+            .text_color(t.ink_muted)
+            .map(|row| match &self.selected {
+                Some(glide) => row.relative().text_color(ink).child(glide.mark()),
+                None => {
+                    row.bg(fade.fill(hover))
+                        .text_color(motion::mix(t.ink_muted, ink, fade.amount))
                 }
             })
-            .child(channel_icon(self.kind).size_5().flex_none())
+            .child(
+                channel_icon(self.kind)
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(if selected { t.ink } else { t.ink_faint }),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_base()
+                    .text_size(px(15.))
                     .line_height(px(20.))
-                    .font_medium()
+                    .font_weight(if selected {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
                     .child(self.name),
             )
             .when_some(self.on_click, |row, handler| {
                 row.cursor_pointer().on_click(handler)
             });
+        let row = if selected {
+            row.when_some(self.on_hover, |row, handler| row.on_hover(handler))
+        } else {
+            fade.track(row, self.on_hover)
+        };
         // `list()` lays each row out as a root: a flex root shrinks to its
         // content and drops its own margins, so a block wrapper carries the
         // spacing and stretches the row to the sidebar's width.
-        div().pt(px(1.)).px_2().child(channel_menu(row, self.kind))
+        div()
+            .pt(px(ROW_GAP))
+            .px(px(6.))
+            .child(channel_menu(row, self.kind))
     }
 }

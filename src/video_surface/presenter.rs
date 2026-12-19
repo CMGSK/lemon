@@ -27,6 +27,9 @@ struct Control {
 struct State {
     /// The surface's size on screen, in device pixels.
     size: (u32, u32),
+    /// The surface moved: present the current frame again, so the new
+    /// position lands with a commit of the surface itself.
+    moved: bool,
     closed: bool,
 }
 
@@ -66,6 +69,13 @@ impl Presenter {
         if changed {
             self.control.wake.notify_one();
         }
+    }
+
+    /// Presents the current frame again after the surface moved. Compositors
+    /// may apply a desynchronized subsurface's new position only with its own
+    /// next commit, which a still stream would not send for a long time.
+    pub fn moved(&self) {
+        self.update(|state| state.moved = true);
     }
 
     fn update(&self, change: impl FnOnce(&mut State)) {
@@ -158,11 +168,16 @@ async fn present(
         tokio::select! {
             biased;
             () = control.wake.notified() => {
-                let state = *control.state.lock().unwrap();
+                let state = {
+                    let mut state = control.state.lock().unwrap();
+                    let taken = *state;
+                    state.moved = false;
+                    taken
+                };
                 if state.closed {
                     return;
                 }
-                if renderer.resize(state.size) {
+                if renderer.resize(state.size) || state.moved {
                     renderer.draw();
                 }
             }

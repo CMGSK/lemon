@@ -1,13 +1,17 @@
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::window_corner_radii;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tokio::task::JoinHandle;
 
 use crate::api::{Authenticated, Session};
 use crate::auth::{Sessions, Startup};
-use crate::components::login::{LoginView, SignedIn};
+use crate::components::emoji_text::copy_when_unfocused;
+use crate::components::login::{self, LoginView, Reveal, Revealed, SignedIn};
 use crate::components::main_view::MainView;
+use crate::components::perf_hud::PerfHud;
 use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
-use crate::components::theme_toggle::ThemeToggle;
+use crate::design::tokens::Tokens;
+use crate::design::window_chrome::drag_region;
 use crate::runtime::{RUNTIME, spawn_request};
 use crate::settings::AppSettings;
 use crate::store::Store;
@@ -17,6 +21,10 @@ pub struct Lemon {
     sessions: Option<Sessions>,
     remembering: Option<JoinHandle<()>>,
     signing_out: Option<Task<()>>,
+    perf_hud: Option<Entity<PerfHud>>,
+    /// When the lemon began dissolving into the main view, after signing in.
+    reveal: Option<(Entity<Reveal>, Subscription)>,
+    _subscriptions: [Subscription; 2],
 }
 
 enum Screen {
@@ -56,11 +64,33 @@ impl Lemon {
                 Err(error) => this.show_login(Some(error.to_string()), window, cx),
             },
         );
+        let settings_sub = cx.observe_global_in::<AppSettings>(window, |this, window, cx| {
+            this.sync_perf_hud(window, cx);
+        });
+        let unfocused_copy = copy_when_unfocused(window, cx);
         Self {
             screen: Screen::Starting { _task: startup },
             sessions: None,
             remembering: None,
             signing_out: None,
+            perf_hud: None,
+            reveal: None,
+            _subscriptions: [settings_sub, unfocused_copy],
+        }
+    }
+
+    fn sync_perf_hud(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let show = AppSettings::get(cx).metrics;
+        match (show, self.perf_hud.is_some()) {
+            (true, false) => {
+                self.perf_hud = Some(cx.new(|cx| PerfHud::new(window, cx)));
+                cx.notify();
+            }
+            (false, true) => {
+                self.perf_hud = None;
+                cx.notify();
+            }
+            _ => {}
         }
     }
 
@@ -123,6 +153,14 @@ impl Lemon {
             self.remembering =
                 Some(RUNTIME.spawn(async move { sessions.remember(&session).await }));
         }
+        if !cx.reduce_motion() {
+            let reveal = cx.new(|_| Reveal::new());
+            let done = cx.subscribe(&reveal, |this, _, _: &Revealed, cx| {
+                this.reveal = None;
+                cx.notify();
+            });
+            self.reveal = Some((reveal, done));
+        }
         self.show_main(&signed_in.auth, window, cx);
     }
 
@@ -170,27 +208,40 @@ impl Lemon {
 }
 
 impl Render for Lemon {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match &self.screen {
-            Screen::Starting { .. } => v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .text_color(cx.theme().muted_foreground)
-                .child("Signing in…")
-                .into_any_element(),
-            Screen::Login { view, .. } => div()
-                .size_full()
-                .relative()
-                .child(view.clone())
-                .child(div().absolute().top_2().right_2().child(ThemeToggle))
-                .into_any_element(),
-            Screen::Main { view, .. } => view.clone().into_any_element(),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if matches!(self.screen, Screen::Main { .. }) && self.reveal.is_none() {
+            login::release_stage(window, cx);
+        }
+        let t = Tokens::get(cx);
+        let radii = window_corner_radii(window, cx);
+        // The main screen's own headers drag the window.
+        let (content, framed) = match &self.screen {
+            Screen::Starting { .. } => (login::splash(cx).into_any_element(), true),
+            Screen::Login { view, .. } => (view.clone().into_any_element(), true),
+            Screen::Main { view, .. } => (view.clone().into_any_element(), false),
         };
         div()
+            .relative()
             .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(content)
+            .overflow_hidden()
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
+            .bg(t.window)
+            .text_color(t.ink)
+            .when(framed, |root| {
+                root.child(
+                    drag_region(div().id("window-drag"))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(56.)),
+                )
+            })
+            .child(div().relative().size_full().child(content))
+            .children(self.reveal.as_ref().map(|(reveal, _)| reveal.clone()))
+            .children(self.perf_hud.clone().map(deferred))
     }
 }

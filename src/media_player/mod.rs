@@ -18,7 +18,8 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use gpui_kit::*;
 
-pub use pipeline::{available, warm};
+#[cfg(test)]
+pub use pipeline::available;
 pub use sound::Sound;
 pub use state::{Playback, PlayerState};
 
@@ -31,6 +32,30 @@ const POLL: Duration = Duration::from_millis(100);
 /// The longest side a frame is scaled to. Each frame is copied on the CPU,
 /// and few clips carry more than this.
 const LONGEST: f32 = 1920.;
+
+struct VideoSupport(Option<bool>);
+impl Global for VideoSupport {}
+
+/// Scan plugins only once a clip comes into view. While the worker runs,
+/// all clips share the pending state and can already show their thumbnails.
+pub fn video_support(cx: &mut App) -> Option<bool> {
+    if let Some(support) = cx.try_global::<VideoSupport>() {
+        return support.0;
+    }
+    cx.set_global(VideoSupport(None));
+    let scan = cx
+        .background_executor()
+        .spawn(async { pipeline::available() });
+    cx.spawn(async move |cx| {
+        let available = scan.await;
+        cx.update(|cx| {
+            cx.set_global(VideoSupport(Some(available)));
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
+}
 
 /// Owns the latest decoded frame and GPU [`DynamicTexture`] independently of
 /// [`MediaPlayer`]. Updating this entity at 60 FPS only dirties [`FrameCanvas`]
@@ -138,6 +163,9 @@ pub struct MediaPlayer {
     has_frame: bool,
     surface: Entity<VideoSurface>,
     clock: Option<Task<()>>,
+    /// Whether the clip's controls are hovered (so the 10 Hz position poll only
+    /// runs when the user can actually see the progress bar and timestamp).
+    controls_hovered: bool,
     /// Whether to play on once the seek track is let go.
     resume_after_scrub: bool,
     _signals: Task<()>,
@@ -224,6 +252,7 @@ impl MediaPlayer {
             has_frame: false,
             surface,
             clock: None,
+            controls_hovered: false,
             resume_after_scrub: false,
             _signals: receive,
         }
@@ -340,19 +369,38 @@ impl MediaPlayer {
                 self.player.settled();
                 cx.notify();
             }
+            Signal::NeedsCpu => self.player.fall_back_to_cpu(),
             Signal::Event(event) => self.handle(event, cx),
+        }
+    }
+
+    /// Tracks whether the clip controls are currently hovered, pausing the
+    /// 10 Hz position polling timer while controls are hidden.
+    pub fn set_controls_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if self.controls_hovered == hovered {
+            return;
+        }
+        self.controls_hovered = hovered;
+        if hovered && self.player.poll() {
+            cx.notify();
+        }
+        self.sync_clock(cx);
+    }
+
+    fn sync_clock(&mut self, cx: &mut Context<Self>) {
+        let should_poll = self.playback == Playback::Watch
+            && self.controls_hovered
+            && matches!(self.state(), PlayerState::Playing(_));
+        match (should_poll, &self.clock) {
+            (true, None) => self.clock = Some(cx.spawn(Self::tick)),
+            (false, Some(_)) => self.clock = None,
+            _ => {}
         }
     }
 
     fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
         self.player.handle(event);
-        let playing =
-            self.playback == Playback::Watch && matches!(self.state(), PlayerState::Playing(_));
-        match (playing, &self.clock) {
-            (true, None) => self.clock = Some(cx.spawn(Self::tick)),
-            (false, Some(_)) => self.clock = None,
-            _ => {}
-        }
+        self.sync_clock(cx);
         cx.notify();
     }
 

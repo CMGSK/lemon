@@ -81,7 +81,6 @@ impl Renderer {
         }))?;
         let (device, queue) = pollster(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("stream_surface"),
-            required_features: dmabuf::feature(&adapter),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))?;
@@ -97,7 +96,7 @@ impl Renderer {
         .find(|format| capabilities.formats.contains(format))
         .or_else(|| {
             capabilities.formats.iter().copied().find(|format| {
-                !format.is_srgb() && !matches!(format, wgpu::TextureFormat::Rgba16Float)
+                !format.has_srgb_suffix() && !matches!(format, wgpu::TextureFormat::Rgba16Float)
             })
         })
         .or_else(|| capabilities.formats.first().copied())
@@ -273,12 +272,15 @@ impl Renderer {
         u64::from(w) * u64::from(h) + 2 * u64::from(w.div_ceil(2)) * u64::from(h.div_ceil(2))
     }
 
-    /// Holds an imported frame until the GPU has drawn it for the last time.
+    /// Holds an imported frame until the GPU has drawn it for the last time,
+    /// then polls immediately so surfaces whose draw already completed during
+    /// the inter-frame gap return to the VA-API decoder pool right away.
     fn replace(&mut self, planes: Planes) {
         if let Some(previous) = self.planes.replace(planes)
             && previous.imported.is_some()
         {
             self.queue.on_submitted_work_done(move || drop(previous));
+            let _ = self.device.poll(wgpu::PollType::Poll);
         }
     }
 
@@ -294,14 +296,15 @@ impl Renderer {
         }
         let planes = self.planes.as_ref().expect("created above");
         let (width, height) = size;
-        let [(luma, luma_stride), (chroma, chroma_stride)] = frame.planes();
-        self.write(&planes.luma, luma, luma_stride, (width, height));
-        self.write(
-            &planes.chroma,
-            chroma,
-            chroma_stride,
-            (width.div_ceil(2), height.div_ceil(2)),
-        );
+        frame.with_planes(|[(luma, luma_stride), (chroma, chroma_stride)]| {
+            self.write(&planes.luma, luma, luma_stride, (width, height));
+            self.write(
+                &planes.chroma,
+                chroma,
+                chroma_stride,
+                (width.div_ceil(2), height.div_ceil(2)),
+            );
+        });
     }
 
     fn write(
@@ -347,6 +350,7 @@ impl Renderer {
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let luma = plane("luma", wgpu::TextureFormat::R8Unorm, width, height);

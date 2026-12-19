@@ -1,15 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use swash::{CacheKey, FontRef};
+use swash::FontRef;
 
 /// The font Chromium picks for emoji through fontconfig, which Fluxer shows.
-const FAMILY: &str = "Noto Color Emoji";
+pub const FAMILY: &str = "Noto Color Emoji";
 
 pub struct EmojiFont {
-    data: Vec<u8>,
-    offset: u32,
-    key: CacheKey,
+    fonts: fontdb::Database,
+    face: fontdb::ID,
 }
 
 impl EmojiFont {
@@ -26,18 +25,18 @@ impl EmojiFont {
     }
 
     fn from_file(path: &Path, index: usize) -> Option<Self> {
-        let data = std::fs::read(path).ok()?;
-        let font = FontRef::from_index(&data, index)?;
-        let (offset, key) = (font.offset, font.key);
-        Some(Self { data, offset, key })
+        let mut fonts = fontdb::Database::new();
+        fonts.load_font_file(path).ok()?;
+        let face = fonts.faces().find(|f| f.index as usize == index)?.id;
+        Some(Self { fonts, face })
     }
 
-    pub fn as_ref(&self) -> FontRef<'_> {
-        FontRef {
-            data: &self.data,
-            offset: self.offset,
-            key: self.key,
-        }
+    /// Fontdb maps the file for the duration of a cache miss. Only the
+    /// requested glyph needs to stay resident afterwards.
+    pub fn with_font<T>(&self, load: impl FnOnce(FontRef<'_>) -> Option<T>) -> Option<T> {
+        self.fonts.with_face_data(self.face, |data, index| {
+            load(FontRef::from_index(data, index as usize)?)
+        })?
     }
 }
 
@@ -94,8 +93,9 @@ fn find_via_fontdb() -> Option<EmojiFont> {
         families: &[fontdb::Family::Name(FAMILY)],
         ..fontdb::Query::default()
     })?;
-    let (data, index) = fonts.with_face_data(id, |data, index| (data.to_vec(), index))?;
-    let font = FontRef::from_index(&data, index as usize)?;
-    let (offset, key) = (font.offset, font.key);
-    Some(EmojiFont { data, offset, key })
+    let (source, index) = fonts.face_source(id)?;
+    let fontdb::Source::File(path) = source else {
+        return None;
+    };
+    EmojiFont::from_file(&path, index as usize)
 }

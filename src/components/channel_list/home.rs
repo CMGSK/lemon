@@ -1,0 +1,72 @@
+//! The sidebar while Home is open: the way to your friends, and where direct
+//! messages will be listed.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::*;
+
+use super::channel_row::ROW_HEIGHT;
+use super::guild_header::GuildHeader;
+use crate::components::ClickHandler;
+use crate::design::surface::capsule;
+use crate::design::tokens::{Radius, Tokens};
+
+#[derive(IntoElement)]
+pub(super) struct HomeSidebar {
+    on_friends: ClickHandler,
+}
+
+impl HomeSidebar {
+    pub fn new(on_friends: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        Self {
+            on_friends: Box::new(on_friends),
+        }
+    }
+}
+
+impl RenderOnce for HomeSidebar {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Tokens::get(cx);
+        // Friends is all Home shows for now, so its row is always the chosen one.
+        let friends = capsule(div().id("home-friends"), cx)
+            .flex()
+            .items_center()
+            .h(px(ROW_HEIGHT))
+            .px(px(10.))
+            .gap(px(10.))
+            .rounded(t.radius(Radius::Control))
+            .text_color(t.ink)
+            .cursor_pointer()
+            .child(Icon::new(IconName::Users).size(px(16.)).flex_none())
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Friends"),
+            )
+            .on_click(self.on_friends);
+        let heading = div()
+            .px(px(16.))
+            .pt(px(16.))
+            .pb(px(4.))
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.ink_faint)
+            .child("Direct messages");
+        let empty = div()
+            .px(px(16.))
+            .text_size(px(13.))
+            .text_color(t.ink_faint)
+            .child("None yet.");
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(GuildHeader::new("Home".into(), None))
+            .child(div().pt(px(10.)).px(px(6.)).child(friends))
+            .child(heading)
+            .child(empty)
+    }
+}

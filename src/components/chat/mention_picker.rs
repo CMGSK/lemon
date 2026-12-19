@@ -1,12 +1,16 @@
 use std::rc::Rc;
 
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::mention_query::heading;
 use super::mention_target::MentionTarget;
 use crate::components::presence_avatar::PresenceAvatar;
+use crate::components::smooth_scroll::SmoothScroll;
+use crate::design::motion;
+use crate::design::surface::{capsule, raised};
+use crate::design::tokens::{Radius, Tokens};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -36,8 +40,19 @@ impl MentionPicker {
 }
 
 impl RenderOnce for MentionPicker {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Rises into place over the composer as it opens.
+        let shown =
+            motion::presence("mention-picker", true, motion::STANDARD, window, cx).unwrap_or(1.);
+        let t = Tokens::get(cx);
+        let (ink, faint, hover, hairline, ring) = (
+            t.ink,
+            t.ink_faint,
+            t.hover,
+            t.hairline,
+            Hsla { a: 1., ..t.raised },
+        );
+        let row_r = t.radius(Radius::Control);
         let heading = heading(&self.suggestions);
         let sections: Vec<_> = self
             .suggestions
@@ -53,26 +68,40 @@ impl RenderOnce for MentionPicker {
             .map(|(index, target)| {
                 let on_pick = self.on_pick.clone();
                 let starts_section = index > 0 && sections[index - 1] != sections[index];
+                let selected = index == self.selected;
                 let row = h_flex()
                     .id(("mention", index))
-                    .gap_2()
-                    .p_2()
-                    .rounded(px(8.))
-                    .when(index == self.selected, |row| row.bg(theme.accent))
-                    .hover(|row| row.bg(theme.list_hover))
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(row_r)
+                    .cursor_pointer()
+                    .map(|row| {
+                        if selected {
+                            capsule(row, cx)
+                        } else {
+                            row.hover(move |row| row.bg(hover))
+                        }
+                    })
                     // On mouse down, before the input would lose focus.
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
                         on_pick(index, window, cx);
                     })
-                    .children(avatar(&target, theme.popover))
+                    .children(avatar(&target, ring))
                     .child(
                         div()
                             .min_w(px(80.))
                             .truncate()
-                            .text_base()
-                            .text_color(name_color(&target, cx))
+                            .text_size(px(13.5))
+                            .font_weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(name_color(&target, ink))
                             .child(label(&target)),
                     )
                     .child(
@@ -82,49 +111,49 @@ impl RenderOnce for MentionPicker {
                             .ml_4()
                             .truncate()
                             .text_right()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_size(px(12.))
+                            .text_color(faint)
                             .child(description(&target)),
                     );
                 v_flex()
                     .px(px(6.))
                     .when(starts_section, |rows| {
-                        rows.child(div().my_1().h(px(1.)).bg(theme.border))
+                        rows.child(div().my(px(4.)).mx(px(4.)).h(px(1.)).bg(hairline))
                     })
                     .child(row)
             });
-        v_flex()
+        raised(cx)
+            .flex()
+            .flex_col()
             .absolute()
             .bottom_full()
             .left_0()
             .right_0()
-            .mb_1()
-            .py_2()
-            .gap_1()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .shadow_md()
+            .mb(px(2. + 6. * shown))
+            .opacity(shown)
+            .py(px(8.))
+            .gap(px(4.))
+            .text_color(ink)
             .occlude()
             .child(
                 div()
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(theme.muted_foreground)
+                    .px(px(14.))
+                    .py(px(2.))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(faint)
                     .child(heading),
             )
-            .child(
+            .child(SmoothScroll::new(
+                "mention-picker-smooth",
+                &self.scroll,
                 v_flex()
                     .id("mention-picker")
                     .max_h(px(360.))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .children(rows),
-            )
+            ))
     }
 }
 
@@ -156,10 +185,10 @@ fn label(target: &MentionTarget) -> SharedString {
     }
 }
 
-fn name_color(target: &MentionTarget, cx: &App) -> Hsla {
+fn name_color(target: &MentionTarget, ink: Hsla) -> Hsla {
     match target {
         MentionTarget::Role { color, .. } if *color != 0 => rgb(*color).into(),
-        _ => cx.theme().popover_foreground,
+        _ => ink,
     }
 }
 

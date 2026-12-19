@@ -24,6 +24,9 @@ pub enum Signal {
     Frame,
     /// A seek, or the first preroll, settled; the position reads true again.
     Settled,
+    /// The GPU scaler can't take what the decoder makes (VP8/VP9 with
+    /// alpha, RGB video). Reopening on the CPU scaler plays it.
+    NeedsCpu,
     Event(Event),
 }
 
@@ -47,14 +50,8 @@ pub struct Pipeline {
     sink: gst_app::AppSink,
     /// Read once known; the position is queried on every poll.
     duration: OnceLock<Duration>,
-}
-
-/// Warms GStreamer initialization off the main thread during startup so the
-/// first window opens immediately without blocking on plugin scanning.
-pub fn warm() {
-    crate::runtime::RUNTIME.spawn_blocking(|| {
-        let _ = available();
-    });
+    /// Whether frames go through the VA-API scaler.
+    on_gpu: bool,
 }
 
 /// Whether GStreamer and the elements every clip needs are installed.
@@ -79,9 +76,11 @@ pub fn available() -> bool {
 }
 
 impl Pipeline {
+    /// `gpu` allows the VA-API scaler when it is installed.
     pub fn open(
         uri: &str,
         options: &Options,
+        gpu: bool,
         frames: Arc<FrameSlot>,
         signals: UnboundedSender<Signal>,
     ) -> Result<Self> {
@@ -90,7 +89,7 @@ impl Pipeline {
             .property("uri", uri)
             .build()
             .context("playbin")?;
-        let (video, sink) = video_sink(options.size, frames, signals.clone())?;
+        let (video, sink, on_gpu) = video_sink(options.size, gpu, frames, signals.clone())?;
         playbin.set_property("video-sink", video);
         // `download` keeps what was fetched on disk, so seeking back and
         // looping replay it instead of asking the network again.
@@ -109,7 +108,7 @@ impl Pipeline {
                 .context("fakeaudiosink")?;
             playbin.set_property("audio-sink", audio);
         }
-        watch_bus(&playbin, signals)?;
+        watch_bus(&playbin, on_gpu, signals)?;
         playbin
             .set_state(gst::State::Playing)
             .context("start playback")?;
@@ -117,7 +116,12 @@ impl Pipeline {
             playbin,
             sink,
             duration: OnceLock::new(),
+            on_gpu,
         })
+    }
+
+    pub fn on_gpu(&self) -> bool {
+        self.on_gpu
     }
 
     pub fn run(&self) {
@@ -215,9 +219,10 @@ fn va_postproc_available() -> bool {
 /// multi-threaded `videoscale ! videoconvert ! appsink`.
 fn video_sink(
     (width, height): (u32, u32),
+    gpu: bool,
     frames: Arc<FrameSlot>,
     signals: UnboundedSender<Signal>,
-) -> Result<(gst::Element, gst_app::AppSink)> {
+) -> Result<(gst::Element, gst_app::AppSink, bool)> {
     let appsink = gst_app::AppSink::builder()
         .caps(&frame_caps((width, height)))
         .max_buffers(1)
@@ -239,14 +244,15 @@ fn video_sink(
             .build(),
     );
     let bin = gst::Bin::new();
-    if va_postproc_available()
+    if gpu
+        && va_postproc_available()
         && let Ok(vpp) = gst::ElementFactory::make("vapostproc").build()
     {
         bin.add_many([&vpp, appsink.upcast_ref()])?;
         gst::Element::link_many([&vpp, appsink.upcast_ref()])?;
         let pad = vpp.static_pad("sink").context("vapostproc sink pad")?;
         bin.add_pad(&gst::GhostPad::with_target(&pad)?)?;
-        return Ok((bin.upcast(), appsink));
+        return Ok((bin.upcast(), appsink, true));
     }
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4)) as u32;
     let scale = gst::ElementFactory::make("videoscale")
@@ -259,7 +265,7 @@ fn video_sink(
     gst::Element::link_many([&scale, &convert, appsink.upcast_ref()])?;
     let pad = scale.static_pad("sink").context("videoscale sink pad")?;
     bin.add_pad(&gst::GhostPad::with_target(&pad)?)?;
-    Ok((bin.upcast(), appsink))
+    Ok((bin.upcast(), appsink, false))
 }
 
 /// BGRA at `size`, square pixels.
@@ -281,11 +287,15 @@ fn frame(sample: &gst::Sample) -> Option<Frame> {
 }
 
 /// Forwards the messages a player acts on from the streaming threads.
-fn watch_bus(playbin: &gst::Element, signals: UnboundedSender<Signal>) -> Result<()> {
+fn watch_bus(playbin: &gst::Element, on_gpu: bool, signals: UnboundedSender<Signal>) -> Result<()> {
     let bus = playbin.bus().context("playbin bus")?;
     bus.set_sync_handler(move |_, message| {
         use gst::MessageView;
         let event = match message.view() {
+            MessageView::Error(error) if on_gpu && not_negotiated(error) => {
+                let _ = signals.unbounded_send(Signal::NeedsCpu);
+                None
+            }
             MessageView::Error(error) => {
                 eprintln!(
                     "media player: {} ({:?})",
@@ -316,4 +326,12 @@ fn watch_bus(playbin: &gst::Element, signals: UnboundedSender<Signal>) -> Result
         gst::BusSyncReply::Drop
     });
     Ok(())
+}
+
+/// A stream stopped because two elements found no format in common.
+fn not_negotiated(error: &gst::message::Error) -> bool {
+    error.error().matches(gst::StreamError::Failed)
+        && error
+            .debug()
+            .is_some_and(|debug| debug.contains("not-negotiated"))
 }

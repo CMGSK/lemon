@@ -31,6 +31,7 @@ pub struct VoiceMember {
     pub author: Author,
     pub muted: bool,
     pub deafened: bool,
+    pub streaming: bool,
 }
 
 /// Emitted whenever voice channel membership changes so views can ignore
@@ -162,6 +163,7 @@ impl VoiceMembers {
             author: author.clone(),
             muted: state.guild_mute || state.self_mute,
             deafened: state.guild_deaf || state.self_deaf,
+            streaming: state.self_stream,
         };
         let list = self.by_channel.entry(channel.clone()).or_default();
         if maintain_order {
@@ -198,6 +200,7 @@ impl VoiceMembers {
             call.connected_connection_id(),
             call.muted(),
             call.deafened(),
+            call.live_share().is_some(),
         )
     }
 
@@ -207,6 +210,7 @@ impl VoiceMembers {
         connection: Option<&str>,
         muted: bool,
         deafened: bool,
+        streaming: bool,
     ) -> Cow<'_, [VoiceMember]> {
         let members = self.in_channel(channel);
         let (Some(connection), Some(author)) = (connection, &self.local_author) else {
@@ -224,6 +228,7 @@ impl VoiceMembers {
             author: author.clone(),
             muted,
             deafened,
+            streaming,
         });
         sort_members(&mut members);
         Cow::Owned(members)
@@ -293,17 +298,17 @@ mod tests {
         );
         let vc2 = channel_id("vc2");
         assert!(
-            vm.with_local_connection(&vc2, None, false, false)
+            vm.with_local_connection(&vc2, None, false, false, false)
                 .is_empty()
         );
-        let fallback = vm.with_local_connection(&vc2, Some("lemon"), true, false);
+        let fallback = vm.with_local_connection(&vc2, Some("lemon"), true, false, false);
         assert_eq!(fallback[0].connection_id.as_ref(), "lemon");
         assert_eq!(fallback[0].author.name.as_ref(), "Blur");
         assert!(fallback[0].muted);
         drop(fallback);
 
         vm.update_connection(state("g1", Some("vc2"), "lemon", "Blur"), &media, true);
-        let confirmed = vm.with_local_connection(&vc2, Some("lemon"), true, false);
+        let confirmed = vm.with_local_connection(&vc2, Some("lemon"), true, false, false);
         assert!(matches!(confirmed, Cow::Borrowed(_)));
         assert_eq!(confirmed.len(), 1);
         assert!(!confirmed[0].muted);
@@ -342,5 +347,21 @@ mod tests {
         vm.update_connection(state("g1", None, "c1", "Alice"), &media, true);
         assert!(vm.in_channel(&vc1).is_empty());
         assert!(!vm.by_channel.contains_key(&vc1));
+    }
+
+    #[core::prelude::v1::test]
+    fn tracks_self_stream_flag() {
+        let mut vm = VoiceMembers::default();
+        let media = media();
+        let vc1 = channel_id("vc1");
+
+        let mut live = state("g1", Some("vc1"), "c1", "ame");
+        live.self_stream = true;
+        vm.update_connection(live, &media, true);
+        assert!(vm.in_channel(&vc1)[0].streaming);
+
+        let stopped = state("g1", Some("vc1"), "c1", "ame");
+        vm.update_connection(stopped, &media, true);
+        assert!(!vm.in_channel(&vc1)[0].streaming);
     }
 }

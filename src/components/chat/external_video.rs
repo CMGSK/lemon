@@ -23,7 +23,7 @@ impl ExternalVideo {
 }
 
 impl RenderOnce for ExternalVideo {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let url = self.url;
         div()
             .id(self.id)
@@ -32,6 +32,6 @@ impl RenderOnce for ExternalVideo {
             .cursor_pointer()
             .on_click(move |_, _, cx| cx.open_url(&url))
             .child(PictureFrame::new("still", self.still).radius(px(0.)))
-            .child(play_overlay())
+            .child(play_overlay(cx))
     }
 }

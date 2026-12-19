@@ -44,12 +44,12 @@ pub(super) struct Pending {
     pub error: Option<SharedString>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Nonce(Arc<str>);
 
-pub(super) struct SendFinished {
+pub struct SendFinished {
     pub channel: ChannelId,
-    pub nonce: Nonce,
+    pub(super) nonce: Nonce,
     pub result: Result<Message, SharedString>,
 }
 
@@ -166,7 +166,7 @@ impl SendQueue {
         queue.in_flight = Some(cx.spawn(async move |this, cx| {
             let request_channel = channel.clone();
             let request_nonce = send.nonce.clone();
-            let Submit { text, uploads } = send.submission;
+            let Submit { text, uploads, .. } = send.submission;
             let result = RUNTIME
                 .spawn(async move {
                     session
@@ -220,6 +220,7 @@ mod tests {
         Pending::new(Submit {
             text: text.into(),
             uploads: Vec::new(),
+            mentioned: Vec::new(),
         })
     }
 

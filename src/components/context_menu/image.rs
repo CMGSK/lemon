@@ -3,11 +3,13 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result, ensure};
 use futures::io::AsyncReadExt as _;
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _};
 use gpui_kit::http_client::{AsyncBody, HttpClient};
 use gpui_kit::*;
 
 use super::message::message_items;
+use super::style::{card, row};
 use crate::components::chat::clipboard::write_image;
 use crate::runtime::RUNTIME;
 
@@ -19,23 +21,24 @@ pub(in crate::components) fn image_menu(
     preview: SharedString,
 ) -> ContextMenu<Stateful<Div>> {
     element.context_menu(move |menu, _, _| {
+        let missing = original.is_empty();
         let copy = {
             let (original, preview) = (original.clone(), preview.clone());
-            PopupMenuItem::new("Copy Image")
-                .disabled(original.is_empty())
+            row("Copy image", IconName::Image)
                 .on_click(move |_, window, cx| {
                     copy_image(original.clone(), preview.clone(), window, cx);
                 })
+                .disabled(missing)
         };
         let download = {
             let (original, name) = (original.clone(), name.clone());
-            PopupMenuItem::new("Download Image")
-                .disabled(original.is_empty())
+            row("Download image", IconName::Download)
                 .on_click(move |_, window, cx| {
                     download_image(original.clone(), name.clone(), window, cx);
                 })
+                .disabled(missing)
         };
-        message_items(menu, &message_text)
+        message_items(card(menu), &message_text)
             .separator()
             .item(copy)
             .item(download)

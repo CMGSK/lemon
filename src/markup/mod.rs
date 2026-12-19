@@ -1,8 +1,11 @@
 #[cfg(test)]
 mod bench;
-mod inline;
+pub mod document;
+pub mod highlight;
 pub mod link;
+pub mod markdown;
 mod rich;
+mod timestamp;
 
-pub use inline::{Block, blocks, inline};
-pub use rich::{Rich, RichBuilder, Span, SpanKind};
+pub use document::{Document, Reader, inline};
+pub use rich::{Rich, Span, SpanKind};

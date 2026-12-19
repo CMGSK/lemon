@@ -1,19 +1,25 @@
+use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::SharedString;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::clip::{Clip, Playback};
 use super::content::content;
 use super::embed::{self, EmbedView};
+use super::mention::Names;
+use super::mention_target::MentionTarget;
 use super::picture::{Frame, Picture, Source};
 use super::send_queue::{Nonce, Pending};
 use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
+use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
-use crate::markup::Rich;
+use crate::markup::Document;
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
 const ATTACHMENT: Frame = Frame::Fit(400, 300);
@@ -24,29 +30,43 @@ pub struct Timeline {
     /// O(1) membership index for sent message IDs so `prepend` and `receive`
     /// never rebuild a HashSet or scan the full timeline for new messages.
     known_ids: HashSet<MessageId>,
+    /// Number of unsent/failed pending entries in `entries`, so `receive`
+    /// skips O(N) nonce & tail scans when 0.
+    pending_count: usize,
     roles: Arc<Roles>,
 }
 
 pub struct Entry {
     pub author: Author,
+    author_username: SharedString,
     /// A webhook has no profile.
     pub by_webhook: bool,
     /// `None` only when there are attachments or embeds to show instead.
     pub body: Option<Body>,
     /// Original text, including markup and links that may be replaced by an embed.
     pub source_text: SharedString,
-    pub attachments: Vec<Attachment>,
-    pub embeds: Vec<EmbedView>,
+    pub attachments: Arc<[Attachment]>,
+    pub embeds: Arc<[EmbedView]>,
     pub mentions: Vec<UserId>,
     pub mentions_everyone: bool,
     pub sent_at: Timestamp,
-    pub time_label: SharedString,
+    /// The local day it was sent, which the day dividers go by.
+    pub day: Date,
+    /// The local time of day, "14:02": the divider above names the day.
+    pub clock: SharedString,
+    /// Precomputed "DD/MM/YYYY HH:MM" fallback stamp so older rows allocate
+    /// nothing on render.
+    date_stamp: SharedString,
+    /// Precomputed reading order for text selection across messages.
+    pub order: u64,
+    /// Precomputed element/hover group id (`"message-{id}"` / `"pending-message-{nonce}"`).
+    pub group: SharedString,
     pub delivery: Delivery,
     /// Precomputed on construction so rendering visible rows doesn't re-walk
     /// attachments and embeds every frame.
     animates: bool,
     /// Kept to relabel role mentions once the roles load.
-    mentions_roles: Option<api::Message>,
+    mentions_roles: Option<Box<api::Message>>,
 }
 
 #[derive(Clone)]
@@ -58,7 +78,7 @@ pub struct Author {
 
 #[derive(Clone)]
 pub enum Body {
-    Text(Rich),
+    Text(Document),
     Notice(SharedString),
 }
 
@@ -97,6 +117,23 @@ impl Author {
 }
 
 impl Entry {
+    /// Whether this already shows `message` as it is now, so redrawing it
+    /// would change nothing.
+    fn shows(&self, message: &api::Message) -> bool {
+        *self.source_text == message.content
+            && self.attachments.len() == message.attachments.len()
+            && self.embeds.len() == embed::view_count(&message.embeds)
+    }
+
+    /// Timestamp shown in a group header: "Today at 14:02", "Yesterday at 14:02",
+    /// or the precomputed "15/12/2026 14:02" without formatting on every render.
+    pub fn header_stamp(&self) -> SharedString {
+        match nearby(self.day) {
+            Some(name) => format!("{name} at {}", self.clock).into(),
+            None => self.date_stamp.clone(),
+        }
+    }
+
     fn new(message: api::Message, media: &Media, roles: &Roles) -> Self {
         let author = Author::new(&message.author, media);
         let mentions = message
@@ -104,25 +141,37 @@ impl Entry {
             .iter()
             .map(|user| user.id.clone())
             .collect();
-        let embeds = embed::views(&message.embeds);
+        let embeds: Arc<[EmbedView]> = embed::views(&message.embeds).into();
         let body = match message.kind {
             MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
             _ if embed::replaces_text(&message.content, &message.embeds) => None,
-            _ if !message.content.is_empty() => Some(Body::Text(content(&message, roles))),
+            _ if !message.content.is_empty() => Some(Body::Text(content(
+                &message.content,
+                &Names::sent(&message),
+                roles,
+            ))),
             _ if !message.attachments.is_empty() || !embeds.is_empty() => None,
             _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
         };
         let mentions_roles = (matches!(body, Some(Body::Text(_)))
             && message.content.contains("<@&"))
-        .then(|| message.clone());
-        let attachments: Vec<Attachment> = message
+        .then(|| Box::new(message.clone()));
+        let attachments: Arc<[Attachment]> = message
             .attachments
             .into_iter()
             .map(Attachment::new)
             .collect();
         let animates = compute_animates(&author, &attachments, &embeds);
+        let zoned = local(message.timestamp);
+        let day = zoned.date();
+        let clock: SharedString = zoned.strftime("%H:%M").to_string().into();
+        let date_stamp: SharedString = format!("{} {clock}", day.strftime("%d/%m/%Y")).into();
+        let author_username: SharedString = message.author.username.clone().into();
+        let order = message.id.as_str().parse().unwrap_or(u64::MAX);
+        let group: SharedString = format!("message-{}", message.id.as_str()).into();
         Self {
             author,
+            author_username,
             by_webhook: message.webhook_id.is_some(),
             body,
             source_text: message.content.into(),
@@ -131,15 +180,19 @@ impl Entry {
             mentions,
             mentions_everyone: message.mention_everyone,
             sent_at: message.timestamp,
-            time_label: time_label(message.timestamp),
+            day,
+            clock,
+            date_stamp,
+            order,
+            group,
             delivery: Delivery::Sent(message.id),
             animates,
             mentions_roles,
         }
     }
 
-    fn pending(author: Author, send: &Pending) -> Self {
-        let attachments: Vec<Attachment> = send
+    fn pending(author: Author, send: &Pending, roles: &Roles) -> Self {
+        let attachments: Arc<[Attachment]> = send
             .submission
             .uploads
             .iter()
@@ -158,17 +211,31 @@ impl Entry {
             None => Delivery::Sending(send.nonce.clone()),
         };
         let animates = compute_animates(&author, &attachments, &[]);
+        let zoned = local(send.submitted_at);
+        let day = zoned.date();
+        let clock: SharedString = zoned.strftime("%H:%M").to_string().into();
+        let date_stamp: SharedString = format!("{} {clock}", day.strftime("%d/%m/%Y")).into();
+        let group: SharedString = format!("pending-message-{}", send.nonce.as_str()).into();
+        let author_username = author.name.clone();
         Self {
             author,
+            author_username,
             by_webhook: false,
-            body: (!text.is_empty()).then(|| Body::Text(Rich::plain(text.clone()))),
+            body: (!text.is_empty()).then(|| {
+                let names = Names::drafted(&send.submission.mentioned);
+                Body::Text(content(text, &names, roles))
+            }),
             source_text: text.clone(),
             attachments,
-            embeds: Vec::new(),
+            embeds: Arc::default(),
             mentions: Vec::new(),
             mentions_everyone: false,
             sent_at: send.submitted_at,
-            time_label: time_label(send.submitted_at),
+            day,
+            clock,
+            date_stamp,
+            order: u64::MAX,
+            group,
             delivery,
             animates,
             mentions_roles: None,
@@ -181,6 +248,17 @@ impl Entry {
 
     pub fn animates(&self) -> bool {
         self.animates
+    }
+
+    /// Mention candidate for this entry's author, or `None` for webhooks.
+    pub fn mention_target(&self) -> Option<MentionTarget> {
+        (!self.by_webhook).then(|| MentionTarget::User {
+            id: self.author.id.clone(),
+            name: self.author.name.clone(),
+            username: self.author_username.clone(),
+            avatar: self.author.avatar.clone(),
+            presence: Presence::Offline,
+        })
     }
 
     fn is_notice(&self) -> bool {
@@ -207,12 +285,69 @@ impl Timeline {
         self.entries.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     pub fn get(&self, index: usize) -> Option<&Entry> {
         self.entries.get(index)
     }
 
     pub fn oldest_id(&self) -> Option<&MessageId> {
         self.entries.iter().find_map(Entry::id)
+    }
+
+    pub fn newest_id(&self) -> Option<&MessageId> {
+        self.entries.iter().rev().find_map(Entry::id)
+    }
+
+    /// Discard a contiguous range of delivered messages at the edge away
+    /// from the reader. A send or failed draft must stay in the timeline.
+    pub fn trim(&mut self, limit: usize, from_front: bool) -> std::ops::Range<usize> {
+        let excess = self.known_ids.len().saturating_sub(limit);
+        let range = if from_front {
+            let count = self
+                .entries
+                .iter()
+                .take(excess)
+                .take_while(|e| e.id().is_some())
+                .count();
+            0..count
+        } else {
+            // Keep the live tail connected until pending sends settle.
+            if self.pending_count != 0 {
+                return 0..0;
+            }
+            self.len() - excess..self.len()
+        };
+        for entry in self.entries.drain(range.clone()) {
+            self.known_ids
+                .remove(entry.id().expect("only sent messages are trimmed"));
+        }
+        range
+    }
+
+    /// Up to `limit` unique non-webhook authors in this channel, newest message
+    /// first, matching Fluxer's `buildRecentSpeakerOptions`.
+    pub fn recent_speakers(&self, limit: usize) -> Vec<MentionTarget> {
+        let mut seen: HashSet<&UserId> = HashSet::new();
+        let mut speakers = Vec::with_capacity(limit);
+        for entry in self.entries.iter().rev() {
+            if entry.by_webhook || !seen.insert(&entry.author.id) {
+                continue;
+            }
+            speakers.push(MentionTarget::User {
+                id: entry.author.id.clone(),
+                name: entry.author.name.clone(),
+                username: entry.author_username.clone(),
+                avatar: entry.author.avatar.clone(),
+                presence: Presence::Offline,
+            });
+            if speakers.len() >= limit {
+                break;
+            }
+        }
+        speakers
     }
 
     /// Relabels role mentions with `roles`, returning the entries it changed.
@@ -222,7 +357,11 @@ impl Timeline {
         let mut changed = Vec::new();
         for (index, entry) in self.entries.iter_mut().enumerate() {
             if let Some(message) = &entry.mentions_roles {
-                entry.body = Some(Body::Text(content(message, roles)));
+                entry.body = Some(Body::Text(content(
+                    &message.content,
+                    &Names::sent(message),
+                    roles,
+                )));
                 changed.push(index);
             }
         }
@@ -244,8 +383,58 @@ impl Timeline {
         count
     }
 
+    /// Brings the latest messages in line with `page`, the newest ones
+    /// oldest first, for when live events may have been missed. `whole`
+    /// says `page` is the channel's entire history.
+    ///
+    /// `None` when `page` doesn't reach back to a message already here, so
+    /// some may be missing in between: start again from `page` instead.
+    pub fn catch_up(
+        &mut self,
+        page: &[api::Message],
+        whole: bool,
+        media: &Media,
+    ) -> Option<Vec<Change>> {
+        let overlap = match page.first() {
+            _ if whole => 0,
+            Some(oldest) => self.find(&oldest.id)?,
+            None => return None,
+        };
+        let current: HashSet<&MessageId> = page.iter().map(|message| &message.id).collect();
+        let mut changes = Vec::new();
+        // Back to front, so each index still holds when the change is applied.
+        for index in (overlap..self.entries.len()).rev() {
+            if let Some(id) = self.entries[index].id()
+                && !current.contains(id)
+            {
+                self.known_ids.remove(id);
+                self.entries.remove(index);
+                changes.push(Change::Removed(index));
+            }
+        }
+        for message in page {
+            let change = match self.find(&message.id) {
+                Some(index) if self.entries[index].shows(message) => continue,
+                Some(_) => self.update(message.clone(), media),
+                None => Some(self.receive(message.clone(), media)),
+            };
+            changes.extend(change);
+        }
+        Some(changes)
+    }
+
+    /// Starts over from `page`, the newest messages oldest first, keeping
+    /// only what is still being sent.
+    pub fn restart(&mut self, page: Vec<api::Message>, media: &Media) {
+        self.entries.retain(|entry| entry.id().is_none());
+        self.pending_count = self.entries.len();
+        self.known_ids.clear();
+        self.prepend(page, media);
+    }
+
     pub fn receive(&mut self, message: api::Message, media: &Media) -> Change {
-        if let Some(nonce) = message.nonce.as_deref()
+        if self.pending_count > 0
+            && let Some(nonce) = message.nonce.as_deref()
             && let Some(index) = self.entries.iter().rposition(|entry| {
                 entry.author.id == message.author.id
                     && entry.nonce().is_some_and(|own| own.as_str() == nonce)
@@ -259,11 +448,14 @@ impl Timeline {
             self.entries[index] = Entry::new(message, media, &self.roles);
             return Change::Replaced(index);
         }
-        let index = self
-            .entries
-            .iter()
-            .rposition(|entry| entry.id().is_some())
-            .map_or(0, |last_sent| last_sent + 1);
+        let index = if self.pending_count == 0 {
+            self.entries.len()
+        } else {
+            self.entries
+                .iter()
+                .rposition(|entry| entry.id().is_some())
+                .map_or(0, |last_sent| last_sent + 1)
+        };
         self.known_ids.insert(message.id.clone());
         let entry = Entry::new(message, media, &self.roles);
         if index == self.entries.len() {
@@ -293,7 +485,9 @@ impl Timeline {
     }
 
     pub fn push_pending(&mut self, author: Author, send: &Pending) {
-        self.entries.push_back(Entry::pending(author, send));
+        self.pending_count += 1;
+        self.entries
+            .push_back(Entry::pending(author, send, &self.roles));
     }
 
     pub fn confirm(
@@ -306,6 +500,7 @@ impl Timeline {
     }
 
     fn settle(&mut self, index: usize, message: api::Message, media: &Media) -> Change {
+        self.pending_count = self.pending_count.saturating_sub(1);
         if self.known_ids.contains(&message.id) {
             self.entries.remove(index);
             return Change::Removed(index);
@@ -317,6 +512,7 @@ impl Timeline {
 
     pub fn remove_pending(&mut self, nonce: &Nonce) -> Option<Change> {
         let index = self.position(nonce)?;
+        self.pending_count = self.pending_count.saturating_sub(1);
         self.entries.remove(index);
         Some(Change::Removed(index))
     }
@@ -346,7 +542,20 @@ impl Timeline {
         !previous.is_notice()
             && !entry.is_notice()
             && previous.author.id == entry.author.id
+            && previous.day == entry.day
             && entry.sent_at.duration_since(previous.sent_at) < GROUP_WINDOW
+    }
+
+    /// Whether the message at `index` is the first of its day, and so gets a
+    /// divider above it.
+    pub fn starts_day(&self, index: usize) -> bool {
+        let Some(entry) = self.entries.get(index) else {
+            return false;
+        };
+        index
+            .checked_sub(1)
+            .and_then(|i| self.entries.get(i))
+            .is_none_or(|previous| previous.day != entry.day)
     }
 
     fn find(&self, id: &MessageId) -> Option<usize> {
@@ -378,7 +587,7 @@ fn compute_animates(author: &Author, attachments: &[Attachment], embeds: &[Embed
         .as_ref()
         .is_some_and(|avatar| avatar.animated.is_some())
         || attachments.iter().any(|attachment| match attachment {
-            Attachment::Image(picture) => picture.animated.is_some(),
+            Attachment::Image(picture) => picture.animated,
             Attachment::Clip(clip) => clip.mode == Playback::Loop,
             Attachment::File { .. } => false,
         })
@@ -440,6 +649,62 @@ fn file_size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+fn local(timestamp: Timestamp) -> ZonedDateTime {
+    timestamp.to_zoned_datetime(TimeZone::system())
+}
+
+thread_local! {
+    /// Cached local calendar date refreshed at most once per second so
+    /// rendering 20–30 visible rows doesn't call `ZonedDateTime::now()` per row.
+    static TODAY: RefCell<Option<(Instant, Date)>> = const { RefCell::new(None) };
+}
+
+fn today() -> Date {
+    let now = Instant::now();
+    TODAY.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((at, date)) = *slot
+            && now.saturating_duration_since(at) < Duration::from_secs(1)
+        {
+            return date;
+        }
+        let date = ZonedDateTime::now().date();
+        *slot = Some((now, date));
+        date
+    })
+}
+
+/// "Today" or "Yesterday", for days near enough to name.
+fn nearby(day: Date) -> Option<&'static str> {
+    let today = today();
+    if day == today {
+        Some("Today")
+    } else if today.yesterday().is_ok_and(|yesterday| day == yesterday) {
+        Some("Yesterday")
+    } else {
+        None
+    }
+}
+
+/// A day divider's label: "Today", "Yesterday", or the date.
+pub fn day_label(day: Date) -> SharedString {
+    match nearby(day) {
+        Some(name) => name.into(),
+        None => day.strftime("%A, %B %-d, %Y").to_string().into(),
+    }
+}
+
+#[cfg(test)]
+/// When a message group was sent: "Today at 14:02", "Yesterday at 14:02",
+/// or "15/12/2026 14:02". Worked out as the row renders, so "Today" turns
+/// into "Yesterday" overnight.
+pub fn stamp(day: Date, clock: &str) -> SharedString {
+    match nearby(day) {
+        Some(name) => format!("{name} at {clock}").into(),
+        None => format!("{} {clock}", day.strftime("%d/%m/%Y")).into(),
+    }
+}
+
 pub(super) fn time_label(timestamp: Timestamp) -> SharedString {
     let tz = TimeZone::system();
     let local = timestamp.to_zoned_datetime(tz.clone());
@@ -455,11 +720,17 @@ pub(super) fn time_label(timestamp: Timestamp) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::super::composer::Submit;
-    use crate::markup::SpanKind;
+    use super::super::mention::Named;
+    use super::super::mention::tests::unpadded;
+    use crate::markup::{Rich, SpanKind};
     use gpui_kit::{px, size};
     use serde_json::json;
 
     use super::*;
+
+    fn paragraph(document: &Document) -> &Rich {
+        document.paragraph().expect("one paragraph")
+    }
 
     fn message(id: &str, author: &str, at: &str, content: &str) -> api::Message {
         serde_json::from_value(json!({
@@ -485,6 +756,7 @@ mod tests {
         let send = Pending::new(Submit {
             text: text.to_owned().into(),
             uploads: Vec::new(),
+            mentioned: Vec::new(),
         });
         timeline.push_pending(me(), &send);
         send.nonce
@@ -493,10 +765,45 @@ mod tests {
     fn texts(timeline: &Timeline) -> Vec<String> {
         (0..timeline.entries.len())
             .map(|index| match &timeline.get(index).expect("entry").body {
-                Some(Body::Text(Rich { text, .. }) | Body::Notice(text)) => text.to_string(),
+                Some(Body::Text(document)) => paragraph(document).text.to_string(),
+                Some(Body::Notice(text)) => text.to_string(),
                 None => String::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn discarded_pages_can_be_loaded_again_in_both_directions() {
+        let mut timeline = Timeline::default();
+        let page = |ids: std::ops::Range<u32>| {
+            ids.map(|id| {
+                message(
+                    &id.to_string(),
+                    "1",
+                    "2026-01-01T10:00:00Z",
+                    &id.to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+        };
+        timeline.prepend(page(0..6), &media());
+        assert_eq!(timeline.trim(4, false), 4..6);
+        assert_eq!(timeline.newest_id().unwrap().as_str(), "3");
+        for msg in page(4..6) {
+            assert!(matches!(
+                timeline.receive(msg, &media()),
+                Change::Inserted(_)
+            ));
+        }
+        assert_eq!(timeline.trim(4, true), 0..2);
+        assert_eq!(timeline.oldest_id().unwrap().as_str(), "2");
+        assert_eq!(timeline.prepend(page(0..2), &media()), 2);
+        assert_eq!(texts(&timeline), ["0", "1", "2", "3", "4", "5"]);
+        let nonce = pending(&mut timeline, "sending");
+        assert!(timeline.trim(4, false).is_empty());
+        assert_eq!(timeline.trim(4, true), 0..2);
+        assert!(timeline.remove_pending(&nonce).is_some());
+        assert_eq!(timeline.known_ids.len(), 4);
     }
 
     fn with_attachments(content: &str, attachments: serde_json::Value) -> Entry {
@@ -510,6 +817,87 @@ mod tests {
             Attachment::Image(picture) => picture,
             Attachment::Clip(_) | Attachment::File { .. } => panic!("expected an image"),
         }
+    }
+
+    fn page(messages: &[(&str, &str)]) -> Vec<api::Message> {
+        messages
+            .iter()
+            .map(|(id, text)| message(id, "2", "2026-01-01T10:00:00Z", text))
+            .collect()
+    }
+
+    fn caught_up(
+        timeline: &mut Timeline,
+        messages: &[(&str, &str)],
+        whole: bool,
+    ) -> Option<Vec<Change>> {
+        timeline.catch_up(&page(messages), whole, &media())
+    }
+
+    #[test]
+    fn catching_up_adds_edits_and_removes_what_was_missed() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(page(&[("10", "a"), ("11", "b"), ("12", "c")]), &media());
+
+        let changes = caught_up(
+            &mut timeline,
+            &[("11", "b edited"), ("12", "c"), ("13", "d")],
+            false,
+        )
+        .expect("the page reaches back to a known message");
+
+        assert_eq!(texts(&timeline), ["a", "b edited", "c", "d"]);
+        assert_eq!(changes, [Change::Replaced(1), Change::Inserted(3)]);
+
+        let changes =
+            caught_up(&mut timeline, &[("11", "b edited"), ("13", "d")], false).expect("overlaps");
+        assert_eq!(texts(&timeline), ["a", "b edited", "d"]);
+        // What already shows as it is isn't redrawn.
+        assert_eq!(changes, [Change::Removed(2)]);
+    }
+
+    #[test]
+    fn catching_up_past_a_gap_asks_to_start_over() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(page(&[("10", "a")]), &media());
+        assert_eq!(
+            caught_up(&mut timeline, &[("20", "x"), ("21", "y")], false),
+            None
+        );
+        assert_eq!(texts(&timeline), ["a"]);
+
+        timeline.restart(page(&[("20", "x"), ("21", "y")]), &media());
+        assert_eq!(texts(&timeline), ["x", "y"]);
+    }
+
+    #[test]
+    fn catching_up_on_a_whole_history_drops_what_is_gone() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(page(&[("10", "a"), ("11", "b")]), &media());
+        let changes = caught_up(&mut timeline, &[("11", "b")], true).expect("whole history");
+        assert_eq!(texts(&timeline), ["b"]);
+        assert_eq!(changes[0], Change::Removed(0));
+    }
+
+    #[test]
+    fn starting_over_keeps_what_is_still_sending() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(page(&[("10", "a")]), &media());
+        pending(&mut timeline, "on its way");
+        timeline.restart(page(&[("20", "x")]), &media());
+        assert_eq!(texts(&timeline), ["x", "on its way"]);
+    }
+
+    #[test]
+    fn a_sending_message_names_who_it_mentions() {
+        let mut timeline = Timeline::default();
+        let send = Pending::new(Submit {
+            text: "hi <@7>".into(),
+            uploads: Vec::new(),
+            mentioned: vec![Named::pill("<@7>", "@Ami").expect("a user pill")],
+        });
+        timeline.push_pending(me(), &send);
+        assert_eq!(unpadded(&texts(&timeline)[0]), "hi @Ami");
     }
 
     #[test]
@@ -529,12 +917,12 @@ mod tests {
         let picture = picture(&entry.attachments[0]);
         assert_eq!(picture.size, size(px(400.), px(300.)));
         assert_eq!(
-            picture.still,
+            picture.thumbnail(2., false),
             "https://media.test/cat.gif?sig=x&format=webp&width=800&height=600&animated=false"
         );
         assert_eq!(
-            picture.animated.as_deref(),
-            Some("https://media.test/cat.gif?sig=x&width=800&height=600&animated=true")
+            picture.thumbnail(2., true),
+            "https://media.test/cat.gif?sig=x&width=400&height=300&animated=true"
         );
         assert_eq!(picture.full.as_deref(), Some("https://cdn.test/cat.gif"));
     }
@@ -549,15 +937,17 @@ mod tests {
             }]),
         );
 
-        assert!(matches!(&entry.body, Some(Body::Text(content)) if content.text == "look"));
+        assert!(
+            matches!(&entry.body, Some(Body::Text(content)) if paragraph(content).text == "look")
+        );
         assert!(!entry.animates());
         let picture = picture(&entry.attachments[0]);
         assert_eq!(picture.size, size(px(300.), px(200.)));
         assert_eq!(
-            picture.still,
+            picture.thumbnail(2., false),
             "https://media.test/cat.png?format=webp&width=600&height=400&animated=false"
         );
-        assert_eq!(picture.animated, None);
+        assert!(!picture.animated);
         assert_eq!(picture.full.as_deref(), Some("https://media.test/cat.png"));
     }
 
@@ -582,7 +972,7 @@ mod tests {
         );
 
         assert!(entry.body.is_none());
-        assert!(matches!(entry.embeds.as_slice(), [EmbedView::Media(_)]));
+        assert!(matches!(entry.embeds.as_ref(), [EmbedView::Media(_)]));
         assert_eq!(entry.source_text, "https://tenor.test/view/cat-1");
         assert!(entry.animates());
     }
@@ -595,16 +985,17 @@ mod tests {
             json!([{"type": "link", "url": url, "title": "Post"}]),
         );
 
-        let Some(Body::Text(rich)) = &entry.body else {
+        let Some(Body::Text(document)) = &entry.body else {
             panic!("expected text");
         };
+        let rich = paragraph(document);
         let spans: Vec<_> = rich
             .spans
             .iter()
             .map(|span| (&rich.text[span.range.clone()], &span.kind))
             .collect();
         assert_eq!(spans, [(url, &SpanKind::Link(url.into()))]);
-        assert!(matches!(entry.embeds.as_slice(), [EmbedView::Card(_)]));
+        assert!(matches!(entry.embeds.as_ref(), [EmbedView::Card(_)]));
         assert!(!entry.animates());
     }
 
@@ -634,7 +1025,7 @@ mod tests {
         assert_eq!(clip.page.as_deref(), Some("https://cdn.test/clip.mp4"));
         assert_eq!(clip.still.size, size(px(400.), px(225.)));
         assert_eq!(
-            clip.still.still,
+            clip.still.thumbnail(2., false),
             "https://media.test/clip.mp4?format=webp&width=800&height=450&animated=false"
         );
         assert!(!entry.animates());
@@ -698,6 +1089,47 @@ mod tests {
     }
 
     #[test]
+    fn the_first_message_of_each_day_gets_a_divider() {
+        let mut timeline = Timeline::default();
+        // Noon UTC a day apart lands on different local days in every zone.
+        timeline.prepend(
+            vec![
+                message("1", "1", "2026-01-01T12:00:00Z", "one"),
+                message("2", "1", "2026-01-01T12:01:00Z", "two"),
+                message("3", "1", "2026-01-02T12:00:00Z", "next day"),
+            ],
+            &media(),
+        );
+
+        let starts: Vec<bool> = (0..3).map(|i| timeline.starts_day(i)).collect();
+        assert_eq!(starts, [true, false, true]);
+        assert!(!timeline.continues_group(2));
+    }
+
+    #[test]
+    fn day_labels_name_today_and_yesterday() {
+        let today = ZonedDateTime::now().date();
+        assert_eq!(day_label(today), "Today");
+        assert_eq!(day_label(today.yesterday().unwrap()), "Yesterday");
+        let long_ago = jiff::civil::date(2026, 1, 2);
+        assert_eq!(day_label(long_ago), "Friday, January 2, 2026");
+    }
+
+    #[test]
+    fn stamps_name_today_and_yesterday_and_date_older_days() {
+        let today = ZonedDateTime::now().date();
+        assert_eq!(stamp(today, "14:02"), "Today at 14:02");
+        assert_eq!(
+            stamp(today.yesterday().unwrap(), "09:30"),
+            "Yesterday at 09:30"
+        );
+        assert_eq!(
+            stamp(jiff::civil::date(2026, 1, 2), "23:59"),
+            "02/01/2026 23:59"
+        );
+    }
+
+    #[test]
     fn sends_confirm_in_place() {
         let mut timeline = Timeline::default();
         let first = pending(&mut timeline, "one");
@@ -754,6 +1186,7 @@ mod tests {
         let mut send = Pending::new(Submit {
             text: "".into(),
             uploads,
+            mentioned: Vec::new(),
         });
         send.error = Some("offline".into());
         timeline.push_pending(me(), &send);
@@ -907,9 +1340,10 @@ mod tests {
             ))),
             [1]
         );
-        let Some(Body::Text(rich)) = &timeline.get(1).expect("entry").body else {
+        let Some(Body::Text(document)) = &timeline.get(1).expect("entry").body else {
             panic!("text body");
         };
+        let rich = paragraph(document);
         assert!(rich.text.contains("@mods"));
     }
 

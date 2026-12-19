@@ -7,10 +7,15 @@ const FALLBACK: (u32, u32) = (300, 200);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub name: SharedString,
-    pub still: SharedString,
-    pub animated: Option<SharedString>,
+    pub source: SharedString,
+    /// Logical dimensions requested from the proxy, including any crop.
+    /// A direct URL cannot be resized.
+    pub request: Option<(u32, u32)>,
+    pub animated: bool,
     pub size: Size<Pixels>,
     pub full: Option<SharedString>,
+    /// The full image's size, when the source gives it.
+    pub natural: Option<Size<Pixels>>,
 }
 
 /// How a picture takes its box.
@@ -39,20 +44,42 @@ impl Picture {
         Self::new(source, frame).map(|picture| match proxied {
             true => picture,
             false => Self {
-                still: SharedString::default(),
+                source: SharedString::default(),
                 ..picture
             },
         })
     }
 
     pub fn has_still(&self) -> bool {
-        !self.still.is_empty()
+        !self.source.is_empty()
+    }
+
+    pub fn thumbnail(&self, scale: f32, animated: bool) -> SharedString {
+        let Some((width, height)) = self.request else {
+            return self.source.clone();
+        };
+        // Keep the existing 2x ceiling on high-density screens. Hover
+        // animations keep one logical pixel per sample across all frames.
+        let scale = if animated { 1. } else { scale.clamp(1., 2.) };
+        let pixels = |side: u32| (side as f32 * scale).ceil() as u32;
+        let format = if animated { "" } else { "format=webp&" };
+        let separator = if self.source.contains('?') { '&' } else { '?' };
+        format!(
+            "{}{separator}{format}width={}&height={}&animated={animated}",
+            self.source,
+            pixels(width),
+            pixels(height)
+        )
+        .into()
     }
 
     pub fn new(source: Source<'_>, frame: Frame) -> Option<Self> {
         let full = source.url.or(source.proxy_url);
         let original = source.proxy_url.or(full)?;
         let natural = source.width.zip(source.height);
+        let natural_size = natural
+            .filter(|&(width, height)| width > 0 && height > 0)
+            .map(|(width, height)| size(px(width as f32), px(height as f32)));
         let (shown, requested) = match frame {
             Frame::Fit(max_width, max_height) => {
                 let shown = display_size(natural, (max_width, max_height));
@@ -60,23 +87,21 @@ impl Picture {
             }
             Frame::Fill(width, height) => ((width, height), cover_size(natural, (width, height))),
         };
-        let scaled = format!("width={}&height={}", requested.0 * 2, requested.1 * 2);
-        let (still, animated) = match source.proxy_url {
-            Some(proxy) => (
-                with_query(proxy, &format!("format=webp&{scaled}&animated=false")),
-                source
-                    .animated
-                    .then(|| with_query(proxy, &format!("{scaled}&animated=true")).into()),
-            ),
-            // The resize params only mean something to the media proxy.
-            None => (original.to_owned(), None),
-        };
+        let thumbnail: SharedString = original.to_owned().into();
         Some(Self {
             name: source.name.to_owned().into(),
-            still: still.into(),
-            animated,
+            request: source.proxy_url.map(|_| requested),
+            animated: source.animated,
+            source: thumbnail.clone(),
             size: size(px(shown.0 as f32), px(shown.1 as f32)),
-            full: full.map(|url| url.to_owned().into()),
+            full: full.map(|url| {
+                if url == original {
+                    thumbnail
+                } else {
+                    url.to_owned().into()
+                }
+            }),
+            natural: natural_size,
         })
     }
 }
@@ -103,12 +128,6 @@ fn cover_size(natural: Option<(u32, u32)>, frame: (u32, u32)) -> (u32, u32) {
         .min(1.0);
     let cover = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
     (cover(width), cover(height))
-}
-
-/// Proxy URLs can be signed, so they may already carry a query.
-fn with_query(url: &str, params: &str) -> String {
-    let separator = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{separator}{params}")
 }
 
 #[cfg(test)]
@@ -166,7 +185,15 @@ mod tests {
 
         assert_eq!(picture.size, size(px(200.), px(150.)));
         assert_eq!(
-            picture.still,
+            picture.thumbnail(1., false),
+            "https://media.test/wide.png?format=webp&width=300&height=150&animated=false"
+        );
+        assert_eq!(
+            picture.thumbnail(1.5, false),
+            "https://media.test/wide.png?format=webp&width=450&height=225&animated=false"
+        );
+        assert_eq!(
+            picture.thumbnail(2., false),
             "https://media.test/wide.png?format=webp&width=600&height=300&animated=false"
         );
     }

@@ -1,4 +1,6 @@
-use crate::api;
+use gpui_kit::SharedString;
+
+use crate::api::{self, UserId};
 use crate::guild_roles::Roles;
 
 const PADDING: char = '\u{2005}';
@@ -23,11 +25,86 @@ pub struct Mention {
     pub color: Option<u32>,
 }
 
+/// A user a draft mentions, named as its pill reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    pub id: UserId,
+    pub name: SharedString,
+}
+
+impl Named {
+    /// The user a composer pill stands for: its `<@id>` wire text, and its
+    /// `@name` label.
+    pub fn pill(wire: &str, label: &str) -> Option<Self> {
+        let (Tag::User(id), len) = parse(wire)? else {
+            return None;
+        };
+        (len == wire.len()).then(|| Self {
+            id: UserId::new(id),
+            name: label.strip_prefix('@').unwrap_or(label).to_owned().into(),
+        })
+    }
+}
+
+/// The users and channels a text's tags can name, by id.
+pub struct Names<'a> {
+    users: Vec<(&'a str, &'a str)>,
+    channels: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Names<'a> {
+    /// What a sent message names: the server lists who and what its tags
+    /// stand for.
+    pub fn sent(message: &'a api::Message) -> Self {
+        Self {
+            users: message
+                .mentions
+                .iter()
+                .chain(message.users.iter().flatten())
+                .map(|user| (user.id.as_str(), user.display_name()))
+                .collect(),
+            channels: message
+                .mention_channels
+                .iter()
+                .flatten()
+                .map(|channel| (channel.id.as_str(), channel.name.as_str()))
+                .collect(),
+        }
+    }
+
+    /// What a draft names: the users its pills stood for, so it reads the
+    /// same before the server answers.
+    pub fn drafted(users: &'a [Named]) -> Self {
+        Self {
+            users: users
+                .iter()
+                .map(|user| (user.id.as_str(), user.name.as_ref()))
+                .collect(),
+            channels: Vec::new(),
+        }
+    }
+
+    fn user(&self, id: &str) -> Option<&'a str> {
+        find(&self.users, id)
+    }
+
+    fn channel(&self, id: &str) -> Option<&'a str> {
+        find(&self.channels, id)
+    }
+}
+
+fn find<'a>(names: &[(&'a str, &'a str)], id: &str) -> Option<&'a str> {
+    names
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map(|(_, name)| *name)
+}
+
 /// The mention `text` starts with: the label to show, padded for its pill,
 /// and how much of `text` it replaces.
-pub fn mention(text: &str, message: &api::Message, roles: &Roles) -> Option<Mention> {
+pub fn mention(text: &str, names: &Names, roles: &Roles) -> Option<Mention> {
     let (tag, len) = parse(text)?;
-    let (text, color) = label(tag, message, roles);
+    let (text, color) = label(tag, names, roles);
 
     Some(Mention {
         label: padded(&text),
@@ -59,18 +136,9 @@ fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
     snowflake.then_some((tag, inner.len() + 2))
 }
 
-fn label(tag: Tag<'_>, message: &api::Message, roles: &Roles) -> (String, Option<u32>) {
+fn label(tag: Tag<'_>, names: &Names, roles: &Roles) -> (String, Option<u32>) {
     match tag {
-        Tag::User(id) => {
-            let mut users = message
-                .mentions
-                .iter()
-                .chain(message.users.iter().flatten());
-            match users.find(|user| user.id.as_str() == id) {
-                Some(user) => (format!("@{}", user.display_name()), None),
-                None => (format!("@{id}"), None),
-            }
-        }
+        Tag::User(id) => (format!("@{}", names.user(id).unwrap_or(id)), None),
         Tag::Role(id) => roles.get(id).map_or_else(
             || (UNKNOWN_ROLE.to_owned(), None),
             |role| {
@@ -81,15 +149,9 @@ fn label(tag: Tag<'_>, message: &api::Message, roles: &Roles) -> (String, Option
             },
         ),
         Tag::Channel(id) => (
-            message
-                .mention_channels
-                .iter()
-                .flatten()
-                .find(|channel| channel.id.as_str() == id)
-                .map_or_else(
-                    || UNKNOWN_CHANNEL.to_owned(),
-                    |channel| format!("#{}", channel.name),
-                ),
+            names
+                .channel(id)
+                .map_or_else(|| UNKNOWN_CHANNEL.to_owned(), |name| format!("#{name}")),
             None,
         ),
         Tag::Everyone => ("@everyone".to_owned(), None),
@@ -139,13 +201,14 @@ pub(super) mod tests {
     }
 
     fn label_of(text: &str) -> Option<(String, usize)> {
-        mention(text, &message(text), &Roles::default()).map(|m| (unpadded(&m.label), m.len))
+        mention(text, &Names::sent(&message(text)), &Roles::default())
+            .map(|m| (unpadded(&m.label), m.len))
     }
 
     #[test]
     fn labels_never_break_inside() {
         assert_eq!(
-            mention("<@7>!", &message(""), &Roles::default()),
+            mention("<@7>!", &Names::sent(&message("")), &Roles::default()),
             Some(Mention {
                 label: "\u{2005}\u{2060}@Ame\u{a0}Chan\u{2005}".to_owned(),
                 len: 4,
@@ -198,17 +261,33 @@ pub(super) mod tests {
                 .expect("role"),
             ],
         );
-        let mods = mention("<@&5> hi", &message(""), &roles).expect("mention");
+        let msg = message("");
+        let names = Names::sent(&msg);
+        let mods = mention("<@&5> hi", &names, &roles).expect("mention");
         assert_eq!(
             (unpadded(&mods.label), mods.len, mods.color),
             ("@mods".to_owned(), 5, None)
         );
 
-        let admins = mention("<@&6> hi", &message(""), &roles).expect("mention");
+        let admins = mention("<@&6> hi", &names, &roles).expect("mention");
         assert_eq!(
             (unpadded(&admins.label), admins.len, admins.color),
             ("@admins".to_owned(), 5, Some(0xe74c3c))
         );
+    }
+
+    #[test]
+    fn user_pills_name_their_user() {
+        assert_eq!(
+            Named::pill("<@7>", "@Ami"),
+            Some(Named {
+                id: UserId::new("7"),
+                name: "Ami".into(),
+            })
+        );
+        for wire in ["<@&9>", "@everyone", "<@7> hi"] {
+            assert_eq!(Named::pill(wire, "@x"), None, "{wire}");
+        }
     }
 
     #[test]

@@ -1,26 +1,31 @@
-use std::fs::File;
-use std::io::{BufRead, BufReader, Cursor, Seek};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::time::Instant;
 
 use anyhow::Context as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
-    InputGroupButton, MoveDown, MoveUp, Paste, Textarea, TextareaState,
+    MoveDown, MoveUp, Paste, TextDecoration, Textarea, TextareaState,
 };
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
-};
+use gpui_kit::component::{FocusableExt as _, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::attachment_tray::{Tile, TrayBounds, Well, attachment_tray};
 use super::clipboard;
+use super::composer_markdown::{self, Look};
+use super::draft_attachment::DraftAttachment;
+use super::lemon_phrase::wish;
+use super::mention::Named;
 use super::mention_completion::MentionCompletion;
 use super::mention_picker::MentionPicker;
 use super::mention_query::{Query, active_query};
 use super::mention_target::MentionTarget;
-use crate::api::{AttachmentLimits, AttachmentUpload, Media, MembersChunk};
+use super::quote_continue::{self, NewLine};
+use super::tray_physics::Tray;
+use crate::api::{AttachmentLimits, AttachmentUpload};
+use crate::design::button;
+use crate::design::surface::{Tip as _, icon_button_sized};
+use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 use crate::link_rewrite::rewrite;
 use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
@@ -28,13 +33,160 @@ use crate::settings::AppSettings;
 pub struct Composer {
     input: Entity<TextareaState>,
     attachments: Vec<DraftAttachment>,
+    /// Isolated leaf view owning the tray's physics animation so tile motion
+    /// doesn't re-render `Composer` (`InputGroup`, `Textarea`, buttons) at
+    /// 60–144 FPS.
+    tray: Entity<AttachmentTray>,
+    /// Whether files from outside are being dragged over the window.
+    files_dragged: bool,
+    /// Where dropped files that are still loading were let go, in tray space.
+    dropped_at: Option<(f32, f32)>,
     limits: AttachmentLimits,
     next_attachment_id: usize,
     adding_attachments: Option<Task<()>>,
     checking_attachments: Option<Task<()>>,
     attachment_error: Option<SharedString>,
     mentions: Option<Mentions>,
+    /// The text's length in bytes, to tell typing from deleting.
+    typed: usize,
     _input_events: Subscription,
+}
+
+struct AttachmentTray {
+    composer: WeakEntity<Composer>,
+    tray: Tray,
+    /// Removed or sent files, drawn until they finish hopping away.
+    leaving: Vec<DraftAttachment>,
+    bounds: TrayBounds,
+    last_frame: Option<Instant>,
+}
+
+impl AttachmentTray {
+    fn new(composer: WeakEntity<Composer>, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this, cx| {
+            for thumbnail in this.leaving.drain(..).filter_map(|file| file.thumbnail) {
+                cx.drop_image(thumbnail, None);
+            }
+        })
+        .detach();
+        Self {
+            composer,
+            tray: Tray::new(),
+            leaving: Vec::new(),
+            bounds: TrayBounds::default(),
+            last_frame: None,
+        }
+    }
+
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tray) = self.bounds.get() {
+            self.tray.set_width(f32::from(tray.size.width));
+        }
+        if !self.tray.is_moving() {
+            self.last_frame = None;
+            return;
+        }
+        let was_empty = self.tray.is_empty();
+        if cx.reduce_motion() {
+            for _ in 0..180 {
+                if !self.tray.is_moving() {
+                    break;
+                }
+                for id in self.tray.step(1. / 30.) {
+                    if let Some(index) = self.leaving.iter().position(|file| file.id == id)
+                        && let Some(thumbnail) = self.leaving.remove(index).thumbnail
+                    {
+                        cx.drop_image(thumbnail, Some(window));
+                    }
+                }
+            }
+            self.last_frame = None;
+            if !was_empty && self.tray.is_empty() {
+                let composer = self.composer.clone();
+                cx.defer(move |cx| {
+                    let _ = composer.update(cx, |_, cx| cx.notify());
+                });
+            }
+            return;
+        }
+        let now = Instant::now();
+        let dt = self
+            .last_frame
+            .map_or(0., |last| (now - last).as_secs_f32());
+        self.last_frame = Some(now);
+        for id in self.tray.step(dt) {
+            if let Some(index) = self.leaving.iter().position(|file| file.id == id)
+                && let Some(thumbnail) = self.leaving.remove(index).thumbnail
+            {
+                cx.drop_image(thumbnail, Some(window));
+            }
+        }
+        if self.tray.is_moving() {
+            window.request_animation_frame();
+        } else {
+            self.last_frame = None;
+            if !was_empty && self.tray.is_empty() {
+                let composer = self.composer.clone();
+                cx.defer(move |cx| {
+                    let _ = composer.update(cx, |_, cx| cx.notify());
+                });
+            }
+        }
+    }
+}
+
+impl Render for AttachmentTray {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.advance(window, cx);
+        let Some(composer_entity) = self.composer.upgrade() else {
+            return Empty.into_any_element();
+        };
+        let composer = composer_entity.read(cx);
+        let disabled = composer.checking_attachments.is_some();
+        let composer_weak = self.composer.clone();
+        let tiles = self
+            .tray
+            .poses()
+            .filter_map(|pose| {
+                let staying = composer.attachments.iter().find(|file| file.id == pose.id);
+                let file =
+                    staying.or_else(|| self.leaving.iter().find(|file| file.id == pose.id))?;
+                let remove = staying.map(|file| {
+                    let id = file.id;
+                    let label = format!("Remove {}", file.upload.filename);
+                    let composer_weak = composer_weak.clone();
+                    let btn = button::icon_tile(
+                        ("remove-attachment", id),
+                        gpui_kit::assets::IconName::Close,
+                        cx,
+                    )
+                    .size(px(22.))
+                    .rounded(Tokens::get(cx).radius(Radius::Chip))
+                    .tip(file.error.clone().unwrap_or_else(|| label.into()));
+                    if disabled {
+                        btn.opacity(0.5).into_any_element()
+                    } else {
+                        btn.on_click(move |_, window, cx| {
+                            let _ = composer_weak
+                                .update(cx, |this, cx| this.remove_attachment(id, window, cx));
+                        })
+                        .into_any_element()
+                    }
+                });
+                Some(Tile {
+                    pose,
+                    preview: file.preview(),
+                    failed: file.error.is_some(),
+                    remove,
+                })
+            })
+            .collect();
+        let well = (composer.files_dragged || composer.dropped_at.is_some()).then(|| Well {
+            left: self.tray.next_slot(),
+            hint: composer.attachments.is_empty(),
+        });
+        attachment_tray(tiles, well, self.bounds.clone(), cx).into_any_element()
+    }
 }
 
 struct Mentions {
@@ -50,13 +202,6 @@ impl Mentions {
     }
 }
 
-struct DraftAttachment {
-    id: usize,
-    upload: AttachmentUpload,
-    thumbnail: Option<Arc<RenderImage>>,
-    error: Option<SharedString>,
-}
-
 #[derive(Clone, Copy)]
 enum AttachmentPicker {
     Media,
@@ -65,7 +210,7 @@ enum AttachmentPicker {
 
 enum AttachmentSelection {
     Picker(AttachmentPicker),
-    ClipboardFiles(Vec<PathBuf>),
+    Paths(Vec<PathBuf>),
     ClipboardImages(Vec<Image>),
 }
 
@@ -81,13 +226,50 @@ enum AttachmentBatch {
 pub struct Submit {
     pub text: SharedString,
     pub uploads: Vec<AttachmentUpload>,
+    /// The users its pills named, so it reads the same while it sends.
+    pub mentioned: Vec<Named>,
 }
 
 impl EventEmitter<Submit> for Composer {}
 
+/// Text was typed or pasted into the composer.
+pub struct Typed;
+
+impl EventEmitter<Typed> for Composer {}
+
+/// The draft said the words that pour Lemon mode in or out, and was sent.
+pub struct LemonWish {
+    pub lemon: bool,
+}
+
+impl EventEmitter<LemonWish> for Composer {}
+
 const MAX_ROWS: usize = 10;
-const BYTES_PER_MB: u64 = 1024 * 1024;
-const THUMBNAIL_SIZE: u32 = 144;
+/// The attach plus leads the bar, a size up from the actions at its end.
+const ATTACH_ICON: f32 = 22.;
+const ACTION_ICON: f32 = 19.;
+
+/// How a draft saying the Lemon mode words looks: dark on lemon yellow, so
+/// it reads in every theme.
+const LEMON_WORDS: HighlightStyle = HighlightStyle {
+    color: Some(Hsla {
+        h: 0.13,
+        s: 1.,
+        l: 0.12,
+        a: 1.,
+    }),
+    font_weight: Some(FontWeight::BOLD),
+    font_style: None,
+    background_color: Some(Hsla {
+        h: 0.14,
+        s: 1.,
+        l: 0.6,
+        a: 1.,
+    }),
+    underline: None,
+    strikethrough: None,
+    fade_out: None,
+};
 
 impl Composer {
     pub fn new(
@@ -108,14 +290,25 @@ impl Composer {
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                 InputEvent::Change => {
+                    let value = this.input.read(cx).value();
+                    let typed = value.len();
+                    let lemon = AppSettings::get(cx).lemon;
+                    if std::mem::replace(&mut this.typed, typed) < typed && lemon {
+                        cx.emit(Typed);
+                    }
                     if this.attachment_error.take().is_some() {
                         cx.notify();
                     }
-                    this.find_mention_query(cx);
+                    this.find_mention_query(&value, cx);
+                    this.decorate(&value, lemon, cx);
                 }
                 _ => {}
             },
         );
+        let tray = cx.new({
+            let composer = cx.weak_entity();
+            move |cx| AttachmentTray::new(composer, cx)
+        });
         cx.on_release(|this, cx| {
             for thumbnail in this.attachments.drain(..).filter_map(|file| file.thumbnail) {
                 cx.drop_image(thumbnail, None);
@@ -125,12 +318,16 @@ impl Composer {
         Self {
             input,
             attachments: Vec::new(),
+            tray,
+            files_dragged: false,
+            dropped_at: None,
             limits,
             next_attachment_id: 0,
             adding_attachments: None,
             checking_attachments: None,
             attachment_error: None,
             mentions: None,
+            typed: 0,
             _input_events: input_events,
         }
     }
@@ -152,25 +349,66 @@ impl Composer {
         });
     }
 
-    pub fn members_found(&self, chunk: MembersChunk, media: &Media, cx: &mut Context<Self>) {
+    pub fn has_draft(&self, cx: &App) -> bool {
+        !self.attachments.is_empty()
+            || self.attachment_task_pending()
+            || !self.input.read(cx).value().is_empty()
+    }
+
+    pub fn has_mentions(&self) -> bool {
+        self.mentions.is_some()
+    }
+
+    pub fn set_recent_speakers(&self, speakers: Vec<MentionTarget>, cx: &mut Context<Self>) {
         if let Some(mentions) = &self.mentions {
             mentions.completion.update(cx, |completion, cx| {
-                completion.members_found(chunk, media, cx)
+                completion.set_recent_speakers(speakers, cx)
             });
         }
     }
 
-    fn find_mention_query(&self, cx: &mut Context<Self>) {
+    pub fn push_recent_speaker(
+        &self,
+        speaker: MentionTarget,
+        limit: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(mentions) = &self.mentions {
+            mentions.completion.update(cx, |completion, cx| {
+                completion.push_recent_speaker(speaker, limit, cx)
+            });
+        }
+    }
+
+    fn find_mention_query(&self, value: &str, cx: &mut Context<Self>) {
         let Some(mentions) = &self.mentions else {
             return;
         };
+        let is_open = mentions.completion.read(cx).is_open();
+        if !is_open && !value.contains('@') {
+            return;
+        }
         let input = self.input.read(cx);
         let pills: Vec<_> = input.tokens().iter().map(|pill| pill.range()).collect();
-        let query = active_query(&input.value(), input.cursor(), &pills);
+        let query = active_query(value, input.cursor(), &pills);
+        let has_query = query.is_some();
         mentions
             .completion
             .update(cx, |completion, cx| completion.query_changed(query, cx));
-        mentions.reveal_selected(cx);
+        if has_query {
+            mentions.reveal_selected(cx);
+        }
+    }
+
+    /// Styles the draft's markdown and links the way they read once sent, or
+    /// lights the whole draft up lemon yellow when it says the Lemon mode words.
+    fn decorate(&mut self, value: &str, lemon: bool, cx: &mut Context<Self>) {
+        let decorations = match wish(value, lemon) {
+            Some(_) => vec![TextDecoration::new(0..value.len(), LEMON_WORDS)],
+            None => composer_markdown::decorations(value, &Look::new(Tokens::get(cx))),
+        };
+        self.input
+            .update(cx, |input, cx| input.set_decorations(decorations, cx));
     }
 
     /// The open picker, which takes the keys it handles from the input.
@@ -188,6 +426,27 @@ impl Composer {
                 .update(cx, |completion, cx| completion.move_selection(by, cx));
             mentions.reveal_selected(cx);
         }
+    }
+
+    /// Shift+Enter in a quote: carry the quote onto the new line, or end it
+    /// on an empty quote line.
+    fn continue_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let range = input.selected_range();
+        if !range.is_empty() {
+            return;
+        }
+        let Some(edit) = quote_continue::new_line(&input.value(), range.start) else {
+            return;
+        };
+        cx.stop_propagation();
+        self.input.update(cx, |input, cx| match edit {
+            NewLine::Insert(text) => input.insert(text, window, cx),
+            NewLine::EndQuote(marker) => {
+                input.set_selected_range(marker, cx);
+                input.replace("", window, cx);
+            }
+        });
     }
 
     fn accept_selected_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -225,6 +484,12 @@ impl Composer {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.attachment_task_pending() {
+            return;
+        }
+        if let Some(lemon) = wish(&self.input.read(cx).value(), AppSettings::get(cx).lemon) {
+            cx.emit(LemonWish { lemon });
+            self.input
+                .update(cx, |input, cx| input.set_value("", window, cx));
             return;
         }
         if self.attachments.is_empty() {
@@ -273,25 +538,57 @@ impl Composer {
     }
 
     fn submit_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.input.read(cx).value();
+        let input = self.input.read(cx);
+        let value = input.value();
+        let mentioned = input
+            .tokens()
+            .iter()
+            .filter_map(|pill| Named::pill(pill.token().text(), pill.token().label()))
+            .collect();
+        // Files go in the order they sit on the tray, then fly off it.
+        {
+            let tray = &self.tray.read(cx).tray;
+            self.attachments.sort_by_key(|file| tray.slot(file.id));
+        }
         let uploads = self
             .attachments
-            .drain(..)
-            .map(|file| {
-                if let Some(thumbnail) = file.thumbnail {
-                    cx.drop_image(thumbnail, Some(window));
-                }
-                file.upload
-            })
+            .iter()
+            .map(|file| file.upload.clone())
             .collect();
+        let leaving = std::mem::take(&mut self.attachments);
+        self.tray.update(cx, |tray, cx| {
+            tray.leaving.extend(leaving);
+            tray.tray.throw_all();
+            cx.notify();
+        });
         cx.emit(Submit {
             text: rewrite(value.trim(), &AppSettings::get(cx).links).into(),
             uploads,
+            mentioned,
         });
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.attachment_error = None;
         cx.notify();
+    }
+
+    fn picker_button(&self, picker: AttachmentPicker, cx: &mut Context<Self>) -> Stateful<Div> {
+        let icon = match picker {
+            AttachmentPicker::Media => gpui_kit::assets::IconName::Image,
+            AttachmentPicker::Files => gpui_kit::assets::IconName::Plus,
+        };
+        let size = match picker {
+            AttachmentPicker::Media => ACTION_ICON,
+            AttachmentPicker::Files => ATTACH_ICON,
+        };
+        icon_button_sized(picker.id(), icon, size, cx)
+            .tip(picker.label())
+            .when(self.attachment_task_pending(), |button| button.opacity(0.4))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if !this.attachment_task_pending() {
+                    this.add_attachments(AttachmentSelection::Picker(picker), window, cx);
+                }
+            }))
     }
 
     fn attachment_task_pending(&self) -> bool {
@@ -308,7 +605,7 @@ impl Composer {
         if let Some(paths) = clipboard::copied_paths() {
             cx.stop_propagation();
             if !paths.is_empty() {
-                self.add_attachments(AttachmentSelection::ClipboardFiles(paths), window, cx);
+                self.add_attachments(AttachmentSelection::Paths(paths), window, cx);
             }
             return;
         }
@@ -344,7 +641,7 @@ impl Composer {
         let executor = cx.background_executor().clone();
         let first_id = self.next_attachment_id;
         self.attachment_error = None;
-        let restore_focus = matches!(selection, AttachmentSelection::Picker(_));
+        let restore_focus = !matches!(selection, AttachmentSelection::ClipboardImages(_));
         self.adding_attachments = Some(cx.spawn_in(window, async move |view, cx| {
             let result = async move {
                 let batch = selection.read(staged, limits.max_count).await?;
@@ -358,9 +655,13 @@ impl Composer {
                 match result {
                     Ok(attachments) => {
                         this.next_attachment_id += attachments.len();
+                        this.land(&attachments, cx);
                         this.attachments.extend(attachments);
                     }
-                    Err(error) => this.attachment_error = Some(format!("{error:#}").into()),
+                    Err(error) => {
+                        this.dropped_at = None;
+                        this.attachment_error = Some(format!("{error:#}").into());
+                    }
                 }
                 if restore_focus {
                     this.focus(window, cx);
@@ -372,107 +673,129 @@ impl Composer {
         cx.notify();
     }
 
+    /// Stages files dropped on the chat; they fall from where they were let go.
+    pub fn drop_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.files_dragged = false;
+        if !paths.is_empty() && !self.attachment_task_pending() {
+            // Measured now: an empty tray closes once the drag ends.
+            self.dropped_at = self.tray.read(cx).bounds.get().map(|tray| {
+                (
+                    f32::from(at.x - tray.left()),
+                    f32::from(at.y - tray.bottom()),
+                )
+            });
+            self.add_attachments(AttachmentSelection::Paths(paths), window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Puts new tiles on the tray: from the drop point when there was one,
+    /// else straight down into the next slots.
+    fn land(&mut self, files: &[DraftAttachment], cx: &mut Context<Self>) {
+        let dropped_at = self.dropped_at.take();
+        self.tray.update(cx, |tray, cx| {
+            for file in files {
+                match dropped_at {
+                    Some((x, y)) => tray.tray.drop_at(file.id, x, y),
+                    None => tray.tray.drop_in(file.id),
+                }
+            }
+            cx.notify();
+        });
+    }
+
     fn remove_attachment(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.checking_attachments.is_some() {
             return;
         }
         if let Some(index) = self.attachments.iter().position(|file| file.id == id) {
-            if let Some(thumbnail) = self.attachments.remove(index).thumbnail {
-                cx.drop_image(thumbnail, Some(window));
-            }
+            let removed = self.attachments.remove(index);
+            self.tray.update(cx, |tray, cx| {
+                tray.leaving.push(removed);
+                tray.tray.remove(id);
+                cx.notify();
+            });
             self.attachment_error = None;
             self.focus(window, cx);
             cx.notify();
         }
     }
 
-    fn render_attachments(&self, cx: &mut Context<Self>) -> InputGroupAddon {
+    fn render_attachments(&self) -> InputGroupAddon {
         InputGroupAddon::new("composer-attachments")
             .align(InputGroupAddonAlignment::BlockStart)
-            .child(
-                h_flex()
-                    .id("composer-thumbnails")
-                    .w_full()
-                    .min_w_0()
-                    .gap_2()
-                    .overflow_x_scroll()
-                    .children(self.attachments.iter().map(|file| {
-                        let id = file.id;
-                        let label = format!("Remove {}", file.upload.filename);
-                        div()
-                            .id(("draft-attachment", id))
-                            .relative()
-                            .flex_none()
-                            .size(px(72.))
-                            .overflow_hidden()
-                            .rounded_md()
-                            .bg(cx.theme().muted)
-                            .child(file.preview())
-                            .when(file.error.is_some(), |tile| {
-                                tile.child(
-                                    div()
-                                        .absolute()
-                                        .inset_0()
-                                        .rounded_md()
-                                        .border_2()
-                                        .border_color(cx.theme().danger),
-                                )
-                            })
-                            .child(
-                                div().absolute().top_1().right_1().child(
-                                    Button::new("remove-attachment")
-                                        .secondary()
-                                        .xsmall()
-                                        .icon(IconName::Close)
-                                        .accessibility_label(label.clone())
-                                        .tooltip(file.error.clone().unwrap_or_else(|| label.into()))
-                                        .disabled(self.checking_attachments.is_some())
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.remove_attachment(id, window, cx);
-                                        })),
-                                ),
-                            )
-                    })),
-            )
+            .child(self.tray.clone())
     }
 }
 
 impl Render for Composer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.files_dragged = false;
+        }
+        let tray_empty = self.tray.read(cx).tray.is_empty();
+        let show_tray = self.files_dragged || self.dropped_at.is_some() || !tray_empty;
+        if !show_tray {
+            self.tray.read(cx).bounds.set(None);
+        }
+        let t = Tokens::get(cx);
+        // A filled field inside the sheet, so no frame or lift of its own.
+        let mut shadow = Vec::new();
+        if self.files_dragged {
+            shadow.push(BoxShadow {
+                color: t.accent.opacity(0.55),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(18.),
+                spread_radius: px(1.),
+                inset: false,
+            });
+        }
+        let bar = t.bar();
+        let card_r = t.radius_within(Radius::Sheet, GUTTER);
         let input = InputGroup::new("composer-input")
+            .large()
+            .rounded(card_r)
+            .border_0()
+            .focus_ring(false)
+            .min_h(px(BAR_HEIGHT))
+            .justify_center()
+            .px(px(12.))
+            .py(px(6.))
+            .bg(bar)
+            .shadow(shadow)
             .readonly(self.checking_attachments.is_some())
             .input(Textarea::new(&self.input).min_h_0())
             .addon(
+                InputGroupAddon::new("composer-attach")
+                    .align(InputGroupAddonAlignment::InlineStart)
+                    .child(self.picker_button(AttachmentPicker::Files, cx)),
+            )
+            .addon(
                 InputGroupAddon::new("composer-actions")
                     .align(InputGroupAddonAlignment::InlineEnd)
-                    .children(
-                        [AttachmentPicker::Media, AttachmentPicker::Files].map(|picker| {
-                            let (id, icon) = match picker {
-                                AttachmentPicker::Media => {
-                                    ("attach-media", Icon::new(gpui_kit::assets::IconName::Image))
-                                }
-                                AttachmentPicker::Files => {
-                                    ("attach-files", Icon::new(IconName::File))
-                                }
-                            };
-                            InputGroupButton::new(id)
-                                .icon(icon)
-                                .accessibility_label(picker.label())
-                                .tooltip(picker.label())
-                                .disabled(self.attachment_task_pending())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.add_attachments(
-                                        AttachmentSelection::Picker(picker),
-                                        window,
-                                        cx,
-                                    );
-                                }))
-                        }),
+                    .child(self.picker_button(AttachmentPicker::Media, cx))
+                    .child(
+                        icon_button_sized(
+                            "mention",
+                            gpui_kit::assets::IconName::AtSign,
+                            ACTION_ICON,
+                            cx,
+                        )
+                        .tip("Mention someone")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.input
+                                .update(cx, |input, cx| input.insert("@", window, cx));
+                            this.focus(window, cx);
+                        })),
                     ),
             )
-            .when(!self.attachments.is_empty(), |input| {
-                input.addon(self.render_attachments(cx))
-            });
+            .when(show_tray, |input| input.addon(self.render_attachments()));
         let picker = self.open_mentions(cx).map(|mentions| {
             let completion = mentions.completion.read(cx);
             let view = cx.entity().downgrade();
@@ -488,6 +811,14 @@ impl Render for Composer {
         });
         let input = div()
             .relative()
+            // GPUI leaves focus where it was when a click lands on something
+            // that can't take it, so let go of it ourselves. A click on the
+            // mention picker lands outside too, and accepting refocuses.
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                if this.input.read(cx).focus_handle(cx).is_focused(window) {
+                    window.blur(cx);
+                }
+            }))
             .capture_action(cx.listener(|this, _: &Paste, window, cx| {
                 this.paste_attachments(window, cx);
             }))
@@ -498,8 +829,10 @@ impl Render for Composer {
                 cx.listener(|this, _: &MoveDown, _, cx| this.move_mention_selection(1, cx)),
             )
             .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
-                if !enter.secondary && !enter.shift {
-                    this.accept_selected_mention(window, cx);
+                match (enter.secondary, enter.shift) {
+                    (false, false) => this.accept_selected_mention(window, cx),
+                    (false, true) => this.continue_quote(window, cx),
+                    _ => {}
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
@@ -510,12 +843,24 @@ impl Render for Composer {
             .children(picker);
         v_flex()
             .w_full()
-            .px_4()
-            .pb_4()
+            .px(px(GUTTER))
+            .pb(px(GUTTER))
             .gap_1()
+            .on_drag_move(
+                cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    if !std::mem::replace(&mut this.files_dragged, true) {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(input)
             .when_some(self.attachment_error.clone(), |this, error| {
-                this.child(div().text_xs().text_color(cx.theme().danger).child(error))
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(Tokens::get(cx).danger)
+                        .child(error),
+                )
             })
     }
 }
@@ -548,6 +893,13 @@ fn insert_mention(
 }
 
 impl AttachmentPicker {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Media => "attach-media",
+            Self::Files => "attach-files",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Media => "Attach media",
@@ -555,6 +907,7 @@ impl AttachmentPicker {
         }
     }
 
+    #[cfg(target_os = "linux")]
     async fn select(self, staged: usize, max_count: usize) -> anyhow::Result<Vec<PathBuf>> {
         use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
 
@@ -591,6 +944,13 @@ impl AttachmentPicker {
         check_attachment_count(paths.len(), remaining, max_count)?;
         Ok(paths)
     }
+
+    #[cfg(not(target_os = "linux"))]
+    async fn select(self, _staged: usize, _max_count: usize) -> anyhow::Result<Vec<PathBuf>> {
+        Err(anyhow::anyhow!(
+            "File picker is not supported on this platform."
+        ))
+    }
 }
 
 impl AttachmentSelection {
@@ -601,7 +961,7 @@ impl AttachmentSelection {
                 paths: picker.select(staged, max_count).await?,
                 media_only: matches!(picker, AttachmentPicker::Media),
             }),
-            Self::ClipboardFiles(paths) => {
+            Self::Paths(paths) => {
                 check_attachment_count(paths.len(), remaining, max_count)?;
                 Ok(AttachmentBatch::Files {
                     paths,
@@ -655,112 +1015,15 @@ fn check_attachment_count(count: usize, remaining: usize, max_count: usize) -> a
     Ok(())
 }
 
-impl DraftAttachment {
-    fn load(id: usize, path: &Path, max_file_size: u64) -> anyhow::Result<Self> {
-        let filename = path
-            .file_name()
-            .context("The selected file has no filename")?
-            .to_string_lossy()
-            .into_owned();
-        // Check before opening so a copied named pipe cannot block staging.
-        let metadata =
-            std::fs::metadata(path).with_context(|| format!("Couldn't open {filename}"))?;
-        anyhow::ensure!(metadata.is_file(), "{filename} is not a regular file");
-        let file = File::open(path).with_context(|| format!("Couldn't open {filename}"))?;
-        let metadata = file
-            .metadata()
-            .with_context(|| format!("Couldn't check the size of {filename}"))?;
-        anyhow::ensure!(metadata.is_file(), "{filename} is not a regular file");
-        Self::check_size(&filename, metadata.len(), max_file_size)?;
-
-        let reader = image::ImageReader::new(BufReader::new(file))
-            .with_guessed_format()
-            .with_context(|| format!("Couldn't read {filename}"))?;
-        let format = reader.format();
-        let thumbnail = format.and_then(|_| Self::image_thumbnail(reader));
-        let content_type = format
-            .map(|format| format.to_mime_type())
-            .or_else(|| mime_guess::from_path(path).first_raw())
-            .unwrap_or("application/octet-stream");
-        Ok(Self {
-            id,
-            upload: AttachmentUpload::new(filename, content_type, path.to_path_buf(), &metadata),
-            thumbnail,
-            error: None,
-        })
-    }
-
-    fn from_image(id: usize, image: Image, max_file_size: u64) -> anyhow::Result<Self> {
-        let filename = format!("clipboard.{}", image.format.extension());
-        Self::check_size(&filename, image.bytes.len() as u64, max_file_size)?;
-        let thumbnail = image::ImageReader::new(Cursor::new(&image.bytes))
-            .with_guessed_format()
-            .ok()
-            .and_then(Self::image_thumbnail);
-        Ok(Self {
-            id,
-            upload: AttachmentUpload::from_bytes(filename, image.format.mime_type(), image.bytes),
-            thumbnail,
-            error: None,
-        })
-    }
-
-    fn check_size(filename: &str, size: u64, max_file_size: u64) -> anyhow::Result<()> {
-        if size > max_file_size {
-            let limit = if max_file_size.is_multiple_of(BYTES_PER_MB) {
-                format!("{} Mb", max_file_size / BYTES_PER_MB)
-            } else {
-                format!("{max_file_size} bytes")
-            };
-            anyhow::bail!("{filename} exceeds the {limit} per-file limit.");
-        }
-        Ok(())
-    }
-
-    fn image_thumbnail(
-        reader: image::ImageReader<impl BufRead + Seek>,
-    ) -> Option<Arc<RenderImage>> {
-        let mut pixels = reader
-            .decode()
-            .ok()?
-            .thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE)
-            .into_rgba8();
-        // GPUI render images use BGRA.
-        for pixel in pixels.pixels_mut() {
-            pixel.0.swap(0, 2);
-        }
-        Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
-    }
-
-    fn preview(&self) -> AnyElement {
-        if let Some(thumbnail) = &self.thumbnail {
-            return img(thumbnail.clone())
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element();
-        }
-        let extension = Path::new(&self.upload.filename).extension();
-        let label = match extension.filter(|extension| !extension.is_empty()) {
-            Some(extension) => format!(".{}", extension.to_string_lossy()),
-            None => "File".into(),
-        };
-        h_flex()
-            .size_full()
-            .justify_center()
-            .px_2()
-            .child(div().truncate().child(label))
-            .into_any_element()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use gpui_kit::{Image, ImageFormat};
 
     use super::{
         AttachmentLimits, AttachmentPicker, AttachmentSelection, Composer, Context,
-        DraftAttachment, Path, Window,
+        DraftAttachment, Window,
     };
+    use std::path::Path;
 
     impl Composer {
         pub(in crate::components::chat) fn submit_for_test(
@@ -776,6 +1039,11 @@ mod tests {
                     path,
                     self.limits.max_file_size,
                 )?);
+                let id = self.next_attachment_id;
+                self.tray.update(cx, |tray, cx| {
+                    tray.tray.drop_in(id);
+                    cx.notify();
+                });
                 self.next_attachment_id += 1;
             }
             self.input.update(cx, |input, cx| {
@@ -798,21 +1066,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_an_attachment_over_the_per_file_limit() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("video.mp4");
-        let file = std::fs::File::create(&path).unwrap();
-        let limit = 8 * 1024 * 1024;
-        file.set_len(limit + 1).unwrap();
-
-        let error = DraftAttachment::load(0, &path, limit).err().unwrap();
-        assert_eq!(
-            error.to_string(),
-            "video.mp4 exceeds the 8 Mb per-file limit."
-        );
-    }
-
-    #[test]
     fn stages_copied_non_image_files_without_decoding_them() {
         let directory = tempfile::tempdir().unwrap();
         let files: [(&str, &[u8], &str); 4] = [
@@ -829,9 +1082,9 @@ mod tests {
                 path
             })
             .collect();
-        let too_many = AttachmentSelection::ClipboardFiles(paths.clone());
+        let too_many = AttachmentSelection::Paths(paths.clone());
         assert!(futures::executor::block_on(too_many.read(1, paths.len())).is_err());
-        let selection = AttachmentSelection::ClipboardFiles(paths);
+        let selection = AttachmentSelection::Paths(paths);
         let batch = futures::executor::block_on(selection.read(0, files.len())).unwrap();
         let attachments = batch
             .load(0, AttachmentLimits::default().max_file_size)
@@ -867,5 +1120,53 @@ mod tests {
         assert_eq!(attachment.upload.filename, "clipboard.png");
         assert_eq!(attachment.upload.content_type, "image/png");
         assert_eq!(attachment.upload.size(), size);
+    }
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use gpui_kit::base::Root;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+
+    use super::Composer;
+    use crate::api::AttachmentLimits;
+    use crate::settings::AppSettings;
+
+    fn composer(cx: &mut TestAppContext) -> (Entity<Composer>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            AppSettings::default().install(cx);
+        });
+        let mut composer = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view =
+                cx.new(|cx| Composer::new("Message", AttachmentLimits::default(), window, cx));
+            composer = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let composer = composer.unwrap();
+        cx.update(|window, cx| {
+            let composer = composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            window.draw(cx).clear(cx);
+        });
+        (composer, cx)
+    }
+
+    fn draft(composer: &Entity<Composer>, cx: &mut VisualTestContext) -> String {
+        cx.update(|_, cx| composer.read(cx).input.read(cx).value().to_string())
+    }
+
+    #[gpui_kit::test]
+    fn shift_enter_carries_a_quote_and_ends_it_on_an_empty_line(cx: &mut TestAppContext) {
+        let (composer, cx) = composer(cx);
+        cx.simulate_input("> hi");
+        cx.simulate_keystrokes("shift-enter");
+        assert_eq!(draft(&composer, cx), "> hi\n> ");
+        cx.simulate_keystrokes("shift-enter");
+        assert_eq!(draft(&composer, cx), "> hi\n");
+        cx.simulate_input("plain");
+        cx.simulate_keystrokes("shift-enter");
+        assert_eq!(draft(&composer, cx), "> hi\nplain\n");
     }
 }

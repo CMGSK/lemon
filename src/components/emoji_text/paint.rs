@@ -5,6 +5,7 @@ use gpui_kit::*;
 use super::layout::EmojiLayout;
 use crate::emoji::{self, Svg};
 
+#[derive(Clone)]
 pub struct Placed {
     pub emoji: SharedString,
     pub draw: Draw,

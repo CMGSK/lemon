@@ -62,7 +62,12 @@ pub(super) async fn run(
                     }
                     Some(PeerEvent::MediaData(mut data, lease)) => {
                         if let Some(pub_info) = mid_to_pub.get(&data.mid) {
-                            if let Some(cryptor) = &shared.e2ee {
+                            // Decrypt audio inline (tiny Opus packets); leave video
+                            // decryption for the dedicated `lemon-video-decode` worker
+                            // so 150-400 KB keyframes never stall audio or signaling.
+                            if pub_info.kind != TrackKind::Video
+                                && let Some(cryptor) = &shared.e2ee
+                            {
                                 let codec = data.params.spec().codec;
                                 match cryptor.decrypt(codec, &data.data) {
                                     Some(plain) => data.data = Arc::from(plain),

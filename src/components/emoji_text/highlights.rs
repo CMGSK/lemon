@@ -1,6 +1,8 @@
 use std::ops::Range;
 
-use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, UnderlineStyle, px, rgb};
+use gpui_kit::{
+    FontStyle, FontWeight, HighlightStyle, Hsla, StrikethroughStyle, UnderlineStyle, px, rgb,
+};
 
 use crate::markup::{Span, SpanKind};
 
@@ -8,6 +10,12 @@ use crate::markup::{Span, SpanKind};
 pub struct Styles {
     pub mention: HighlightStyle,
     pub link: HighlightStyle,
+    pub code: HighlightStyle,
+    pub timestamp: HighlightStyle,
+    /// A revealed spoiler.
+    pub shown: HighlightStyle,
+    /// The block a hidden spoiler draws over its text.
+    pub hidden: Hsla,
 }
 
 /// gpui wants highlights that never overlap, but a link can sit in bold
@@ -24,7 +32,7 @@ pub fn highlights(spans: &[Span], styles: &Styles) -> Vec<(Range<usize>, Highlig
         return spans
             .iter()
             .filter(|span| !span.range.is_empty())
-            .map(|span| (span.range.clone(), style(&span.kind, styles)))
+            .map(|span| (span.range.clone(), combine([&span.kind], styles)))
             .collect();
     }
     // Sweep-line over non-empty span endpoints: O(S log S + S * D) where D is
@@ -61,33 +69,33 @@ pub fn highlights(spans: &[Span], styles: &Styles) -> Vec<(Range<usize>, Highlig
         }
         if i < events.len() && !active.is_empty() {
             let next_pos = events[i].0;
-            if pos < next_pos
-                && let Some(combined) = active
-                    .iter()
-                    .map(|&idx| style(&spans[idx].kind, styles))
-                    .reduce(HighlightStyle::highlight)
-            {
-                result.push((pos..next_pos, combined));
+            if pos < next_pos {
+                let kinds = active.iter().map(|&idx| &spans[idx].kind);
+                result.push((pos..next_pos, combine(kinds, styles)));
             }
         }
     }
     result
 }
 
-/// Underlines the stretches of one link, the way a hovered link looks.
-pub fn underline(
-    highlights: &mut [(Range<usize>, HighlightStyle)],
-    link: &Range<usize>,
-    color: Hsla,
-) {
-    for (stretch, style) in highlights {
-        if link.start <= stretch.start && stretch.end <= link.end {
-            style.underline = Some(UnderlineStyle {
-                thickness: px(1.),
-                color: Some(color),
-                wavy: false,
-            });
-        }
+/// Every style of `kinds` over one stretch, a hidden spoiler over them all.
+fn combine<'a>(kinds: impl IntoIterator<Item = &'a SpanKind>, styles: &Styles) -> HighlightStyle {
+    let mut hidden = false;
+    let combined = kinds
+        .into_iter()
+        .inspect(|kind| hidden |= matches!(kind, SpanKind::Spoiler { shown: false, .. }))
+        .map(|kind| style(kind, styles))
+        .reduce(HighlightStyle::highlight)
+        .unwrap_or_default();
+    match hidden {
+        true => HighlightStyle {
+            color: Some(styles.hidden),
+            background_color: Some(styles.hidden),
+            font_weight: combined.font_weight,
+            font_style: combined.font_style,
+            ..Default::default()
+        },
+        false => combined,
     }
 }
 
@@ -108,6 +116,28 @@ fn style(kind: &SpanKind, styles: &Styles) -> HighlightStyle {
             font_style: Some(FontStyle::Italic),
             ..Default::default()
         },
+        SpanKind::Underline => HighlightStyle {
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        SpanKind::Strike => HighlightStyle {
+            strikethrough: Some(StrikethroughStyle {
+                thickness: px(1.),
+                color: None,
+            }),
+            ..Default::default()
+        },
+        SpanKind::Code => styles.code,
+        SpanKind::Timestamp => styles.timestamp,
+        SpanKind::Spoiler { shown: true, .. } => styles.shown,
+        SpanKind::Spoiler { shown: false, .. } => HighlightStyle::default(),
+        SpanKind::Color(color) => HighlightStyle {
+            color: Some(*color),
+            ..Default::default()
+        },
     }
 }
 
@@ -116,6 +146,45 @@ mod tests {
     use gpui_kit::{hsla, red};
 
     use super::*;
+
+    fn base() -> Styles {
+        Styles {
+            mention: HighlightStyle::default(),
+            link: HighlightStyle::default(),
+            code: HighlightStyle::default(),
+            timestamp: HighlightStyle::default(),
+            shown: HighlightStyle::default(),
+            hidden: gpui_kit::black(),
+        }
+    }
+
+    #[test]
+    fn a_hidden_spoiler_covers_whatever_it_holds() {
+        let styles = base();
+        let spans = [
+            Span {
+                range: 0..6,
+                kind: SpanKind::Spoiler {
+                    index: 0,
+                    shown: false,
+                },
+            },
+            Span {
+                range: 2..4,
+                kind: SpanKind::Link("https://a.test".into()),
+            },
+        ];
+        let hidden = HighlightStyle {
+            color: Some(styles.hidden),
+            background_color: Some(styles.hidden),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            highlights(&spans, &styles),
+            [(0..2, hidden), (2..4, hidden), (4..6, hidden)]
+        );
+    }
 
     #[test]
     fn a_link_in_bold_is_bold_and_link_colored() {
@@ -129,6 +198,7 @@ mod tests {
                 ..Default::default()
             },
             link,
+            ..base()
         };
         let bold = style(&SpanKind::Bold, &styles);
         let spans = [
@@ -168,6 +238,7 @@ mod tests {
                 color: Some(red()),
                 ..Default::default()
             },
+            ..base()
         };
         let span = |range, kind| Span { range, kind };
         let spans = [
@@ -198,6 +269,7 @@ mod tests {
                 color: Some(red()),
                 ..Default::default()
             },
+            ..base()
         };
         let span = |range, kind| Span { range, kind };
         let spans = [

@@ -10,7 +10,7 @@ use super::glyph::{Glyph, Metrics};
 use super::schedule_refresh;
 
 /// Maximum distinct system-font emoji kept in memory (and GPU atlas tiles).
-const MAX_GLYPHS: usize = 512;
+const MAX_GLYPHS: usize = 96;
 
 /// Emoji loaded so far from the system color emoji font, loaded and rasterized
 /// off the main thread with bounded eviction.
@@ -37,9 +37,16 @@ enum Raster {
 
 impl Global for Emoji {}
 
+struct FontRequested;
+impl Global for FontRequested {}
+
 /// Finds the emoji font off the main thread. Until it's found, emoji draw
 /// as plain text.
 pub fn init(cx: &mut App) {
+    if cx.has_global::<FontRequested>() {
+        return;
+    }
+    cx.set_global(FontRequested);
     let font = cx.background_executor().spawn(async { EmojiFont::find() });
     cx.spawn(async move |cx| {
         let Some(font) = font.await else {
@@ -78,7 +85,10 @@ pub fn metrics_for_size(emoji: &str, em_px: f32, cx: &mut App) -> Option<Metrics
 }
 
 fn metrics_internal(emoji: &str, em_px: Option<f32>, cx: &mut App) -> Option<Metrics> {
-    let store = cx.try_global::<Emoji>()?;
+    let Some(store) = cx.try_global::<Emoji>() else {
+        init(cx);
+        return None;
+    };
     match store.glyphs.get(emoji) {
         Some(GlyphEntry::Loaded { glyph, .. }) => Some(glyph.metrics),
         Some(GlyphEntry::Pending | GlyphEntry::Missing) => None,
@@ -94,7 +104,10 @@ fn metrics_internal(emoji: &str, em_px: Option<f32>, cx: &mut App) -> Option<Met
 /// main thread on a cache miss and refreshes once ready.
 pub fn image(emoji: &str, width: u32, height: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
     let size = (width.max(1), height.max(1));
-    let store = cx.try_global::<Emoji>()?;
+    let Some(store) = cx.try_global::<Emoji>() else {
+        init(cx);
+        return None;
+    };
     match store.glyphs.get(emoji) {
         Some(GlyphEntry::Loaded { glyph, images }) => {
             if let Some((_, raster)) = images.iter().find(|(s, _)| *s == size) {
@@ -132,7 +145,7 @@ fn load_async(
     let task = cx.background_executor().spawn(async move {
         let mut shaper = ShapeContext::new();
         let mut scaler = ScaleContext::new();
-        let glyph = Glyph::load((*font).as_ref(), &mut shaper, &mut scaler, &key)?;
+        let glyph = font.with_font(|face| Glyph::load(face, &mut shaper, &mut scaler, &key))?;
         let initial_size = exact_size.or_else(|| {
             let em_px = em_px?;
             let w = (glyph.metrics.width * em_px).round();

@@ -340,6 +340,20 @@ impl LiveKitRoom {
             .publisher
             .write_frame(track, rtp_time, data, permission);
     }
+
+    /// Decrypts a received E2EE video frame on the caller's worker thread so
+    /// large keyframe bursts never stall audio/signaling in `room::driver`.
+    /// Returns `Ok(None)` when E2EE is disabled, `Ok(Some(plain))` on success,
+    /// or `Err(())` when decryption failed.
+    pub fn decrypt_video(&self, codec: Codec, data: &[u8]) -> Result<Option<bytes::Bytes>, ()> {
+        match &self.shared.e2ee {
+            Some(cryptor) => cryptor
+                .decrypt(codec, data)
+                .map(|plain| Some(bytes::Bytes::from(plain)))
+                .ok_or(()),
+            None => Ok(None),
+        }
+    }
     pub fn request_keyframe(&self, mid: Mid) {
         if let Ok(st) = self.shared.state.try_read() {
             st.subscriber.request_keyframe(mid);

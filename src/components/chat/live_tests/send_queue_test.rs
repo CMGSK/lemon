@@ -56,12 +56,12 @@ fn queued_messages_survive_switching_channels() {
             init(cx);
             emoji::init(cx);
             crate::settings::AppSettings::init(cx);
-            let (window, main) = open_window(WindowOptions::default(), cx, |window, cx| {
+            let window_task = open_window(WindowOptions::default(), cx, move |window, cx| {
                 let sign_out = cx.new(|cx| SignOutButton::new(cx));
                 cx.new(|cx| MainView::new(&auth, sign_out, window, cx))
-            })
-            .unwrap();
+            });
             cx.spawn(async move |cx| {
+                let (window, main) = window_task.await.unwrap();
                 let timeout = cx.background_executor().timer(Duration::from_secs(10));
                 let scenario = run_scenario(window, &main, &path, &mut requests, cx);
                 let outcome = match futures::future::select(
@@ -110,6 +110,7 @@ async fn run_scenario(
     submit("second follow-up", None, window, main, cx)?;
     let alpha = cx.update(|cx| active_chat(main, cx).downgrade());
     select_channel("20", "beta", main, cx);
+    cx.update(|cx| main.update(cx, |main, _| main.evict_cached_chats_for_test()));
     submit("other channel", None, window, main, cx)?;
     submit("other follow-up", None, window, main, cx)?;
 
@@ -164,6 +165,7 @@ fn select_channel(id: &str, name: &'static str, main: &Entity<MainView>, cx: &mu
         kind: ChannelKind::Text,
         name: name.into(),
         bitrate: None,
+        overwrites: std::sync::Arc::default(),
     };
     cx.update(|cx| {
         main.update(cx, |main, cx| main.select_channel_for_test(channel, cx));

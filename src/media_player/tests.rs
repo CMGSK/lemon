@@ -14,6 +14,18 @@ use super::state::{Event, Playback, PlayerState};
 
 const SIZE: (u32, u32) = (160, 90);
 
+#[gpui_kit::test]
+fn clips_share_one_background_plugin_scan(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        assert_eq!(super::video_support(cx), None);
+        assert_eq!(super::video_support(cx), None);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(super::video_support(cx), Some(super::available()));
+    });
+}
+
 /// A one second 320x180 mp4 with a sine tone.
 fn clip(dir: &Path) -> String {
     let path = dir.join("clip.mp4");
@@ -27,6 +39,28 @@ fn clip(dir: &Path) -> String {
         ])
         .args(["-f", "lavfi", "-i", "sine=duration=1"])
         .args(["-c:v", "mpeg4", "-c:a", "aac", "-shortest"])
+        .arg(&path)
+        .status()
+        .expect("run ffmpeg from the dev shell");
+    assert!(status.success(), "ffmpeg failed");
+    gst::glib::filename_to_uri(&path, None)
+        .expect("file uri")
+        .into()
+}
+
+/// A one second 320x180 VP9 WebM with an alpha channel, like animated
+/// stickers: decodes to a format the VA-API scaler refuses.
+fn transparent_clip(dir: &Path) -> String {
+    let path = dir.join("clip.webm");
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=320x180:rate=30",
+        ])
+        .args(["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p"])
         .arg(&path)
         .status()
         .expect("run ffmpeg from the dev shell");
@@ -77,6 +111,7 @@ fn deliver(player: &mut Player, signal: Signal) -> Option<Frame> {
         Signal::Opened { result, size } => player.finish_open(result, size),
         Signal::Frame => return player.take_frame(),
         Signal::Settled => player.settled(),
+        Signal::NeedsCpu => player.fall_back_to_cpu(),
         Signal::Event(event) => player.handle(event),
     }
     None
@@ -301,4 +336,32 @@ async fn pausing_while_opening_holds_the_pipeline_once_ready() {
     }
     assert!(opened, "pipeline did not finish opening");
     assert!(matches!(player.state(), PlayerState::Paused(_)));
+}
+
+#[tokio::test]
+async fn a_transparent_webm_plays_instead_of_failing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (player, signals) = open(transparent_clip(dir.path()), Playback::Watch);
+
+    let run = play(player, signals, Duration::from_secs(10), |states| {
+        matches!(
+            states.last(),
+            Some(PlayerState::Ended | PlayerState::Failed(_))
+        )
+    })
+    .await;
+
+    assert_eq!(
+        run.states.last(),
+        Some(&PlayerState::Ended),
+        "states: {:?}",
+        run.states
+    );
+    let pixels = (SIZE.0 * SIZE.1 * 4) as usize;
+    assert!(!run.frames.is_empty());
+    assert!(
+        run.frames
+            .iter()
+            .all(|&frame| frame == (SIZE.0, SIZE.1, pixels))
+    );
 }

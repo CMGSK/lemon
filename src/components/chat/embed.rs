@@ -1,15 +1,18 @@
+use std::sync::Arc;
+
 use gpui_kit::SharedString;
 
 use super::clip::{Clip, Playback};
 use super::picture::{Frame, Picture, Source};
 use super::timeline::time_label;
 use crate::api::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
-use crate::markup::{Block, Rich, blocks, inline, link};
+use crate::markup::{Document, Reader, Rich, inline, link};
 
 /// The attachment box, so a link to a picture shows like the picture.
 const MEDIA: Frame = Frame::Fit(400, 300);
-/// The card's 432px less its border: media runs edge to edge.
-const CARD_WIDTH: u32 = 430;
+/// The card's 432px less 12px of padding each side: media sits inside the
+/// padding.
+const CARD_WIDTH: u32 = 408;
 const CARD_MEDIA: Frame = Frame::Fit(CARD_WIDTH, 340);
 /// Gallery cells sit 2px apart.
 const GALLERY_CELL: Frame = Frame::Fill((CARD_WIDTH - 2) / 2, 160);
@@ -29,7 +32,7 @@ pub enum EmbedView {
     Media(Picture),
     /// A gifv without text, looping in place.
     Clip(Clip),
-    Card(Box<Card>),
+    Card(Arc<Card>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,7 +41,7 @@ pub struct Card {
     pub site: Option<Site>,
     pub author: Option<Byline>,
     pub title: Option<SharedString>,
-    pub description: Vec<Block>,
+    pub description: Document,
     /// Rows of fields, several to a row when they are inline.
     pub fields: Vec<Vec<Field>>,
     pub thumbnail: Option<Picture>,
@@ -103,6 +106,25 @@ pub fn views(embeds: &[Embed]) -> Vec<EmbedView> {
         .collect()
 }
 
+/// How many `EmbedView`s [`views`] would produce, without parsing markdown or
+/// allocating cards.
+pub fn view_count(embeds: &[Embed]) -> usize {
+    embeds
+        .iter()
+        .enumerate()
+        .filter(|(index, embed)| !embeds[..*index].iter().any(|other| same_url(other, embed)))
+        .filter(|(_, embed)| {
+            if has_text(embed) {
+                return true;
+            }
+            match media_only(embed) {
+                Some(media) => picture(media, MEDIA).is_some(),
+                None => embed.video.is_some(),
+            }
+        })
+        .count()
+}
+
 /// Whether `content` is just a link whose embed shows it as a picture, so
 /// the link itself need not show.
 pub fn replaces_text(content: &str, embeds: &[Embed]) -> bool {
@@ -134,7 +156,7 @@ impl EmbedView {
             .chain(&card.thumbnail)
             .collect(),
         };
-        pictures.iter().any(|picture| picture.animated.is_some())
+        pictures.iter().any(|picture| picture.animated)
     }
 }
 
@@ -149,7 +171,7 @@ fn view<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Opti
         }
         embed.video.as_ref()?;
     }
-    Some(EmbedView::Card(Box::new(card(embed, siblings))))
+    Some(EmbedView::Card(Arc::new(card(embed, siblings))))
 }
 
 /// Fluxer's `hasRichEmbedContent`.
@@ -184,12 +206,6 @@ fn card<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Card
         .map(|provider| Site {
             name: provider.name.clone().into(),
             url: provider.url.clone().map(Into::into),
-        })
-        .or_else(|| {
-            url.and_then(link::host).map(|host| Site {
-                name: host.to_owned().into(),
-                url: None,
-            })
         });
     let author = embed
         .author
@@ -218,7 +234,11 @@ fn card<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Card
         site,
         author,
         title: embed.title.clone().map(Into::into),
-        description: embed.description.as_deref().map(blocks).unwrap_or_default(),
+        description: embed
+            .description
+            .as_deref()
+            .map(|text| Document::new(text, &Reader::local()))
+            .unwrap_or_default(),
         fields: fields(&embed.fields),
         thumbnail,
         media,
@@ -439,24 +459,24 @@ mod tests {
         assert_eq!(views.len(), 1);
         let card = card(&views[0]);
         assert_eq!(card.url.as_deref(), Some("https://x.com/ann/status/1"));
-        assert_eq!(
-            card.site.as_ref().map(|site| site.name.as_ref()),
-            Some("x.com")
-        );
+        // No provider: the link above the card already names the site.
+        assert_eq!(card.site, None);
         let author = card.author.as_ref().expect("author");
         assert_eq!(
             (author.name.as_ref(), author.url.as_deref()),
             ("Ann (@ann)", Some("https://x.com/ann"))
         );
         assert_eq!(
-            author.icon.as_ref().map(|icon| icon.still.as_ref()),
+            author
+                .icon
+                .as_ref()
+                .map(|icon| icon.thumbnail(2., false))
+                .as_deref(),
             Some("https://media.test/ann.jpg?format=webp&width=40&height=40&animated=false")
         );
         assert_eq!(card.title, None);
 
-        let [Block::Paragraph(description)] = card.description.as_slice() else {
-            panic!("expected one paragraph: {:?}", card.description);
-        };
+        let description = card.description.paragraph().expect("one paragraph");
         assert_eq!(
             description.text,
             "Four more years. t.co/bAJE6Vom\n\n💬 47.0K"
@@ -471,15 +491,15 @@ mod tests {
         let Some(CardMedia::Gallery(gallery)) = &card.media else {
             panic!("expected a gallery: {:?}", card.media);
         };
-        let stills: Vec<&str> = gallery
+        let stills: Vec<_> = gallery
             .iter()
-            .map(|picture| picture.still.as_ref())
+            .map(|picture| picture.thumbnail(2., false).to_string())
             .collect();
         assert_eq!(
             stills,
             [
                 "https://media.test/1.jpg?format=webp&width=480&height=320&animated=false",
-                "https://media.test/2.jpg?format=webp&width=428&height=428&animated=false",
+                "https://media.test/2.jpg?format=webp&width=406&height=406&animated=false",
             ]
         );
         assert_eq!(card.thumbnail, None);
@@ -514,8 +534,8 @@ mod tests {
             gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(225.))
         );
         assert_eq!(
-            clip.still.animated.as_deref(),
-            Some("https://media.test/cat?width=800&height=450&animated=true")
+            clip.still.thumbnail(2., true),
+            "https://media.test/cat?width=400&height=225&animated=true"
         );
         assert!(views[0].animates());
         assert!(replaces_text(" https://tenor.test/view/cat-1/ ", &embeds));
@@ -558,7 +578,7 @@ mod tests {
             panic!("expected a video to open: {:?}", card.media);
         };
         assert_eq!(url, "https://yt.test/watch?v=1");
-        assert_eq!(still.still, "https://i.yt.test/1.jpg");
+        assert_eq!(still.thumbnail(1., false), "https://i.yt.test/1.jpg");
         assert!(!views[0].animates());
         assert!(!replaces_text("https://yt.test/watch?v=1", &embeds));
     }
@@ -587,8 +607,8 @@ mod tests {
         assert_eq!(clip.url, "https://media.test/2.mp4");
         assert_eq!(clip.page.as_deref(), Some(post));
         assert_eq!(
-            clip.still.still,
-            "https://media.test/2.jpg?format=webp&width=860&height=484&animated=false"
+            clip.still.thumbnail(2., false),
+            "https://media.test/2.jpg?format=webp&width=816&height=458&animated=false"
         );
         assert!(!views[0].animates());
     }

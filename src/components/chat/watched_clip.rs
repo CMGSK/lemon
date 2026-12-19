@@ -60,9 +60,9 @@ impl RenderOnce for WatchedClip {
             (false, None) => div().into_any_element(),
         };
         let page = self.stage.page.clone();
-        let controls = ClipControls::new(self.stage);
+        let controls = ClipControls::new(self.stage, self.size.width);
         let overlay = match &state {
-            PlayerState::Idle | PlayerState::Ended => play_overlay().into_any_element(),
+            PlayerState::Idle | PlayerState::Ended => play_overlay(cx).into_any_element(),
             PlayerState::Loading(None) => loading().into_any_element(),
             // A refill mid-play keeps the controls, so a drag along them goes on.
             PlayerState::Loading(Some(_)) => div()
@@ -76,6 +76,7 @@ impl RenderOnce for WatchedClip {
             PlayerState::Failed(_) => ClipFailure::new(page).into_any_element(),
         };
         let failed = matches!(state, PlayerState::Failed(_));
+        let hover_player = player.clone();
         div()
             .id(self.id)
             .group(GROUP)
@@ -85,6 +86,9 @@ impl RenderOnce for WatchedClip {
             .flex_none()
             .overflow_hidden()
             .bg(black())
+            .on_hover(move |&hovered, _, cx| {
+                hover_player.update(cx, |player, cx| player.set_controls_hovered(hovered, cx));
+            })
             .when(!failed, |this| {
                 this.cursor_pointer()
                     .on_click(move |_, _, cx| player.update(cx, |player, cx| player.toggle(cx)))

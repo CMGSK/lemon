@@ -16,9 +16,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::http_client::{AsyncBody, HttpClient, Response};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Bounds, Context, HeadlessAppContext, IntoElement, ParentElement as _, Render,
-    RenderOnce as _, SharedString, Styled as _, Window, WindowBounds, WindowOptions, assets, div,
-    init, open_window, platform, px, size,
+    AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElement as _, Render,
+    RenderOnce as _, SharedString, Styled as _, Window, assets, div, init, platform, px, size,
 };
 use serde_json::json;
 
@@ -348,6 +347,10 @@ fn bench_overlapping_highlights() -> f64 {
             color: Some(gpui_kit::red()),
             ..Default::default()
         },
+        code: gpui_kit::HighlightStyle::default(),
+        timestamp: gpui_kit::HighlightStyle::default(),
+        shown: gpui_kit::HighlightStyle::default(),
+        hidden: gpui_kit::black(),
     };
     let mut spans = Vec::with_capacity(120);
     for i in 0..40 {
@@ -409,6 +412,7 @@ fn emoji_text_render_benchmark() {
     cx.update(|cx| {
         cx.set_http_client(Arc::new(MemoryEmojiCdn));
         init(cx);
+        crate::settings::AppSettings::default().install(cx);
         emoji::init(cx);
         emoji::set_cdn(Some("https://bench.local"), cx);
         fonts::init(cx);
@@ -430,30 +434,21 @@ fn emoji_text_render_benchmark() {
 
     let workload = Workload::build();
     let elements_per_frame = workload.total_elements();
-    let (handle, view) = cx
-        .update(|cx| {
-            open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Default::default(),
-                        size: size(px(1280.), px(900.)),
-                    })),
-                    focus: false,
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| BenchView {
-                        workload,
-                        tick: 0,
-                        measure_render_only: false,
-                        last_render_only_us: 0.0,
-                    })
-                },
-            )
+    let mut view_slot = None;
+    let handle: gpui_kit::AnyWindowHandle = cx
+        .open_window(size(px(1280.), px(900.)), |window, cx| {
+            let view = cx.new(|_| BenchView {
+                workload,
+                tick: 0,
+                measure_render_only: false,
+                last_render_only_us: 0.0,
+            });
+            view_slot = Some(view.clone());
+            cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
         })
-        .expect("open headless window");
+        .expect("open headless window")
+        .into();
+    let view = view_slot.expect("bench view created");
 
     // Cold frame #1: full Render -> prepaint -> layout -> paint -> GPU upload.
     // On master, this synchronously runs Swash shaping, PNG strike decode,

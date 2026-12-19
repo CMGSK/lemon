@@ -55,6 +55,11 @@ impl MakeUpGain {
         }
     }
 
+    /// The gain the last block ended on.
+    pub fn gain(&self) -> f32 {
+        self.gain
+    }
+
     /// Resets learned speech level and gain (e.g. after switching microphones).
     pub fn reset(&mut self) {
         self.speech_power = TARGET_POWER;

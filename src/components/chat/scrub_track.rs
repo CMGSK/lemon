@@ -2,16 +2,21 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::design::tokens::Tokens;
 
 const TRACK: Pixels = px(3.);
 /// Thicker under the pointer and while held, easier to aim at.
-const TRACK_ACTIVE: Pixels = px(8.);
+const TRACK_ACTIVE: Pixels = px(5.);
+/// The knob at the fill's end, shown while the track is active.
+const KNOB: Pixels = px(12.);
 
 type ScrubHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 type HoldHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// A flat bar, filled to a fraction, that follows a press and the drag after
+/// A rounded rail, filled in the accent to a fraction, that follows a press and the drag after
 /// it, wherever the pointer goes until the button lifts.
 #[derive(IntoElement)]
 pub struct ScrubTrack {
@@ -53,6 +58,7 @@ impl RenderOnce for ScrubTrack {
         );
         let holding = *held.read(cx);
         let active = holding || *hovered.read(cx);
+        let accent = Tokens::get(cx).accent;
         let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
         let measured = bounds.clone();
         let grip = Grip {
@@ -95,10 +101,32 @@ impl RenderOnce for ScrubTrack {
             )
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .h(if active { TRACK_ACTIVE } else { TRACK })
-                    .bg(white().opacity(0.3))
-                    .child(div().h_full().w(relative(self.filled)).bg(white())),
+                    .rounded_full()
+                    .bg(white().opacity(0.25))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(self.filled))
+                            .rounded_full()
+                            .bg(accent),
+                    )
+                    .when(active, |rail| {
+                        rail.child(
+                            div()
+                                .absolute()
+                                .top(relative(0.5))
+                                .left(relative(self.filled))
+                                .mt(-KNOB / 2.)
+                                .ml(-KNOB / 2.)
+                                .size(KNOB)
+                                .rounded_full()
+                                .bg(white())
+                                .shadow_md(),
+                        )
+                    }),
             )
     }
 }

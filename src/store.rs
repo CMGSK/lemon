@@ -129,11 +129,13 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 mod tests {
     use std::str::FromStr as _;
 
-    use gpui_kit::component::ThemeMode;
-
     use super::*;
+    use crate::design::tokens::{
+        AvatarShape, CustomPalette, CustomTheme, DarkTheme, LightTheme, Mode,
+    };
     use crate::link_rewrite::{LinkSettings, Replacement};
-    use crate::settings::{AudioSettings, DeviceSettings};
+    use crate::settings::{AudioSettings, DeviceSettings, LastChat, ThemeChoice};
+    use crate::voice::{Encoder, FrameRate, Resolution, StreamQuality};
 
     fn run<T>(future: impl Future<Output = T>) -> T {
         tokio::runtime::Runtime::new()
@@ -196,18 +198,74 @@ mod tests {
             assert_eq!(store.settings().await.expect("read"), Settings::default());
 
             let settings = Settings {
-                theme: ThemeMode::Light,
+                theme: ThemeChoice::Light,
+                system: Mode::default(),
+                dark_theme: DarkTheme::GruvboxHard,
+                light_theme: LightTheme::GruvboxSoft,
+                custom_themes: vec![CustomTheme {
+                    id: "catppuccin-mocha".into(),
+                    name: "Catppuccin Mocha".into(),
+                    appearance: Mode::Dark,
+                    source: Some("Catppuccin.catppuccin-vsc".into()),
+                    palette: CustomPalette {
+                        window: 0x11111b,
+                        sheet: 0x1e1e2e,
+                        raised: 0x181825,
+                        well: 0x11111b,
+                        capsule: 0x313244,
+                        ink: 0xcdd6f4,
+                        ink_muted: 0xa6adc8,
+                        ink_faint: 0x6c7086,
+                        accent: 0xcba6f7,
+                        online: 0xa6e3a1,
+                        idle: 0xf9e2af,
+                        danger: 0xf38ba8,
+                        link: 0x89b4fa,
+                    },
+                }],
+                active_dark_custom: Some("catppuccin-mocha".into()),
+                active_light_custom: None,
+                lemon: true,
+                glass: false,
+                corner_radius: 0,
+                avatar_shape: AvatarShape::Circle,
+                smooth_scroll: false,
+                animations: false,
+                sidebar_width: 320,
+                members_open: false,
+                metrics: true,
                 audio: AudioSettings {
                     input: DeviceSettings {
                         device: Some("Headset".into()),
                         volume: 150,
                     },
                     output: DeviceSettings::default(),
+                    noise_suppression: crate::voice::NoiseSuppression::Strong,
+                    users: [(
+                        "u2".to_owned(),
+                        crate::voice::UserAudio {
+                            volume: 140,
+                            muted: false,
+                        },
+                    )]
+                    .into_iter()
+                    .collect(),
+                },
+                stream: StreamQuality {
+                    resolution: Resolution::P1440,
+                    frame_rate: FrameRate::Fps120,
+                    encoder: Encoder::Av1,
                 },
                 links: LinkSettings {
                     twitter: Replacement::Preset("fxtwitter.com".into()),
                     tiktok: Replacement::Custom("tnktok.com".into()),
                 },
+                last_chat: Some(LastChat {
+                    instance: "https://chat.example".into(),
+                    user_id: "u1".into(),
+                    guild_id: "g1".into(),
+                    channel_id: "c1".into(),
+                }),
             };
             store.save_settings(&settings).await.expect("save settings");
             let saved = session("flx_a");

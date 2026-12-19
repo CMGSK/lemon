@@ -325,6 +325,7 @@ fn devices_recover_after_pipewire_restart() {
         100,
         crate::voice::lifecycle::MicrophoneGate::new(true),
         Default::default(),
+        Default::default(),
     )
     .unwrap();
     let wait = |ready| {

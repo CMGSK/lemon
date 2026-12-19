@@ -1,11 +1,8 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -13,34 +10,48 @@ use super::author_line::AuthorLine;
 use super::clip_frame::ClipFrame;
 use super::embed::EmbedView;
 use super::embed_card::EmbedCard;
-use super::picture_frame::{ImagePreview, ImagePreviewHandler, PictureFrame};
+use super::image_preview::{ImagePreview, ImagePreviewHandler};
+use super::picture_frame::PictureFrame;
+use super::row_motion::Pose;
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
-use crate::components::ClickHandler;
 use crate::components::context_menu::{UserMenu, message_menu};
-use crate::components::emoji_text::EmojiText;
+use crate::components::markdown::Markdown;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
+use crate::components::{ClickHandler, HoverHandler};
+use crate::design::button;
+use crate::design::motion;
+use crate::design::tokens::{Radius, Tokens};
 
-type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+/// The avatar, and the gutter follow-ups keep free under it.
+const AVATAR: f32 = 36.;
+/// Horizontal content inset inside the full-width row.
+const PAD_X: f32 = 16.;
 
 #[derive(IntoElement)]
 pub struct MessageRow {
     id: ElementId,
+    /// Where the message reads among the others, for a drag that selects text across them.
+    order: u64,
     author: Author,
     time: SharedString,
     body: Option<Body>,
     source_text: SharedString,
-    attachments: Vec<Attachment>,
-    embeds: Vec<EmbedView>,
+    attachments: Arc<[Attachment]>,
+    embeds: Arc<[EmbedView]>,
     status: Status,
     continues_group: bool,
     mentioned: bool,
     on_retry: Option<ClickHandler>,
     playing: bool,
+    /// Paints the hover state. The row never reads hover itself: its owner
+    /// tracks it from the hover listener, which the wheel never hides.
+    highlighted: bool,
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
     on_profile: Option<ProfileHandler>,
-    user_menu: UserMenu,
+    /// Where its send motions stand: the text firming, the failure fading in.
+    pose: Pose,
 }
 
 enum Status {
@@ -50,22 +61,22 @@ enum Status {
 }
 
 impl MessageRow {
-    pub fn new(entry: &Entry, continues_group: bool, user_menu: UserMenu) -> Self {
-        // A row's index can change when history is loaded or another message is removed.
-        // Keep the open menu attached to the message that was right-clicked.
-        let (kind, key, status) = match &entry.delivery {
-            Delivery::Sent(id) => ("message", id.as_str(), Status::Sent),
-            Delivery::Sending(nonce) => ("pending-message", nonce.as_str(), Status::Sending),
-            Delivery::Failed { nonce, error } => (
-                "pending-message",
-                nonce.as_str(),
-                Status::Failed(error.clone()),
-            ),
+    pub fn new(entry: &Entry, continues_group: bool) -> Self {
+        let status = match &entry.delivery {
+            Delivery::Sent(_) => Status::Sent,
+            Delivery::Sending(_) => Status::Sending,
+            Delivery::Failed { error, .. } => Status::Failed(error.clone()),
         };
         Self {
-            id: format!("{kind}-{key}").into(),
+            id: entry.group.clone().into(),
+            order: entry.order,
             author: entry.author.clone(),
-            time: entry.time_label.clone(),
+            // A follow-up shows its time beside a header that names the day.
+            time: if continues_group {
+                entry.clock.clone()
+            } else {
+                entry.header_stamp()
+            },
             body: entry.body.clone(),
             source_text: entry.source_text.clone(),
             attachments: entry.attachments.clone(),
@@ -75,10 +86,11 @@ impl MessageRow {
             mentioned: false,
             on_retry: None,
             playing: false,
+            highlighted: false,
             on_hover: None,
             on_image_preview: None,
             on_profile: None,
-            user_menu,
+            pose: Pose::SETTLED,
         }
     }
 
@@ -89,6 +101,16 @@ impl MessageRow {
 
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
+        self
+    }
+
+    pub fn pose(mut self, pose: Pose) -> Self {
+        self.pose = pose;
+        self
+    }
+
+    pub fn highlighted(mut self, highlighted: bool) -> Self {
+        self.highlighted = highlighted;
         self
     }
 
@@ -119,42 +141,48 @@ impl MessageRow {
 
 impl RenderOnce for MessageRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
+        let t = Tokens::get(cx);
+        let (ink, faint, muted, danger) = (t.ink, t.ink_faint, t.ink_muted, t.danger);
+        let (hover, wash, accent) = (t.hover, t.accent_wash, t.accent);
+        let highlighted = self.highlighted;
 
-        let gutter = div()
-            .w_10()
-            .flex_none()
-            // `--message-avatar-align-offset`: centred on the first two lines.
-            .mt(px(2.))
-            .when(!self.continues_group, |this| {
-                let Author { name, avatar, .. } = self.author.clone();
-                let avatar = div()
-                    .id("author-avatar")
-                    .child(UserAvatar::new(name, avatar).playing(self.playing));
-                this.child(match self.on_profile.clone() {
-                    Some(on_profile) => self
-                        .user_menu
-                        .attach(
-                            opens_profile(avatar, self.author.clone(), on_profile),
-                            &self.author,
-                        )
-                        .into_any_element(),
-                    None => avatar.into_any_element(),
-                })
-            });
+        let gutter = div().w(px(AVATAR)).flex_none().map(|gutter| {
+            if self.continues_group {
+                // A follow-up shows its time where the avatar would be, on hover.
+                return gutter
+                    .pt(px(4.))
+                    .text_size(px(10.5))
+                    .text_color(faint)
+                    .opacity(if highlighted { 1. } else { 0. })
+                    .child(self.time.clone());
+            }
+            let Author { name, avatar, .. } = self.author.clone();
+            let avatar = div().id("author-avatar").child(
+                UserAvatar::new(name, avatar)
+                    .size(px(AVATAR))
+                    .playing(self.playing),
+            );
+            gutter.pt(px(2.)).child(match self.on_profile.clone() {
+                Some(on_profile) => UserMenu::attach(
+                    opens_profile(avatar, self.author.clone(), on_profile),
+                    &self.author,
+                )
+                .into_any_element(),
+                None => avatar.into_any_element(),
+            })
+        });
 
-        let header =
-            AuthorLine::new(self.author, self.time, self.user_menu).on_profile(self.on_profile);
+        let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile);
 
-        // Fluxer's `.messageText`: 1rem, with `.markup`'s 1.5 line height.
-        let body_text = || div().text_base().line_height(relative(1.5)).pb(px(1.));
+        let body_text = || div().text_size(px(14.5)).line_height(relative(1.4));
         let body = self.body.map(|body| match body {
             Body::Text(content) => body_text()
-                .when(matches!(self.status, Status::Sending), |this| {
-                    this.text_color(muted)
+                .text_color(match self.status {
+                    Status::Sending => faint,
+                    Status::Sent => motion::mix(faint, ink.opacity(0.88), self.pose.settle),
+                    Status::Failed(_) => ink.opacity(0.88),
                 })
-                .child(EmojiText::message("content", content)),
+                .child(Markdown::message("content", content).selectable(self.order)),
             Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
         });
 
@@ -165,34 +193,40 @@ impl RenderOnce for MessageRow {
                 .with_message_menu(self.source_text.clone())
                 .into_any_element()
         };
-        let attachments = (!self.attachments.is_empty()).then(|| {
-            v_flex().gap_1().py_1().items_start().children(
-                self.attachments.into_iter().enumerate().map(
-                    |(index, attachment)| match attachment {
-                        Attachment::Image(picture) => frame(("attachment", index), picture),
-                        Attachment::Clip(clip) => {
-                            ClipFrame::new(("attachment", index), clip).into_any_element()
-                        }
-                        Attachment::File { name, size, url } => {
-                            render_file(index, name, size, url, cx)
-                        }
-                    },
-                ),
-            )
-        });
+        let attachments =
+            (!self.attachments.is_empty()).then(|| {
+                v_flex().gap_1().py_1().items_start().children(
+                    self.attachments.iter().enumerate().map(
+                        |(index, attachment)| match attachment {
+                            Attachment::Image(picture) => {
+                                frame(("attachment", index), picture.clone())
+                            }
+                            Attachment::Clip(clip) => {
+                                ClipFrame::new(("attachment", index), clip.clone())
+                                    .on_preview(self.on_image_preview.clone())
+                                    .into_any_element()
+                            }
+                            Attachment::File { name, size, url } => {
+                                render_file(index, name.clone(), size.clone(), url.clone(), cx)
+                            }
+                        },
+                    ),
+                )
+            });
 
         let embeds = (!self.embeds.is_empty()).then(|| {
             v_flex().w_full().gap_1().py_1().items_start().children(
                 self.embeds
-                    .into_iter()
+                    .iter()
                     .enumerate()
                     .map(|(index, embed)| match embed {
-                        EmbedView::Media(picture) => frame(("embed", index), picture),
-                        EmbedView::Clip(clip) => ClipFrame::new(("embed", index), clip)
+                        EmbedView::Media(picture) => frame(("embed", index), picture.clone()),
+                        EmbedView::Clip(clip) => ClipFrame::new(("embed", index), clip.clone())
                             .playing(self.playing)
+                            .on_preview(self.on_image_preview.clone())
                             .into_any_element(),
                         EmbedView::Card(card) => {
-                            EmbedCard::new(("embed", index), *card, self.source_text.clone())
+                            EmbedCard::new(("embed", index), card.clone(), self.source_text.clone())
                                 .playing(self.playing)
                                 .on_preview(self.on_image_preview.clone())
                                 .into_any_element()
@@ -206,14 +240,15 @@ impl RenderOnce for MessageRow {
                 h_flex()
                     .gap_2()
                     .text_xs()
-                    .text_color(theme.danger)
+                    .text_color(danger)
+                    .opacity(self.pose.fail)
                     .child(format!("Couldn't send. {error}"))
                     .when_some(self.on_retry, |this, on_retry| {
                         this.child(
-                            Button::new(self.id.clone())
-                                .ghost()
-                                .xsmall()
-                                .label("Retry")
+                            button::raised(self.id.clone(), "Retry", cx)
+                                .h(px(22.))
+                                .px(px(8.))
+                                .text_size(px(11.5))
                                 .on_click(on_retry),
                         )
                     }),
@@ -221,46 +256,49 @@ impl RenderOnce for MessageRow {
             Status::Sent | Status::Sending => None,
         };
 
-        let mention = Hsla::from(rgb(0xeac532));
-        let (background, hovered) = match self.mentioned {
-            true => (mention.opacity(0.1), mention.opacity(0.14)),
-            false => (transparent_black(), theme.muted.opacity(0.4)),
-        };
-        let bar = self.mentioned.then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(rems(0.125))
-                .bg(mention)
-        });
-
         let row = h_flex()
             .id(self.id)
             .relative()
             .w_full()
             .items_start()
-            .gap_3()
-            .px_4()
-            .py_0p5()
-            .when(!self.continues_group, |this| this.mt_4())
-            .bg(background)
-            .hover(|this| this.bg(hovered))
-            .children(bar)
+            .gap(px(12.))
+            .px(px(PAD_X))
+            .py(px(2.))
+            .when(!self.continues_group, |this| this.pt(px(4.)))
+            .map(|this| match self.mentioned {
+                true => this
+                    .bg(if highlighted {
+                        accent.opacity(0.18)
+                    } else {
+                        wash
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .w(px(2.))
+                            .bg(accent),
+                    ),
+                false => this.when(highlighted, |this| this.bg(hover)),
+            })
             .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
             .child(gutter)
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap(px(1.))
                     .when(!self.continues_group, |this| this.child(header))
                     .children(body)
                     .children(attachments)
                     .children(embeds)
                     .children(failure),
             );
-        message_menu(row, self.source_text)
+        div()
+            .when(!self.continues_group, |this| this.mt(px(8.)))
+            .child(message_menu(row, self.source_text))
     }
 }
 
@@ -271,26 +309,27 @@ fn render_file(
     url: Option<SharedString>,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
+    let t = Tokens::get(cx);
+    let hover = t.hover;
     h_flex()
         .id(("attachment", index))
-        .gap_2()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.muted.opacity(0.4))
-        .child(Icon::new(IconName::File).text_color(theme.muted_foreground))
-        .child(div().text_sm().child(name))
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(t.radius(Radius::Control))
+        .bg(t.well)
+        .shadow(vec![t.edge()])
+        .child(Icon::new(IconName::File).text_color(t.ink_faint))
+        .child(div().text_size(px(13.)).text_color(t.ink).child(name))
         .child(
             div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
+                .text_size(px(11.5))
+                .text_color(t.ink_faint)
                 .child(size),
         )
         .when_some(url, |this, url| {
             this.cursor_pointer()
+                .hover(move |this| this.bg(hover))
                 .on_click(move |_, _, cx| cx.open_url(&url))
         })
         .into_any_element()

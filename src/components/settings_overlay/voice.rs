@@ -2,31 +2,107 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Sizable as _, Size,
-    button::Button,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
-    setting::{SettingField, SettingGroup, SettingItem, SettingPage},
 };
 use gpui_kit::*;
 
-use super::FIELD_WIDTH;
-use super::slider_field::slider_field;
+use super::layout::{
+    dropdown, field, field_button, field_slot, matches_query, reset_button, row, section,
+};
+use super::mic_test::MicTestControl;
+use super::slider_field::{SliderSpec, slider_field};
+use crate::design::segmented::segmented;
+use crate::design::surface::Tip as _;
 use crate::runtime::RUNTIME;
 use crate::settings::{AppSettings, DeviceSettings};
-use crate::voice::AudioDevices;
+use crate::voice::{AudioDevices, NoiseSuppression};
 
-const TITLE: &str = "Voice and Video";
+pub(super) fn matches_mic_test(query: &str) -> bool {
+    matches_query(
+        query,
+        &[
+            "voice",
+            "audio",
+            "input",
+            "microphone",
+            "microphone test",
+            "mic",
+            "test",
+            "level",
+            "loopback",
+            "noise",
+            "suppression",
+        ],
+    )
+}
 
-pub(super) fn page(window: &mut Window, cx: &mut App) -> SettingPage {
+pub(super) fn sections(
+    query: &str,
+    mic_test: &Entity<MicTestControl>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     // Empty until the sound server answers.
     let devices = window.use_keyed_state("audio-devices", cx, |_, cx| {
         refresh(cx);
         AudioDevices::default()
     });
-    SettingPage::new(TITLE)
-        .group(group(Side::Input, "Input", "Microphone", devices.clone()))
-        .group(group(Side::Output, "Output", "Speakers", devices))
+    let mut out = Vec::new();
+    if let Some(input) = side_section(
+        Side::Input,
+        "Input",
+        "Microphone used in voice channels.",
+        "Gain applied to your microphone.",
+        &[
+            "voice",
+            "audio",
+            "video",
+            "input",
+            "microphone",
+            "mic",
+            "device",
+            "volume",
+            "noise",
+            "suppression",
+            "denoise",
+            "background",
+            "natural",
+            "strong",
+        ],
+        &devices,
+        query,
+        window,
+        cx,
+    ) {
+        out.push(input);
+    }
+    if matches_mic_test(query) {
+        out.push(section(None, vec![mic_test.clone().into_any_element()], cx));
+    }
+    if let Some(output) = side_section(
+        Side::Output,
+        "Output",
+        "Speakers or headphones for voice audio.",
+        "Playback level for people in calls.",
+        &[
+            "voice",
+            "audio",
+            "video",
+            "output",
+            "speakers",
+            "headphones",
+            "device",
+            "volume",
+        ],
+        &devices,
+        query,
+        window,
+        cx,
+    ) {
+        out.push(output);
+    }
+    out
 }
 
 /// Lists the devices again, keeping the old list until the sound server answers.
@@ -47,53 +123,107 @@ fn refresh(cx: &mut Context<AudioDevices>) {
     .detach();
 }
 
-fn group(
+#[allow(clippy::too_many_arguments)]
+fn side_section(
     side: Side,
     title: &'static str,
-    keyword: &'static str,
-    devices: Entity<AudioDevices>,
-) -> SettingGroup {
-    let item =
-        |label: SharedString, field| SettingItem::new(label, field).keywords([TITLE, keyword]);
-    let device = SharedString::from(format!("{title} device"));
-    let volume = SharedString::from(format!("{title} volume"));
-    SettingGroup::new()
-        .title(title)
-        .item(item(device.clone(), device_field(side, device, devices)))
-        .item(item(volume.clone(), volume_field(side, volume)))
+    device_desc: &'static str,
+    volume_desc: &'static str,
+    keywords: &[&str],
+    devices: &Entity<AudioDevices>,
+    query: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let mut rows = Vec::new();
+    let device_label = SharedString::from(format!("{title} device"));
+    let volume_label = SharedString::from(format!("{title} volume"));
+
+    if matches_query(query, keywords) {
+        rows.push(
+            row(
+                device_label.clone(),
+                Some(device_desc),
+                device_field(side, &device_label, devices, cx),
+                cx,
+            )
+            .into_any_element(),
+        );
+        rows.push(
+            row(
+                volume_label.clone(),
+                Some(volume_desc),
+                slider_field(
+                    SliderSpec {
+                        key: side.slider_key(),
+                        label: volume_label,
+                        max: DeviceSettings::MAX_VOLUME,
+                        default: DeviceSettings::default().volume,
+                    },
+                    move |cx| side.settings(cx).volume,
+                    move |volume, cx| side.update(cx, |settings| settings.volume = volume),
+                    window,
+                    cx,
+                ),
+                cx,
+            )
+            .into_any_element(),
+        );
+        if matches!(side, Side::Input) {
+            let current = AppSettings::get(cx).audio.noise_suppression;
+            let picker = segmented(
+                "settings-noise-suppression",
+                NoiseSuppression::ALL.map(|mode| (mode, mode.label())),
+                current,
+            )
+            .build(cx, |mode, _, cx| {
+                AppSettings::update(cx, |settings| settings.audio.noise_suppression = mode);
+            });
+            rows.push(
+                row(
+                    "Noise suppression",
+                    Some(
+                        "Natural preserves laughs and expressive sounds; Strong suppresses aggressively for noisy rooms.",
+                    ),
+                    picker,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+    }
+
+    (!rows.is_empty()).then(|| section(Some(title), rows, cx))
 }
 
-/// A dropdown and a button that lists the devices again, as gpui-kit's own
-/// dropdown field has no room for one.
 fn device_field(
     side: Side,
-    label: SharedString,
-    devices: Entity<AudioDevices>,
-) -> SettingField<SharedString> {
-    SettingField::render(move |options, _, cx| {
-        let size = options.size();
-        let connected = side.connected(devices.read(cx));
-        let dropdown = device_dropdown(side, &label, connected, size, cx);
-        let devices = devices.clone();
-        h_flex()
-            .w(FIELD_WIDTH)
-            .max_w_full()
-            .gap_2()
-            .child(div().flex_1().min_w_0().child(dropdown))
-            .child(
-                Button::new("refresh")
-                    .flex_none()
-                    .outline()
-                    .with_size(size)
-                    .icon(IconName::RefreshCw)
-                    .tooltip("Refresh devices")
-                    .accessibility_label("Refresh devices")
-                    .on_click(move |_, _, cx| devices.update(cx, |_, cx| refresh(cx))),
-            )
-    })
-    .on_reset(
-        move |cx| side.settings(cx).device.is_some(),
+    label: &SharedString,
+    devices: &Entity<AudioDevices>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let connected = side.connected(devices.read(cx));
+    let chosen = side.settings(cx).device.clone();
+    let reset = reset_button(
+        SharedString::from(format!("{}-device-reset", side.key())),
+        chosen.is_some(),
+        cx,
         move |_, cx| side.update(cx, |settings| settings.device = None),
+    );
+    let dropdown = device_dropdown(side, label, connected, chosen);
+    let devices = devices.clone();
+    let refresh_btn = field_button(
+        SharedString::from(format!("{}-refresh", side.key())),
+        IconName::RefreshCw,
+        cx,
+    )
+    .tip("Refresh devices")
+    .on_click(move |_, _, cx| devices.update(cx, |_, cx| refresh(cx)));
+
+    h_flex().items_center().gap(px(8.)).children(reset).child(
+        field(cx)
+            .child(field_slot().child(dropdown))
+            .child(refresh_btn),
     )
 }
 
@@ -101,23 +231,17 @@ fn device_dropdown(
     side: Side,
     label: &SharedString,
     connected: &[String],
-    size: Size,
-    cx: &App,
+    chosen: Option<String>,
 ) -> impl IntoElement + use<> {
-    let chosen = side.settings(cx).device.clone();
     let choices = choices(connected, chosen.as_deref());
     let current = choices
         .iter()
         .find(|(device, _)| *device == chosen)
         .map(|(_, name)| name.clone())
         .unwrap_or_default();
-    Button::new("device")
-        .w_full()
-        .outline()
-        .with_size(size)
+    let id = SharedString::from(format!("{}-device", side.key()));
+    dropdown(id, current.clone())
         .accessibility_label(format!("{label}: {current}"))
-        .label(current)
-        .dropdown_caret(true)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let menu = choices.iter().fold(menu, |menu, (device, name)| {
                 let item = PopupMenuItem::new(name.clone()).checked(*device == chosen);
@@ -151,16 +275,6 @@ fn choices(connected: &[String], chosen: Option<&str>) -> Vec<(Option<String>, S
         .collect()
 }
 
-fn volume_field(side: Side, label: SharedString) -> SettingField<SharedString> {
-    slider_field(
-        label,
-        DeviceSettings::MAX_VOLUME,
-        DeviceSettings::default().volume,
-        move |cx| side.settings(cx).volume,
-        move |volume, cx| side.update(cx, |settings| settings.volume = volume),
-    )
-}
-
 #[derive(Clone, Copy)]
 enum Side {
     Input,
@@ -168,6 +282,20 @@ enum Side {
 }
 
 impl Side {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::Output => "output",
+        }
+    }
+
+    fn slider_key(self) -> &'static str {
+        match self {
+            Self::Input => "settings-input-volume",
+            Self::Output => "settings-output-volume",
+        }
+    }
+
     fn connected(self, devices: &AudioDevices) -> &[String] {
         match self {
             Self::Input => &devices.inputs,

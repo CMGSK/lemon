@@ -414,6 +414,7 @@ mod tests {
             100,
             crate::voice::lifecycle::MicrophoneGate::new(true),
             Default::default(),
+            Default::default(),
         )
         .expect("plays the call");
         let _other_app = Player(

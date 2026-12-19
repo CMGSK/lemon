@@ -375,7 +375,13 @@ fn sample_to_captured(
     let nv12 = if off_y == 0 && off_uv == y_len && stride_y == w && stride_uv == w {
         slice.get(..total)?.to_vec()
     } else {
-        let mut nv12 = vec![0u8; total];
+        let mut nv12 = Vec::with_capacity(total);
+        // SAFETY: `total <= capacity`, and every byte in `0..total` is copied
+        // from `slice` below before `nv12` is returned.
+        #[allow(clippy::uninit_vec)]
+        unsafe {
+            nv12.set_len(total);
+        }
         for row in 0..h {
             let src = off_y + row * stride_y;
             nv12[row * w..(row + 1) * w].copy_from_slice(slice.get(src..src + w)?);
@@ -390,7 +396,7 @@ fn sample_to_captured(
     Some(CapturedFrame {
         width: key.out_w,
         height: key.out_h,
-        data: FrameData::Cpu(nv12),
+        data: FrameData::Cpu(bytes::Bytes::from(nv12)),
     })
 }
 
@@ -495,6 +501,12 @@ fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
                     gst::ElementFactory::make("videoscale").build(),
                 )
             {
+                let threads = std::thread::available_parallelism()
+                    .map(|n| n.get().clamp(2, 4) as u32)
+                    .unwrap_or(2);
+                if vscale.has_property("n-threads") {
+                    vscale.set_property("n-threads", threads);
+                }
                 vec![
                     appsrc.clone().upcast(),
                     upload,

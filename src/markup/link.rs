@@ -87,14 +87,28 @@ pub fn masked(text: &str) -> Option<Masked> {
     })
 }
 
-/// The URL's host without `www.`, as sites are named when they give no name.
-pub fn host(url: &str) -> Option<&str> {
-    let rest = &url[scheme(url)?..];
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    let host = authority.rsplit('@').next()?;
-    let host = host.split(':').next()?;
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    (!host.is_empty()).then_some(host)
+/// Every link in `text` as the byte range of its source: the bare URL, the
+/// `<…>` with its brackets, or the whole `[label](…)`.
+pub fn ranges(text: &str) -> Vec<Range<usize>> {
+    let mut links = Vec::new();
+    let mut index = 0;
+    let mut previous: Option<char> = None;
+    while let Some(c) = text[index..].chars().next() {
+        let rest = &text[index..];
+        let len = match c {
+            '<' => angle(rest).map(|(_, len)| len),
+            '[' => masked(rest).map(|link| link.len),
+            'h' if !previous.is_some_and(char::is_alphanumeric) => bare(rest, previous),
+            _ => None,
+        };
+        if let Some(len) = len {
+            links.push(index..index + len);
+        }
+        let consumed = len.unwrap_or(c.len_utf8());
+        previous = text[..index + consumed].chars().next_back();
+        index += consumed;
+    }
+    links
 }
 
 fn scheme(text: &str) -> Option<usize> {
@@ -209,13 +223,17 @@ mod tests {
     }
 
     #[test]
-    fn hosts_drop_www_ports_and_users() {
+    fn ranges_cover_each_link_as_written() {
+        let text = "see https://a.test/x, <https://b.test> and [docs](https://c.test). \
+                    nothttps://d.test <@1>";
+        let found: Vec<_> = ranges(text).into_iter().map(|r| &text[r]).collect();
         assert_eq!(
-            host("https://www.youtube.com/watch?v=1"),
-            Some("youtube.com")
+            found,
+            [
+                "https://a.test/x",
+                "<https://b.test>",
+                "[docs](https://c.test)"
+            ]
         );
-        assert_eq!(host("http://me@a.test:8080/x"), Some("a.test"));
-        assert_eq!(host("https://x.com"), Some("x.com"));
-        assert_eq!(host("mailto:x"), None);
     }
 }

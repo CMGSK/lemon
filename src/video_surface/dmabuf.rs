@@ -7,15 +7,15 @@ use crate::voice::{DmaBufFrame, DmaBufPlane};
 use anyhow::{Context as _, Result, anyhow};
 use wgpu::hal::api::Vulkan;
 
-/// The device feature imports need, when the adapter has it.
-pub fn feature(adapter: &wgpu::Adapter) -> wgpu::Features {
-    adapter.features() & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF
-}
-
 pub fn supported(device: &wgpu::Device) -> bool {
-    device
-        .features()
-        .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+    // SAFETY: only inspects the Vulkan device's enabled extension list.
+    let Some(hal) = (unsafe { device.as_hal::<Vulkan>() }) else {
+        return false;
+    };
+    let exts = hal.enabled_device_extensions();
+    exts.contains(&c"VK_EXT_external_memory_dma_buf")
+        && exts.contains(&c"VK_EXT_image_drm_format_modifier")
+        && exts.contains(&c"VK_KHR_external_memory_fd")
 }
 
 /// Luma and interleaved chroma textures over the frame's video memory. They
@@ -61,6 +61,7 @@ fn plane(
             usage: wgpu::TextureUses::RESOURCE,
             memory_flags: wgpu::hal::MemoryFlags::empty(),
             view_formats: Vec::new(),
+            texture_binding_view_dimension: None,
         };
         // SAFETY: the fd holds a `width`×`height` plane of `format` at the
         // given offset and pitch, laid out as `modifier` says.
@@ -84,9 +85,11 @@ fn plane(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     };
-    // SAFETY: `raw` was created on this device from a matching descriptor.
+    // SAFETY: `raw` was created on this device from a matching descriptor and
+    // already holds the decoded frame's plane data (`cleared: true`).
     Ok(unsafe {
-        device.create_texture_from_hal::<Vulkan>(raw, &desc, wgpu::TextureUses::UNINITIALIZED)
+        device.create_texture_from_hal::<Vulkan>(raw, &desc, wgpu::TextureUses::UNINITIALIZED, true)
     })
 }

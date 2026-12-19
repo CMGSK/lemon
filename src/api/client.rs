@@ -19,7 +19,7 @@ use super::models::{
     GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
     TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
-use super::{ApiError, Error, GuildRole, Profile, ProfileBanner, Relationship, Result};
+use super::{ApiError, Error, GuildRole, Identity, Profile, ProfileBanner, Relationship, Result};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -38,14 +38,30 @@ pub struct Client {
     static_cdn: Option<Arc<str>>,
     limits: Arc<LimitConfig>,
     self_hosted: bool,
+    identity: Arc<Identity>,
 }
 
 #[derive(Clone)]
 pub struct Media(Arc<str>);
 
-pub struct AvatarUrls {
+/// An uploaded image as a still, and as a GIF too when it was uploaded
+/// animated.
+pub struct ImageUrls {
     pub still: String,
     pub animated: Option<String>,
+}
+
+impl ImageUrls {
+    /// The image at `base`, named by `hash`, sized to `pixels`.
+    fn of(base: &str, hash: &str, pixels: u32) -> Self {
+        Self {
+            still: format!("{base}.webp?size={pixels}&animated=false"),
+            // An `a_` hash marks an animated upload.
+            animated: hash
+                .starts_with("a_")
+                .then(|| format!("{base}.gif?size={pixels}")),
+        }
+    }
 }
 
 const AVATAR_PIXELS: u32 = 80;
@@ -58,16 +74,13 @@ impl Media {
         Self(base.trim_end_matches('/').into())
     }
 
-    pub fn avatar(&self, user: &User) -> Option<AvatarUrls> {
-        let hash = user.avatar.as_deref()?;
-        let base = format!("{}/avatars/{}/{hash}", self.0, user.id.as_str());
-        Some(AvatarUrls {
-            still: format!("{base}.webp?size={AVATAR_PIXELS}&animated=false"),
-            // An `a_` hash marks an animated upload.
-            animated: hash
-                .starts_with("a_")
-                .then(|| format!("{base}.gif?size={AVATAR_PIXELS}")),
-        })
+    pub fn avatar(&self, user: &User) -> Option<ImageUrls> {
+        Some(self.avatar_for(&user.id, user.avatar.as_deref()?))
+    }
+
+    pub fn avatar_for(&self, id: &UserId, hash: &str) -> ImageUrls {
+        let base = format!("{}/avatars/{}/{hash}", self.0, id.as_str());
+        ImageUrls::of(&base, hash, AVATAR_PIXELS)
     }
 
     pub fn guild_icon(&self, guild: &Guild) -> Option<String> {
@@ -88,19 +101,24 @@ impl Media {
         ))
     }
 
-    pub fn profile_banner(&self, profile: &Profile, guild: Option<&GuildId>) -> Option<String> {
+    pub fn profile_banner(&self, profile: &Profile, guild: Option<&GuildId>) -> Option<ImageUrls> {
         let (media, user) = (&self.0, profile.user.id.as_str());
-        let path = match profile.banner()? {
-            ProfileBanner::User(hash) => format!("{media}/banners/{user}/{hash}"),
+        let (path, hash) = match profile.banner()? {
+            ProfileBanner::User(hash) => (format!("{media}/banners/{user}/{hash}"), hash),
             ProfileBanner::Guild(hash) => {
                 let guild = guild?.as_str();
-                format!("{media}/guilds/{guild}/users/{user}/banners/{hash}")
+                let path = format!("{media}/guilds/{guild}/users/{user}/banners/{hash}");
+                (path, hash)
             }
         };
-        Some(format!(
-            "{path}.webp?size={PROFILE_BANNER_PIXELS}&animated=false"
-        ))
+        Some(ImageUrls::of(&path, hash, PROFILE_BANNER_PIXELS))
     }
+}
+
+pub enum MessagePage<'a> {
+    Latest,
+    Before(&'a MessageId),
+    After(&'a MessageId),
 }
 
 pub enum LoginOutcome {
@@ -162,6 +180,7 @@ impl Client {
             instance: origin.into(),
             limits: Arc::new(well_known.limits.unwrap_or_default()),
             self_hosted: well_known.features.self_hosted,
+            identity: Arc::new(well_known.app_public.branding.into()),
             api: api.into(),
             gateway: well_known.endpoints.gateway.trim_end_matches('/').into(),
             media: Media::new(&well_known.endpoints.media),
@@ -170,6 +189,11 @@ impl Client {
                 .static_cdn
                 .map(|cdn| cdn.trim_end_matches('/').into()),
         })
+    }
+
+    /// The server's own name and image, as its admins branded it.
+    pub fn identity(&self) -> &Identity {
+        &self.identity
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
@@ -249,24 +273,6 @@ impl TotpChallenge {
 }
 
 impl Session {
-    #[cfg(test)]
-    pub fn for_test() -> Self {
-        let client = Client {
-            http: reqwest::Client::new(),
-            instance: "http://127.0.0.1:1".into(),
-            api: "http://127.0.0.1:1/api/v1".into(),
-            gateway: "ws://127.0.0.1:1/gateway".into(),
-            media: Media::new("https://media.example.test"),
-            static_cdn: None,
-            limits: Arc::new(LimitConfig::default()),
-            self_hosted: false,
-        };
-        Self {
-            client,
-            token: "test-token".into(),
-            authorization: HeaderValue::from_static("test-token"),
-        }
-    }
     pub fn discovered_limits(&self) -> Arc<LimitConfig> {
         self.client.limits.clone()
     }
@@ -444,13 +450,14 @@ impl Session {
     pub async fn messages(
         &self,
         channel: &ChannelId,
-        before: Option<&MessageId>,
+        page: MessagePage<'_>,
         limit: usize,
     ) -> Result<Vec<Message>> {
         let mut path = format!("/channels/{}/messages?limit={limit}", channel.as_str());
-        if let Some(before) = before {
-            path.push_str("&before=");
-            path.push_str(before.as_str());
+        match page {
+            MessagePage::Latest => {}
+            MessagePage::Before(id) => path.push_str(&format!("&before={}", id.as_str())),
+            MessagePage::After(id) => path.push_str(&format!("&after={}", id.as_str())),
         }
         let mut messages: Vec<Message> = self.get(&path).await?;
         // The server answers newest first.
@@ -599,6 +606,28 @@ mod tests {
     use std::net::TcpListener;
 
     use super::*;
+
+    #[test]
+    fn animated_banners_come_as_a_still_and_a_gif() {
+        let profile: Profile = serde_json::from_value(json!({
+            "user": {"id": "1", "username": "aria"},
+            "user_profile": {"bio": null, "pronouns": null, "banner": "a_moves", "accent_color": null},
+            "guild_member": null, "guild_member_profile": null,
+        }))
+        .expect("profile");
+        let guild = serde_json::from_value(json!("9")).expect("guild");
+        let banner = Media::new("https://media.test/")
+            .profile_banner(&profile, Some(&guild))
+            .expect("a banner");
+        assert_eq!(
+            banner.still,
+            "https://media.test/banners/1/a_moves.webp?size=600&animated=false"
+        );
+        assert_eq!(
+            banner.animated.as_deref(),
+            Some("https://media.test/banners/1/a_moves.gif?size=600")
+        );
+    }
 
     #[tokio::test]
     async fn multipart_upload_streams_the_file_from_the_start_on_each_attempt() {

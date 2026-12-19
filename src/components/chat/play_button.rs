@@ -2,14 +2,22 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
-const SIZE: Pixels = px(44.);
+use crate::design::tokens::Tokens;
 
-/// A square play button centered over a video's still.
-pub fn play_overlay() -> Div {
+const SIZE: Pixels = px(52.);
+const ICON: Pixels = px(22.);
+
+/// A round play button centered over a video's still, that lights up in the
+/// accent under the pointer.
+pub fn play_overlay(cx: &App) -> Div {
+    let t = Tokens::get(cx);
+    let (accent, ink) = (t.accent, t.accent_ink);
     centered(
         badge()
-            .hover(|this| this.bg(black().opacity(0.8)))
-            .child(Icon::new(IconName::Play).size_4().text_color(white())),
+            .hover(move |this| this.bg(accent).border_color(accent).text_color(ink))
+            // The triangle's weight sits left of its box, so it reads as
+            // centered a little to the right.
+            .child(Icon::new(IconName::Play).size(ICON).ml(px(3.))),
     )
 }
 
@@ -24,12 +32,18 @@ pub fn centered(badge: Div) -> Div {
         .child(badge)
 }
 
-/// The dim square a play button or a spinner sits in.
+/// The dim disc a play button or a spinner sits in, ringed so it holds up
+/// over a dark frame as well as a light one.
 pub fn badge() -> Div {
     div()
         .size(SIZE)
         .flex()
         .items_center()
         .justify_center()
-        .bg(black().opacity(0.6))
+        .rounded_full()
+        .bg(black().opacity(0.55))
+        .border_1()
+        .border_color(white().opacity(0.18))
+        .text_color(white())
+        .shadow_lg()
 }

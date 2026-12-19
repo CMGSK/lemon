@@ -1,8 +1,8 @@
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
 use crate::components::presence::Presence;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
+use crate::design::tokens::Tokens;
 
 /// An avatar with a dot at its bottom right for the person's presence.
 #[derive(IntoElement)]
@@ -39,18 +39,28 @@ impl RenderOnce for PresenceAvatar {
             .relative()
             .flex_none()
             .child(UserAvatar::new(self.name, self.source).size(self.size))
-            .child(presence_dot(self.presence, px(10.), self.ring, cx))
+            // Hangs just off the corner, so it doesn't eat into the face.
+            .child(
+                presence_dot(
+                    self.presence,
+                    (self.size * 0.36).max(px(10.)),
+                    self.ring,
+                    cx,
+                )
+                .bottom(px(-2.))
+                .right(px(-2.)),
+            )
     }
 }
 
 /// The dot itself, at the bottom right of what it is in.
 pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> Div {
-    let theme = cx.theme();
+    let t = Tokens::get(cx);
     let color = match presence {
-        Presence::Online => theme.success,
-        Presence::Idle => theme.warning,
-        Presence::Busy => theme.danger,
-        Presence::Offline => theme.muted_foreground,
+        Presence::Online => t.online,
+        Presence::Idle => t.idle,
+        Presence::Busy => t.danger,
+        Presence::Offline => t.ink_faint,
     };
     div()
         .absolute()

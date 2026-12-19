@@ -18,9 +18,8 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Bounds, Context, HeadlessAppContext, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, WindowBounds, WindowOptions, assets, div, init, open_window,
-    platform, px, size,
+    AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, assets, div, init, platform, px, size,
 };
 use gstreamer as gst;
 use serde_json::json;
@@ -114,10 +113,12 @@ impl ChatTimelineView {
             url: clip_uri.into(),
             still: Picture {
                 name: SharedString::from("clip.mp4"),
-                still: SharedString::default(),
-                animated: None,
+                source: SharedString::default(),
+                request: None,
+                animated: false,
                 size: size(px(400.), px(225.)),
                 full: None,
+                natural: None,
             },
             mode: Playback::Loop,
             page: None,
@@ -186,6 +187,7 @@ fn inline_video_benchmark() {
                         }
                     }
                     Signal::Settled => player.settled(),
+                    Signal::NeedsCpu => player.fall_back_to_cpu(),
                     Signal::Event(event) => player.handle(event),
                     #[allow(unreachable_patterns)]
                     other => handle_extra_signal(&mut player, other),
@@ -213,29 +215,20 @@ fn inline_video_benchmark() {
     );
     cx.update(|cx| {
         init(cx);
+        crate::settings::AppSettings::default().install(cx);
         fonts::init(cx);
     });
 
     let renders = Arc::new(AtomicUsize::new(0));
     let renders_view = renders.clone();
     let uri_ui = uri.clone();
-    let (handle, _) = cx
-        .update(|cx| {
-            open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Default::default(),
-                        size: size(px(1280.), px(900.)),
-                    })),
-                    focus: false,
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| ChatTimelineView::new(uri_ui, renders_view)),
-            )
+    let handle: gpui_kit::AnyWindowHandle = cx
+        .open_window(size(px(1280.), px(900.)), |window, cx| {
+            let view = cx.new(|_| ChatTimelineView::new(uri_ui, renders_view));
+            cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
         })
-        .expect("open headless window");
+        .expect("open headless window")
+        .into();
 
     // First frame mounts `ClipFrame` and starts playback; settle until frames flow.
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))

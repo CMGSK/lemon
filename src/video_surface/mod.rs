@@ -75,11 +75,15 @@ impl StreamSurface {
             return;
         }
         let placed = self.surface.platform_surface().and_then(|surface| {
-            if bounds_changed {
-                surface.set_bounds(bounds)?;
-            }
+            // Re-map before setting bounds: on Wayland, `set_visible(true)`
+            // re-attaches the subsurface via `apply_order()`, which resets
+            // geometry to the composition layer's initial origin until
+            // `set_bounds` runs afterward.
             if showing {
                 surface.set_visible(true)?;
+            }
+            if bounds_changed || showing {
+                surface.set_bounds(bounds)?;
             }
             Ok(())
         });
@@ -87,10 +91,12 @@ impl StreamSurface {
             Ok(()) => {
                 let prev_size = self.last_bounds.replace(Some(bounds)).map(|b| b.size);
                 self.visible.set(true);
-                if prev_size != Some(bounds.size)
-                    && let Some(presenter) = &*self.presenter.borrow()
-                {
-                    presenter.resize((bounds.size.width.0 as u32, bounds.size.height.0 as u32));
+                if let Some(presenter) = &*self.presenter.borrow() {
+                    if prev_size == Some(bounds.size) {
+                        presenter.moved();
+                    } else {
+                        presenter.resize((bounds.size.width.0 as u32, bounds.size.height.0 as u32));
+                    }
                 }
             }
             Err(error) => eprintln!("stream surface: not placed: {error:#}"),

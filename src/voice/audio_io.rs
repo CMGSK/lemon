@@ -10,7 +10,9 @@
 mod devices;
 mod microphone;
 mod mixer;
-use super::{lifecycle::MicrophoneGate, opus::SAMPLE_RATE, types::TrackSid};
+use super::{
+    lifecycle::MicrophoneGate, muted_voice::MutedVoice, opus::SAMPLE_RATE, types::TrackSid,
+};
 use devices::DeviceManager;
 pub(super) use devices::DeviceStatus;
 use microphone::MicrophoneInput;
@@ -39,10 +41,15 @@ impl AudioEngine {
         output_device: Option<String>,
         input_volume_percent: u8,
         gate: MicrophoneGate,
+        muted_voice: MutedVoice,
         mixer: Arc<PlaybackMixer>,
     ) -> Result<(Self, mpsc::Receiver<MicFrame>), String> {
         let endpoints = Endpoints {
-            input: Arc::new(MicrophoneInput::new(input_volume_percent, gate)),
+            input: Arc::new(MicrophoneInput::new(
+                input_volume_percent,
+                gate,
+                muted_voice,
+            )),
             mixer,
         };
         let (mic_tx, mic_rx) = mpsc::channel(3);

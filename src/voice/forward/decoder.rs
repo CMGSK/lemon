@@ -16,6 +16,7 @@ pub(super) fn spawn(
         .spawn(move || {
             let mut decoder: Option<(Codec, VideoDecoder)> = None;
             let decoded_any = Arc::new(AtomicBool::new(false));
+            let mut decrypt_failures = 0u64;
 
             let mut recovery = Recovery::new(Instant::now());
             while !stop.load(Ordering::Relaxed) {
@@ -41,21 +42,41 @@ pub(super) fn spawn(
                 };
                 // Until a frame decodes, keep asking: one request may reach the
                 // sender before the SFU forwards it, and screen shares send keyframes rarely.
-                let expired = lease.received.elapsed() > Duration::from_millis(150);
+                let now = Instant::now();
+                let expired =
+                    now.saturating_duration_since(lease.received) > Duration::from_millis(150);
 
                 if expired || !md.contiguous {
                     recovery.gap();
                 }
-                let now = Instant::now();
-                if recovery.request_due(now, decoded_any.load(Ordering::Acquire), false) {
+                let has_decoded = decoded_any.load(Ordering::Acquire);
+                if recovery.request_due(now, has_decoded, false) {
                     room.request_keyframe(mid);
                 }
                 counters.received_frames.fetch_add(1, Ordering::Relaxed);
                 let codec = md.params.spec().codec;
 
-                let keyframe = video::is_keyframe(codec, &md.data);
+                // Decrypt E2EE video frames off the signaling/audio driver loop.
+                let plain = match room.decrypt_video(codec, &md.data) {
+                    Ok(plain) => plain,
+                    Err(()) => {
+                        decrypt_failures += 1;
+                        if decrypt_failures.is_power_of_two() {
+                            eprintln!(
+                                "voice: {decrypt_failures} video frames failed to decrypt (last: {codec:?}, {} bytes)",
+                                md.data.len(),
+                            );
+                        }
+                        continue;
+                    }
+                };
+                let payload_slice: &[u8] = plain.as_deref().unwrap_or(&md.data);
+                let keyframe = video::is_keyframe(codec, payload_slice);
                 if expired || !recovery.admit(now, keyframe) {
-                    counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
+                    // Pre-first-keyframe delta frames on stream join aren't real drops.
+                    if expired || has_decoded {
+                        counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
+                    }
                     continue;
                 }
                 let needs_new = decoder.as_ref().is_none_or(|(c, _)| *c != codec);
@@ -127,8 +148,12 @@ pub(super) fn spawn(
                     .submitted_at
                     .store(counters.now(), Ordering::Relaxed);
 
-                recovery.submitted(Instant::now(), counters.frames.load(Ordering::Relaxed));
-                if let Err(e) = dec.push_received(md.data, pts_ns, lease.received) {
+                recovery.submitted(now, counters.frames.load(Ordering::Relaxed));
+                let pushed = match plain {
+                    Some(bytes) => dec.push_received(bytes, pts_ns, lease.received),
+                    None => dec.push_received(md.data, pts_ns, lease.received),
+                };
+                if let Err(e) = pushed {
                     let now = Instant::now();
                     recovery.failed(now, dec.hardware().then_some(codec));
                     drop(decoder.take());

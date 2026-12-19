@@ -1,30 +1,36 @@
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::embed::{Byline, Card, Field, Footer, Site};
 use super::embed_media::EmbedMedia;
-use super::picture_frame::{ImagePreviewHandler, PictureFrame};
+use super::hover_link::HoverLink;
+use super::image_preview::ImagePreviewHandler;
+use super::picture_frame::PictureFrame;
 use crate::components::emoji_text::EmojiText;
-use crate::components::link_color::link_color;
-use crate::markup::Block;
+use crate::components::markdown::Markdown;
+use crate::design::tokens::{Radius, Tokens};
 
 const MAX_WIDTH: Pixels = px(432.);
+const PADDING: Pixels = px(12.);
 const GROUP: &str = "embed-card";
 
-/// A link preview: the site, who wrote it, what it says and shows.
+/// A link preview: the site, who wrote it, what it says and shows, in a
+/// card no wider than it needs.
 #[derive(IntoElement)]
 pub struct EmbedCard {
     id: ElementId,
-    card: Card,
+    card: Arc<Card>,
     message_text: SharedString,
     playing: bool,
     on_preview: Option<ImagePreviewHandler>,
 }
 
 impl EmbedCard {
-    pub fn new(id: impl Into<ElementId>, card: Card, message_text: SharedString) -> Self {
+    pub fn new(id: impl Into<ElementId>, card: Arc<Card>, message_text: SharedString) -> Self {
         Self {
             id: id.into(),
             card,
@@ -47,192 +53,171 @@ impl EmbedCard {
 
 impl RenderOnce for EmbedCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        // A touch lighter than the theme's border, so the card stands off the chat.
-        let border = theme.border.blend(theme.foreground.opacity(0.1));
-        let hovered_border = theme.foreground.opacity(0.24);
-        let surface = theme.background.blend(theme.foreground.opacity(0.025));
-        let Card {
-            url,
-            site,
-            author,
-            title,
-            description,
-            fields,
-            thumbnail,
-            media,
-            footer,
-        } = self.card;
+        let t = Tokens::get(cx);
+        let card = self.card.as_ref();
 
+        let has_text = card.author.is_some()
+            || card.title.is_some()
+            || !card.description.blocks.is_empty()
+            || !card.fields.is_empty();
         let text = v_flex()
             .flex_1()
             .min_w_0()
             .gap_1p5()
-            .children(author.map(|author| render_author(author, cx)))
-            .children(title.map(|title| render_title(title, url.clone(), cx)))
-            .when(!description.is_empty(), |this| {
+            .children(card.author.as_ref().map(|author| render_author(author, cx)))
+            .children(
+                card.title
+                    .as_ref()
+                    .map(|title| render_title(title.clone(), card.url.clone(), cx)),
+            )
+            .when(!card.description.blocks.is_empty(), |this| {
                 this.child(
-                    v_flex().gap_2().children(
-                        description
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, block)| render_block(index, block, cx)),
-                    ),
+                    div()
+                        .text_size(px(13.))
+                        .line_height(relative(1.45))
+                        .text_color(t.ink_muted)
+                        .child(Markdown::prose("description", card.description.clone())),
                 )
             })
-            .when(!fields.is_empty(), |this| {
-                this.child(render_fields(fields, cx))
+            .when(!card.fields.is_empty(), |this| {
+                this.child(render_fields(&card.fields, cx))
             });
+        let thumbnail = card.thumbnail.as_ref().map(|thumbnail| {
+            PictureFrame::new("thumbnail", thumbnail.clone())
+                .radius(t.radius(Radius::Control))
+                .playing(self.playing)
+                .on_preview(self.on_preview.clone())
+                .with_message_menu(self.message_text.clone())
+        });
 
-        let body = v_flex()
-            .px_3p5()
-            .pt_3()
-            .pb_3()
-            .gap_2p5()
-            .children(site.map(|site| render_site(site, url, cx)))
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_4()
-                    .child(text)
-                    .children(thumbnail.map(|thumbnail| {
-                        PictureFrame::new("thumbnail", thumbnail)
-                            .radius(px(0.))
-                            .playing(self.playing)
-                            .on_preview(self.on_preview.clone())
-                            .with_message_menu(self.message_text.clone())
-                    })),
-            );
-
-        let has_media = media.is_some();
         v_flex()
             .id(self.id)
             .group(GROUP)
-            .w_full()
             .max_w(MAX_WIDTH)
-            .overflow_hidden()
-            .bg(surface)
-            .border_1()
-            .border_color(border)
-            .hover(move |this| this.border_color(hovered_border))
-            .child(body)
-            .children(media.map(|media| EmbedMedia {
-                media,
+            .min_w_0()
+            .p(PADDING)
+            .gap(px(8.))
+            .rounded(t.radius(Radius::Card))
+            .bg(t.bar())
+            .shadow(t.card_shadow())
+            .children(
+                card.site
+                    .as_ref()
+                    .map(|site| render_site(site, card.url.as_ref(), cx)),
+            )
+            .when(has_text || thumbnail.is_some(), |this| {
+                this.child(
+                    h_flex()
+                        .items_start()
+                        .gap_3()
+                        .child(text)
+                        .children(thumbnail),
+                )
+            })
+            .children(card.media.as_ref().map(|media| EmbedMedia {
+                media: media.clone(),
                 playing: self.playing,
                 on_preview: self.on_preview,
                 message_text: self.message_text,
-                border,
             }))
-            .children(footer.map(|footer| {
-                div()
-                    .px_3p5()
-                    .pb_3()
-                    .when(has_media, |this| this.pt_3())
-                    .child(render_footer(footer, cx))
-            }))
+            .children(card.footer.as_ref().map(|footer| render_footer(footer, cx)))
     }
 }
 
-fn render_site(site: Site, card_url: Option<SharedString>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (muted, foreground) = (theme.muted_foreground, theme.foreground);
-    let target = site.url.or(card_url);
-    h_flex()
-        .id("site")
-        .gap_2()
-        .items_center()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(muted)
-        .child(div().flex_1().min_w_0().truncate().child(site.name))
-        .when_some(target, |this, url| {
-            this.cursor_pointer()
-                .hover(move |this| this.text_color(foreground))
-                .on_click(move |_, _, cx| cx.open_url(&url))
-                .child(
+fn render_site(site: &Site, card_url: Option<&SharedString>, cx: &App) -> AnyElement {
+    let t = Tokens::get(cx);
+    let (muted, foreground) = (t.ink_faint, t.ink_muted);
+    let name = site.name.clone();
+    let look = move |hovered: bool, linked: bool| {
+        h_flex()
+            .id("site")
+            .gap(px(6.))
+            .items_center()
+            .text_size(px(11.5))
+            .text_color(if hovered { foreground } else { muted })
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .when(linked, |this| {
+                this.child(
                     div()
                         .flex_none()
-                        .text_color(muted.opacity(0.))
+                        .text_color(muted.opacity(if hovered { 1. } else { 0. }))
                         .group_hover(GROUP, move |this| this.text_color(muted))
                         .child(Icon::new(IconName::ExternalLink).size_3p5()),
                 )
-        })
-}
-
-fn render_author(author: Byline, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    h_flex()
-        .id("author")
-        .gap_2()
-        .items_center()
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.foreground)
-        .children(
-            author
-                .icon
-                .map(|icon| PictureFrame::new("avatar", icon).radius(px(0.))),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(EmojiText::new(author.name)),
-        )
-        .when_some(author.url, |this, url| {
-            this.cursor_pointer()
-                .hover(|this| this.underline())
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        })
-}
-
-fn render_title(title: SharedString, url: Option<SharedString>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let link = link_color(cx);
-    div()
-        .id("title")
-        .text_base()
-        .line_height(relative(1.35))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.foreground)
-        .child(EmojiText::new(title))
-        .when_some(url, |this, url| {
-            this.text_color(link)
-                .cursor_pointer()
-                .hover(|this| this.underline())
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        })
-}
-
-fn render_block(index: usize, block: Block, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let prose = || div().text_sm().line_height(relative(1.5));
-    match block {
-        Block::Paragraph(rich) => prose()
-            .text_color(theme.foreground.opacity(0.85))
-            .child(EmojiText::rich(("paragraph", index), rich))
+            })
+    };
+    match site.url.as_ref().or(card_url).cloned() {
+        Some(url) => HoverLink::new("site-link", url, move |hovered, _| look(hovered, true))
             .into_any_element(),
-        Block::Quote(rich) => prose()
-            .pl_3()
-            .border_l_2()
-            .border_color(theme.foreground.opacity(0.12))
-            .text_color(theme.muted_foreground)
-            .child(EmojiText::rich(("quote", index), rich))
-            .into_any_element(),
+        None => look(false, false).into_any_element(),
     }
 }
 
-fn render_fields(rows: Vec<Vec<Field>>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (label, value) = (theme.muted_foreground, theme.foreground.opacity(0.85));
+fn render_author(author: &Byline, cx: &App) -> AnyElement {
+    let (ink, radius) = (
+        Tokens::get(cx).ink_muted,
+        Tokens::get(cx).radius(Radius::Control),
+    );
+    let (name, icon) = (author.name.clone(), author.icon.clone());
+    let look = move |hovered: bool| {
+        h_flex()
+            .id("author")
+            .gap_2()
+            .items_center()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(ink)
+            .when(hovered, |this| this.underline())
+            .children(
+                icon.clone()
+                    .map(|icon| PictureFrame::new("avatar", icon).radius(radius)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(EmojiText::new(name.clone())),
+            )
+    };
+    match author.url.clone() {
+        Some(url) => {
+            HoverLink::new("author-link", url, move |hovered, _| look(hovered)).into_any_element()
+        }
+        None => look(false).into_any_element(),
+    }
+}
+
+fn render_title(title: SharedString, url: Option<SharedString>, cx: &App) -> AnyElement {
+    let ink = Tokens::get(cx).ink;
+    let look = move |hovered: bool| {
+        div()
+            .id("title")
+            .text_size(px(14.5))
+            .line_height(relative(1.35))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(ink)
+            .when(hovered, |this| this.underline())
+            .child(EmojiText::new(title.clone()))
+    };
+    match url {
+        Some(url) => {
+            HoverLink::new("title-link", url, move |hovered, _| look(hovered)).into_any_element()
+        }
+        None => look(false).into_any_element(),
+    }
+}
+
+fn render_fields(rows: &[Vec<Field>], cx: &App) -> impl IntoElement {
+    let t = Tokens::get(cx);
+    let (label, value) = (t.ink_faint, t.ink_muted);
     v_flex()
         .pt_1()
         .gap_2p5()
-        .children(rows.into_iter().enumerate().map(move |(row, fields)| {
+        .children(rows.iter().enumerate().map(move |(row, fields)| {
             h_flex()
                 .items_start()
                 .gap_4()
-                .children(fields.into_iter().enumerate().map(move |(column, field)| {
+                .children(fields.iter().enumerate().map(move |(column, field)| {
                     let id = row * 3 + column;
                     v_flex()
                         .flex_1()
@@ -243,37 +228,34 @@ fn render_fields(rows: Vec<Vec<Field>>, cx: &App) -> impl IntoElement {
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(label)
-                                .child(EmojiText::rich(("field-name", id), field.name)),
+                                .child(EmojiText::rich(("field-name", id), field.name.clone())),
                         )
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(value)
-                                .child(EmojiText::rich(("field-value", id), field.value)),
+                                .child(EmojiText::rich(("field-value", id), field.value.clone())),
                         )
                 }))
         }))
 }
 
-fn render_footer(footer: Footer, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let text = [
-        Some(footer.text).filter(|text| !text.is_empty()),
-        footer.time,
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
+fn render_footer(footer: &Footer, cx: &App) -> impl IntoElement {
+    let faint = Tokens::get(cx).ink_faint;
+    let text = match (!footer.text.is_empty(), footer.time.as_ref()) {
+        (true, Some(time)) => SharedString::from(format!("{} · {time}", footer.text)),
+        (true, None) => footer.text.clone(),
+        (false, Some(time)) => time.clone(),
+        (false, None) => SharedString::default(),
+    };
     h_flex()
         .gap_2()
         .items_center()
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .children(
-            footer
-                .icon
-                .map(|icon| PictureFrame::new("footer-icon", icon).radius(px(0.))),
-        )
+        .text_size(px(11.5))
+        .text_color(faint)
+        .children(footer.icon.as_ref().map(|icon| {
+            PictureFrame::new("footer-icon", icon.clone())
+                .radius(Tokens::get(cx).radius(Radius::Chip))
+        }))
         .child(div().min_w_0().truncate().child(EmojiText::new(text)))
 }

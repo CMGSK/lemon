@@ -108,7 +108,7 @@ mod tests {
         Arc::new(CapturedFrame {
             width,
             height,
-            data: FrameData::Cpu(nv12),
+            data: FrameData::Cpu(bytes::Bytes::from(nv12)),
         })
     }
 
@@ -132,7 +132,7 @@ mod tests {
         let unreadable = Arc::new(CapturedFrame {
             width: 64,
             height: 64,
-            data: FrameData::Cpu(Vec::new()),
+            data: FrameData::Cpu(bytes::Bytes::new()),
         });
         let next = tokio::spawn(async move { frames.next().await });
         while !next.is_finished() {
