@@ -6,7 +6,7 @@
 //! blurred far past its edge, is the light.
 
 use std::f32::consts::TAU;
-use std::time::Instant;
+use std::time::Duration;
 
 use gpui_kit::*;
 
@@ -64,8 +64,43 @@ fn drifted(blob: &Blob, seconds: f32) -> (f32, f32) {
     )
 }
 
+/// How long the light holds each pose. It drifts under 3px a step even across
+/// a wide pane, which a 140px blur hides, so redrawing at the screen's own rate
+/// would rebuild the window several times as often for no visible gain.
+const STEP: Duration = Duration::from_millis(50);
+
+/// How far the light has drifted. It only moves while the pane is drawn, so
+/// it picks up where it stopped instead of jumping after a pause.
+#[derive(Default)]
+struct Clock {
+    seconds: f32,
+    step: Option<Task<()>>,
+}
+
+impl Clock {
+    /// Moves on one step, unless a step is already coming. Each draw asks
+    /// again, so the light stops when the window is hidden and nothing draws.
+    fn run(&mut self, cx: &mut Context<Self>) {
+        if self.step.is_some() {
+            return;
+        }
+        let from = cx.background_executor().now();
+        self.step = Some(cx.spawn(async move |clock, cx| {
+            cx.background_executor().timer(STEP).await;
+            clock
+                .update(cx, |clock, cx| {
+                    clock.seconds += (cx.background_executor().now() - from).as_secs_f32();
+                    clock.step = None;
+                    cx.notify();
+                })
+                .ok();
+        }));
+    }
+}
+
 /// Fills its parent, which must be `relative`, from behind its other
-/// children: put it first.
+/// children: put it first. It holds still when animations are off or the
+/// window is not in front.
 #[derive(IntoElement)]
 pub struct Aurora {
     id: ElementId,
@@ -79,18 +114,11 @@ impl Aurora {
 
 impl RenderOnce for Aurora {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let started = *window
-            .use_keyed_state(self.id.clone(), cx, |_, _| Instant::now())
-            .read(cx);
-        let still = cx.reduce_motion();
-        if !still {
-            window.request_animation_frame();
+        let clock = window.use_keyed_state(self.id.clone(), cx, |_, _| Clock::default());
+        if !cx.reduce_motion() && window.is_window_active() {
+            clock.update(cx, Clock::run);
         }
-        let seconds = if still {
-            0.
-        } else {
-            started.elapsed().as_secs_f32()
-        };
+        let seconds = clock.read(cx).seconds;
         let t = Tokens::get(cx);
         let strength = if t.is_dark() { 0.30 } else { 0.24 };
         let colors = [
@@ -124,7 +152,27 @@ impl RenderOnce for Aurora {
 
 #[cfg(test)]
 mod tests {
-    use super::{BLOBS, drifted};
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::{BLOBS, Clock, STEP, drifted};
+
+    #[gpui_kit::test]
+    fn the_light_moves_a_step_at_a_time_and_waits_to_be_asked_again(cx: &mut TestAppContext) {
+        let clock = cx.new(|_| Clock::default());
+        let seconds = |cx: &mut TestAppContext| clock.read_with(cx, |clock, _| clock.seconds);
+
+        clock.update(cx, |clock, cx| {
+            clock.run(cx);
+            clock.run(cx);
+        });
+        cx.executor().advance_clock(STEP);
+        cx.run_until_parked();
+        assert_eq!(seconds(cx), STEP.as_secs_f32());
+
+        cx.executor().advance_clock(STEP * 10);
+        cx.run_until_parked();
+        assert_eq!(seconds(cx), STEP.as_secs_f32());
+    }
 
     #[test]
     fn a_blob_rests_then_reaches_out_and_comes_back() {
