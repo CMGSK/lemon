@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::api::ChannelId;
+use crate::components::aurora::Aurora;
 use crate::components::pane_header::PaneHeader;
 use crate::components::user_avatar::UserAvatar;
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
@@ -99,12 +100,8 @@ impl Render for VoiceLobby {
             .items_center()
             .justify_center()
             .gap_3()
-            // A glow of the accent rising from the bottom of the pane.
-            .bg(linear_gradient(
-                0.,
-                linear_color_stop(t.accent.opacity(0.22), 0.),
-                linear_color_stop(t.accent.opacity(0.), 0.75),
-            ))
+            .relative()
+            .child(Aurora::new("voice-lobby-aurora"))
             .when(!members.is_empty(), |body| body.child(faces))
             .child(
                 v_flex()

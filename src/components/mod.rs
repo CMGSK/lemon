@@ -1,3 +1,4 @@
+mod aurora;
 mod avatar_tint;
 mod call_controls;
 pub mod channel_list;
