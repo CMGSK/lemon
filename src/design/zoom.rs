@@ -1,8 +1,7 @@
 //! A picture growing from where it sat to the viewer and shrinking back: a
-//! spring carries it between the two shapes, slightly past the viewer on the
-//! way in and straight into the thumbnail on the way out. Reduce motion fades
-//! it in place instead, and a thumbnail that is gone when it closes makes it
-//! fade and shrink where it is.
+//! spring carries it between the two shapes without running past either.
+//! Reduce motion fades it in place instead, and a thumbnail that is gone when
+//! it closes makes it fade and shrink where it is.
 //!
 //! The caller passes the time each frame took, so the motion is pure.
 
@@ -12,17 +11,10 @@ use gpui_kit::{Bounds, Pixels, point, size};
 
 use super::glide::lerp;
 
-/// Underdamped, so the picture runs a little past the viewer and settles.
-const OPEN: Spring = Spring {
-    stiffness: 230.,
-    damping: 19.,
-};
-/// Near critical, so it lands in the thumbnail without passing it.
-const CLOSE: Spring = Spring {
-    stiffness: 320.,
-    damping: 36.,
-};
-/// The integration step: small enough to stay stable at either stiffness.
+/// Critically damped both ways, so the picture lands without running past.
+const STIFFNESS: f32 = 500.;
+const DAMPING: f32 = 45.;
+/// The integration step: small enough to stay stable at this stiffness.
 const STEP: f32 = 1. / 240.;
 /// A long frame moves the spring this far at most, so a stall never jumps it.
 const MAX_FRAME: f32 = 0.032;
@@ -34,12 +26,6 @@ const FADE: f32 = 0.16;
 const SHRINK: f32 = 0.14;
 /// The scale it fades out to.
 const SHRUNK: f32 = 0.9;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Spring {
-    stiffness: f32,
-    damping: f32,
-}
 
 /// A rounded rectangle, in window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,7 +48,6 @@ enum Motion {
     /// Morphs from `origin` at 0 to the viewer at 1.
     Spring {
         origin: Shape,
-        spring: Spring,
         x: f32,
         velocity: f32,
         target: f32,
@@ -91,7 +76,6 @@ impl Zoom {
         let motion = match origin.filter(|_| !reduce_motion) {
             Some(origin) => Motion::Spring {
                 origin,
-                spring: OPEN,
                 x: 0.,
                 velocity: 0.,
                 target: 1.,
@@ -120,7 +104,6 @@ impl Zoom {
             (None, false) => fade(shown.clamp(0., 1.), 0., SHRINK, true),
             (Some(origin), false) => Motion::Spring {
                 origin,
-                spring: CLOSE,
                 x: shown,
                 velocity,
                 target: 0.,
@@ -151,7 +134,6 @@ impl Zoom {
         let frame = frame.as_secs_f32();
         match &mut self.motion {
             Motion::Spring {
-                spring,
                 x,
                 velocity,
                 target,
@@ -161,7 +143,7 @@ impl Zoom {
                 while left > 0. && *x != *target {
                     let h = left.min(STEP);
                     left -= h;
-                    let pull = -spring.stiffness * (*x - *target) - spring.damping * *velocity;
+                    let pull = -STIFFNESS * (*x - *target) - DAMPING * *velocity;
                     *velocity += pull * h;
                     *x += *velocity * h;
                     if velocity.abs() < REST_SPEED && (*x - *target).abs() < REST_DISTANCE {
@@ -302,15 +284,13 @@ mod tests {
     }
 
     #[test]
-    fn opening_runs_slightly_past_the_viewer() {
+    fn opening_never_runs_past_the_viewer() {
         let mut zoom = Zoom::open(Some(thumbnail()), false);
         let widest = run(&mut zoom)
             .iter()
             .map(|pose| pose.shape.bounds.size.width)
             .fold(px(0.), Pixels::max);
-        let growth = viewer().bounds.size.width - thumbnail().bounds.size.width;
-        assert!(widest > viewer().bounds.size.width + growth * 0.02);
-        assert!(widest < viewer().bounds.size.width + growth * 0.15);
+        assert!(widest <= viewer().bounds.size.width + px(0.5));
     }
 
     #[test]

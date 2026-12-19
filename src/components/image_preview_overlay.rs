@@ -23,6 +23,8 @@ const CLOSE_INSET: Pixels = px(16.);
 pub(super) struct ImagePreviewOverlay {
     image: ImagePreview,
     images: Entity<ImageLru>,
+    /// The picture's size: the full image's once decoded.
+    natural: Size<Pixels>,
     zoomed: bool,
     pan_offset: Point<Pixels>,
     drag: Option<ImageDrag>,
@@ -49,6 +51,7 @@ impl ImagePreviewOverlay {
     ) -> Self {
         let zoom = Zoom::open(image.origin.shape(cx), cx.reduce_motion());
         Self {
+            natural: image.size,
             image,
             images,
             zoomed: false,
@@ -73,12 +76,18 @@ impl ImagePreviewOverlay {
         cx.notify();
     }
 
-    fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
+    /// Magnifies about `pointer`, so the spot clicked stays under it, or
+    /// fits the picture back.
+    fn toggle_zoom(&mut self, pointer: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         if self.zoom.is_closing() {
             return;
         }
         self.zoomed = !self.zoomed;
-        self.pan_offset = Point::default();
+        self.pan_offset = if self.zoomed {
+            image_fit::magnify_at(self.natural, window.viewport_size(), pointer)
+        } else {
+            Point::default()
+        };
         self.drag = None;
         cx.notify();
     }
@@ -104,12 +113,12 @@ impl ImagePreviewOverlay {
         }
     }
 
-    fn finish_drag(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn finish_drag(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
         };
         if !drag.moved && (event.position - drag.start_pointer).magnitude() < IMAGE_DRAG_THRESHOLD {
-            self.toggle_zoom(cx);
+            self.toggle_zoom(event.position, window, cx);
         }
     }
 
@@ -150,7 +159,7 @@ impl Render for ImagePreviewOverlay {
             .update(cx, |cache, cx| cache.load(&full_size, window, cx));
         let still = self.load(&self.image.still, window, cx);
         let failed = matches!(decoded, Some(Err(_))) && still.is_none();
-        let natural = match &decoded {
+        self.natural = match &decoded {
             Some(Ok(decoded)) => decoded.size(0).map(|side| px(side.0 as f32)),
             _ => self.image.size,
         };
@@ -159,7 +168,7 @@ impl Render for ImagePreviewOverlay {
             pan,
             pan_limit,
         } = image_fit::place(
-            natural,
+            self.natural,
             window.viewport_size(),
             self.zoomed,
             self.pan_offset,
@@ -181,11 +190,14 @@ impl Render for ImagePreviewOverlay {
             .occlude()
             .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
 
+        // An `img` with no size of its own takes the image's pixel size, so a
+        // big screenshot would spill out of the box; `size_full` holds it in.
         let picture = |source: Arc<RenderImage>| {
             img(source)
                 .absolute()
                 .inset_0()
-                .object_fit(ObjectFit::Cover)
+                .size_full()
+                .object_fit(ObjectFit::Contain)
                 .rounded(radius)
         };
         let full = match decoded {
@@ -220,7 +232,9 @@ impl Render for ImagePreviewOverlay {
         if open && !failed {
             content = content.cursor_pointer();
             if pan_limit == Point::default() {
-                content = content.on_click(cx.listener(|this, _, _, cx| this.toggle_zoom(cx)));
+                content = content.on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                    this.toggle_zoom(event.position(), window, cx)
+                }));
             } else {
                 let follow =
                     || cx.listener(move |this, event, _, cx| this.pan(event, pan_limit, cx));

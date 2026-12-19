@@ -48,6 +48,26 @@ pub(super) fn place(
     }
 }
 
+/// The pan that magnifies a fitted picture about `pointer`, so the spot under
+/// it stays put; `place` holds it within reach.
+pub(super) fn magnify_at(
+    natural: Size<Pixels>,
+    viewport: Size<Pixels>,
+    pointer: Point<Pixels>,
+) -> Point<Pixels> {
+    let fitted = place(natural, viewport, false, Point::default()).bounds;
+    let magnified = place(natural, viewport, true, Point::default()).bounds;
+    let spot = |start: Pixels, length: Pixels, at: Pixels| ((at - start) / length).clamp(0., 1.);
+    point(
+        pointer.x
+            - magnified.size.width * spot(fitted.origin.x, fitted.size.width, pointer.x)
+            - magnified.origin.x,
+        pointer.y
+            - magnified.size.height * spot(fitted.origin.y, fitted.size.height, pointer.y)
+            - magnified.origin.y,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,5 +96,24 @@ mod tests {
         assert_eq!(placed.pan_limit, point(px(375.), px(37.5)));
         assert_eq!(placed.pan, point(px(-375.), px(10.)));
         assert_eq!(placed.bounds.origin, point(px(-750.), px(-27.5)));
+    }
+
+    #[test]
+    fn magnifying_keeps_the_clicked_spot_under_the_pointer() {
+        let natural = size(px(2000.), px(1000.));
+        // A quarter of the way across the fitted picture, halfway down.
+        let pointer = point(px(325.), px(400.));
+        let pan = magnify_at(natural, WINDOW, pointer);
+        let placed = place(natural, WINDOW, true, pan).bounds;
+        let spot = placed.origin + point(placed.size.width * 0.25, placed.size.height * 0.5);
+        assert_eq!(spot, pointer);
+    }
+
+    #[test]
+    fn magnifying_near_an_edge_stops_at_the_edge() {
+        let natural = size(px(2000.), px(1000.));
+        let pan = magnify_at(natural, WINDOW, point(px(150.), px(225.)));
+        let placed = place(natural, WINDOW, true, pan);
+        assert_eq!(placed.pan, point(px(375.), px(37.5)));
     }
 }
