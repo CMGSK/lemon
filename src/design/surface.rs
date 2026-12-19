@@ -102,20 +102,47 @@ pub fn toggled(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    let Lit {
+        fill,
+        hover_fill,
+        text,
+        hover_text,
+    } = lit(key, on, color, rest, window, cx);
+    button
+        .bg(fill)
+        .text_color(text)
+        .hover(move |s| s.bg(hover_fill).text_color(hover_text))
+}
+
+/// The colours a [`toggled`] button wears right now, for a control that
+/// paints itself, such as one that stays lit while its popover is open.
+pub struct Lit {
+    pub fill: Hsla,
+    pub hover_fill: Hsla,
+    pub text: Hsla,
+    pub hover_text: Hsla,
+}
+
+pub fn lit(
+    key: impl Into<ElementId>,
+    on: bool,
+    color: Hsla,
+    rest: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> Lit {
     let lit = motion::fade(key, on, motion::STANDARD, window, cx);
     let t = Tokens::get(cx);
     let deep = Hsla {
         l: color.l * 0.82,
         ..color
     };
-    let fill = motion::mix(rest, color.opacity(0.16), lit);
-    let hover_fill = motion::mix(motion::mix(rest, t.hover, 1.), color.opacity(0.26), lit);
-    let text = motion::mix(t.ink_muted, color, lit);
-    let hover_text = motion::mix(t.ink, deep, lit);
-    button
-        .bg(fill)
-        .text_color(text)
-        .hover(move |s| s.bg(hover_fill).text_color(hover_text))
+    Lit {
+        fill: motion::mix(rest, color.opacity(0.16), lit),
+        hover_fill: motion::mix(motion::mix(rest, t.hover, 1.), color.opacity(0.26), lit),
+        text: motion::mix(t.ink_muted, color, lit),
+        hover_text: motion::mix(t.ink, deep, lit),
+    }
 }
 
 /// A plain-text tooltip on any interactive element.

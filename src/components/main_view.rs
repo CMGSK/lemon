@@ -27,7 +27,7 @@ use crate::components::page_cover::{PageCover, PageCovered};
 use crate::components::pane_header::{PaneHeader, tool_button};
 use crate::components::profile_card::ProfileCard;
 use crate::components::profile_trigger::{Gesture, ProfileRequested};
-use crate::components::settings_overlay::{ProfileSource, SettingsOverlay};
+use crate::components::settings_overlay::{Page, ProfileSource, SettingsDoor, SettingsOverlay};
 use crate::components::sidebar_resize::{self, SidebarDrag};
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::stream_pip::{ExpandPip, StreamPip};
@@ -103,7 +103,7 @@ pub struct MainView {
     /// The chat to reopen once its guild's channels arrive on startup.
     pending_restore: Option<(GuildId, ChannelId)>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 11],
 }
 
 enum Pane {
@@ -225,8 +225,15 @@ impl MainView {
             cx.subscribe_in(
                 &dock,
                 window,
-                |this, _, _: &SettingsRequested, window, cx| this.open_settings(window, cx),
+                |this, _, _: &SettingsRequested, window, cx| {
+                    this.open_settings(Page::Profile, window, cx)
+                },
             ),
+            cx.observe_global_in::<SettingsDoor>(window, |this, window, cx| {
+                if let Some(page) = SettingsDoor::page(cx) {
+                    this.open_settings(page, window, cx);
+                }
+            }),
             cx.subscribe(&dock, |this, _, _: &ShowCall, cx| this.show_call(cx)),
             cx.subscribe_in(&channels, window, Self::open_profile),
             cx.subscribe_in(&servers, window, |this, _, _: &HomeSelected, window, cx| {
@@ -983,7 +990,7 @@ impl MainView {
         }
     }
 
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let user = self.me.clone();
         let sign_out = self.sign_out.clone();
         let profile = self.guild.as_ref().map(|guild| ProfileSource {
@@ -997,7 +1004,7 @@ impl MainView {
         });
         if self
             .show_overlay(window, cx, |focus, window, cx| {
-                SettingsOverlay::new(focus, user, sign_out, profile, window, cx)
+                SettingsOverlay::new(focus, user, sign_out, profile, page, window, cx)
             })
             .is_some()
         {

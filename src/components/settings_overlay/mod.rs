@@ -1,5 +1,6 @@
 mod advanced;
 mod appearance;
+mod door;
 mod layout;
 mod links;
 mod profile;
@@ -33,6 +34,7 @@ use crate::design::surface::{Tip as _, icon_button, sheet};
 use crate::design::tokens::{GUTTER, Radius, Tokens};
 use crate::prefetch;
 use crate::settings::AppSettings;
+pub(super) use door::SettingsDoor;
 use profile_preview::OwnProfile;
 pub(super) use profile_preview::ProfileSource;
 use theme_importer::{ThemeImporter, ThemeImporterClosed};
@@ -44,7 +46,7 @@ const SIDEBAR_WIDTH: Pixels = px(248.);
 const CONTENT_MAX_WIDTH: Pixels = px(740.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub(super) enum Page {
     Profile,
     Appearance,
     Voice,
@@ -121,6 +123,7 @@ impl SettingsOverlay {
         user: Author,
         sign_out: Entity<SignOutButton>,
         profile: Option<ProfileSource>,
+        page: Page,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -145,7 +148,7 @@ impl SettingsOverlay {
             sign_out,
             own: OwnProfile::new(profile.as_ref()),
             _own_load: None,
-            page: Page::Profile,
+            page,
             search,
             scroll: ScrollHandle::new(),
             entrance: Entrance::new(Duration::from_millis(180)),
@@ -214,7 +217,7 @@ impl SettingsOverlay {
             Page::Profile => profile::sections(&self.user, &self.own, query, cx),
             Page::Appearance => appearance::sections(query, &self.theme_picker, window, cx),
             Page::Voice => voice::sections(query, window, cx),
-            Page::ScreenShare => screen_share::sections(query, cx),
+            Page::ScreenShare => screen_share::sections(query, window, cx),
             Page::Links => links::sections(query, window, cx),
             Page::Advanced => advanced::sections(query, cx),
         }

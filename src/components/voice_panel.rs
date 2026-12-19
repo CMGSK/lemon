@@ -12,12 +12,12 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::share_settings_menu;
+use crate::components::share_split::{Place, share_split};
 use crate::design::button;
-use crate::design::surface::{Tip as _, capsule, plain_button, toggled};
+use crate::design::surface::{Tip as _, plain_button, toggled};
 use crate::design::tokens::{Radius, Tokens};
 use crate::design::waveform::Waveform;
-use crate::voice::{CallState, Sharing, VoiceCall, denoise};
+use crate::voice::{CallState, VoiceCall, denoise};
 
 const ACTION_HEIGHT: f32 = 30.;
 
@@ -143,10 +143,9 @@ impl Render for VoicePanel {
             CallState::Live(live) => Some(live.sharing()),
             _ => None,
         };
-        let share_on = sharing.is_some_and(|sharing| sharing != Sharing::Off);
         let suppress = denoise::active();
         let (danger, hover) = (t.danger, t.hover);
-        let (share, leave) = (self.call.clone(), self.call.clone());
+        let leave = self.call.clone();
 
         // A live call shows its meter where the signal would be.
         let badge = div()
@@ -237,45 +236,7 @@ impl Render for VoicePanel {
                     cx.notify();
                 })),
             )
-            .child(
-                action(
-                    "share-tile",
-                    if share_on {
-                        IconName::ScreenShareOff
-                    } else {
-                        IconName::ScreenShare
-                    },
-                    share_on,
-                    window,
-                    cx,
-                )
-                .tip(match sharing {
-                    Some(Sharing::Live) => "Stop sharing",
-                    Some(Sharing::Starting) => "Cancel sharing",
-                    _ => "Share screen",
-                })
-                // Sharing waits for the call to go live.
-                .when(sharing.is_none(), |tile| tile.opacity(0.45))
-                .on_click(move |_, _, cx| {
-                    share.update(cx, |call, cx| {
-                        if share_on {
-                            call.stop_sharing(cx);
-                        } else {
-                            call.share(cx);
-                        }
-                    })
-                }),
-            )
-            .child(
-                capsule(div(), cx)
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .h(px(ACTION_HEIGHT))
-                    .rounded(Tokens::get(cx).radius(Radius::Control))
-                    .child(share_settings_menu::button(&self.call)),
-            );
+            .child(share_split(&self.call, sharing, Place::Dock, window, cx));
 
         div()
             .flex()

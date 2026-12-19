@@ -25,11 +25,14 @@ mod presence_avatar;
 mod profile_card;
 mod profile_trigger;
 mod settings_overlay;
-mod share_settings_menu;
+mod share_caps;
+mod share_menu;
+mod share_split;
 pub mod sidebar_resize;
 pub(crate) mod sign_out_button;
 pub(crate) mod smooth_scroll;
 mod stream_pip;
+mod stream_presets;
 mod stream_quality;
 mod stream_stats;
 #[cfg(target_os = "linux")]

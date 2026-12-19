@@ -3,11 +3,11 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::share_settings_menu;
+use crate::components::share_split::{Place, share_split};
 use crate::components::stream_volume::StreamVolume;
 use crate::design::surface::{Tip as _, plain_button, raised, toggled};
 use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
-use crate::voice::{CallState, Sharing, VoiceCall, VoiceSwitches};
+use crate::voice::{CallState, VoiceCall, VoiceSwitches};
 
 pub fn bar(
     call: &Entity<VoiceCall>,
@@ -17,8 +17,13 @@ pub fn bar(
 ) -> Div {
     let state = call.read(cx);
     let (muted, deafened) = (state.muted(), state.deafened());
+    let sharing = match state.state() {
+        CallState::Live(live) => Some(live.sharing()),
+        _ => None,
+    };
     let mute = mute_button(muted, window, cx);
     let deafen = deafen_button(deafened, window, cx);
+    let share = share_split(call, sharing, Place::Bar, window, cx);
     let t = Tokens::get(cx);
     let state = call.read(cx);
     let live = match state.state() {
@@ -36,7 +41,7 @@ pub fn bar(
         .gap(px(6.))
         .child(mute)
         .child(deafen)
-        .child(share_button(call, live.map(|live| live.sharing()), cx))
+        .child(share)
         .child(div().w(px(1.)).h(px(22.)).mx(px(4.)).bg(t.hairline))
         .child(leave_button(call, cx))
         .when(watching, |bar| bar.child(stop_watching_button(call, cx)));
@@ -133,48 +138,6 @@ fn switch(
     let (danger, well) = (t.danger, t.well);
     let button = shell(id, if off { off_icon } else { on_icon }, cx);
     toggled(button, id, off, danger, well, window, cx)
-}
-
-/// `sharing` is `None` while the call is not live, which can't share yet.
-fn share_button(call: &Entity<VoiceCall>, sharing: Option<Sharing>, cx: &App) -> Div {
-    let t = Tokens::get(cx);
-    let on = sharing.is_some_and(|sharing| sharing != Sharing::Off);
-    let ready = sharing.is_some();
-    let toggle = {
-        let call = call.clone();
-        control(
-            "share-screen",
-            if on {
-                IconName::ScreenShareOff
-            } else {
-                IconName::ScreenShare
-            },
-            on.then_some(t.online),
-            cx,
-        )
-        .tip(match sharing {
-            Some(Sharing::Live) => "Stop sharing",
-            Some(Sharing::Starting) => "Cancel sharing",
-            _ => "Share screen",
-        })
-        .when(!ready, |btn| btn.opacity(0.45).cursor_default())
-        .when(ready, |btn| {
-            btn.on_click(move |_, _, cx| {
-                call.update(cx, |call, cx| {
-                    if on {
-                        call.stop_sharing(cx);
-                    } else {
-                        call.share(cx);
-                    }
-                });
-            })
-        })
-    };
-    h_flex()
-        .items_center()
-        .gap(px(2.))
-        .child(toggle)
-        .child(share_settings_menu::button(call))
 }
 
 fn leave_button(call: &Entity<VoiceCall>, cx: &App) -> impl IntoElement {
