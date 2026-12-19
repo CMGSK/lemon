@@ -121,8 +121,9 @@ pub struct MainView {
     guilds: Remembered<GuildId, KeptGuild>,
     lookahead: Lookahead,
     aim: Intent<Aim>,
-    /// The chat to reopen once its guild's channels arrive on startup.
-    pending_restore: Option<(GuildId, ChannelId)>,
+    /// The text channel last open in each guild, reopened when it is selected
+    /// again. Starts with the chat open when the app last closed.
+    last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
     _subscriptions: [Subscription; 16],
 }
@@ -199,7 +200,7 @@ impl MainView {
         cx.set_global(CurrentUser(me.id.clone()));
         cx.set_global(ActiveMainView(cx.weak_entity()));
         let mut lookahead = Lookahead::new(auth.session.clone());
-        let pending_restore = AppSettings::get(cx)
+        let last_chat = AppSettings::get(cx)
             .last_chat
             .as_ref()
             .filter(|last| {
@@ -211,10 +212,10 @@ impl MainView {
                     ChannelId::new(&last.channel_id),
                 )
             });
-        let preferred_guild = pending_restore.as_ref().map(|(guild, _)| guild.clone());
+        let preferred_guild = last_chat.as_ref().map(|(guild, _)| guild.clone());
         // Warm the last opened server's channels and messages in parallel with
         // the guild list so reopening lands straight in the chat.
-        if let Some((guild, channel)) = &pending_restore {
+        if let Some((guild, channel)) = &last_chat {
             drop(lookahead.tree(guild));
             drop(lookahead.newest(channel));
         }
@@ -341,7 +342,7 @@ impl MainView {
             guilds: Remembered::new(KEPT_GUILDS),
             lookahead,
             aim: Intent::default(),
-            pending_restore,
+            last_channels: last_chat.into_iter().collect(),
             _live: live,
             _subscriptions: subscriptions,
         }
@@ -419,10 +420,7 @@ impl MainView {
         });
         self.roles = Some(roles);
         self.guild = Some(guild.clone());
-        let restore = self
-            .pending_restore
-            .take()
-            .and_then(|(saved_guild, channel)| (saved_guild == guild.id).then_some(channel));
+        let restore = self.last_channels.get(&guild.id).cloned();
         let (tree, stale) = self.lookahead.tree(&guild.id);
         self.channels.update(cx, |channels, cx| {
             channels.show_guild(guild, tree, stale, restore, cx)
@@ -667,7 +665,6 @@ impl MainView {
         self.opening_dm = None;
         if channel.kind == ChannelKind::DirectMessage {
             self.enter_home(Some(channel.id.clone()), cx);
-            self.pending_restore = None;
         }
         if channel.kind != ChannelKind::Voice {
             let shown = self
@@ -678,6 +675,8 @@ impl MainView {
                 self.set_pane(Some(Pane::Chat(chat)), cx);
             }
             if let Some(guild) = &self.guild {
+                self.last_channels
+                    .insert(guild.id.clone(), channel.id.clone());
                 let current = LastChat {
                     instance: self.session.instance().to_owned(),
                     user_id: self.me.id.as_str().to_owned(),
