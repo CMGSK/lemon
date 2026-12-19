@@ -52,7 +52,8 @@ pub(super) struct ProfileCard {
     presence: Option<Presence>,
     profile: Loadable<Arc<Profile>>,
     banner: Option<AvatarSource>,
-    roles: Entity<GuildRoles>,
+    /// `None` outside a guild, where no one has roles.
+    roles: Option<Entity<GuildRoles>>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// Spring pop-out progress (`0.0 -> 1.0`), active only until settled.
@@ -63,7 +64,7 @@ pub(super) struct ProfileCard {
     /// card, so the matching mouse-up click doesn't immediately reopen it.
     dismissed_on_trigger: bool,
     _load: Option<Task<()>>,
-    _roles_loaded: Subscription,
+    _roles_loaded: Option<Subscription>,
 }
 
 impl EventEmitter<OverlayCloseRequested> for ProfileCard {}
@@ -73,8 +74,7 @@ impl ProfileCard {
         request: ProfileRequested,
         profile: prefetch::Pending<Arc<Profile>>,
         media: Media,
-        guild: GuildId,
-        roles: Entity<GuildRoles>,
+        guild: Option<(GuildId, Entity<GuildRoles>)>,
         focus: FocusHandle,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -84,7 +84,11 @@ impl ProfileCard {
             placement,
             ..
         } = request;
-        roles.update(cx, |roles, cx| roles.load(cx));
+        let (guild, roles) = guild.unzip();
+        let roles_loaded = roles.as_ref().map(|roles| {
+            roles.update(cx, |roles, cx| roles.load(cx));
+            cx.observe(roles, |_, _, cx| cx.notify())
+        });
         let mut this = Self {
             user,
             beside,
@@ -104,7 +108,9 @@ impl ProfileCard {
         };
         this._load = prefetch::deliver(&mut this, profile, cx, move |this, result, cx| {
             if let Ok(profile) = &result {
-                this.banner = media.profile_banner(profile, &guild).map(Into::into);
+                this.banner = media
+                    .profile_banner(profile, guild.as_ref())
+                    .map(Into::into);
             }
             this.profile = result.into();
             cx.notify();
@@ -322,7 +328,7 @@ impl ProfileCard {
         let t = Tokens::get(cx);
         let (well, ink, muted, edge, pill_r) =
             (t.well, t.ink, t.ink_muted, t.edge(), t.radius(Radius::Chip));
-        let roles = self.roles.read(cx).roles();
+        let roles = self.roles.as_ref()?.read(cx).roles();
         let mut roles: Vec<&GuildRole> =
             member.roles.iter().filter_map(|id| roles.get(id)).collect();
         if roles.is_empty() {

@@ -3,6 +3,7 @@ mod channel_icon;
 mod channel_row;
 mod fold;
 mod guild_header;
+mod home;
 mod voice_member_row;
 
 use std::collections::{HashMap, HashSet};
@@ -30,10 +31,12 @@ use category_header::CategoryHeader;
 use channel_row::{ChannelRow, ROW_GAP};
 use fold::Fold;
 use guild_header::GuildHeader;
+use home::HomeSidebar;
 use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 
 pub struct ChannelList {
     guild: Option<GuildView>,
+    /// Home is open, so the sidebar leads to friends instead of channels.
     home: bool,
     voice: Entity<VoiceMembers>,
     call: Option<(Entity<VoiceCall>, Subscription)>,
@@ -184,6 +187,11 @@ pub struct ChannelSelected {
 
 impl EventEmitter<ChannelSelected> for ChannelList {}
 
+/// The Friends row in the Home sidebar was clicked.
+pub struct FriendsSelected;
+
+impl EventEmitter<FriendsSelected> for ChannelList {}
+
 impl EventEmitter<ProfileRequested> for ChannelList {}
 
 impl EventEmitter<Pointing<ChannelId>> for ChannelList {}
@@ -240,6 +248,7 @@ impl ChannelList {
         cx: &mut Context<Self>,
     ) {
         self.live_rows.clear();
+        self.home = false;
         self.guild = Some(GuildView {
             id: guild.id.clone(),
             name: guild.name.clone(),
@@ -280,6 +289,14 @@ impl ChannelList {
         }
         self.rebuild_rows(cx);
         self.try_restore(cx);
+        cx.notify();
+    }
+
+    /// Leaves the open guild for Home.
+    pub fn show_home(&mut self, cx: &mut Context<Self>) {
+        self.live_rows.clear();
+        self.guild = None;
+        self.home = true;
         cx.notify();
     }
 
@@ -356,45 +373,6 @@ impl ChannelList {
             }
         }
         cx.notify();
-    }
-
-    pub(super) fn show_home(&mut self, cx: &mut Context<Self>) {
-        self.guild = None;
-        self.home = true;
-        cx.notify();
-    }
-
-    fn home_sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .px_2()
-            .py_2()
-            .child(
-                h_flex()
-                    .id("friends")
-                    .h_9()
-                    .px_2()
-                    .gap_2()
-                    .rounded_md()
-                    .bg(theme.sidebar_accent)
-                    .text_color(theme.sidebar_foreground)
-                    .text_sm()
-                    .font_semibold()
-                    .cursor_pointer()
-                    .child(Icon::new(IconName::Users))
-                    .child("Friends")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FriendsSelected))),
-            )
-            .child(
-                div()
-                    .mt_3()
-                    .px_2()
-                    .py_2()
-                    .text_sm()
-                    .font_semibold()
-                    .text_color(theme.muted_foreground)
-                    .child("Direct Messages"),
-            )
     }
 
     fn select(&mut self, channel: ChannelSelected, cx: &mut Context<Self>) {
@@ -802,7 +780,11 @@ impl Render for ChannelList {
         }
         self.drive_fold(window, cx);
         let Some(guild) = &self.guild else {
-            return div().size_full();
+            return div().size_full().when(self.home, |list| {
+                list.child(HomeSidebar::new(
+                    cx.listener(|_, _, _, cx| cx.emit(FriendsSelected)),
+                ))
+            });
         };
         // Another server's channels fade in over the last one's.
         let shown = motion::presence(

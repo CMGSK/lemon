@@ -37,7 +37,6 @@ pub struct MemberListView {
     session: Session,
     guild: GuildId,
     roles: Entity<GuildRoles>,
-    user_menu: UserMenu,
     channel: Option<ChannelMemberList>,
     subscribed: bool,
     remembered: Remembered<ChannelId, ChannelMemberList>,
@@ -76,7 +75,6 @@ impl MemberListView {
                 cx.notify();
             }),
             roles,
-            user_menu,
             channel: None,
             subscribed: false,
             remembered: Remembered::new(REMEMBERED),

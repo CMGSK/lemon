@@ -58,10 +58,9 @@ pub struct VoiceView {
 }
 
 impl VoiceView {
-    pub(super) fn new(
+    pub fn new(
         call: Entity<VoiceCall>,
         voice: Entity<VoiceMembers>,
-        user_menu: UserMenu,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

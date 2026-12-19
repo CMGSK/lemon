@@ -66,7 +66,7 @@ impl OwnProfile {
         guild: &GuildId,
     ) {
         if let Ok(profile) = &result {
-            self.banner = media.profile_banner(profile, guild).map(Into::into);
+            self.banner = media.profile_banner(profile, Some(guild)).map(Into::into);
         }
         self.profile = Some(result.into());
     }

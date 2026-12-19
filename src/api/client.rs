@@ -19,7 +19,7 @@ use super::models::{
     GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
     TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
-use super::{ApiError, Error, GuildRole, Identity, Profile, ProfileBanner, Result};
+use super::{ApiError, Error, GuildRole, Identity, Profile, ProfileBanner, Relationship, Result};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -101,12 +101,12 @@ impl Media {
         ))
     }
 
-    pub fn profile_banner(&self, profile: &Profile, guild: &GuildId) -> Option<ImageUrls> {
+    pub fn profile_banner(&self, profile: &Profile, guild: Option<&GuildId>) -> Option<ImageUrls> {
         let (media, user) = (&self.0, profile.user.id.as_str());
         let (path, hash) = match profile.banner()? {
             ProfileBanner::User(hash) => (format!("{media}/banners/{user}/{hash}"), hash),
             ProfileBanner::Guild(hash) => {
-                let guild = guild.as_str();
+                let guild = guild?.as_str();
                 let path = format!("{media}/guilds/{guild}/users/{user}/banners/{hash}");
                 (path, hash)
             }
@@ -617,7 +617,7 @@ mod tests {
         .expect("profile");
         let guild = serde_json::from_value(json!("9")).expect("guild");
         let banner = Media::new("https://media.test/")
-            .profile_banner(&profile, &guild)
+            .profile_banner(&profile, Some(&guild))
             .expect("a banner");
         assert_eq!(
             banner.still,

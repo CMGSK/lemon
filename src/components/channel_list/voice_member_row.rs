@@ -29,7 +29,6 @@ pub(super) struct VoiceMemberRow {
     id: ElementId,
     author: Author,
     on_profile: ProfileHandler,
-    user_menu: UserMenu,
     muted: bool,
     deafened: bool,
     speaking: bool,

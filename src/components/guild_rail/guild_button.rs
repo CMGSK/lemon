@@ -1,42 +1,48 @@
+use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::{ClickHandler, HoverHandler};
+use crate::design::brand;
 use crate::design::tokens::Tokens;
 
 pub const TILE: f32 = 42.;
 pub const RADIUS: f32 = 13.;
 
-/// A server as a glass squircle: its icon, or its initials on its own tint,
-/// with a marker pill that springs open while the server is open.
+/// What a rail tile shows.
+pub enum Face {
+    /// A server: its icon, or its initials on its own tint.
+    Guild {
+        icon: Option<SharedString>,
+        hue: f32,
+    },
+    /// The lemon, which opens friends and direct messages.
+    Home,
+}
+
+/// A rail tile as a glass squircle, with a marker pill that springs open
+/// while what it opens is open.
 #[derive(IntoElement)]
 pub struct GuildButton {
-    index: usize,
+    id: ElementId,
     name: SharedString,
-    icon: Option<SharedString>,
-    hue: f32,
+    face: Face,
     selected: bool,
     on_click: Option<ClickHandler>,
     on_hover: Option<HoverHandler>,
 }
 
 impl GuildButton {
-    pub fn new(index: usize, name: SharedString, icon: Option<SharedString>, hue: f32) -> Self {
+    pub fn new(id: impl Into<ElementId>, name: SharedString, face: Face) -> Self {
         Self {
-            index,
+            id: id.into(),
             name,
-            icon,
-            hue,
+            face,
             selected: false,
             on_click: None,
             on_hover: None,
         }
-    }
-
-    pub fn symbol(mut self, symbol: IconName) -> Self {
-        self.symbol = Some(symbol);
-        self
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
@@ -62,45 +68,53 @@ impl RenderOnce for GuildButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
         let radius = px(RADIUS);
-        let (fill, ink) = t.tint(self.hue);
-        let picture = match self.icon {
-            Some(url) => img(url)
-                .id(("guild-icon", self.index))
-                .size_full()
-                .rounded(radius)
-                .object_fit(ObjectFit::Cover)
-                .into_any_element(),
-            (None, None) => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(fill)
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(ink)
-                .child(initials(&self.name))
-                .into_any_element(),
+        let tile = match self.face {
+            Face::Home => brand::mark(TILE, RADIUS, IconName::Citrus, cx).into_any_element(),
+            Face::Guild { icon, hue } => {
+                let picture = match icon {
+                    Some(url) => img(url)
+                        .id("icon")
+                        .size_full()
+                        .rounded(radius)
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element(),
+                    None => {
+                        let (fill, ink) = t.tint(hue);
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(fill)
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink)
+                            .child(initials(&self.name))
+                            .into_any_element()
+                    }
+                };
+                div()
+                    .size_full()
+                    .rounded(radius)
+                    .overflow_hidden()
+                    .child(picture)
+                    // Drawn over the picture, so the bevel sits on icons too.
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(radius)
+                            .shadow(vec![t.bevel(), t.edge()]),
+                    )
+                    .into_any_element()
+            }
         };
         let marker = if self.selected { 24. } else { 0. };
-        let tile = div()
-            .size_full()
-            .rounded(radius)
-            .overflow_hidden()
-            .child(picture)
-            // Drawn over the picture, so the bevel sits on icons too.
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(radius)
-                    .shadow(vec![t.bevel(), t.edge()]),
-            );
         let name = self.name;
         div()
+            .id(self.id)
             .relative()
             .w_full()
-            .flex_none()
             .flex()
             .justify_center()
             .child(
@@ -118,7 +132,7 @@ impl RenderOnce for GuildButton {
                             .rounded_r(px(4.))
                             .bg(t.ink)
                             .with_spring(
-                                ("guild-marker", self.index),
+                                "marker",
                                 SpringAnimation::new(SpringConfig::new(520., 32., 1.))
                                     .to(px(marker)),
                                 |pill, height| pill.h(height),
@@ -127,7 +141,7 @@ impl RenderOnce for GuildButton {
             )
             .child(
                 div()
-                    .id(("guild", self.index))
+                    .id("tile")
                     .relative()
                     .size(px(TILE))
                     .cursor_pointer()

@@ -23,7 +23,6 @@ use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
 use crate::api::{self, AttachmentLimits, ChannelId, MessageEvent, MessagePage, Session};
 use crate::components::channel_list::ChannelSelected;
-use crate::components::context_menu::UserMenu;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::button;
@@ -262,11 +261,7 @@ impl ChannelView {
         &self.name
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "TODO: Fragment ChannelView structure to avoid too_many_arguments."
-    )]
-    pub(in crate::components) fn new(
+    pub fn new(
         sends: Entity<SendQueue>,
         me: Author,
         channel: &ChannelSelected,

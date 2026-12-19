@@ -176,8 +176,7 @@ impl RenderOnce for MessageRow {
             })
         });
 
-        let header =
-            AuthorLine::new(self.author, self.time, self.user_menu).on_profile(self.on_profile);
+        let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile);
 
         let body_text = || div().text_size(px(14.5)).line_height(relative(1.4));
         let body = self.body.map(|body| match body {

@@ -2,24 +2,23 @@ mod guild_button;
 
 use std::sync::Arc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
 use crate::api::{Guild, GuildId, Media, Session, UserId, parse_permissions};
 use crate::components::loadable::Loadable;
 use crate::components::smooth_scroll::SmoothScroll;
+use crate::design::hue;
 use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
-use crate::design::{brand, hue};
 use crate::prefetch::Pointing;
 use crate::runtime::spawn_request;
-use guild_button::{GuildButton, RADIUS, TILE};
+use guild_button::{Face, GuildButton};
 
 pub struct GuildRail {
     guilds: Loadable<Vec<GuildSelected>>,
-    selected: Option<GuildId>,
+    open: Option<Open>,
     scroll: ScrollHandle,
     _load: Task<()>,
 }
@@ -36,6 +35,18 @@ pub struct GuildSelected {
 }
 
 impl EventEmitter<GuildSelected> for GuildRail {}
+
+/// The lemon was clicked: show friends and direct messages.
+pub struct HomeSelected;
+
+impl EventEmitter<HomeSelected> for GuildRail {}
+
+/// What the rail has open.
+#[derive(PartialEq)]
+enum Open {
+    Home,
+    Guild(GuildId),
+}
 
 impl EventEmitter<Pointing<GuildId>> for GuildRail {}
 
@@ -59,7 +70,8 @@ impl GuildRail {
                         .collect::<Vec<_>>()
                 });
                 this.guilds = guilds.into();
-                if let Loadable::Loaded(guilds) = &this.guilds
+                if this.open.is_none()
+                    && let Loadable::Loaded(guilds) = &this.guilds
                     && let Some(initial) = pick_initial_guild(guilds, preferred.as_ref()).cloned()
                 {
                     this.select(initial, cx);
@@ -69,25 +81,27 @@ impl GuildRail {
         );
         Self {
             guilds: Loadable::Loading,
-            selected: None,
+            open: None,
             scroll: ScrollHandle::new(),
             _load: load,
         }
     }
 
     fn select(&mut self, guild: GuildSelected, cx: &mut Context<Self>) {
-        if self.selected.as_ref() == Some(&guild.id) {
+        let open = Open::Guild(guild.id.clone());
+        if self.open.as_ref() == Some(&open) {
             return;
         }
-        self.selected = Some(guild.id.clone());
-        self.home_selected = false;
+        self.open = Some(open);
         cx.emit(guild);
         cx.notify();
     }
 
     fn select_home(&mut self, cx: &mut Context<Self>) {
-        self.selected = None;
-        self.home_selected = true;
+        if self.open == Some(Open::Home) {
+            return;
+        }
+        self.open = Some(Open::Home);
         cx.emit(HomeSelected);
         cx.notify();
     }
@@ -130,8 +144,12 @@ impl Render for GuildRail {
                     let selection = guild.clone();
                     let id = guild.id.clone();
                     let hue = hue::of(guild.id.as_str());
-                    GuildButton::new(index, guild.name.clone(), guild.icon.clone(), hue)
-                        .selected(self.selected.as_ref() == Some(&guild.id))
+                    let face = Face::Guild {
+                        icon: guild.icon.clone(),
+                        hue,
+                    };
+                    GuildButton::new(("guild", index), guild.name.clone(), face)
+                        .selected(self.open == Some(Open::Guild(guild.id.clone())))
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)),
                         )
@@ -161,7 +179,11 @@ impl Render for GuildRail {
                     .w_full()
                     .pt(px(14.))
                     .gap(px(12.))
-                    .child(brand::mark(TILE, RADIUS, IconName::Citrus, cx))
+                    .child(
+                        GuildButton::new("home", "Friends and direct messages".into(), Face::Home)
+                            .selected(self.open == Some(Open::Home))
+                            .on_click(cx.listener(|this, _, _, cx| this.select_home(cx))),
+                    )
                     .child(div().w(px(18.)).h(px(2.)).rounded_full().bg(t.hairline)),
             )
             .child(SmoothScroll::new(

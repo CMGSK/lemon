@@ -6,8 +6,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::style::{card, row};
-use crate::api::UserId;
+use crate::api::{RelationshipKind, UserId};
 use crate::components::chat::Author;
+use crate::components::friends::Friends;
 use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::settings::AppSettings;
@@ -25,15 +26,12 @@ impl CurrentUser {
     }
 }
 
-#[derive(Clone)]
-pub(in crate::components) struct UserMenu {
-    me: UserId,
-    friends: WeakEntity<FriendsView>,
-}
+pub(in crate::components) struct UserMenu;
 
 impl UserMenu {
-    pub fn attach(element: Stateful<Div>, _user: &Author) -> ContextMenu<Stateful<Div>> {
-        element.context_menu(|menu, _, _| Self::profile_items(card(menu)))
+    pub fn attach(element: Stateful<Div>, user: &Author) -> ContextMenu<Stateful<Div>> {
+        let user = user.id.clone();
+        element.context_menu(move |menu, _, cx| Self::profile_items(card(menu), &user, cx))
     }
 
     pub fn attach_voice(
@@ -69,15 +67,48 @@ impl UserMenu {
             } else {
                 menu
             };
-            Self::profile_items(menu)
+            Self::profile_items(menu, &user_id, cx)
         })
     }
 
-    fn profile_items(menu: PopupMenu) -> PopupMenu {
+    fn profile_items(menu: PopupMenu, user: &UserId, cx: &App) -> PopupMenu {
         menu.item(row("View profile", IconName::CircleUser).disabled())
             .item(row("Message", IconName::MessageCircle).disabled())
-            .item(row("Add friend", IconName::UserPlus).disabled())
+            .when_some(friend_item(user, cx), |menu, item| menu.item(item))
     }
+}
+
+/// Where you stand with `user`, and the step that moves you closer. Nothing
+/// on yourself, or on someone you blocked.
+fn friend_item(user: &UserId, cx: &App) -> Option<PopupMenuItem> {
+    if CurrentUser::is_me(user, cx) {
+        return None;
+    }
+    let Some(friends) = Friends::shared(cx) else {
+        return Some(row("Add friend", IconName::UserPlus).disabled());
+    };
+    let friends = friends.read(cx);
+    let (label, icon) = match friends.kind(user) {
+        Some(RelationshipKind::Friend) => {
+            return Some(row("Friends", IconName::UserCheck).disabled());
+        }
+        Some(RelationshipKind::Outgoing) => {
+            return Some(row("Request sent", IconName::Clock).disabled());
+        }
+        Some(RelationshipKind::Other) => return None,
+        Some(RelationshipKind::Incoming) => ("Accept friend request", IconName::UserCheck),
+        None => ("Add friend", IconName::UserPlus),
+    };
+    let item = row(label, icon);
+    if friends.busy() {
+        return Some(item.disabled());
+    }
+    let user = user.clone();
+    Some(item.on_click(move |_, window, cx| {
+        if let Some(friends) = Friends::shared(cx) {
+            friends.update(cx, |friends, cx| friends.befriend(&user, window, cx));
+        }
+    }))
 }
 
 /// Interactive per-user volume slider inside a context menu. Stops click

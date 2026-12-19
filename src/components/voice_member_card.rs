@@ -208,7 +208,6 @@ pub struct VoiceMemberCard {
     member: VoiceMember,
     speaking: bool,
     show_watch_stream: bool,
-    user_menu: UserMenu,
     /// Set while they share their screen.
     stream: Option<Stream>,
     /// Their stream's latest still, drawn behind the button.
@@ -216,17 +215,11 @@ pub struct VoiceMemberCard {
 }
 
 impl VoiceMemberCard {
-    pub fn new(
-        member: VoiceMember,
-        speaking: bool,
-        show_watch_stream: bool,
-        user_menu: UserMenu,
-    ) -> Self {
+    pub fn new(member: VoiceMember, speaking: bool, show_watch_stream: bool) -> Self {
         Self {
             member,
             speaking,
             show_watch_stream,
-            user_menu,
             stream: None,
             preview: None,
         }

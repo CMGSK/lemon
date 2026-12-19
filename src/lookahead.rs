@@ -19,7 +19,9 @@ pub struct Lookahead {
     session: Session,
     pages: Prefetch<ChannelId, Vec<crate::api::Message>>,
     trees: Prefetch<GuildId, Arc<ChannelTree>>,
-    profiles: Prefetch<(GuildId, UserId), Arc<Profile>>,
+    /// Keyed by the guild that sees them, if any: a friend opened from the
+    /// friends list has no guild.
+    profiles: Prefetch<(Option<GuildId>, UserId), Arc<Profile>>,
 }
 
 impl Lookahead {
@@ -58,11 +60,13 @@ impl Lookahead {
         (tree, stale.flatten())
     }
 
-    pub fn profile(&mut self, guild: &GuildId, user: &UserId) -> Pending<Arc<Profile>> {
+    pub fn profile(&mut self, guild: Option<&GuildId>, user: &UserId) -> Pending<Arc<Profile>> {
         let session = self.session.clone();
-        let (guild, user) = (guild.clone(), user.clone());
+        let (guild, user) = (guild.cloned(), user.clone());
         self.profiles.get((guild.clone(), user.clone()), move || {
-            prefetch::request(async move { session.profile(&guild, &user).await.map(Arc::new) })
+            prefetch::request(
+                async move { session.profile(guild.as_ref(), &user).await.map(Arc::new) },
+            )
         })
     }
 }

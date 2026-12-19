@@ -10,14 +10,15 @@ use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
     GuildRole, Session, UserId,
 };
-use crate::components::channel_list::{ChannelList, ChannelSelected};
+use crate::components::channel_list::{ChannelList, ChannelSelected, FriendsSelected};
 use crate::components::chat::{
     Author, ChannelView, ImagePreview, LemonWish, MentionContext, SendFinished, SendQueue, Stage,
     Theater, Typed,
 };
 use crate::components::context_menu::CurrentUser;
 use crate::components::dock::{Dock, SettingsRequested};
-use crate::components::guild_rail::{GuildRail, GuildSelected};
+use crate::components::friends::{Friends, FriendsPane};
+use crate::components::guild_rail::{GuildRail, GuildSelected, HomeSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
 use crate::components::lemon_flood::{Drained, LemonFlood};
 use crate::components::lemon_juice::LemonJuice;
@@ -75,6 +76,10 @@ pub struct MainView {
     flood: Option<(Entity<LemonFlood>, Subscription)>,
     voice: Entity<VoiceMembers>,
     directory: Entity<MemberDirectory>,
+    /// Friends and requests, kept live by the gateway.
+    friends: Entity<Friends>,
+    /// Made the first time Home shows friends.
+    friends_pane: Option<(Entity<FriendsPane>, Subscription)>,
     /// Guild role snapshots received in `READY`/`GUILD_CREATE` before the guild
     /// was opened, so selecting a guild has roles immediately without HTTP.
     ready_roles: HashMap<GuildId, Vec<GuildRole>>,
@@ -105,7 +110,7 @@ pub struct MainView {
     /// The chat to reopen once its guild's channels arrive on startup.
     pending_restore: Option<(GuildId, ChannelId)>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 12],
+    _subscriptions: [Subscription; 14],
 }
 
 enum Pane {
@@ -114,6 +119,8 @@ enum Pane {
     Voice,
     /// A voice channel we are not in, kept open after leaving its call.
     Lobby(Entity<VoiceLobby>),
+    /// Friends, from Home.
+    Friends,
 }
 
 struct OpenChat {
@@ -203,6 +210,8 @@ impl MainView {
         let channels = cx.new(|cx| ChannelList::new(voice.clone(), cx));
         let dock = cx.new(|cx| Dock::new(me.clone(), cx));
         let sends = cx.new(|_| SendQueue::new(auth.session.clone(), me.id.clone()));
+        let friends = cx.new(|_| Friends::new(auth.session.clone()));
+        Friends::share(&friends, cx);
         let subscriptions = [
             cx.subscribe(&sends, |this, _, event: &SendFinished, _| {
                 if event.result.is_ok() {
@@ -213,6 +222,14 @@ impl MainView {
                 &servers,
                 window,
                 |this, _, guild: &GuildSelected, window, cx| this.select_guild(guild, window, cx),
+            ),
+            cx.subscribe_in(&servers, window, |this, _, _: &HomeSelected, window, cx| {
+                this.show_home(window, cx)
+            }),
+            cx.subscribe_in(
+                &channels,
+                window,
+                |this, _, _: &FriendsSelected, window, cx| this.show_friends(window, cx),
             ),
             cx.subscribe(&servers, |this, _, pointing: &Pointing<GuildId>, cx| {
                 this.point(Aim::Guild(pointing.at.clone()), pointing.entered, cx)
@@ -240,17 +257,6 @@ impl MainView {
             cx.subscribe(&dock, |this, _, _: &ShowCall, cx| this.show_call(cx)),
             cx.subscribe_in(&dock, window, Self::open_profile),
             cx.subscribe_in(&channels, window, Self::open_profile),
-            cx.subscribe_in(&servers, window, |this, _, _: &HomeSelected, window, cx| {
-                this.show_home(window, cx);
-            }),
-            cx.subscribe_in(
-                &channels,
-                window,
-                |this, _, _: &FriendsSelected, window, cx| {
-                    this.show_friends(window, cx);
-                },
-            ),
-            cx.subscribe_in(&friends, window, Self::open_profile),
             cx.observe_global_in::<Theater>(window, |this, window, cx| {
                 this.theater_changed(window, cx)
             }),
@@ -282,6 +288,8 @@ impl MainView {
             flood: None,
             voice,
             directory,
+            friends,
+            friends_pane: None,
             ready_roles: HashMap::new(),
             guild: None,
             roles: None,
@@ -389,6 +397,36 @@ impl MainView {
         cx.notify();
     }
 
+    /// Leaves the open guild for Home, which opens on friends.
+    fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_pane(None, cx);
+        self.hide_members(cx);
+        if let (Some(left), Some(roles)) = (self.guild.take(), self.roles.take()) {
+            let members = self.members.take();
+            self.guilds.keep(left.id, KeptGuild { roles, members });
+        }
+        self.member_drawer.update(cx, |drawer, cx| {
+            drawer.set_view(None, cx);
+            drawer.set_open(false, true, cx);
+        });
+        self.channels
+            .update(cx, |channels, cx| channels.show_home(cx));
+        self.show_friends(window, cx);
+    }
+
+    fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.friends
+            .update(cx, |friends, cx| friends.load(window, cx));
+        if self.friends_pane.is_none() {
+            let friends = self.friends.clone();
+            let pane = cx.new(|cx| FriendsPane::new(friends, window, cx));
+            let profile = cx.subscribe_in(&pane, window, Self::open_profile);
+            self.friends_pane = Some((pane, profile));
+        }
+        self.set_pane(Some(Pane::Friends), cx);
+        cx.notify();
+    }
+
     /// Fetches what the pointer settles on, so opening it finds it in.
     fn point(&mut self, aim: Aim, entered: bool, cx: &mut Context<Self>) {
         let pointing = Pointing { at: aim, entered };
@@ -428,9 +466,8 @@ impl MainView {
                 roles.update(cx, |roles, cx| roles.load(cx));
             }
             Aim::Profile(user) => {
-                if let Some(guild) = &self.guild {
-                    drop(self.lookahead.profile(&guild.id, &user));
-                }
+                let guild = self.guild.as_ref().map(|guild| &guild.id);
+                drop(self.lookahead.profile(guild, &user));
             }
         }
     }
@@ -775,25 +812,23 @@ impl MainView {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
                 }
             }
-            GatewayEvent::SocialReady(ready) => {
-                self.friends.update(cx, |friends, cx| {
-                    if let Some(relationships) = ready.relationships {
-                        friends.replace(relationships, ready.users, cx);
-                    }
-                    friends.replace_presences(ready.presences, cx);
-                });
-            }
+            GatewayEvent::SocialReady(ready) => self.friends.update(cx, |friends, cx| {
+                if let Some(relationships) = ready.relationships {
+                    friends.replace(relationships, ready.users, cx);
+                }
+                friends.replace_presences(ready.presences, cx);
+            }),
             GatewayEvent::RelationshipChanged(relationship) => {
                 self.friends.update(cx, |friends, cx| {
-                    friends.relationship_changed(relationship, cx);
+                    friends.relationship_changed(relationship, cx)
                 })
             }
-            GatewayEvent::RelationshipRemoved(user) => self.friends.update(cx, |friends, cx| {
-                friends.relationship_removed(user, cx);
-            }),
-            GatewayEvent::PresenceChanged(presence) => self.friends.update(cx, |friends, cx| {
-                friends.presence_changed(presence, cx);
-            }),
+            GatewayEvent::RelationshipRemoved(user) => self
+                .friends
+                .update(cx, |friends, cx| friends.relationship_removed(user, cx)),
+            GatewayEvent::PresenceChanged(presence) => self
+                .friends
+                .update(cx, |friends, cx| friends.presence_changed(presence, cx)),
             GatewayEvent::MembersChunk(chunk) => {
                 let guild_id = chunk
                     .guild_id
@@ -979,20 +1014,24 @@ impl MainView {
         {
             return;
         }
-        let Some((guild, roles)) = self.guild.as_ref().zip(self.roles.clone()) else {
-            return;
-        };
-        let guild = guild.id.clone();
-        let profile = self.lookahead.profile(&guild, &request.user.id);
+        let guild = self
+            .guild
+            .as_ref()
+            .map(|guild| guild.id.clone())
+            .zip(self.roles.clone());
+        let profile = self
+            .lookahead
+            .profile(guild.as_ref().map(|(id, _)| id), &request.user.id);
         let media = self.session.media().clone();
         let presence = self
             .members
             .as_ref()
             .and_then(|members| members.view.read(cx).presence(&request.user.id))
+            .or_else(|| self.friends.read(cx).presence(&request.user.id))
             .or_else(|| (request.user.id == self.me.id).then_some(Presence::Online));
         if let Some(card) = self.show_overlay(window, cx, |focus, _, cx| {
             let request = request.clone();
-            ProfileCard::new(request, profile, media, guild, roles, focus, cx).presence(presence)
+            ProfileCard::new(request, profile, media, guild, focus, cx).presence(presence)
         }) {
             self.active_profile = Some((card, request.user.id.clone(), request.beside));
         }
@@ -1002,7 +1041,7 @@ impl MainView {
         let user = self.me.clone();
         let sign_out = self.sign_out.clone();
         let profile = self.guild.as_ref().map(|guild| ProfileSource {
-            pending: self.lookahead.profile(&guild.id, &user.id),
+            pending: self.lookahead.profile(Some(&guild.id), &user.id),
             media: self.session.media().clone(),
             guild: guild.id.clone(),
             presence: self
@@ -1154,6 +1193,7 @@ impl Render for MainView {
                 ("page", view.entity_id().as_u64() as usize).into()
             }
             Some(Pane::Voice) => "page-call".into(),
+            Some(Pane::Friends) => "page-friends".into(),
             Some(Pane::Lobby(lobby)) => ("page-lobby", lobby.entity_id().as_u64() as usize).into(),
             None => "page-empty".into(),
         };
@@ -1182,6 +1222,10 @@ impl Render for MainView {
                 None => empty_pane(),
             },
             Some(Pane::Lobby(lobby)) => lobby.clone().into_any_element(),
+            Some(Pane::Friends) => match &self.friends_pane {
+                Some((friends, _)) => friends.clone().into_any_element(),
+                None => empty_pane(),
+            },
             None => empty_pane(),
         };
         // Two floating panels on the window frost: the sidebar, which holds

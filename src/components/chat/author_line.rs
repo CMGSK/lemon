@@ -26,16 +26,14 @@ pub struct AuthorLine {
     author: Author,
     time: SharedString,
     on_profile: Option<ProfileHandler>,
-    user_menu: UserMenu,
 }
 
 impl AuthorLine {
-    pub fn new(author: Author, time: SharedString, user_menu: UserMenu) -> Self {
+    pub fn new(author: Author, time: SharedString) -> Self {
         Self {
             author,
             time,
             on_profile: None,
-            user_menu,
         }
     }
 
@@ -61,14 +59,11 @@ impl RenderOnce for AuthorLine {
             .text_color(ink)
             .child(EmojiText::new(self.author.name.clone()));
         let name = match self.on_profile {
-            Some(on_profile) => self
-                .user_menu
-                .attach(
-                    opens_profile(name, self.author.clone(), on_profile)
-                        .hover(|name| name.underline()),
-                    &self.author,
-                )
-                .into_any_element(),
+            Some(on_profile) => UserMenu::attach(
+                opens_profile(name, self.author.clone(), on_profile).hover(|name| name.underline()),
+                &self.author,
+            )
+            .into_any_element(),
             None => name.into_any_element(),
         };
         h_flex()
