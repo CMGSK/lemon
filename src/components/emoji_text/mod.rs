@@ -15,8 +15,6 @@ use std::sync::Arc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use gpui_kit::component::ActiveTheme as _;
-
 use crate::components::link_color::link_color;
 use crate::design::tokens::Tokens;
 use crate::emoji::{self, Segment};
@@ -538,7 +536,7 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
             .iter()
             .any(|(spoiler, _)| spoiler.start <= range.start && range.end <= spoiler.end)
     };
-    let family = cx.theme().mono_font_family.clone();
+    let family = crate::fonts::code();
 
     let is_dark = PillColors::is_dark(cx);
     let colors = PillColors::new(cx);

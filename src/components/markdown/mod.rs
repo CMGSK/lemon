@@ -1,13 +1,14 @@
 //! A markdown document drawn block by block: headings, quotes, lists, code
 //! boxes, spoilers and tables around its styled text.
 
+mod code_box;
 mod copy_button;
 mod spoilers;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -15,7 +16,7 @@ use crate::components::emoji_text::{EmojiText, RevealHandler};
 use crate::design::tokens::{Radius, Tokens};
 use crate::markup::document::{AlertKind, Align, Block, Item};
 use crate::markup::{Document, Rich, highlight};
-use copy_button::CopyButton;
+use code_box::CodeBox;
 use spoilers::Spoilers;
 
 /// Space between a block and the next, in rems.
@@ -66,7 +67,7 @@ impl RenderOnce for Markdown {
                 |_, _| Spoilers::default(),
             )
         });
-        let look = Look::new(Tokens::get(cx), cx.theme().mono_font_family.clone());
+        let look = Look::new(Tokens::get(cx), crate::fonts::code());
         let size = window.text_style().font_size.to_pixels(window.rem_size());
         let mut draw = Draw {
             id: Arc::new(self.id.clone()),
@@ -202,26 +203,17 @@ impl Draw {
                 .into_any_element(),
             Block::Code { language, text } => {
                 let rich = highlight::cached(language.as_ref(), text, cx);
-                let copy = CopyButton::new(
-                    ElementId::NamedChild(self.id.clone(), format!("copy-{}", self.next).into()),
-                    text.clone(),
-                );
-                div()
-                    .relative()
-                    .group(copy_button::GROUP)
-                    .px_3()
-                    .py_2()
-                    .my(px(2.))
-                    .rounded(look.control)
-                    .bg(look.well)
-                    .border_1()
-                    .border_color(look.hairline)
-                    .font_family(look.mono)
-                    .text_size(self.size * 0.9)
-                    .line_height(relative(1.45))
-                    .child(self.text(&rich, cx))
-                    .child(copy)
-                    .into_any_element()
+                let id =
+                    ElementId::NamedChild(self.id.clone(), format!("code-{}", self.next).into());
+                CodeBox {
+                    id,
+                    language: language.clone(),
+                    source: text.clone(),
+                    code: self.text(&rich, cx),
+                    font: look.mono,
+                    size: self.size,
+                }
+                .render(cx)
             }
             Block::Spoiler(index, blocks) => self.spoiler(*index, blocks, cx),
             Block::Table {

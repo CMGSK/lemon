@@ -2,18 +2,21 @@
 //! its UI in Plex too, renamed "Fluxer Sans", "Fluxer Sans SC" and so on.
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use gpui_kit::base::{Root, RootPlugin};
 use gpui_kit::component::Theme;
 
 use crate::design::tokens::{Palette, Tokens};
 use gpui_kit::{
-    App, Context, Div, Empty, FontFallbacks, IntoElement, Render, Stateful, Styled as _, Window,
+    App, Context, Div, Empty, FontFallbacks, IntoElement, Render, SharedString, Stateful,
+    Styled as _, Window,
 };
 
 const SANS: &str = "IBM Plex Sans";
 const MONO: &str = "IBM Plex Mono";
+/// The system's monospace family, for code, once it has been looked up.
+static CODE: OnceLock<SharedString> = OnceLock::new();
 /// Lemon mode's font, in place of Plex Sans: Homemade Apple, a loopy
 /// cursive scrawl. It has one weight and covers Latin-1, accents included.
 const SCRAWL: &str = "Homemade Apple";
@@ -47,9 +50,50 @@ pub fn sans(lemon: bool) -> &'static str {
 static CACHED_FALLBACKS: LazyLock<FontFallbacks> =
     LazyLock::new(|| FontFallbacks::from_fonts(FALLBACKS.map(Into::into).to_vec()));
 
+/// The font code is drawn in: the system's monospace font, or Plex Mono
+/// until it is known or when there is none.
+pub fn code() -> SharedString {
+    CODE.get()
+        .cloned()
+        .unwrap_or(SharedString::new_static(MONO))
+}
+
+/// Looks up the system's monospace font off the main thread; fontconfig
+/// takes about 10 ms to answer.
+fn find_code_font() {
+    std::thread::spawn(|| {
+        if let Some(family) = system_mono() {
+            let _ = CODE.set(family.into());
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn system_mono() -> Option<String> {
+    Some("Menlo".into())
+}
+
+#[cfg(target_os = "windows")]
+fn system_mono() -> Option<String> {
+    Some("Consolas".into())
+}
+
+/// What fontconfig gives for `monospace`: always an installed font.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn system_mono() -> Option<String> {
+    let output = std::process::Command::new("fc-match")
+        .args(["-f", "%{family[0]}", "monospace"])
+        .output()
+        .ok()?;
+    let family = String::from_utf8(output.stdout).ok()?;
+    let family = family.trim();
+    (output.status.success() && !family.is_empty()).then(|| family.to_owned())
+}
+
 /// Call once the theme exists and before opening a window. Loads the bundled
 /// Latin/Mono faces synchronously; other scripts fall back to the OS fonts.
 pub fn init(cx: &mut App) {
+    find_code_font();
     let primary = PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect();
     if let Err(error) = cx.text_system().add_fonts(primary) {
         eprintln!("fonts: couldn't load IBM Plex, using the system font: {error}");

@@ -1,6 +1,6 @@
 //! The draft's markdown as the composer shows it while you type: markers
 //! dimmed, the text between them styled the way it will read once sent.
-//! The textarea has one font, so code gets a tinted background instead of
+//! The textarea has one font, so code gets a colour of its own instead of
 //! mono.
 
 use std::ops::Range;
@@ -30,16 +30,11 @@ impl Look {
             color: Some(color),
             ..Default::default()
         };
-        let (code_fill, code_ink) = t.tint(25.);
         Self {
             marker: color(t.ink_faint),
             muted: color(t.ink_muted),
             link: color(t.link),
-            code: HighlightStyle {
-                color: Some(code_ink),
-                background_color: Some(code_fill),
-                ..Default::default()
-            },
+            code: color(t.tint(25.).1),
             spoiler: HighlightStyle {
                 background_color: Some(t.well),
                 ..Default::default()
@@ -302,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn code_gets_a_tint_and_nothing_inside_it_is_read() {
+    fn code_gets_its_colour_and_nothing_inside_it_is_read() {
         assert_eq!(
             painted("`**x**`"),
             [("**x**", "code"), ("`", "marker"), ("`", "marker")]
