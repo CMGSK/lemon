@@ -72,6 +72,9 @@ impl Denoiser {
             self.silent_hops = 0;
         }
 
+        if preserve_vocals {
+            self.vocal_guard.hear(samples);
+        }
         let mut failed = None;
         self.stft.process(samples, |spectrum| {
             self.vocal_guard.push_dry(spectrum);

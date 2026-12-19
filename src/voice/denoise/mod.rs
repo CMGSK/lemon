@@ -11,6 +11,7 @@ mod gain;
 mod model;
 mod stft;
 mod vocal_guard;
+mod voicing;
 
 use std::cell::OnceCell;
 use std::path::PathBuf;
