@@ -10,13 +10,18 @@ use super::author_line::AuthorLine;
 use super::clip_frame::ClipFrame;
 use super::embed::EmbedView;
 use super::embed_card::EmbedCard;
+use super::hover_toolbar::{HoverToolbar, share_hover};
 use super::image_preview::{ImagePreview, ImagePreviewHandler};
 use super::picture_frame::PictureFrame;
+use super::reaction_bar::ReactionBar;
+use super::reactions::Reactions;
 use super::row_motion::Pose;
 use super::timeline::{Attachment, Author, Body, Delivery, Entry};
+use crate::api::Media;
 use crate::components::context_menu::{UserMenu, message_menu};
 use crate::components::markdown::Markdown;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
+use crate::components::react_actions::ReactActions;
 use crate::components::user_avatar::UserAvatar;
 use crate::components::{ClickHandler, HoverHandler};
 use crate::design::button;
@@ -39,6 +44,10 @@ pub struct MessageRow {
     source_text: SharedString,
     attachments: Arc<[Attachment]>,
     embeds: Arc<[EmbedView]>,
+    reactions: Reactions,
+    /// `None` until the message is sent, when no one can react yet.
+    react: Option<ReactActions>,
+    media: Option<Media>,
     status: Status,
     continues_group: bool,
     mentioned: bool,
@@ -81,6 +90,9 @@ impl MessageRow {
             source_text: entry.source_text.clone(),
             attachments: entry.attachments.clone(),
             embeds: entry.embeds.clone(),
+            reactions: entry.reactions.clone(),
+            react: None,
+            media: None,
             status,
             continues_group,
             mentioned: false,
@@ -92,6 +104,13 @@ impl MessageRow {
             on_profile: None,
             pose: Pose::SETTLED,
         }
+    }
+
+    /// Lets the reader react, with custom emoji pictures from `media`.
+    pub fn reacting(mut self, actions: ReactActions, media: Media) -> Self {
+        self.react = Some(actions);
+        self.media = Some(media);
+        self
     }
 
     pub fn mentioned(mut self, mentioned: bool) -> Self {
@@ -140,11 +159,21 @@ impl MessageRow {
 }
 
 impl RenderOnce for MessageRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
         let (ink, faint, muted, danger) = (t.ink, t.ink_faint, t.ink_muted, t.danger);
         let (hover, wash, accent) = (t.hover, t.accent_wash, t.accent);
         let highlighted = self.highlighted;
+        // The toolbar rises over the row above, so the row and the bar share
+        // one hover.
+        let (row_hover, bar_hover) = match (self.on_hover.take(), self.react.is_some()) {
+            (Some(on_hover), true) => {
+                let key = ElementId::NamedChild(Arc::new(self.id.clone()), "hover".into());
+                let (row, bar) = share_hover(key, on_hover, window, cx);
+                (Some(row), Some(bar))
+            }
+            (on_hover, _) => (on_hover, None),
+        };
 
         let gutter = div().w(px(AVATAR)).flex_none().map(|gutter| {
             if self.continues_group {
@@ -283,7 +312,7 @@ impl RenderOnce for MessageRow {
                     ),
                 false => this.when(highlighted, |this| this.bg(hover)),
             })
-            .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
+            .when_some(row_hover, |this, on_hover| this.on_hover(on_hover))
             .child(gutter)
             .child(
                 v_flex()
@@ -294,11 +323,22 @@ impl RenderOnce for MessageRow {
                     .children(body)
                     .children(attachments)
                     .children(embeds)
+                    .when(self.reactions.shows_anything(), |this| {
+                        this.child(
+                            ReactionBar::new(self.reactions)
+                                .actions(self.react.clone())
+                                .media(self.media),
+                        )
+                    })
                     .children(failure),
+            )
+            .when_some(
+                self.react.clone().filter(|_| highlighted),
+                |this, actions| this.child(HoverToolbar::new(actions).on_hover(bar_hover)),
             );
         div()
             .when(!self.continues_group, |this| this.mt(px(8.)))
-            .child(message_menu(row, self.source_text))
+            .child(message_menu(row, self.source_text, self.react))
     }
 }
 

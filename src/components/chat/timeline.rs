@@ -14,6 +14,7 @@ use super::embed::{self, EmbedView};
 use super::mention::Names;
 use super::mention_target::MentionTarget;
 use super::picture::{Frame, Picture, Source};
+use super::reactions::Reactions;
 use super::send_queue::{Nonce, Pending};
 use crate::api::{self, Media, MessageId, MessageKind, User, UserId};
 use crate::components::presence::Presence;
@@ -65,6 +66,7 @@ pub struct Entry {
     /// Precomputed on construction so rendering visible rows doesn't re-walk
     /// attachments and embeds every frame.
     animates: bool,
+    pub reactions: Reactions,
     /// Kept to relabel role mentions once the roles load.
     mentions_roles: Option<Box<api::Message>>,
 }
@@ -123,6 +125,7 @@ impl Entry {
         *self.source_text == message.content
             && self.attachments.len() == message.attachments.len()
             && self.embeds.len() == embed::view_count(&message.embeds)
+            && self.reactions.matches(&message.reactions)
     }
 
     /// Timestamp shown in a group header: "Today at 14:02", "Yesterday at 14:02",
@@ -134,7 +137,8 @@ impl Entry {
         }
     }
 
-    fn new(message: api::Message, media: &Media, roles: &Roles) -> Self {
+    fn new(mut message: api::Message, media: &Media, roles: &Roles) -> Self {
+        let reactions = Reactions::new(std::mem::take(&mut message.reactions));
         let author = Author::new(&message.author, media);
         let mentions = message
             .mentions
@@ -188,6 +192,7 @@ impl Entry {
             delivery: Delivery::Sent(message.id),
             animates,
             mentions_roles,
+            reactions,
         }
     }
 
@@ -239,6 +244,7 @@ impl Entry {
             delivery,
             animates,
             mentions_roles: None,
+            reactions: Reactions::default(),
         }
     }
 
@@ -471,8 +477,32 @@ impl Timeline {
             return None;
         }
         let index = self.find(&message.id)?;
-        self.entries[index] = Entry::new(message, media, &self.roles);
+        // An edit may leave reactions out; their own events keep them.
+        let kept = message
+            .reactions
+            .is_empty()
+            .then(|| self.entries[index].reactions.clone());
+        let mut entry = Entry::new(message, media, &self.roles);
+        if let Some(kept) = kept {
+            entry.reactions = kept;
+        }
+        self.entries[index] = entry;
         Some(Change::Replaced(index))
+    }
+
+    pub fn reactions(&self, id: &MessageId) -> Option<&Reactions> {
+        Some(&self.entries[self.find_known(id)?].reactions)
+    }
+
+    /// Applies `change` to the reactions of message `id`, which returns
+    /// whether it changed anything.
+    pub fn react(
+        &mut self,
+        id: &MessageId,
+        change: impl FnOnce(&mut Reactions) -> bool,
+    ) -> Option<Change> {
+        let index = self.find_known(id)?;
+        change(&mut self.entries[index].reactions).then_some(Change::Replaced(index))
     }
 
     pub fn remove(&mut self, id: &MessageId) -> Option<Change> {
@@ -556,6 +586,11 @@ impl Timeline {
             .checked_sub(1)
             .and_then(|i| self.entries.get(i))
             .is_none_or(|previous| previous.day != entry.day)
+    }
+
+    /// [`Self::find`], skipping the walk for ids this timeline never held.
+    fn find_known(&self, id: &MessageId) -> Option<usize> {
+        self.known_ids.contains(id).then(|| self.find(id)).flatten()
     }
 
     fn find(&self, id: &MessageId) -> Option<usize> {
@@ -854,6 +889,59 @@ mod tests {
         assert_eq!(texts(&timeline), ["a", "b edited", "d"]);
         // What already shows as it is isn't redrawn.
         assert_eq!(changes, [Change::Removed(2)]);
+    }
+
+    fn reacted(id: &str, reactions: serde_json::Value) -> api::Message {
+        let mut message = message(id, "2", "2026-01-01T10:00:00Z", "hi");
+        message.reactions = serde_json::from_value(reactions).expect("reactions");
+        message
+    }
+
+    #[test]
+    fn reactions_load_and_change_on_their_message() {
+        let mut timeline = Timeline::default();
+        let lemon = json!([{"emoji": {"name": "🍋"}, "count": 2, "me": false}]);
+        timeline.prepend(vec![reacted("10", lemon)], &media());
+        let id: MessageId = serde_json::from_value(json!("10")).expect("id");
+        let emoji = api::ReactionEmoji::unicode("🍋");
+
+        let change = timeline.react(&id, |reactions| reactions.set_mine(&emoji, true));
+        assert_eq!(change, Some(Change::Replaced(0)));
+        let chip = &timeline.reactions(&id).expect("known").chips()[0];
+        assert_eq!((chip.count, chip.me), (3, true));
+
+        assert_eq!(
+            timeline.react(&id, |reactions| reactions.set_mine(&emoji, true)),
+            None
+        );
+        let unknown: MessageId = serde_json::from_value(json!("99")).expect("id");
+        assert_eq!(
+            timeline.react(&unknown, |reactions| reactions.clear()),
+            None
+        );
+    }
+
+    #[test]
+    fn an_edit_without_reactions_keeps_them() {
+        let mut timeline = Timeline::default();
+        let lemon = json!([{"emoji": {"name": "🍋"}, "count": 1, "me": true}]);
+        timeline.prepend(vec![reacted("10", lemon)], &media());
+        timeline.update(
+            message("10", "2", "2026-01-01T10:00:00Z", "edited"),
+            &media(),
+        );
+        assert_eq!(timeline.get(0).expect("entry").reactions.chips().len(), 1);
+    }
+
+    #[test]
+    fn catching_up_redraws_changed_reactions() {
+        let mut timeline = Timeline::default();
+        timeline.prepend(page(&[("10", "hi")]), &media());
+        let lemon = json!([{"emoji": {"name": "🍋"}, "count": 1}]);
+        let changes = timeline
+            .catch_up(&[reacted("10", lemon)], false, &media())
+            .expect("overlaps");
+        assert_eq!(changes, [Change::Replaced(0)]);
     }
 
     #[test]

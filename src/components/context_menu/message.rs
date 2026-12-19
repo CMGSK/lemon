@@ -1,15 +1,34 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenu};
+use gpui_kit::component::h_flex;
+use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{ClipboardItem, Div, SharedString, Stateful};
+use gpui_kit::*;
 
 use super::style::{card, row};
+use crate::api::ReactionEmoji;
+use crate::components::emoji_glyph::EmojiGlyph;
+use crate::components::emoji_picker::recents;
+use crate::components::react_actions::ReactActions;
+use crate::design::tokens::{Radius, Tokens};
+
+/// Emoji the menu offers in its top row.
+const QUICK: usize = 4;
+const QUICK_TILE: Pixels = px(36.);
+const QUICK_GLYPH: Pixels = px(22.);
 
 pub(in crate::components) fn message_menu(
     element: Stateful<Div>,
     text: SharedString,
+    react: Option<ReactActions>,
 ) -> ContextMenu<Stateful<Div>> {
-    element.context_menu(move |menu, _, _| message_items(card(menu), &text))
+    element.context_menu(move |menu, window, cx| {
+        let menu = card(menu);
+        let menu = match &react {
+            Some(react) => reaction_items(menu, react, window, cx),
+            None => menu,
+        };
+        message_items(menu, &text)
+    })
 }
 
 pub(super) fn message_items(menu: PopupMenu, text: &SharedString) -> PopupMenu {
@@ -26,4 +45,42 @@ pub(super) fn message_items(menu: PopupMenu, text: &SharedString) -> PopupMenu {
         .item(row("Pin message", IconName::Pin).disabled())
         .separator()
         .item(row("Delete message", IconName::Trash).danger().disabled())
+}
+
+/// The latest emoji in a row, then the picker, opened where the menu was.
+fn reaction_items(menu: PopupMenu, react: &ReactActions, window: &Window, cx: &App) -> PopupMenu {
+    let quick = recents::quick(QUICK, cx);
+    let at = Bounds::new(window.mouse_position(), size(px(1.), px(1.)));
+    let row_react = react.clone();
+    let picker = react.clone();
+    menu.item(PopupMenuItem::element(move |_, cx| {
+        let t = Tokens::get(cx);
+        let hover = t.hover;
+        h_flex()
+            .w_full()
+            .justify_between()
+            .children(quick.iter().enumerate().map(|(index, emoji)| {
+                let react = row_react.clone();
+                let reaction = ReactionEmoji::unicode(emoji.clone());
+                div()
+                    .id(("menu-react", index))
+                    .size(QUICK_TILE)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(t.radius(Radius::Control))
+                    .bg(t.well)
+                    .hover(move |el| el.bg(hover))
+                    .on_click(move |_, window, cx| react.toggle(reaction.clone(), window, cx))
+                    .child(EmojiGlyph::new(emoji.clone(), QUICK_GLYPH))
+            }))
+    }))
+    .item(
+        row("Add reaction", IconName::FaceSlightlySmilingPlus).on_click(move |_, window, cx| {
+            // After the menu closes, so it doesn't take focus back from the picker.
+            let picker = picker.clone();
+            window.defer(cx, move |window, cx| picker.pick(at, window, cx));
+        }),
+    )
+    .separator()
 }

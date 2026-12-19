@@ -79,6 +79,13 @@ pub fn presence(
 /// into view: the clock lives with the caller, so a row seen again after the
 /// motion ended renders settled.
 pub fn since(start: Instant, duration: Duration, window: &mut Window, cx: &App) -> f32 {
+    let linear = progress(start, duration, window, cx);
+    1. - (1. - linear).powi(3)
+}
+
+/// Like [`since`], but linear, for callers that shape their own curve, such
+/// as a spring.
+pub fn progress(start: Instant, duration: Duration, window: &mut Window, cx: &App) -> f32 {
     if cx.reduce_motion() {
         return 1.;
     }
@@ -87,7 +94,7 @@ pub fn since(start: Instant, duration: Duration, window: &mut Window, cx: &App) 
         return 1.;
     }
     window.request_animation_frame();
-    1. - (1. - linear).powi(3)
+    linear
 }
 
 /// An eased hover amount, for fading hover styles in and out instead of the

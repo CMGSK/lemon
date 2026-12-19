@@ -9,17 +9,18 @@ use std::time::{Duration, Instant};
 
 use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
-    GuildRole, MessageEvent, RelationshipKind, Session, UserId,
+    GuildRole, MessageEvent, ReactionEmoji, RelationshipKind, Session, UserId,
 };
 use crate::components::channel_list::{
     ChannelList, ChannelSelected, CloseDmRequested, FriendsSelected,
 };
 use crate::components::chat::{
-    Author, ChannelView, ImagePreview, LemonWish, MentionContext, SendFinished, SendQueue, Stage,
-    Theater, Typed,
+    Author, ChannelView, ImagePreview, LemonWish, MentionContext, ReactionPickRequested,
+    SendFinished, SendQueue, Stage, Theater, Typed,
 };
 use crate::components::context_menu::CurrentUser;
 use crate::components::dock::{Dock, SettingsRequested};
+use crate::components::emoji_picker::EmojiPicker;
 use crate::components::friends::{Friends, FriendsPane};
 use crate::components::guild_rail::{GuildRail, GuildSelected, HomeSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
@@ -106,6 +107,10 @@ pub struct MainView {
     /// Suppresses the mouse-up click that immediately follows a trigger
     /// mouse-down dismissal so clicking the same avatar toggles closed.
     suppressed_profile: Option<(UserId, Bounds<Pixels>, Instant)>,
+    /// The open emoji picker and what opened it, and the same suppression as
+    /// the profile card's, so its trigger toggles it.
+    active_picker: Option<(Entity<EmojiPicker>, Bounds<Pixels>)>,
+    suppressed_picker: Option<(Bounds<Pixels>, Instant)>,
     /// The clip shown fullscreen, in the overlay.
     screening: Option<Screening>,
     sign_out: Entity<SignOutButton>,
@@ -134,7 +139,7 @@ enum Pane {
 
 struct OpenChat {
     view: Entity<ChannelView>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 /// What a guild left behind keeps, or one pointed at starts on.
@@ -326,6 +331,8 @@ impl MainView {
             page_cover: None,
             active_profile: None,
             suppressed_profile: None,
+            active_picker: None,
+            suppressed_picker: None,
             screening: None,
             sign_out,
             call: None,
@@ -644,6 +651,7 @@ impl MainView {
         let subscriptions = [
             cx.subscribe_in(&view, window, Self::open_image_preview),
             cx.subscribe_in(&view, window, Self::open_profile),
+            cx.subscribe_in(&view, window, Self::open_reaction_picker),
             cx.subscribe(&view, |this, _, _: &Typed, cx| this.drop_lemon(cx)),
             cx.subscribe_in(&view, window, |this, _, wish: &LemonWish, window, cx| {
                 this.pour(wish, window, cx)
@@ -1129,6 +1137,34 @@ impl MainView {
         });
     }
 
+    fn open_reaction_picker(
+        &mut self,
+        chat: &Entity<ChannelView>,
+        request: &ReactionPickRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((beside, at)) = self.suppressed_picker.take()
+            && beside == request.beside
+            && at.elapsed() < Duration::from_millis(600)
+        {
+            return;
+        }
+        let (chat, message) = (chat.downgrade(), request.message.clone());
+        let on_pick = Box::new(
+            move |emoji: &'static emojis::Emoji, window: &mut Window, cx: &mut App| {
+                let emoji = ReactionEmoji::unicode(emoji.as_str());
+                chat.update(cx, |chat, cx| chat.react(&message, emoji, true, window, cx))
+                    .ok();
+            },
+        );
+        if let Some(picker) = self.show_overlay(window, cx, |focus, window, cx| {
+            EmojiPicker::new(request.beside, on_pick, focus, window, cx)
+        }) {
+            self.active_picker = Some((picker, request.beside));
+        }
+    }
+
     fn open_profile<T>(
         &mut self,
         _: &Entity<T>,
@@ -1276,6 +1312,11 @@ impl MainView {
             && card.read(cx).dismissed_on_trigger()
         {
             self.suppressed_profile = Some((user_id, beside, Instant::now()));
+        }
+        if let Some((picker, beside)) = self.active_picker.take()
+            && picker.read(cx).dismissed_on_trigger()
+        {
+            self.suppressed_picker = Some((beside, Instant::now()));
         }
         let taken = window
             .focused(cx)

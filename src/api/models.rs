@@ -332,6 +332,8 @@ pub struct Message {
     /// pending send.
     #[serde(default)]
     pub nonce: Option<String>,
+    #[serde(default, deserialize_with = "super::embed::or_default")]
+    pub reactions: Vec<super::Reaction>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

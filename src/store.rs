@@ -266,6 +266,8 @@ mod tests {
                     guild_id: "g1".into(),
                     channel_id: "c1".into(),
                 }),
+                recent_emoji: vec!["🍋".into(), "👍".into()],
+                emoji_skin_tone: 3,
             };
             store.save_settings(&settings).await.expect("save settings");
             let saved = session("flx_a");

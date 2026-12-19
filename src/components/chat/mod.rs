@@ -19,6 +19,7 @@ mod gif_badge;
 mod history_pill;
 mod hover_link;
 mod hover_scope;
+mod hover_toolbar;
 mod image_preview;
 mod lemon_phrase;
 #[cfg(test)]
@@ -33,6 +34,8 @@ mod picture;
 mod picture_frame;
 mod play_button;
 mod quote_continue;
+mod reaction_bar;
+mod reactions;
 mod row_motion;
 mod scrub_track;
 mod send_queue;
@@ -42,7 +45,9 @@ mod tray_physics;
 mod watched_clip;
 mod zoom_origin;
 
-pub use channel_view::{ChannelView, LemonWish, NewestPage, Typed, newest_page};
+pub use channel_view::{
+    ChannelView, LemonWish, NewestPage, ReactionPickRequested, Typed, newest_page,
+};
 pub use image_preview::ImagePreview;
 pub use mention_completion::MentionContext;
 pub use send_queue::{SendFinished, SendQueue};
