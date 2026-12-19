@@ -155,16 +155,22 @@ The settings overlay (`components/settings_overlay/`) is built directly on `Toke
 - **Navigation.** Top "Back to chats" link, a live search field that filters rows across every page, quiet section headings ("Your Account", "App Settings"), icon + label rows with Lemon's `capsule` highlight on the active page (no trailing chevrons), and a compact user footer with an `Esc` hint.
 - **Grouped cards.** Each section renders a quiet heading over a `CARD_RADIUS` card with inset hairline dividers between rows. Every row pairs a title and muted description on the left with a native control on the right: segmented `Light | Dark` pill, spring-animated accent toggle switch for Frosted glass, well-styled device/rewrite dropdowns with refresh and reset icons, and accent-themed volume sliders (`slider_bar = tokens.accent`).
 
+## Reactions
+
+- **Data.** `api/reaction.rs` parses reactions on messages and the five `MESSAGE_REACTION_*` gateway events. `chat/reactions.rs` keeps each message's tally. This account's own changes go through `set_mine`, which is idempotent, so the gateway's echo of a toggle already shown changes nothing.
+- **Optimistic.** `ChannelView::react` shows the change at once, sends `PUT` or `DELETE .../reactions/{emoji}/@me`, and takes the change back if the request fails. The settings remember the 27 latest picks (`emoji_picker/recents.rs`), and those lead the quick reactions.
+- **Chips** (`chat/reaction_bar.rs`). Each chip is a pill raised like a capsule button. Yours is tinted with the accent and ringed. A new chip springs in with one overshoot. A rising count jellies the emoji, a falling one dips it, and the count rolls to the new number (620ms). Your own reactions spring further, burst eight sparks and a ring, and sweep the accent tint in; taking yours back sweeps it out. A chip that drops to nothing stays in the tally's `leaving` list for 320ms, fading and shrinking while its place closes up. The clock is the chip's `Bump`, so a row that scrolls back into view after the pop shows it settled.
+- **Hover bar** (`chat/hover_toolbar.rs`). It floats raised over a hovered sent message's top right corner and rises 16px into the row above. It holds three quick reactions and the picker. Its corners follow the roundness setting. Because it leaves the row's bounds, the row and the bar share one hover state (`share_hover`), and the bar occludes the row beneath it. The context menu leads with four quick reactions and "Add reaction".
+- **Picker** (`emoji_picker/`). The overlay has a search field (Enter picks the first match), a skin-tone button that cycles and is saved, a category rail, a virtualised grid of sections that starts with "Frequently used", and a footer that names the hovered emoji and its shortcode.
+
 ## Left out
 
 The exploratory prototype had features the client has no data for yet:
 
 - a command palette (Ctrl+K);
 - unread and mention badges, and channel topics;
-- reactions under messages;
 - a typing indicator;
 - code blocks with a language label and copy button (the markup parser has no code spans);
-- names coloured by role (messages don't carry the author's roles);
-- a hover toolbar with react, reply and pin.
+- names coloured by role (messages don't carry the author's roles).
 
 None of these were ported, because a control with nothing behind it is worse than none. Add each one along with its data, using the prototype's look.

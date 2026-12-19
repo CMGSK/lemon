@@ -10,6 +10,7 @@ mod limits;
 mod members;
 mod models;
 mod profile;
+mod reaction;
 mod share_limits;
 mod social;
 mod voice_bitrate;
@@ -37,4 +38,5 @@ pub use models::{
     parse_permissions,
 };
 pub use profile::{Profile, ProfileBanner, ProfileMember};
+pub use reaction::{Reaction, ReactionChange, ReactionEmoji};
 pub use social::{Relationship, RelationshipKind, UserPresence};

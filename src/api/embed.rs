@@ -105,7 +105,7 @@ impl EmbedMedia {
 }
 
 /// Fluxer sends `null` for empty optional fields.
-fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(super) fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Default + Deserialize<'de>,

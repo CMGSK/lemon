@@ -391,6 +391,12 @@ impl Tokens {
         px(role.base() * self.roundness())
     }
 
+    /// The corner of a pill `height` tall: fully round at the designed
+    /// shape, squarer as the roundness setting goes down.
+    pub fn pill(&self, height: Pixels) -> Pixels {
+        height / 2. * self.roundness().min(1.)
+    }
+
     /// The corner of a shell that wraps a `role` shape across `pad` of
     /// padding, so the two curves stay concentric.
     pub fn radius_around(&self, role: Radius, pad: f32) -> Pixels {

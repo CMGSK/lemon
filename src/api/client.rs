@@ -19,7 +19,10 @@ use super::models::{
     Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
     TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
-use super::{ApiError, Error, GuildRole, Identity, Profile, ProfileBanner, Relationship, Result};
+use super::{
+    ApiError, Error, GuildRole, Identity, Profile, ProfileBanner, ReactionEmoji, Relationship,
+    Result,
+};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -66,6 +69,7 @@ impl ImageUrls {
 
 const AVATAR_PIXELS: u32 = 80;
 const GUILD_ICON_PIXELS: u32 = 96;
+const EMOJI_PIXELS: u32 = 64;
 const GUILD_BANNER_PIXELS: u32 = 640;
 const PROFILE_BANNER_PIXELS: u32 = 600;
 
@@ -89,6 +93,15 @@ impl Media {
             "{}/icons/{}/{hash}.webp?size={GUILD_ICON_PIXELS}&animated=false",
             self.0,
             guild.id.as_str()
+        ))
+    }
+
+    /// A custom emoji's still image. `None` for a unicode emoji.
+    pub fn emoji(&self, emoji: &ReactionEmoji) -> Option<String> {
+        let id = emoji.id.as_deref()?;
+        Some(format!(
+            "{}/emojis/{id}.webp?size={EMOJI_PIXELS}&animated=false",
+            self.0
         ))
     }
 
@@ -424,6 +437,28 @@ impl Session {
             .await
     }
 
+    pub async fn add_reaction(
+        &self,
+        channel: &ChannelId,
+        message: &MessageId,
+        emoji: &ReactionEmoji,
+    ) -> Result<()> {
+        let path = reaction_path(channel, message, emoji);
+        self.send_expecting_nothing(self.request(Method::PUT, &path))
+            .await
+    }
+
+    pub async fn remove_reaction(
+        &self,
+        channel: &ChannelId,
+        message: &MessageId,
+        emoji: &ReactionEmoji,
+    ) -> Result<()> {
+        let path = reaction_path(channel, message, emoji);
+        self.send_expecting_nothing(self.request(Method::DELETE, &path))
+            .await
+    }
+
     /// Shows `jpeg` to those in `channel` not watching our share `stream`.
     pub async fn upload_stream_preview(
         &self,
@@ -595,6 +630,16 @@ impl AttachmentUpload {
             source: source.into(),
         }
     }
+}
+
+/// Where this account's reaction of `emoji` on `message` lives.
+fn reaction_path(channel: &ChannelId, message: &MessageId, emoji: &ReactionEmoji) -> String {
+    format!(
+        "/channels/{}/messages/{}/reactions/{}/@me",
+        channel.as_str(),
+        message.as_str(),
+        emoji.path_segment()
+    )
 }
 
 fn preview_path(stream: &StreamKey) -> String {

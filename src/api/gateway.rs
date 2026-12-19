@@ -15,6 +15,7 @@ use super::members::{ChunkPresence, GuildMember, GuildRole};
 use super::models::{
     Channel, ChannelId, GuildId, Message, MessageId, StreamKey, UserId, VoiceState,
 };
+use super::reaction::{ClearedReactions, ManyReactions, OneReaction, ReactionEvent};
 use super::{
     MemberListUpdate, MemberRange, MembersChunk, Relationship, Session, User, UserPresence,
 };
@@ -64,6 +65,11 @@ pub enum MessageEvent {
         id: MessageId,
         channel_id: ChannelId,
     },
+    Reacted(ReactionEvent),
+}
+
+fn reacted(event: ReactionEvent) -> GatewayEvent {
+    GatewayEvent::Message(MessageEvent::Reacted(event))
 }
 
 impl MessageEvent {
@@ -71,6 +77,7 @@ impl MessageEvent {
         match self {
             Self::Created(message) | Self::Edited(message) => &message.channel_id,
             Self::Deleted { channel_id, .. } => channel_id,
+            Self::Reacted(event) => &event.channel_id,
         }
     }
 }
@@ -663,6 +670,18 @@ impl Connection {
                 serde_json::from_str(raw_d).map(|Deleted { id, channel_id }| {
                     GatewayEvent::Message(MessageEvent::Deleted { id, channel_id })
                 })
+            }
+            Some("MESSAGE_REACTION_ADD") => {
+                serde_json::from_str(raw_d).map(|one: OneReaction| reacted(one.into_event(true)))
+            }
+            Some("MESSAGE_REACTION_REMOVE") => {
+                serde_json::from_str(raw_d).map(|one: OneReaction| reacted(one.into_event(false)))
+            }
+            Some("MESSAGE_REACTION_ADD_MANY") => {
+                serde_json::from_str(raw_d).map(|many: ManyReactions| reacted(many.into()))
+            }
+            Some("MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI") => {
+                serde_json::from_str(raw_d).map(|cleared: ClearedReactions| reacted(cleared.into()))
             }
             Some("GUILD_CREATE") => serde_json::from_str(raw_d).map(GatewayEvent::GuildVoiceStates),
             Some("VOICE_STATE_UPDATE") => serde_json::from_str(raw_d).map(GatewayEvent::VoiceState),

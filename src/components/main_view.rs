@@ -9,17 +9,18 @@ use std::time::{Duration, Instant};
 
 use crate::api::{
     AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
-    GuildRole, MessageEvent, RelationshipKind, Session, UserId,
+    GuildRole, MessageEvent, ReactionEmoji, RelationshipKind, Session, UserId,
 };
 use crate::components::channel_list::{
     ChannelList, ChannelSelected, CloseDmRequested, FriendsSelected,
 };
 use crate::components::chat::{
-    Author, ChannelView, ImagePreview, LemonWish, MentionContext, SendFinished, SendQueue, Stage,
-    Theater, Typed,
+    Author, ChannelView, ImagePreview, LemonWish, MentionContext, ReactionPickRequested,
+    SendFinished, SendQueue, Stage, Theater, Typed,
 };
 use crate::components::context_menu::CurrentUser;
 use crate::components::dock::{Dock, SettingsRequested};
+use crate::components::emoji_picker::EmojiPicker;
 use crate::components::friends::{Friends, FriendsPane};
 use crate::components::guild_rail::{GuildRail, GuildSelected, HomeSelected};
 use crate::components::image_preview_overlay::ImagePreviewOverlay;
@@ -106,6 +107,10 @@ pub struct MainView {
     /// Suppresses the mouse-up click that immediately follows a trigger
     /// mouse-down dismissal so clicking the same avatar toggles closed.
     suppressed_profile: Option<(UserId, Bounds<Pixels>, Instant)>,
+    /// The open emoji picker and what opened it, and the same suppression as
+    /// the profile card's, so its trigger toggles it.
+    active_picker: Option<(Entity<EmojiPicker>, Bounds<Pixels>)>,
+    suppressed_picker: Option<(Bounds<Pixels>, Instant)>,
     /// The clip shown fullscreen, in the overlay.
     screening: Option<Screening>,
     sign_out: Entity<SignOutButton>,
@@ -116,8 +121,9 @@ pub struct MainView {
     guilds: Remembered<GuildId, KeptGuild>,
     lookahead: Lookahead,
     aim: Intent<Aim>,
-    /// The chat to reopen once its guild's channels arrive on startup.
-    pending_restore: Option<(GuildId, ChannelId)>,
+    /// The text channel last open in each guild, reopened when it is selected
+    /// again. Starts with the chat open when the app last closed.
+    last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
     _subscriptions: [Subscription; 16],
 }
@@ -134,7 +140,7 @@ enum Pane {
 
 struct OpenChat {
     view: Entity<ChannelView>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 /// What a guild left behind keeps, or one pointed at starts on.
@@ -194,7 +200,7 @@ impl MainView {
         cx.set_global(CurrentUser(me.id.clone()));
         cx.set_global(ActiveMainView(cx.weak_entity()));
         let mut lookahead = Lookahead::new(auth.session.clone());
-        let pending_restore = AppSettings::get(cx)
+        let last_chat = AppSettings::get(cx)
             .last_chat
             .as_ref()
             .filter(|last| {
@@ -206,10 +212,10 @@ impl MainView {
                     ChannelId::new(&last.channel_id),
                 )
             });
-        let preferred_guild = pending_restore.as_ref().map(|(guild, _)| guild.clone());
+        let preferred_guild = last_chat.as_ref().map(|(guild, _)| guild.clone());
         // Warm the last opened server's channels and messages in parallel with
         // the guild list so reopening lands straight in the chat.
-        if let Some((guild, channel)) = &pending_restore {
+        if let Some((guild, channel)) = &last_chat {
             drop(lookahead.tree(guild));
             drop(lookahead.newest(channel));
         }
@@ -326,6 +332,8 @@ impl MainView {
             page_cover: None,
             active_profile: None,
             suppressed_profile: None,
+            active_picker: None,
+            suppressed_picker: None,
             screening: None,
             sign_out,
             call: None,
@@ -334,7 +342,7 @@ impl MainView {
             guilds: Remembered::new(KEPT_GUILDS),
             lookahead,
             aim: Intent::default(),
-            pending_restore,
+            last_channels: last_chat.into_iter().collect(),
             _live: live,
             _subscriptions: subscriptions,
         }
@@ -412,10 +420,7 @@ impl MainView {
         });
         self.roles = Some(roles);
         self.guild = Some(guild.clone());
-        let restore = self
-            .pending_restore
-            .take()
-            .and_then(|(saved_guild, channel)| (saved_guild == guild.id).then_some(channel));
+        let restore = self.last_channels.get(&guild.id).cloned();
         let (tree, stale) = self.lookahead.tree(&guild.id);
         self.channels.update(cx, |channels, cx| {
             channels.show_guild(guild, tree, stale, restore, cx)
@@ -644,6 +649,7 @@ impl MainView {
         let subscriptions = [
             cx.subscribe_in(&view, window, Self::open_image_preview),
             cx.subscribe_in(&view, window, Self::open_profile),
+            cx.subscribe_in(&view, window, Self::open_reaction_picker),
             cx.subscribe(&view, |this, _, _: &Typed, cx| this.drop_lemon(cx)),
             cx.subscribe_in(&view, window, |this, _, wish: &LemonWish, window, cx| {
                 this.pour(wish, window, cx)
@@ -659,7 +665,6 @@ impl MainView {
         self.opening_dm = None;
         if channel.kind == ChannelKind::DirectMessage {
             self.enter_home(Some(channel.id.clone()), cx);
-            self.pending_restore = None;
         }
         if channel.kind != ChannelKind::Voice {
             let shown = self
@@ -670,6 +675,8 @@ impl MainView {
                 self.set_pane(Some(Pane::Chat(chat)), cx);
             }
             if let Some(guild) = &self.guild {
+                self.last_channels
+                    .insert(guild.id.clone(), channel.id.clone());
                 let current = LastChat {
                     instance: self.session.instance().to_owned(),
                     user_id: self.me.id.as_str().to_owned(),
@@ -1129,6 +1136,34 @@ impl MainView {
         });
     }
 
+    fn open_reaction_picker(
+        &mut self,
+        chat: &Entity<ChannelView>,
+        request: &ReactionPickRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((beside, at)) = self.suppressed_picker.take()
+            && beside == request.beside
+            && at.elapsed() < Duration::from_millis(600)
+        {
+            return;
+        }
+        let (chat, message) = (chat.downgrade(), request.message.clone());
+        let on_pick = Box::new(
+            move |emoji: &'static emojis::Emoji, window: &mut Window, cx: &mut App| {
+                let emoji = ReactionEmoji::unicode(emoji.as_str());
+                chat.update(cx, |chat, cx| chat.react(&message, emoji, true, window, cx))
+                    .ok();
+            },
+        );
+        if let Some(picker) = self.show_overlay(window, cx, |focus, window, cx| {
+            EmojiPicker::new(request.beside, on_pick, focus, window, cx)
+        }) {
+            self.active_picker = Some((picker, request.beside));
+        }
+    }
+
     fn open_profile<T>(
         &mut self,
         _: &Entity<T>,
@@ -1276,6 +1311,11 @@ impl MainView {
             && card.read(cx).dismissed_on_trigger()
         {
             self.suppressed_profile = Some((user_id, beside, Instant::now()));
+        }
+        if let Some((picker, beside)) = self.active_picker.take()
+            && picker.read(cx).dismissed_on_trigger()
+        {
+            self.suppressed_picker = Some((beside, Instant::now()));
         }
         let taken = window
             .focused(cx)

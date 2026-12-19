@@ -23,16 +23,20 @@ use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
 use crate::api::{
-    self, AttachmentLimits, ChannelId, ChannelKind, MessageEvent, MessagePage, Session,
+    self, AttachmentLimits, ChannelId, ChannelKind, MessageEvent, MessageId, MessagePage,
+    ReactionEmoji, Session,
 };
 use crate::components::channel_list::ChannelSelected;
+use crate::components::emoji_picker::recents;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
+use crate::components::react_actions::ReactActions;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::button;
 use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::guild_roles::GuildRoles;
 use crate::prefetch;
+use crate::runtime::spawn_request;
 
 pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 40;
@@ -244,6 +248,14 @@ impl EventEmitter<ProfileRequested> for ChannelView {}
 impl EventEmitter<Typed> for ChannelView {}
 
 impl EventEmitter<LemonWish> for ChannelView {}
+
+/// Asks for the emoji picker beside `beside`, to react to `message` with.
+pub struct ReactionPickRequested {
+    pub message: MessageId,
+    pub beside: Bounds<Pixels>,
+}
+
+impl EventEmitter<ReactionPickRequested> for ChannelView {}
 
 enum History {
     Idle,
@@ -609,6 +621,69 @@ impl ChannelView {
         cx.notify();
     }
 
+    /// Turns this account's `emoji` on `message` on or off. Shows it at once
+    /// and takes it back if the server refuses.
+    pub fn react(
+        &mut self,
+        message: &MessageId,
+        emoji: ReactionEmoji,
+        mine: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(change) = self
+            .timeline
+            .react(message, |reactions| reactions.set_mine(&emoji, mine))
+        else {
+            return;
+        };
+        self.apply_change(change, cx);
+        if mine && emoji.id.is_none() {
+            recents::remember(&emoji.name, cx);
+        }
+        let (session, channel, id) = (self.session.clone(), self.channel.clone(), message.clone());
+        let sent = emoji.clone();
+        spawn_request(
+            window,
+            cx,
+            async move {
+                if mine {
+                    session.add_reaction(&channel, &id, &sent).await
+                } else {
+                    session.remove_reaction(&channel, &id, &sent).await
+                }
+            },
+            {
+                let message = message.clone();
+                move |this, result, _, cx| {
+                    if result.is_err()
+                        && let Some(change) = this
+                            .timeline
+                            .react(&message, |reactions| reactions.set_mine(&emoji, !mine))
+                    {
+                        this.apply_change(change, cx);
+                    }
+                }
+            },
+        )
+        .detach();
+    }
+
+    /// Flips this account's `emoji` on `message`, as clicking its chip does.
+    pub fn toggle_reaction(
+        &mut self,
+        message: &MessageId,
+        emoji: ReactionEmoji,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mine = self
+            .timeline
+            .reactions(message)
+            .is_some_and(|reactions| reactions.mine(&emoji));
+        self.react(message, emoji, !mine, window, cx);
+    }
+
     fn retry_send(&mut self, nonce: &Nonce, cx: &mut Context<Self>) {
         if self
             .sends
@@ -687,6 +762,16 @@ impl ChannelView {
             }
             MessageEvent::Edited(message) => self.timeline.update(message, media),
             MessageEvent::Deleted { id, .. } => self.timeline.remove(&id),
+            MessageEvent::Reacted(event) => {
+                let me = self.me.id.clone();
+                self.timeline.react(&event.message_id, |reactions| {
+                    event
+                        .changes
+                        .into_iter()
+                        .map(|change| reactions.apply(change, &me))
+                        .fold(false, |changed, this| changed | this)
+                })
+            }
         };
         if let Some(change) = change {
             self.apply_change(change, cx);
@@ -1091,6 +1176,28 @@ fn build_message_row(
         });
     if !entry.by_webhook {
         row = row.on_profile(emit_from(view.downgrade()));
+    }
+    if let Delivery::Sent(id) = &entry.delivery {
+        let (toggle_view, pick_view) = (view.downgrade(), view.downgrade());
+        let (toggle_id, pick_id) = (id.clone(), id.clone());
+        let actions = ReactActions::new(
+            move |emoji, window, cx| {
+                toggle_view
+                    .update(cx, |this, cx| {
+                        this.toggle_reaction(&toggle_id, emoji, window, cx)
+                    })
+                    .ok();
+            },
+            move |beside, _, cx| {
+                let message = pick_id.clone();
+                pick_view
+                    .update(cx, |_, cx| {
+                        cx.emit(ReactionPickRequested { message, beside })
+                    })
+                    .ok();
+            },
+        );
+        row = row.reacting(actions, this.session.media().clone());
     }
     if let Delivery::Failed { nonce, .. } = &entry.delivery {
         let (view, nonce) = (view.clone(), nonce.clone());

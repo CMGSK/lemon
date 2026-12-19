@@ -69,6 +69,11 @@ pub(crate) struct Settings {
     pub(crate) links: LinkSettings,
     /// The chat open when the user last left, restored on the next launch.
     pub(crate) last_chat: Option<LastChat>,
+    /// Emoji this account reacted with, most recent first, which the quick
+    /// reactions and the picker's first section offer.
+    pub(crate) recent_emoji: Vec<String>,
+    /// The skin tone the emoji picker offers, as `emojis::SkinTone` numbers it.
+    pub(crate) emoji_skin_tone: u8,
 }
 
 /// Which server and chat channel to reopen when the app starts again.
@@ -254,6 +259,8 @@ impl Default for Settings {
             stream: StreamQuality::default(),
             links: LinkSettings::default(),
             last_chat: None,
+            recent_emoji: Vec::new(),
+            emoji_skin_tone: 0,
         }
     }
 }
