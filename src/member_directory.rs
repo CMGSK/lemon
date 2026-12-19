@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use gpui_kit::{Context, EventEmitter, SharedString};
+use gpui_kit::{Context, EventEmitter};
 
 use crate::api::{
     ChunkPresence, GuildId, GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate,
@@ -8,7 +8,6 @@ use crate::api::{
 };
 use crate::components::chat::mention_target::MentionTarget;
 use crate::components::presence::Presence;
-use crate::components::user_avatar::AvatarSource;
 
 const SCORE_EXACT_PREFIX: u8 = 10;
 const SCORE_CONTAINS: u8 = 5;
@@ -33,55 +32,56 @@ struct GuildDirectory {
 }
 
 struct CachedMember {
-    id: UserId,
-    /// Display name in this guild (nick > global_name > username).
-    name: SharedString,
-    /// Diacritic-folded lowercase display name for locale-like alphabetical tie-breaks.
-    sort_key: String,
-    nick: Option<String>,
-    global_name: Option<String>,
-    username: SharedString,
-    avatar_hash: Option<String>,
-    avatar: Option<AvatarSource>,
+    nick: Option<Box<str>>,
+    global_name: Option<Box<str>>,
+    username: Box<str>,
+    avatar_hash: Option<Box<str>>,
     presence: Presence,
     roles: Vec<String>,
-    /// Pre-normalized search forms for nick, global_name, and username.
-    forms: Vec<SearchForm>,
+    /// Display name first, so its normalized form doubles as the sort key.
+    forms: Box<[SearchForm]>,
 }
 
 #[derive(Clone)]
 pub(crate) struct SearchForm {
     pub(crate) lower: String,
-    pub(crate) stripped: String,
+    folded: Option<Box<str>>,
 }
 
 impl SearchForm {
     pub(crate) fn new(value: &str) -> Self {
         let lower = value.to_lowercase();
-        let stripped = strip_diacritics(&lower);
-        Self { lower, stripped }
+        let folded = (!lower.is_ascii())
+            .then(|| strip_diacritics(&lower))
+            .filter(|value| *value != lower)
+            .map(String::into_boxed_str);
+        Self { lower, folded }
+    }
+
+    fn stripped(&self) -> &str {
+        self.folded.as_deref().unwrap_or(&self.lower)
     }
 
     pub(crate) fn contains(&self, query: &SearchForm) -> bool {
         self.lower.contains(&query.lower)
-            || ((self.stripped != self.lower || query.stripped != query.lower)
-                && self.stripped.contains(&query.stripped))
+            || ((self.folded.is_some() || query.folded.is_some())
+                && self.stripped().contains(query.stripped()))
     }
 
     fn score(&self, query: &SearchForm) -> u8 {
-        let needs_stripped = self.stripped != self.lower || query.stripped != query.lower;
+        let needs_stripped = self.folded.is_some() || query.folded.is_some();
         if self.lower.starts_with(&query.lower)
-            || (needs_stripped && self.stripped.starts_with(&query.stripped))
+            || (needs_stripped && self.stripped().starts_with(query.stripped()))
         {
             return SCORE_EXACT_PREFIX;
         }
         if self.lower.contains(&query.lower)
-            || (needs_stripped && self.stripped.contains(&query.stripped))
+            || (needs_stripped && self.stripped().contains(query.stripped()))
         {
             return SCORE_CONTAINS;
         }
         if fuzzy_match(&query.lower, &self.lower)
-            || (needs_stripped && fuzzy_match(&query.stripped, &self.stripped))
+            || (needs_stripped && fuzzy_match(query.stripped(), self.stripped()))
         {
             return SCORE_FUZZY;
         }
@@ -118,11 +118,11 @@ impl MemberDirectory {
             changed = true;
         }
         for member in &members {
-            changed |= upsert_member(entry, member, &self.media, false);
+            changed |= upsert_member(entry, member, false);
         }
         for state in voice_states {
             if let Some(member) = &state.member {
-                changed |= upsert_member(entry, member, &self.media, true);
+                changed |= upsert_member(entry, member, true);
             }
         }
         if changed {
@@ -138,7 +138,7 @@ impl MemberDirectory {
             if let MemberListOp::Sync { items, .. } = op {
                 for item in items {
                     if let MemberListItem::Member(member) = item {
-                        changed |= upsert_member(entry, member, &self.media, false);
+                        changed |= upsert_member(entry, member, false);
                     }
                 }
             }
@@ -161,7 +161,7 @@ impl MemberDirectory {
         let entry = self.guilds.entry(guild_id.clone()).or_default();
         let mut changed = false;
         for member in members {
-            changed |= upsert_member(entry, member, &self.media, false);
+            changed |= upsert_member(entry, member, false);
         }
         if changed {
             cx.emit(GuildDirectoryUpdated(guild_id.clone()));
@@ -174,7 +174,7 @@ impl MemberDirectory {
             return;
         };
         let entry = self.guilds.entry(guild_id.clone()).or_default();
-        if upsert_member(entry, member, &self.media, true) {
+        if upsert_member(entry, member, true) {
             cx.emit(GuildDirectoryUpdated(guild_id.clone()));
         }
     }
@@ -198,23 +198,14 @@ impl MemberDirectory {
         self.guilds
             .get(guild_id)
             .and_then(|guild| guild.members.get(user_id))
-            .map(CachedMember::to_target)
+            .map(|member| member.to_target(user_id, &self.media))
     }
 
     /// Up to `limit` cached guild members ordered alphabetically by display
     /// name. Used only as a fallback when an empty `@` query has no recent
     /// channel speakers.
     pub fn fallback_members(&self, guild_id: &GuildId, limit: usize) -> Vec<MentionTarget> {
-        let Some(guild) = self.guilds.get(guild_id) else {
-            return Vec::new();
-        };
-        let mut members: Vec<&CachedMember> = guild.members.values().collect();
-        members.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
-        members
-            .into_iter()
-            .take(limit)
-            .map(CachedMember::to_target)
-            .collect()
+        self.ranked(guild_id, None, &[], limit)
     }
 
     /// Fuzzy-searches cached guild members (plus any `extra_speakers` not yet in
@@ -232,25 +223,40 @@ impl MemberDirectory {
         if trimmed.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let needle = SearchForm::new(trimmed);
-        let mut hits: Vec<(u8, String, MentionTarget)> = Vec::new();
-        let mut seen: HashSet<&UserId> = HashSet::new();
+        self.ranked(
+            guild_id,
+            Some(SearchForm::new(trimmed)),
+            extra_speakers,
+            limit,
+        )
+    }
 
-        if let Some(guild) = self.guilds.get(guild_id) {
-            for member in guild.members.values() {
-                seen.insert(&member.id);
-                let best = member
-                    .forms
-                    .iter()
-                    .map(|form| form.score(&needle))
-                    .max()
-                    .unwrap_or(0);
-                if best > 0 {
-                    hits.push((best, member.sort_key.clone(), member.to_target()));
-                }
+    fn ranked(
+        &self,
+        guild_id: &GuildId,
+        needle: Option<SearchForm>,
+        extra_speakers: &[MentionTarget],
+        limit: usize,
+    ) -> Vec<MentionTarget> {
+        let guild = self.guilds.get(guild_id);
+        let mut hits = Vec::new();
+        if let Some(guild) = guild {
+            for (id, member) in &guild.members {
+                let score = needle.as_ref().map_or(SCORE_EXACT_PREFIX, |query| {
+                    member
+                        .forms
+                        .iter()
+                        .map(|form| form.score(query))
+                        .max()
+                        .unwrap_or(0)
+                });
+                keep_hit(&mut hits, limit, score, member.sort_key(), || {
+                    member.to_target(id, &self.media)
+                });
             }
         }
 
+        let mut seen = HashSet::new();
         for speaker in extra_speakers {
             let MentionTarget::User {
                 id, name, username, ..
@@ -258,34 +264,73 @@ impl MemberDirectory {
             else {
                 continue;
             };
-            if !seen.insert(id) {
+            if guild.is_some_and(|guild| guild.members.contains_key(id)) || !seen.insert(id) {
                 continue;
             }
             let name_form = SearchForm::new(name);
-            let mut best = name_form.score(&needle);
-            if !username.is_empty() && username.as_ref() != name.as_ref() {
-                best = best.max(SearchForm::new(username).score(&needle));
-            }
-            if best > 0 {
-                hits.push((best, name_form.stripped, speaker.clone()));
-            }
+            let best = needle.as_ref().map_or(SCORE_EXACT_PREFIX, |query| {
+                let mut score = name_form.score(query);
+                if !username.is_empty() && username.as_ref() != name.as_ref() {
+                    score = score.max(SearchForm::new(username).score(query));
+                }
+                score
+            });
+            keep_hit(&mut hits, limit, best, name_form.stripped(), || {
+                speaker.clone()
+            });
         }
 
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        hits.into_iter()
-            .take(limit)
-            .map(|(_, _, target)| target)
-            .collect()
+        hits.into_iter().map(|(_, _, target)| target).collect()
+    }
+}
+
+/// Keep only the picker's top results, in stable score/name order. A common
+/// prefix can match an entire guild, but only a handful need avatar URLs.
+fn keep_hit(
+    hits: &mut Vec<(u8, String, MentionTarget)>,
+    limit: usize,
+    score: u8,
+    name: &str,
+    target: impl FnOnce() -> MentionTarget,
+) {
+    if score == 0 {
+        return;
+    }
+    let index = hits.partition_point(|(other, key, _)| {
+        *other > score || (*other == score && key.as_str() <= name)
+    });
+    if index < limit {
+        if hits.len() == limit {
+            hits.pop();
+        }
+        hits.insert(index, (score, name.to_owned(), target()));
     }
 }
 
 impl CachedMember {
-    fn to_target(&self) -> MentionTarget {
+    fn display_name(&self) -> &str {
+        self.nick
+            .as_deref()
+            .or(self.global_name.as_deref())
+            .unwrap_or(&self.username)
+    }
+
+    fn sort_key(&self) -> &str {
+        if self.display_name().is_empty() {
+            return "";
+        }
+        self.forms.first().map_or("", SearchForm::stripped)
+    }
+
+    fn to_target(&self, id: &UserId, media: &Media) -> MentionTarget {
         MentionTarget::User {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            username: self.username.clone(),
-            avatar: self.avatar.clone(),
+            id: id.clone(),
+            name: self.display_name().to_owned().into(),
+            username: self.username.to_string().into(),
+            avatar: self
+                .avatar_hash
+                .as_deref()
+                .map(|hash| media.avatar_for(id, hash).into()),
             presence: self.presence,
         }
     }
@@ -295,18 +340,22 @@ fn build_search_forms(
     nick: Option<&str>,
     global_name: Option<&str>,
     username: &str,
-) -> Vec<SearchForm> {
+) -> Box<[SearchForm]> {
     let mut forms = Vec::with_capacity(3);
-    if let Some(nick) = nick {
-        forms.push(SearchForm::new(nick));
+    for value in [nick, global_name, Some(username)]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+    {
+        let form = SearchForm::new(value);
+        if !forms
+            .iter()
+            .any(|existing: &SearchForm| existing.lower == form.lower)
+        {
+            forms.push(form);
+        }
     }
-    if let Some(global) = global_name {
-        forms.push(SearchForm::new(global));
-    }
-    if !username.is_empty() {
-        forms.push(SearchForm::new(username));
-    }
-    forms
+    forms.into_boxed_slice()
 }
 
 /// Inserts or updates a cached guild member, returning `true` only when the
@@ -315,11 +364,10 @@ fn build_search_forms(
 fn upsert_member(
     guild: &mut GuildDirectory,
     member: &GuildMember,
-    media: &Media,
     preserve_presence_if_missing: bool,
 ) -> bool {
     let nick = member.nick.as_deref().filter(|s| !s.is_empty());
-    let global_name = member.user.global_name.as_deref().filter(|s| !s.is_empty());
+    let global_name = member.user.global_name.as_deref();
     let username = member.user.username.as_str();
     let avatar_hash = member.user.avatar.as_deref();
 
@@ -339,17 +387,13 @@ fn upsert_member(
             return false;
         }
         if !names_same {
-            let name_str = member.display_name();
-            existing.name = name_str.to_owned().into();
-            existing.sort_key = strip_diacritics(&name_str.to_lowercase());
-            existing.nick = nick.map(str::to_owned);
-            existing.global_name = global_name.map(str::to_owned);
-            existing.username = member.user.username.clone().into();
+            existing.nick = nick.map(Into::into);
+            existing.global_name = global_name.map(Into::into);
+            existing.username = username.into();
             existing.forms = build_search_forms(nick, global_name, username);
         }
         if !avatar_same {
-            existing.avatar_hash = member.user.avatar.clone();
-            existing.avatar = media.avatar(&member.user).map(Into::into);
+            existing.avatar_hash = avatar_hash.map(Into::into);
         }
         if !presence_same {
             existing.presence = presence;
@@ -365,16 +409,11 @@ fn upsert_member(
     } else {
         Presence::of(member)
     };
-    let name_str = member.display_name();
     let cached = CachedMember {
-        id: member.user.id.clone(),
-        name: name_str.to_owned().into(),
-        sort_key: strip_diacritics(&name_str.to_lowercase()),
-        nick: nick.map(str::to_owned),
-        global_name: global_name.map(str::to_owned),
-        username: member.user.username.clone().into(),
-        avatar_hash: member.user.avatar.clone(),
-        avatar: media.avatar(&member.user).map(Into::into),
+        nick: nick.map(Into::into),
+        global_name: global_name.map(Into::into),
+        username: username.into(),
+        avatar_hash: avatar_hash.map(Into::into),
         presence,
         roles: member.roles.clone(),
         forms: build_search_forms(nick, global_name, username),
@@ -461,6 +500,44 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "memory benchmark, run alone with --ignored --nocapture"]
+    fn member_directory_memory() {
+        fn anonymous_kib() -> usize {
+            std::fs::read_to_string("/proc/self/status")
+                .unwrap()
+                .lines()
+                .find_map(|line| line.strip_prefix("RssAnon:"))
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        }
+        let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
+        let guild = GuildId::new("g1");
+        let mut user = member("1", "test", None, None);
+        let start = anonymous_kib();
+        let entry = dir.guilds.entry(guild.clone()).or_default();
+        for i in 0..50_000 {
+            user.user.id = UserId::new(format!("{}", 100_000_000_000_000_000u64 + i));
+            user.user.username = format!("member{i}");
+            user.user.global_name = (i % 2 == 0).then(|| format!("Member {i}"));
+            user.user.avatar = (i % 3 != 0).then(|| format!("{i:032x}"));
+            upsert_member(entry, &user, false);
+        }
+        let cached = anonymous_kib();
+        assert_eq!(dir.search(&guild, "mem", &[], 10).len(), 10);
+        let searched = anonymous_kib();
+        println!(
+            "BENCH {{\"members\":50000,\"cached_kib\":{},\"after_search_kib\":{}}}",
+            cached.saturating_sub(start),
+            searched.saturating_sub(start)
+        );
+    }
+
+    #[test]
     fn fuzzy_search_finds_subsequence_and_ranks_like_fluxer() {
         let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
         let guild = GuildId::new("g1");
@@ -471,7 +548,7 @@ mod tests {
             member("3", "calamardo", None, None),
             member("4", "ame", None, None),
         ] {
-            upsert_member(entry, &m, &dir.media, false);
+            upsert_member(entry, &m, false);
         }
 
         let hits = dir.search(&guild, "mar", &[], 10);
@@ -481,16 +558,47 @@ mod tests {
     }
 
     #[test]
+    fn suggestions_keep_the_best_matches_and_follow_member_edits() {
+        let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
+        let guild = GuildId::new("g1");
+        let entry = dir.guilds.entry(guild.clone()).or_default();
+        let mut alice = member("1", "ali", Some("Alice"), Some("Zebra"));
+        alice.user.avatar = Some("a_123".into());
+        for m in [
+            &alice,
+            &member("2", "bob", Some("BóB"), None),
+            &member("3", "bobby", None, None),
+        ] {
+            assert!(upsert_member(entry, m, false));
+        }
+        assert!(!upsert_member(entry, &alice, false));
+        assert_eq!(dir.fallback_members(&guild, 1)[0].name(), "BóB");
+        assert_eq!(dir.search(&guild, "b", &[], 1)[0].name(), "BóB");
+        let extra = MentionTarget::member(&member("4", "barry", None, None), &dir.media);
+        assert_eq!(dir.search(&guild, "b", &[extra], 1)[0].name(), "barry");
+        assert!(dir.search(&guild, "ali", &[], 1)[0] == MentionTarget::member(&alice, &dir.media));
+
+        alice.nick = None;
+        alice.user.avatar = None;
+        assert!(upsert_member(
+            dir.guilds.get_mut(&guild).unwrap(),
+            &alice,
+            false
+        ));
+        assert_eq!(dir.fallback_members(&guild, 1)[0].name(), "Alice");
+        assert!(
+            dir.resolve(&guild, &alice.user.id).unwrap()
+                == MentionTarget::member(&alice, &dir.media)
+        );
+        assert!(dir.search(&guild, "zebra", &[], 1).is_empty());
+    }
+
+    #[test]
     fn matches_diacritics_and_extra_speakers_without_duplicates() {
         let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
         let guild = GuildId::new("g1");
         let entry = dir.guilds.entry(guild.clone()).or_default();
-        upsert_member(
-            entry,
-            &member("1", "jose", Some("José"), None),
-            &dir.media,
-            false,
-        );
+        upsert_member(entry, &member("1", "jose", Some("José"), None), false);
 
         let extra = [
             MentionTarget::User {

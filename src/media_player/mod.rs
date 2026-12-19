@@ -18,7 +18,8 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use gpui_kit::*;
 
-pub use pipeline::{available, warm};
+#[cfg(test)]
+pub use pipeline::available;
 pub use sound::Sound;
 pub use state::{Playback, PlayerState};
 
@@ -31,6 +32,30 @@ const POLL: Duration = Duration::from_millis(100);
 /// The longest side a frame is scaled to. Each frame is copied on the CPU,
 /// and few clips carry more than this.
 const LONGEST: f32 = 1920.;
+
+struct VideoSupport(Option<bool>);
+impl Global for VideoSupport {}
+
+/// Scan plugins only once a clip comes into view. While the worker runs,
+/// all clips share the pending state and can already show their thumbnails.
+pub fn video_support(cx: &mut App) -> Option<bool> {
+    if let Some(support) = cx.try_global::<VideoSupport>() {
+        return support.0;
+    }
+    cx.set_global(VideoSupport(None));
+    let scan = cx
+        .background_executor()
+        .spawn(async { pipeline::available() });
+    cx.spawn(async move |cx| {
+        let available = scan.await;
+        cx.update(|cx| {
+            cx.set_global(VideoSupport(Some(available)));
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
+}
 
 /// Owns the latest decoded frame and GPU [`DynamicTexture`] independently of
 /// [`MediaPlayer`]. Updating this entity at 60 FPS only dirties [`FrameCanvas`]

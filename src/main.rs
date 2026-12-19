@@ -27,15 +27,25 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 fn main() {
+    // Keep large, short-lived image buffers independently releasable. glibc
+    // otherwise raises this threshold as we scroll and strands freed images
+    // in the decode workers' arenas. Respect an explicit operator setting.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none()
+        && !std::env::var("GLIBC_TUNABLES")
+            .is_ok_and(|s| s.contains("glibc.malloc.mmap_threshold="))
+    {
+        // SAFETY: set a supported allocator parameter before starting workers.
+        unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
+    }
+
     application()
         .with_assets(assets::AllAssets)
         .with_http_client(runtime::ImageClient::new())
         .run(|cx| {
             init(cx);
-            emoji::init(cx);
             settings::AppSettings::init(cx);
             fonts::init(cx);
-            media_player::warm();
 
             // Lemon draws its own frame: the headers drag the window and the
             // window buttons sit in the top trailing corner.

@@ -349,6 +349,12 @@ impl Composer {
         });
     }
 
+    pub fn has_draft(&self, cx: &App) -> bool {
+        !self.attachments.is_empty()
+            || self.attachment_task_pending()
+            || !self.input.read(cx).value().is_empty()
+    }
+
     pub fn has_mentions(&self) -> bool {
         self.mentions.is_some()
     }

@@ -66,7 +66,7 @@ pub struct Entry {
     /// attachments and embeds every frame.
     animates: bool,
     /// Kept to relabel role mentions once the roles load.
-    mentions_roles: Option<api::Message>,
+    mentions_roles: Option<Box<api::Message>>,
 }
 
 #[derive(Clone)]
@@ -155,7 +155,7 @@ impl Entry {
         };
         let mentions_roles = (matches!(body, Some(Body::Text(_)))
             && message.content.contains("<@&"))
-        .then(|| message.clone());
+        .then(|| Box::new(message.clone()));
         let attachments: Arc<[Attachment]> = message
             .attachments
             .into_iter()
@@ -295,6 +295,36 @@ impl Timeline {
 
     pub fn oldest_id(&self) -> Option<&MessageId> {
         self.entries.iter().find_map(Entry::id)
+    }
+
+    pub fn newest_id(&self) -> Option<&MessageId> {
+        self.entries.iter().rev().find_map(Entry::id)
+    }
+
+    /// Discard a contiguous range of delivered messages at the edge away
+    /// from the reader. A send or failed draft must stay in the timeline.
+    pub fn trim(&mut self, limit: usize, from_front: bool) -> std::ops::Range<usize> {
+        let excess = self.known_ids.len().saturating_sub(limit);
+        let range = if from_front {
+            let count = self
+                .entries
+                .iter()
+                .take(excess)
+                .take_while(|e| e.id().is_some())
+                .count();
+            0..count
+        } else {
+            // Keep the live tail connected until pending sends settle.
+            if self.pending_count != 0 {
+                return 0..0;
+            }
+            self.len() - excess..self.len()
+        };
+        for entry in self.entries.drain(range.clone()) {
+            self.known_ids
+                .remove(entry.id().expect("only sent messages are trimmed"));
+        }
+        range
     }
 
     /// Up to `limit` unique non-webhook authors in this channel, newest message
@@ -557,7 +587,7 @@ fn compute_animates(author: &Author, attachments: &[Attachment], embeds: &[Embed
         .as_ref()
         .is_some_and(|avatar| avatar.animated.is_some())
         || attachments.iter().any(|attachment| match attachment {
-            Attachment::Image(picture) => picture.animated.is_some(),
+            Attachment::Image(picture) => picture.animated,
             Attachment::Clip(clip) => clip.mode == Playback::Loop,
             Attachment::File { .. } => false,
         })
@@ -742,6 +772,40 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn discarded_pages_can_be_loaded_again_in_both_directions() {
+        let mut timeline = Timeline::default();
+        let page = |ids: std::ops::Range<u32>| {
+            ids.map(|id| {
+                message(
+                    &id.to_string(),
+                    "1",
+                    "2026-01-01T10:00:00Z",
+                    &id.to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+        };
+        timeline.prepend(page(0..6), &media());
+        assert_eq!(timeline.trim(4, false), 4..6);
+        assert_eq!(timeline.newest_id().unwrap().as_str(), "3");
+        for msg in page(4..6) {
+            assert!(matches!(
+                timeline.receive(msg, &media()),
+                Change::Inserted(_)
+            ));
+        }
+        assert_eq!(timeline.trim(4, true), 0..2);
+        assert_eq!(timeline.oldest_id().unwrap().as_str(), "2");
+        assert_eq!(timeline.prepend(page(0..2), &media()), 2);
+        assert_eq!(texts(&timeline), ["0", "1", "2", "3", "4", "5"]);
+        let nonce = pending(&mut timeline, "sending");
+        assert!(timeline.trim(4, false).is_empty());
+        assert_eq!(timeline.trim(4, true), 0..2);
+        assert!(timeline.remove_pending(&nonce).is_some());
+        assert_eq!(timeline.known_ids.len(), 4);
+    }
+
     fn with_attachments(content: &str, attachments: serde_json::Value) -> Entry {
         let mut message = message("1", "2", "2026-01-01T10:00:00Z", content);
         message.attachments = serde_json::from_value(attachments).expect("attachments");
@@ -853,12 +917,12 @@ mod tests {
         let picture = picture(&entry.attachments[0]);
         assert_eq!(picture.size, size(px(400.), px(300.)));
         assert_eq!(
-            picture.still,
+            picture.thumbnail(2., false),
             "https://media.test/cat.gif?sig=x&format=webp&width=800&height=600&animated=false"
         );
         assert_eq!(
-            picture.animated.as_deref(),
-            Some("https://media.test/cat.gif?sig=x&width=800&height=600&animated=true")
+            picture.thumbnail(2., true),
+            "https://media.test/cat.gif?sig=x&width=400&height=300&animated=true"
         );
         assert_eq!(picture.full.as_deref(), Some("https://cdn.test/cat.gif"));
     }
@@ -880,10 +944,10 @@ mod tests {
         let picture = picture(&entry.attachments[0]);
         assert_eq!(picture.size, size(px(300.), px(200.)));
         assert_eq!(
-            picture.still,
+            picture.thumbnail(2., false),
             "https://media.test/cat.png?format=webp&width=600&height=400&animated=false"
         );
-        assert_eq!(picture.animated, None);
+        assert!(!picture.animated);
         assert_eq!(picture.full.as_deref(), Some("https://media.test/cat.png"));
     }
 
@@ -961,7 +1025,7 @@ mod tests {
         assert_eq!(clip.page.as_deref(), Some("https://cdn.test/clip.mp4"));
         assert_eq!(clip.still.size, size(px(400.), px(225.)));
         assert_eq!(
-            clip.still.still,
+            clip.still.thumbnail(2., false),
             "https://media.test/clip.mp4?format=webp&width=800&height=450&animated=false"
         );
         assert!(!entry.animates());

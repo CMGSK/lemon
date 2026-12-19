@@ -107,12 +107,14 @@ mod tests {
     use crate::emoji::font::EmojiFont;
 
     fn load(font: &EmojiFont, emoji: &str) -> Option<Glyph> {
-        Glyph::load(
-            font.as_ref(),
-            &mut ShapeContext::new(),
-            &mut ScaleContext::new(),
-            emoji,
-        )
+        font.with_font(|face| {
+            Glyph::load(
+                face,
+                &mut ShapeContext::new(),
+                &mut ScaleContext::new(),
+                emoji,
+            )
+        })
     }
 
     #[test]

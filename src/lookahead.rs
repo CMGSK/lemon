@@ -11,9 +11,9 @@ use crate::prefetch::{self, Pending, Prefetch};
 
 /// Messages go stale fast, but each live event for a channel also drops
 /// its page.
-const PAGES: (usize, Duration) = (16, Duration::from_secs(30));
-const TREES: (usize, Duration) = (16, Duration::from_secs(60));
-const PROFILES: (usize, Duration) = (64, Duration::from_secs(120));
+const PAGES: (usize, Duration) = (2, Duration::from_secs(30));
+const TREES: (usize, Duration) = (4, Duration::from_secs(60));
+const PROFILES: (usize, Duration) = (8, Duration::from_secs(120));
 
 pub struct Lookahead {
     session: Session,

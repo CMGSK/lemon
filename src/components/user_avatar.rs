@@ -55,7 +55,7 @@ impl UserAvatar {
 }
 
 impl RenderOnce for UserAvatar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let size = self.size;
         let radius = corner(size, cx);
         let t = Tokens::get(cx);
@@ -102,7 +102,7 @@ impl RenderOnce for UserAvatar {
         let Some(source) = self.source else {
             return tile(initials(), None);
         };
-        let picture = move |url: SharedString| img(url).size(size).flex_none().rounded(radius);
+        let picture = move |source: ImageSource| img(source).size(size).flex_none().rounded(radius);
 
         // The animation plays over the still rather than in its place: `img`
         // draws nothing for its first moments of loading, and the still
@@ -111,16 +111,16 @@ impl RenderOnce for UserAvatar {
             .playing
             .then_some(source.animated)
             .flatten()
-            .map(|animated| {
-                picture(animated)
-                    // `img` keeps its current frame in element state, which needs an id.
+            .and_then(|url| super::animated_image::frame("avatar".into(), &url, window, cx)?.ok())
+            .map(|frame| {
+                picture(frame.into())
                     .id("avatar-playing")
                     .absolute()
                     .inset_0()
                     .into_any_element()
             });
         tile(
-            picture(source.still)
+            picture(source.still.into())
                 .id("avatar")
                 .with_fallback(initials)
                 .into_any_element(),

@@ -30,6 +30,7 @@ use gpui_kit::*;
 
 pub use reveal::{Reveal, Revealed};
 pub use splash::splash;
+pub use stage::release_stage;
 
 use super::modal_overlay::Entrance;
 use crate::api::{self, Authenticated, Client, LoginOutcome, TotpChallenge};

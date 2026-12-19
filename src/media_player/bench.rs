@@ -113,8 +113,9 @@ impl ChatTimelineView {
             url: clip_uri.into(),
             still: Picture {
                 name: SharedString::from("clip.mp4"),
-                still: SharedString::default(),
-                animated: None,
+                source: SharedString::default(),
+                request: None,
+                animated: false,
                 size: size(px(400.), px(225.)),
                 full: None,
                 natural: None,

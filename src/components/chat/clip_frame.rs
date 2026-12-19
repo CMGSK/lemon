@@ -172,7 +172,7 @@ impl Render for ClipView {
                 };
                 WatchedClip::new(self.id.clone(), stage, self.shown, self.canvas.clone())
                     .when(self.still.has_still(), |clip| {
-                        clip.still(self.still.still.clone())
+                        clip.still(self.still.thumbnail(self.scale, false))
                     })
                     .into_any_element()
             }
@@ -207,7 +207,13 @@ impl ClipFrame {
             mode,
             page,
         } = self.clip;
-        if !media_player::available() {
+        let Some(available) = media_player::video_support(cx) else {
+            return PictureFrame::new(self.id, still)
+                .radius(px(0.))
+                .gif_badge(false)
+                .into_any_element();
+        };
+        if !available {
             return match mode {
                 Playback::Loop => PictureFrame::new(self.id, still)
                     .radius(px(0.))
@@ -329,8 +335,9 @@ mod tests {
             let opened = self.opened.clone();
             let still = Picture {
                 name: "cat.gif".into(),
-                still: "file:///nowhere/cat.webp".into(),
-                animated: Some("file:///nowhere/cat.gif?animated=true".into()),
+                source: "file:///nowhere/cat.webp".into(),
+                request: None,
+                animated: true,
                 size: size(px(200.), px(100.)),
                 full: Some("file:///nowhere/cat.gif".into()),
                 natural: Some(size(px(498.), px(249.))),

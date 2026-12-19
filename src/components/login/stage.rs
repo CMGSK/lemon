@@ -41,22 +41,30 @@ pub(super) const RIM: f32 = 0.06;
 
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// Reusable BGRA staging buffer + single GPU dynamic texture for the dithered
-/// lemon, collapsing tens of thousands of per-cell quads into one draw call
-/// with sparse dirty-cell clearing and partial-band GPU uploads.
+/// GPUI keeps the full texture's CPU backing. Rasterize a strip at a time
+/// so our scratch space depends on width alone.
+const STRIP_ROWS: usize = 12;
+
 #[derive(Default)]
 struct StageSurface {
     pixels: Vec<u8>,
     standing: Vec<bool>,
-    /// Packed `(row << 16) | col` coordinates painted on the previous frame
-    /// so we only zero touched cells instead of clearing the full 8 MiB buffer.
-    prev_cells: Vec<u32>,
-    curr_cells: Vec<u32>,
-    last_had_veil: bool,
+    previous_rows: std::ops::Range<usize>,
     texture: Option<(DynamicTexture, (u32, u32), AnyWindowHandle)>,
 }
 
 impl Global for StageSurface {}
+
+/// The splash and reveal share the sign-in texture. Once both are gone,
+/// release GPUI's pixel backing along with our scratch space.
+pub fn release_stage(window: &mut Window, cx: &mut App) {
+    if cx.has_global::<StageSurface>()
+        && let Some((texture, _, owner)) = cx.remove_global::<StageSurface>().texture
+        && owner == window.window_handle()
+    {
+        window.remove_dynamic_texture(texture);
+    }
+}
 
 /// Where the stage's light comes from.
 #[derive(Clone)]
@@ -138,16 +146,6 @@ fn fill_square(
                 .0
                 .fill(bgra);
         }
-    }
-}
-
-#[inline]
-fn clear_cell(pixels: &mut [u8], stride_px: usize, col: usize, row: usize) {
-    let x = col * CELL_PX;
-    let y = row * CELL_PX;
-    for dy in 0..CELL_PX {
-        let start = ((y + dy) * stride_px + x) * 4;
-        pixels[start..start + CELL_PX * 4].fill(0);
     }
 }
 
@@ -247,29 +245,25 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
             let same_texture = surface
                 .texture
                 .is_some_and(|(_, sz, win)| sz == tex_size && win == current_window);
-            let full_clear = !same_texture || has_veil || surface.last_had_veil;
-            let mut dirty_r0 = rows;
-            let mut dirty_r1 = 0usize;
-
-            if full_clear {
-                surface.pixels.resize(tex_w * tex_h * 4, 0);
-                surface.pixels.fill(0);
-                surface.prev_cells.clear();
-                dirty_r0 = 0;
-                dirty_r1 = rows;
-            } else {
-                for &packed in &surface.prev_cells {
-                    let r = (packed >> 16) as usize;
-                    let c = (packed & 0xffff) as usize;
-                    if r < rows && c < columns {
-                        clear_cell(&mut surface.pixels, tex_w, c, r);
-                        dirty_r0 = dirty_r0.min(r);
-                        dirty_r1 = dirty_r1.max(r + 1);
-                    }
+            let full_stride = (tex_w * 4) as u32;
+            if !same_texture {
+                if let Some((old, _, owner)) = surface.texture.take()
+                    && owner == current_window
+                {
+                    window.remove_dynamic_texture(old);
                 }
+                let full_size = size(DevicePixels(tex_w as i32), DevicePixels(tex_h as i32));
+                let Ok(texture) = window.create_dynamic_texture(
+                    full_size,
+                    &vec![0; tex_w * tex_h * 4],
+                    full_stride,
+                ) else {
+                    return;
+                };
+                surface.texture = Some((texture, tex_size, current_window));
+                surface.previous_rows = 0..0;
             }
-            surface.curr_cells.clear();
-            surface.last_had_veil = has_veil;
+            let (texture, _, _) = surface.texture.expect("created above");
 
             // Compute tight active cell bounding box for the non-veil fast path,
             // skipping ~70% of completely empty darkroom cells in O(1).
@@ -320,229 +314,197 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
 
             let pixels = &mut surface.pixels;
             let standing = &mut surface.standing;
-            let curr_cells = &mut surface.curr_cells;
+
             if has_veil {
                 standing.resize(columns, true);
                 standing.fill(true);
             }
 
-            for row in row_start..row_end {
-                let y = origin.1 + row as f32 * CELL;
-                let py = row * CELL_PX;
-                if let Some(fallen) = fallen {
-                    for (column, stands_slot) in standing.iter_mut().enumerate() {
-                        let x = origin.0 + column as f32 * CELL;
-                        let middle = (x + CELL / 2., y + CELL / 2.);
-                        let distance = (middle.0 - center.0).hypot(middle.1 - center.1) / reach;
-                        let turn = distance
-                            .mul_add(1. - SCATTER, dither::threshold(column, row) * SCATTER);
-                        let stands = turn >= fallen + RIM;
-                        *stands_slot = stands;
-                        let px_x = column * CELL_PX;
-                        if stands {
-                            fill_square(pixels, tex_w, (px_x, py), CELL_PX, cover, false);
-                        } else if turn >= fallen {
-                            fill_square(pixels, tex_w, (px_x, py), CELL_PX - 1, rim, false);
-                        }
-                    }
-                }
-                let mid_y = y + CELL / 2.;
-                let dy = mid_y - light.1;
-                let dy2 = dy * dy;
-                let ady = mid_y - aura_center.1;
-                let ady2 = ady * ady;
-                let row_in_aura = ady2 < max_aura_near;
-                let row_in_halo = dy2 < max_halo_near;
-                let mut row_painted = false;
-
-                #[allow(clippy::needless_range_loop)]
-                for column in col_start..col_end {
-                    if has_veil && !standing[column] {
-                        continue;
-                    }
-                    let x = origin.0 + column as f32 * CELL;
-                    let middle = (x + CELL / 2., mid_y);
-                    let cutoff = dither::threshold(column, row);
-                    let (color, inset) = match lemon.spot(middle, toward, half) {
-                        Spot::Peel(brightness) => {
-                            let grain = (dither::grain(column, row) - 0.5) * GRAIN;
-                            let tone = dither::tone(brightness + grain, column, row, peel.len());
-                            (peel[tone], 0usize)
-                        }
-                        Spot::Leaf(brightness) => {
-                            let grain = (dither::grain(column, row) - 0.5) * (GRAIN * 0.6);
-                            let tone = dither::tone(brightness + grain, column, row, leaf.len());
-                            (leaf[tone], 0usize)
-                        }
-                        Spot::Stem(brightness) => {
-                            let tone = dither::tone(brightness, column, row, stem.len());
-                            (stem[tone], 0usize)
-                        }
-                        Spot::Floor(depth) if depth > cutoff => (floor, usize::from(depth < 0.45)),
-                        Spot::Floor(_) | Spot::Air => {
-                            // 1. Expanding golden shockwave ripples on click.
-                            let mut ripple_hit = None;
-                            if has_ripples {
-                                for r in &pstate.ripples {
-                                    if !r.active {
-                                        continue;
-                                    }
-                                    let radius = r.age * 640.;
-                                    let rdy = (mid_y - r.origin.1).abs();
-                                    if rdy > radius + 30. {
-                                        continue;
-                                    }
-                                    let dist = (middle.0 - r.origin.0).hypot(rdy);
-                                    let band = (dist - radius).abs();
-                                    if band < 30. {
-                                        let fade = 1. - r.age / RIPPLE_LIFE;
-                                        let strength = (1. - band / 30.) * fade * fade * 0.85;
-                                        if strength > cutoff {
-                                            ripple_hit = Some(if strength > 0.34 {
-                                                (ripple_hi, 0usize)
-                                            } else {
-                                                (halo_outer, 1usize)
-                                            });
-                                            break;
-                                        }
-                                    }
-                                }
+            // Include the previous band so a moving light leaves no stale cells.
+            let previous = std::mem::replace(&mut surface.previous_rows, row_start..row_end);
+            let start = if previous.is_empty() {
+                row_start
+            } else {
+                previous.start.min(row_start)
+            };
+            let end = previous.end.max(row_end);
+            pixels.resize(tex_w * STRIP_ROWS * CELL_PX * 4, 0);
+            for first in (start..end).step_by(STRIP_ROWS) {
+                let last = (first + STRIP_ROWS).min(end);
+                let height = (last - first) * CELL_PX;
+                let pixels = &mut pixels[..tex_w * height * 4];
+                pixels.fill(0);
+                for row in first.max(row_start)..last.min(row_end) {
+                    let y = origin.1 + row as f32 * CELL;
+                    let py = (row - first) * CELL_PX;
+                    if let Some(fallen) = fallen {
+                        for (column, stands_slot) in standing.iter_mut().enumerate() {
+                            let x = origin.0 + column as f32 * CELL;
+                            let middle = (x + CELL / 2., y + CELL / 2.);
+                            let distance = (middle.0 - center.0).hypot(middle.1 - center.1) / reach;
+                            let turn = distance
+                                .mul_add(1. - SCATTER, dither::threshold(column, row) * SCATTER);
+                            let stands = turn >= fallen + RIM;
+                            *stands_slot = stands;
+                            let px_x = column * CELL_PX;
+                            if stands {
+                                fill_square(pixels, tex_w, (px_x, py), CELL_PX, cover, false);
+                            } else if turn >= fallen {
+                                fill_square(pixels, tex_w, (px_x, py), CELL_PX - 1, rim, false);
                             }
-                            if let Some(hit) = ripple_hit {
-                                hit
-                            } else {
-                                // 2. Velocity-reactive lamp halo + decaying comet wake.
-                                let dx = middle.0 - light.0;
-                                let mut glow = if row_in_halo {
-                                    let near = dx.mul_add(dx, dy2);
-                                    if near < max_halo_near {
-                                        (-near / halo_reach).exp() * (0.56 + speed_boost * 0.35)
-                                    } else {
-                                        0.
-                                    }
-                                } else {
-                                    0.
-                                };
-                                if has_trail && glow <= 0.24 {
-                                    for knot in &pstate.trail {
-                                        if knot.energy <= 0.02 {
+                        }
+                    }
+                    let mid_y = y + CELL / 2.;
+                    let dy = mid_y - light.1;
+                    let dy2 = dy * dy;
+                    let ady = mid_y - aura_center.1;
+                    let ady2 = ady * ady;
+                    let row_in_aura = ady2 < max_aura_near;
+                    let row_in_halo = dy2 < max_halo_near;
+
+                    #[allow(clippy::needless_range_loop)]
+                    for column in col_start..col_end {
+                        if has_veil && !standing[column] {
+                            continue;
+                        }
+                        let x = origin.0 + column as f32 * CELL;
+                        let middle = (x + CELL / 2., mid_y);
+                        let cutoff = dither::threshold(column, row);
+                        let (color, inset) = match lemon.spot(middle, toward, half) {
+                            Spot::Peel(brightness) => {
+                                let grain = (dither::grain(column, row) - 0.5) * GRAIN;
+                                let tone =
+                                    dither::tone(brightness + grain, column, row, peel.len());
+                                (peel[tone], 0usize)
+                            }
+                            Spot::Leaf(brightness) => {
+                                let grain = (dither::grain(column, row) - 0.5) * (GRAIN * 0.6);
+                                let tone =
+                                    dither::tone(brightness + grain, column, row, leaf.len());
+                                (leaf[tone], 0usize)
+                            }
+                            Spot::Stem(brightness) => {
+                                let tone = dither::tone(brightness, column, row, stem.len());
+                                (stem[tone], 0usize)
+                            }
+                            Spot::Floor(depth) if depth > cutoff => {
+                                (floor, usize::from(depth < 0.45))
+                            }
+                            Spot::Floor(_) | Spot::Air => {
+                                // 1. Expanding golden shockwave ripples on click.
+                                let mut ripple_hit = None;
+                                if has_ripples {
+                                    for r in &pstate.ripples {
+                                        if !r.active {
                                             continue;
                                         }
-                                        let kdy = mid_y - knot.at.1;
-                                        let kdy2 = kdy * kdy;
-                                        if kdy2 >= 5_800. {
+                                        let radius = r.age * 640.;
+                                        let rdy = (mid_y - r.origin.1).abs();
+                                        if rdy > radius + 30. {
                                             continue;
                                         }
-                                        let kdx = middle.0 - knot.at.0;
-                                        let kdist2 = kdx.mul_add(kdx, kdy2);
-                                        if kdist2 < 5_800. {
-                                            let kg = (-kdist2 / 1_450.).exp() * knot.energy * 0.48;
-                                            if kg > glow {
-                                                glow = kg;
+                                        let dist = (middle.0 - r.origin.0).hypot(rdy);
+                                        let band = (dist - radius).abs();
+                                        if band < 30. {
+                                            let fade = 1. - r.age / RIPPLE_LIFE;
+                                            let strength = (1. - band / 30.) * fade * fade * 0.85;
+                                            if strength > cutoff {
+                                                ripple_hit = Some(if strength > 0.34 {
+                                                    (ripple_hi, 0usize)
+                                                } else {
+                                                    (halo_outer, 1usize)
+                                                });
+                                                break;
                                             }
                                         }
                                     }
                                 }
-                                if glow > cutoff {
-                                    if glow > 0.24 {
-                                        (halo_core, 1usize)
-                                    } else {
-                                        (halo_outer, 1usize)
-                                    }
-                                } else if row_in_aura && {
-                                    let adx = middle.0 - aura_center.0;
-                                    let anear = adx.mul_add(adx, ady2);
-                                    anear < max_aura_near
-                                        && (-anear / aura_reach).exp() * 0.28 > cutoff
-                                } {
-                                    (aura, 1usize)
+                                if let Some(hit) = ripple_hit {
+                                    hit
                                 } else {
-                                    let along = dx * beam_dir.0 + dy * beam_dir.1;
-                                    let in_beam = if along > 0. && along < beam_len {
-                                        let perp = (dx * beam_dir.1 - dy * beam_dir.0).abs();
-                                        let cone_w = 22. + (along / beam_len) * half_len * 0.55;
-                                        perp < cone_w && (1. - perp / cone_w) * 0.14 > cutoff
+                                    // 2. Velocity-reactive lamp halo + decaying comet wake.
+                                    let dx = middle.0 - light.0;
+                                    let mut glow = if row_in_halo {
+                                        let near = dx.mul_add(dx, dy2);
+                                        if near < max_halo_near {
+                                            (-near / halo_reach).exp() * (0.56 + speed_boost * 0.35)
+                                        } else {
+                                            0.
+                                        }
                                     } else {
-                                        false
+                                        0.
                                     };
-                                    if in_beam {
-                                        (dust_lit, 1usize)
+                                    if has_trail && glow <= 0.24 {
+                                        for knot in &pstate.trail {
+                                            if knot.energy <= 0.02 {
+                                                continue;
+                                            }
+                                            let kdy = mid_y - knot.at.1;
+                                            let kdy2 = kdy * kdy;
+                                            if kdy2 >= 5_800. {
+                                                continue;
+                                            }
+                                            let kdx = middle.0 - knot.at.0;
+                                            let kdist2 = kdx.mul_add(kdx, kdy2);
+                                            if kdist2 < 5_800. {
+                                                let kg =
+                                                    (-kdist2 / 1_450.).exp() * knot.energy * 0.48;
+                                                if kg > glow {
+                                                    glow = kg;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if glow > cutoff {
+                                        if glow > 0.24 {
+                                            (halo_core, 1usize)
+                                        } else {
+                                            (halo_outer, 1usize)
+                                        }
+                                    } else if row_in_aura && {
+                                        let adx = middle.0 - aura_center.0;
+                                        let anear = adx.mul_add(adx, ady2);
+                                        anear < max_aura_near
+                                            && (-anear / aura_reach).exp() * 0.28 > cutoff
+                                    } {
+                                        (aura, 1usize)
                                     } else {
-                                        continue;
+                                        let along = dx * beam_dir.0 + dy * beam_dir.1;
+                                        let in_beam = if along > 0. && along < beam_len {
+                                            let perp = (dx * beam_dir.1 - dy * beam_dir.0).abs();
+                                            let cone_w = 22. + (along / beam_len) * half_len * 0.55;
+                                            perp < cone_w && (1. - perp / cone_w) * 0.14 > cutoff
+                                        } else {
+                                            false
+                                        };
+                                        if in_beam {
+                                            (dust_lit, 1usize)
+                                        } else {
+                                            continue;
+                                        }
                                     }
                                 }
                             }
-                        }
-                    };
-                    let side = (CELL_PX - 1).saturating_sub(inset * 2).max(1);
-                    fill_square(
-                        pixels,
-                        tex_w,
-                        (column * CELL_PX + inset, py + inset),
-                        side,
-                        color,
-                        has_veil,
-                    );
-                    if !has_veil {
-                        curr_cells.push(((row as u32) << 16) | (column as u32));
-                        row_painted = true;
+                        };
+                        let side = (CELL_PX - 1).saturating_sub(inset * 2).max(1);
+                        fill_square(
+                            pixels,
+                            tex_w,
+                            (column * CELL_PX + inset, py + inset),
+                            side,
+                            color,
+                            has_veil,
+                        );
                     }
                 }
-                if row_painted {
-                    dirty_r0 = dirty_r0.min(row);
-                    dirty_r1 = dirty_r1.max(row + 1);
-                }
+                let strip = Bounds::new(
+                    point(DevicePixels(0), DevicePixels((first * CELL_PX) as i32)),
+                    size(DevicePixels(tex_w as i32), DevicePixels(height as i32)),
+                );
+                let _ = window.update_dynamic_texture(texture, strip, pixels, full_stride);
             }
-
-            std::mem::swap(&mut surface.prev_cells, &mut surface.curr_cells);
-
-            let full_stride = (tex_w * 4) as u32;
             let draw_bounds = Bounds::new(bounds.origin, size(px(tex_w as f32), px(tex_h as f32)));
-
-            let existing = surface.texture.and_then(|(tex, sz, win)| {
-                if sz == tex_size && win == current_window {
-                    Some(tex)
-                } else {
-                    None
-                }
-            });
-            let texture = if let Some(tex) = existing {
-                if dirty_r0 < dirty_r1 {
-                    let y0 = dirty_r0 * CELL_PX;
-                    let y1 = (dirty_r1 * CELL_PX).min(tex_h);
-                    let dirty_bounds = Bounds::new(
-                        point(DevicePixels(0), DevicePixels(y0 as i32)),
-                        size(DevicePixels(tex_w as i32), DevicePixels((y1 - y0) as i32)),
-                    );
-                    let start = y0 * full_stride as usize;
-                    let end = y1 * full_stride as usize;
-                    let _ = window.update_dynamic_texture(
-                        tex,
-                        dirty_bounds,
-                        &surface.pixels[start..end],
-                        full_stride,
-                    );
-                }
-                Some(tex)
-            } else {
-                if let Some((old_tex, _, old_win)) = surface.texture.take()
-                    && old_win == current_window
-                {
-                    window.remove_dynamic_texture(old_tex);
-                }
-                let full_size = size(DevicePixels(tex_w as i32), DevicePixels(tex_h as i32));
-                match window.create_dynamic_texture(full_size, &surface.pixels, full_stride) {
-                    Ok(tex) => {
-                        surface.texture = Some((tex, tex_size, current_window));
-                        Some(tex)
-                    }
-                    Err(_) => None,
-                }
-            };
-
-            if let Some(tex) = texture {
-                let _ = window.paint_dynamic_texture(draw_bounds, tex);
-            }
+            let _ = window.paint_dynamic_texture(draw_bounds, texture);
 
             // Sparse multi-depth parallax citrus pollen sparks painted directly as
             // 20 tiny GPU quads so they never expand the dynamic texture's dirty rect.

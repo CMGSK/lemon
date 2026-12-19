@@ -152,7 +152,7 @@ impl ProfileCard {
         self.progress
     }
 
-    fn render_header(&self, cx: &App) -> impl IntoElement {
+    fn render_header(&self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
         let card_r = t.radius(Radius::Card);
         let cutout = Hsla { a: 1., ..t.raised };
@@ -175,8 +175,8 @@ impl ProfileCard {
                     .overflow_hidden()
                     .bg(color.map_or(t.well, |color| rgb(color).into()))
                     .when_some(self.banner.clone(), |header, banner| {
-                        let picture = |url: SharedString| {
-                            img(url)
+                        let picture = |source: ImageSource| {
+                            img(source)
                                 .absolute()
                                 .inset_0()
                                 .size_full()
@@ -185,10 +185,14 @@ impl ProfileCard {
                         };
                         // The animation plays over the still, which shows
                         // through while it loads.
-                        header.child(picture(banner.still)).children(
+                        header.child(picture(banner.still.into())).children(
                             banner
                                 .animated
-                                .map(|animated| picture(animated).id("banner")),
+                                .and_then(|url| {
+                                    super::animated_image::frame("banner".into(), &url, window, cx)?
+                                        .ok()
+                                })
+                                .map(|frame| picture(frame.into()).id("banner")),
                         )
                     }),
             )
@@ -392,7 +396,7 @@ impl Render for ProfileCard {
             .w(px(WIDTH))
             .max_h(height)
             .text_color(t.ink)
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             .child(SmoothScroll::new(
                 "profile-details-smooth",
                 &self.scroll,

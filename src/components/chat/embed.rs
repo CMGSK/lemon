@@ -156,7 +156,7 @@ impl EmbedView {
             .chain(&card.thumbnail)
             .collect(),
         };
-        pictures.iter().any(|picture| picture.animated.is_some())
+        pictures.iter().any(|picture| picture.animated)
     }
 }
 
@@ -467,7 +467,11 @@ mod tests {
             ("Ann (@ann)", Some("https://x.com/ann"))
         );
         assert_eq!(
-            author.icon.as_ref().map(|icon| icon.still.as_ref()),
+            author
+                .icon
+                .as_ref()
+                .map(|icon| icon.thumbnail(2., false))
+                .as_deref(),
             Some("https://media.test/ann.jpg?format=webp&width=40&height=40&animated=false")
         );
         assert_eq!(card.title, None);
@@ -487,9 +491,9 @@ mod tests {
         let Some(CardMedia::Gallery(gallery)) = &card.media else {
             panic!("expected a gallery: {:?}", card.media);
         };
-        let stills: Vec<&str> = gallery
+        let stills: Vec<_> = gallery
             .iter()
-            .map(|picture| picture.still.as_ref())
+            .map(|picture| picture.thumbnail(2., false).to_string())
             .collect();
         assert_eq!(
             stills,
@@ -530,8 +534,8 @@ mod tests {
             gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(225.))
         );
         assert_eq!(
-            clip.still.animated.as_deref(),
-            Some("https://media.test/cat?width=800&height=450&animated=true")
+            clip.still.thumbnail(2., true),
+            "https://media.test/cat?width=400&height=225&animated=true"
         );
         assert!(views[0].animates());
         assert!(replaces_text(" https://tenor.test/view/cat-1/ ", &embeds));
@@ -574,7 +578,7 @@ mod tests {
             panic!("expected a video to open: {:?}", card.media);
         };
         assert_eq!(url, "https://yt.test/watch?v=1");
-        assert_eq!(still.still, "https://i.yt.test/1.jpg");
+        assert_eq!(still.thumbnail(1., false), "https://i.yt.test/1.jpg");
         assert!(!views[0].animates());
         assert!(!replaces_text("https://yt.test/watch?v=1", &embeds));
     }
@@ -603,7 +607,7 @@ mod tests {
         assert_eq!(clip.url, "https://media.test/2.mp4");
         assert_eq!(clip.page.as_deref(), Some(post));
         assert_eq!(
-            clip.still.still,
+            clip.still.thumbnail(2., false),
             "https://media.test/2.jpg?format=webp&width=816&height=458&animated=false"
         );
         assert!(!views[0].animates());

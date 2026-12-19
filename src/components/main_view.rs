@@ -55,7 +55,7 @@ use crate::voice::{CallEvent, VoiceCall};
 /// How many chats and guilds left behind are kept, to come back to as they
 /// were left.
 const KEPT_CHATS: usize = 8;
-const KEPT_GUILDS: usize = 8;
+const KEPT_GUILDS: usize = 2;
 /// Lemons that tumble into a fresh pile once the juice drains.
 const WELCOME_LEMONS: usize = 8;
 
@@ -444,6 +444,9 @@ impl MainView {
         if let Some(Pane::Chat(chat)) = std::mem::replace(&mut self.pane, pane) {
             let id = chat.view.read(cx).channel_id().clone();
             self.chats.keep(id, chat);
+            // Preserve the existing draft capacity even when dropping idle chats.
+            self.chats
+                .retain_recent(2, |chat| chat.view.read(cx).has_draft(cx));
         }
         if let Some(call) = &self.call {
             if now_voice && !was_voice {
@@ -1231,7 +1234,9 @@ impl Render for MainView {
         // which omits `prepaint`), so views rebuilt during prepaint — such as
         // retained views or virtualised list rows — never miss the cache and
         // flicker on first hover.
-        div()
+        let mut surface = div();
+        surface.text_style().font_fallbacks = Some(crate::fonts::fallbacks());
+        surface
             .image_cache(self.images.clone())
             .size_full()
             .relative()

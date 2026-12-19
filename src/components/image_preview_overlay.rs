@@ -153,11 +153,18 @@ impl ImagePreviewOverlay {
 impl Render for ImagePreviewOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.step(window, cx);
-        let full_size = Resource::Uri(self.image.full_size_url.clone().into());
-        let decoded = self
-            .images
-            .update(cx, |cache, cx| cache.load(&full_size, window, cx));
-        let still = self.load(&self.image.still, window, cx);
+        let decoded = if self.image.animated {
+            super::animated_image::frame("preview".into(), &self.image.full_size_url, window, cx)
+        } else {
+            let full_size = Resource::Uri(self.image.full_size_url.clone().into());
+            self.images
+                .update(cx, |cache, cx| cache.load(&full_size, window, cx))
+        };
+        let still = if self.image.still == self.image.full_size_url {
+            None
+        } else {
+            self.load(&self.image.still, window, cx)
+        };
         let failed = matches!(decoded, Some(Err(_))) && still.is_none();
         self.natural = match &decoded {
             Some(Ok(decoded)) => decoded.size(0).map(|side| px(side.0 as f32)),

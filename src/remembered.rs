@@ -22,6 +22,18 @@ impl<K: PartialEq, T> Remembered<K, T> {
         self.items.push((key, item));
     }
 
+    /// Keep the newest items and any older ones that still hold user work.
+    pub fn retain_recent(&mut self, count: usize, keep: impl Fn(&T) -> bool) {
+        let mut older = self.items.len().saturating_sub(count);
+        self.items.retain(|(_, item)| {
+            if older == 0 {
+                return true;
+            }
+            older -= 1;
+            keep(item)
+        });
+    }
+
     pub fn take(&mut self, key: &K) -> Option<T> {
         let index = self.items.iter().position(|(kept, _)| kept == key)?;
         Some(self.items.remove(index).1)
@@ -59,6 +71,16 @@ mod tests {
         assert_eq!(remembered.take(&2), None);
         assert_eq!(remembered.take(&1), Some("first"));
         assert_eq!(remembered.take(&3), Some("third"));
+    }
+
+    #[test]
+    fn keeps_older_work_alongside_recent_items() {
+        let mut items = Remembered::new(4);
+        for id in 1..=4 {
+            items.keep(id, id);
+        }
+        items.retain_recent(2, |id| *id == 1);
+        assert_eq!(items.items, [(1, 1), (3, 3), (4, 4)]);
     }
 
     #[test]

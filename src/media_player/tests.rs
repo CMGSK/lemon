@@ -14,6 +14,18 @@ use super::state::{Event, Playback, PlayerState};
 
 const SIZE: (u32, u32) = (160, 90);
 
+#[gpui_kit::test]
+fn clips_share_one_background_plugin_scan(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        assert_eq!(super::video_support(cx), None);
+        assert_eq!(super::video_support(cx), None);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(super::video_support(cx), Some(super::available()));
+    });
+}
+
 /// A one second 320x180 mp4 with a sine tone.
 fn clip(dir: &Path) -> String {
     let path = dir.join("clip.mp4");

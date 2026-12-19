@@ -4,14 +4,10 @@
 use std::borrow::Cow;
 use std::sync::{LazyLock, OnceLock};
 
-use gpui_kit::base::{Root, RootPlugin};
 use gpui_kit::component::Theme;
 
 use crate::design::tokens::{Palette, Tokens};
-use gpui_kit::{
-    App, Context, Div, Empty, FontFallbacks, IntoElement, Render, SharedString, Stateful,
-    Styled as _, Window,
-};
+use gpui_kit::{App, FontFallbacks, SharedString};
 
 const SANS: &str = "IBM Plex Sans";
 const MONO: &str = "IBM Plex Mono";
@@ -106,27 +102,12 @@ pub fn init(cx: &mut App) {
         theme.font_family = sans(lemon).into();
         theme.mono_font_family = MONO.into();
     });
-    Root::register_plugin(cx, |_, _| Fallbacks);
 }
 
-/// Gives every window's text the color emoji font ahead of the system's
-/// fallback fonts. Dialogs and toasts are inside the root surface too.
-struct Fallbacks;
-
-impl Render for Fallbacks {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
-
-impl RootPlugin for Fallbacks {
-    fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, _: &mut App) {
-        surface.text_style().font_fallbacks = Some(CACHED_FALLBACKS.clone());
-    }
-
-    fn has_open_layers(&self, _: &App) -> bool {
-        false
-    }
+/// Apply the explicit emoji fallback only to chat UI. Installing it on
+/// the window root loads the entire color font even for a plain login form.
+pub fn fallbacks() -> FontFallbacks {
+    CACHED_FALLBACKS.clone()
 }
 
 #[cfg(test)]

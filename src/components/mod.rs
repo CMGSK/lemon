@@ -1,3 +1,4 @@
+mod animated_image;
 mod aurora;
 mod avatar_tint;
 mod call_controls;

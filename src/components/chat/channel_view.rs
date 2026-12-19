@@ -21,7 +21,7 @@ use super::message_row::MessageRow;
 use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
-use crate::api::{self, AttachmentLimits, ChannelId, MessageEvent, Session};
+use crate::api::{self, AttachmentLimits, ChannelId, MessageEvent, MessagePage, Session};
 use crate::components::channel_list::ChannelSelected;
 use crate::components::context_menu::UserMenu;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
@@ -34,6 +34,8 @@ use crate::prefetch;
 
 pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 40;
+/// Six pages leave room to reverse direction during a fetch.
+const WINDOW_ROWS: usize = PAGE_SIZE * 6;
 const LIST_OVERDRAW: Pixels = px(400.);
 const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
 /// Brief hover-intent delay before starting GIF / looping clip playback so
@@ -54,6 +56,10 @@ pub struct ChannelView {
     history_pill: Entity<HistoryPill>,
     composer: Entity<Composer>,
     history: History,
+    /// Complete while we have the live end. When reading further back,
+    /// newer pages are fetched again as the reader scrolls down.
+    newer: History,
+    live_during_fetch: bool,
     /// Isolated leaf views for rows that animate on hover (animated avatar,
     /// GIF, looping clip), so row hover never re-renders `ChannelView`.
     animated_rows: RefCell<HashMap<RowKey, Entity<AnimatedMessageRow>>>,
@@ -221,7 +227,11 @@ pub type NewestPage = prefetch::Pending<Vec<api::Message>>;
 /// Fetches a channel's newest page.
 pub fn newest_page(session: &Session, channel: &ChannelId) -> NewestPage {
     let (session, channel) = (session.clone(), channel.clone());
-    prefetch::request(async move { session.messages(&channel, None, PAGE_SIZE).await })
+    prefetch::request(async move {
+        session
+            .messages(&channel, MessagePage::Latest, PAGE_SIZE)
+            .await
+    })
 }
 
 impl EventEmitter<ImagePreview> for ChannelView {}
@@ -240,6 +250,10 @@ enum History {
 }
 
 impl ChannelView {
+    pub fn has_draft(&self, cx: &App) -> bool {
+        self.composer.read(cx).has_draft(cx)
+    }
+
     pub fn channel_id(&self) -> &ChannelId {
         &self.channel
     }
@@ -315,6 +329,8 @@ impl ChannelView {
             history_pill,
             composer,
             history: History::Idle,
+            newer: History::Complete,
+            live_during_fetch: false,
             animated_rows: RefCell::new(HashMap::new()),
             row_motions: RowMotions::default(),
             _catching_up: None,
@@ -354,9 +370,108 @@ impl ChannelView {
         let (session, channel) = (self.session.clone(), self.channel.clone());
         let before = self.timeline.oldest_id().cloned();
         let page = prefetch::request(async move {
-            session.messages(&channel, before.as_ref(), PAGE_SIZE).await
+            session
+                .messages(
+                    &channel,
+                    before
+                        .as_ref()
+                        .map_or(MessagePage::Latest, MessagePage::Before),
+                    PAGE_SIZE,
+                )
+                .await
         });
         self.load(page, cx);
+    }
+
+    fn load_newer(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.newer, History::Idle) {
+            return;
+        }
+        self.live_during_fetch = false;
+        let Some(after) = self.timeline.newest_id().cloned() else {
+            self.scroll_to_end(cx);
+            return;
+        };
+        let session = self.session.clone();
+        let channel = self.channel.clone();
+        let page = prefetch::request(async move {
+            session
+                .messages(&channel, MessagePage::After(&after), PAGE_SIZE)
+                .await
+        });
+        if let Some(request) = prefetch::deliver(self, page, cx, Self::take_newer) {
+            self.newer = History::Loading { _request: request };
+        }
+    }
+
+    fn take_newer(
+        &mut self,
+        page: Result<Vec<api::Message>, SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let page = match page {
+            Ok(page) => page,
+            Err(error) => {
+                self.newer = History::Failed(error);
+                cx.notify();
+                return;
+            }
+        };
+        let complete = page.len() < PAGE_SIZE && !self.live_during_fetch;
+        let old_len = self.timeline.len();
+        for message in page {
+            self.timeline.receive(message, self.session.media());
+        }
+        let added = self.timeline.len() - old_len;
+        self.newer = if complete {
+            History::Complete
+        } else {
+            History::Idle
+        };
+        if added > 0 {
+            self.scroller.pause_following_tail();
+            self.splice_scroller(old_len..old_len, added);
+            self.trim_history(cx);
+            self.sync_recent_speakers(cx);
+        }
+        if self.live_during_fetch && added < PAGE_SIZE {
+            self.load_newer(cx);
+        }
+        cx.notify();
+    }
+
+    fn trim_history(&mut self, cx: &mut Context<Self>) {
+        let len = self.timeline.len();
+        if len <= WINDOW_ROWS {
+            return;
+        }
+        let top = self.scroller.logical_scroll_top().item_ix;
+        let from_front = self.scroller.is_following_tail() || top >= len / 2;
+        // A slow request can finish after the reader has reversed direction.
+        // Never discard the viewport or a page being used as a cursor.
+        if (from_front && matches!(self.history, History::Loading { .. }))
+            || (!from_front && matches!(self.newer, History::Loading { .. }))
+        {
+            return;
+        }
+        let keep = if from_front {
+            WINDOW_ROWS.max(len.saturating_sub(top))
+        } else {
+            WINDOW_ROWS.max(top + WINDOW_ROWS / 2)
+        };
+        let removed = self.timeline.trim(keep, from_front);
+        if removed.is_empty() {
+            return;
+        }
+        if from_front {
+            self.history = History::Idle;
+        } else {
+            self._catching_up = None;
+            self.newer = History::Idle;
+        }
+        self.splice_scroller(removed, 0);
+        self.remeasure_scroller(0..1);
+        self.sync_animated_rows(cx);
     }
 
     fn load(&mut self, page: prefetch::Pending<Vec<api::Message>>, cx: &mut Context<Self>) {
@@ -391,6 +506,7 @@ impl ChannelView {
             }
             Err(error) => History::Failed(error),
         };
+        self.trim_history(cx);
         self.sync_history_pill(cx);
         cx.notify();
     }
@@ -412,6 +528,9 @@ impl ChannelView {
     /// Brings the view up to date with `newest` after it was out of sight,
     /// where live events for it may have been missed.
     pub fn catch_up(&mut self, newest: NewestPage, cx: &mut Context<Self>) {
+        if !matches!(self.newer, History::Complete) {
+            return;
+        }
         match (&self.history, self.timeline.oldest_id()) {
             // The first page is still on its way, and is as new.
             (History::Loading { .. }, None) => return,
@@ -439,6 +558,7 @@ impl ChannelView {
                 for change in changes {
                     self.apply_change(change, cx);
                 }
+                self.trim_history(cx);
             }
             None => {
                 // Too much was missed to fill in: start over from the newest.
@@ -461,11 +581,20 @@ impl ChannelView {
     }
 
     fn retry_history(&mut self, cx: &mut Context<Self>) {
-        self.history = History::Idle;
-        self.load_older(cx);
+        if matches!(self.newer, History::Failed(_)) {
+            self.newer = History::Idle;
+            self.load_newer(cx);
+        } else {
+            self.history = History::Idle;
+            self.load_older(cx);
+        }
+        cx.notify();
     }
 
     fn send(&mut self, submission: Submit, cx: &mut Context<Self>) {
+        if !matches!(self.newer, History::Complete) {
+            self.scroll_to_end(cx);
+        }
         let send = Pending::new(submission);
         self.timeline.push_pending(self.me.clone(), &send);
         self.row_motions
@@ -516,6 +645,7 @@ impl ChannelView {
         };
         if let Some(change) = change {
             self.apply_change(change, cx);
+            self.trim_history(cx);
         }
     }
 
@@ -525,6 +655,12 @@ impl ChannelView {
         }
         let media = self.session.media();
         let change = match event {
+            // Appending a live event across an unloaded gap would skip
+            // messages on the next "after" fetch.
+            MessageEvent::Created(_) if !matches!(self.newer, History::Complete) => {
+                self.live_during_fetch = true;
+                return;
+            }
             MessageEvent::Created(message) => {
                 let change = self.timeline.receive(message, media);
                 match change {
@@ -554,6 +690,7 @@ impl ChannelView {
         };
         if let Some(change) = change {
             self.apply_change(change, cx);
+            self.trim_history(cx);
         }
     }
 
@@ -618,13 +755,18 @@ impl ChannelView {
     }
 
     fn on_scrolled(&mut self, cx: &mut Context<Self>) {
-        if self.scroller.logical_scroll_top().item_ix < PREFETCH_ROWS {
+        let top = self.scroller.logical_scroll_top().item_ix;
+        if top < PREFETCH_ROWS {
             self.load_older(cx);
+        } else if top + PREFETCH_ROWS + PAGE_SIZE >= self.timeline.len()
+            || self.scroller.is_following_tail()
+        {
+            self.load_newer(cx);
         }
         self.sync_history_pill(cx);
         // Only update the isolated `JumpButton` leaf entity so crossing the
         // bottom threshold never re-renders `ChannelView`.
-        let up = self.is_scrolled_up();
+        let up = !matches!(self.newer, History::Complete) || self.is_scrolled_up();
         self.set_scrolled_up(up, cx);
     }
 
@@ -650,6 +792,14 @@ impl ChannelView {
     }
 
     fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.newer, History::Complete) {
+            self.newer = History::Complete;
+            self.history = History::Idle;
+            self.timeline.restart(Vec::new(), self.session.media());
+            self.animated_rows.borrow_mut().clear();
+            self.scroller.reset(self.timeline.len());
+            self.load_older(cx);
+        }
         self.scroller.set_follow_mode(FollowMode::Tail);
         self.scroller.scroll_to_end();
         self.set_scrolled_up(false, cx);
@@ -790,7 +940,8 @@ impl ChannelView {
         // Query only tail/end state during `render()` (not the pixel offset)
         // so `gpui-fast` keeps its GPU scroll layer active, while deferring
         // the `JumpButton` notification out of `render()`.
-        let scrolled_up = self.is_scrolled_up_for_render();
+        let scrolled_up =
+            !matches!(self.newer, History::Complete) || self.is_scrolled_up_for_render();
         if scrolled_up != self.scrolled_up {
             let view = cx.weak_entity();
             cx.defer(move |cx| {
@@ -881,10 +1032,11 @@ impl ChannelView {
         if self.timeline.is_empty() {
             return None;
         }
-        let content = match &self.history {
-            History::Failed(error) => self.render_history_error(error.clone(), cx),
-            History::Loading { .. } | History::Idle | History::Complete => return None,
+        let error = match (&self.newer, &self.history) {
+            (History::Failed(error), _) | (_, History::Failed(error)) => error,
+            _ => return None,
         };
+        let content = self.render_history_error(error.clone(), cx);
         Some(
             h_flex()
                 .absolute()

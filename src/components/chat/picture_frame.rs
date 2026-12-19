@@ -4,6 +4,7 @@ use gpui_kit::*;
 use super::gif_badge::gif_badge;
 use super::image_preview::{ImagePreviewHandler, previewable};
 use super::picture::Picture;
+use crate::components::animated_image;
 use crate::components::context_menu::image_menu;
 use crate::design::tokens::{Radius, Tokens};
 
@@ -76,7 +77,7 @@ impl RenderOnce for PictureFrame {
         let radius = self.radius.unwrap_or_else(|| t.radius(Radius::Card));
         let badge = self
             .gif_badge
-            .unwrap_or(self.picture.animated.is_some())
+            .unwrap_or(self.picture.animated)
             .then(|| gif_badge(cx));
         let frame = div()
             .id(self.id.clone())
@@ -89,44 +90,46 @@ impl RenderOnce for PictureFrame {
             .bg(well);
         let frame = previewable(
             frame,
-            self.id,
+            self.id.clone(),
             &self.picture,
             self.shown_radius.unwrap_or(radius),
             self.on_preview,
             window,
             cx,
         );
-        let Picture {
-            name,
-            still,
-            animated,
-            full,
-            ..
-        } = self.picture;
+        let still = self.picture.thumbnail(window.scale_factor(), false);
+        let thumbnail: Option<ImageSource> =
+            if self.picture.animated && self.picture.request.is_none() {
+                let key = (self.id.clone(), "still").into();
+                animated_image::still(key, &still, window, cx)
+                    .and_then(Result::ok)
+                    .map(Into::into)
+            } else {
+                (!still.is_empty()).then(|| still.clone().into())
+            };
+        let animated = (self.playing && self.picture.animated)
+            .then(|| self.picture.thumbnail(window.scale_factor(), true));
+        let Picture { name, full, .. } = self.picture;
         // `overflow_hidden` clips to a rectangle, so the image rounds itself.
-        let image = move |url: SharedString| {
-            img(url)
+        let image = move |source: ImageSource| {
+            img(source)
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .rounded(radius)
         };
         // The animation plays over the still, which shows through while it
         // loads: `img` draws nothing for its first moments.
-        let playing = self.playing.then_some(animated).flatten().map(|animated| {
-            image(animated)
-                // `img` keeps its current frame in element state, which needs an id.
-                .id("playing")
-                .absolute()
-                .inset_0()
-        });
+        let playing = animated
+            .and_then(|url| animated_image::frame(self.id, &url, window, cx)?.ok())
+            .map(|frame| image(frame.into()).id("playing").absolute().inset_0());
         let preview = still.clone();
         let original = full
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| preview.clone());
         let image_name = name.clone();
         let frame = frame
-            .when(!still.is_empty(), |this| {
-                this.child(image(still).id("picture").with_fallback(move || {
+            .when_some(thumbnail, |this, thumbnail| {
+                this.child(image(thumbnail).id("picture").with_fallback(move || {
                     div()
                         .size_full()
                         .flex()

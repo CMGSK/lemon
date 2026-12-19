@@ -11,6 +11,7 @@ pub type ImagePreviewHandler = Rc<dyn Fn(ImagePreview, &mut App)>;
 #[derive(Clone)]
 pub struct ImagePreview {
     pub full_size_url: SharedString,
+    pub animated: bool,
     /// The thumbnail, already loaded, shown while the full size loads.
     pub still: SharedString,
     /// The full image's size, or failing that the thumbnail's, which has its
@@ -37,7 +38,8 @@ pub fn previewable(
     let (origin, mark) = ZoomOrigin::track(key, radius, window, cx);
     let preview = ImagePreview {
         full_size_url,
-        still: picture.still.clone(),
+        animated: picture.animated,
+        still: picture.thumbnail(window.scale_factor(), false),
         size: picture.natural.unwrap_or(picture.size),
         origin,
     };

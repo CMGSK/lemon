@@ -209,6 +209,9 @@ impl Lemon {
 
 impl Render for Lemon {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if matches!(self.screen, Screen::Main { .. }) && self.reveal.is_none() {
+            login::release_stage(window, cx);
+        }
         let t = Tokens::get(cx);
         let radii = window_corner_radii(window, cx);
         // The main screen's own headers drag the window.

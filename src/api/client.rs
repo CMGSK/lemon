@@ -75,9 +75,12 @@ impl Media {
     }
 
     pub fn avatar(&self, user: &User) -> Option<ImageUrls> {
-        let hash = user.avatar.as_deref()?;
-        let base = format!("{}/avatars/{}/{hash}", self.0, user.id.as_str());
-        Some(ImageUrls::of(&base, hash, AVATAR_PIXELS))
+        Some(self.avatar_for(&user.id, user.avatar.as_deref()?))
+    }
+
+    pub fn avatar_for(&self, id: &UserId, hash: &str) -> ImageUrls {
+        let base = format!("{}/avatars/{}/{hash}", self.0, id.as_str());
+        ImageUrls::of(&base, hash, AVATAR_PIXELS)
     }
 
     pub fn guild_icon(&self, guild: &Guild) -> Option<String> {
@@ -110,6 +113,12 @@ impl Media {
         };
         Some(ImageUrls::of(&path, hash, PROFILE_BANNER_PIXELS))
     }
+}
+
+pub enum MessagePage<'a> {
+    Latest,
+    Before(&'a MessageId),
+    After(&'a MessageId),
 }
 
 pub enum LoginOutcome {
@@ -441,13 +450,14 @@ impl Session {
     pub async fn messages(
         &self,
         channel: &ChannelId,
-        before: Option<&MessageId>,
+        page: MessagePage<'_>,
         limit: usize,
     ) -> Result<Vec<Message>> {
         let mut path = format!("/channels/{}/messages?limit={limit}", channel.as_str());
-        if let Some(before) = before {
-            path.push_str("&before=");
-            path.push_str(before.as_str());
+        match page {
+            MessagePage::Latest => {}
+            MessagePage::Before(id) => path.push_str(&format!("&before={}", id.as_str())),
+            MessagePage::After(id) => path.push_str(&format!("&after={}", id.as_str())),
         }
         let mut messages: Vec<Message> = self.get(&path).await?;
         // The server answers newest first.

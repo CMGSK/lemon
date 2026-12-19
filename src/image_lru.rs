@@ -10,16 +10,15 @@ use gpui_kit::{
     Resource, Task, WeakEntity, Window, hash,
 };
 
-/// Total decoded RGBA budget for cached images (static + animated): keeps the
-/// viewport plus ~2 screens of thumbnails and avatars instant, letting
-/// `DiskCache` back older history.
-const BUDGET_BYTES: u64 = 48 * 1024 * 1024;
+/// About 17 standard 400 × 300 thumbnails. Images in use can exceed
+/// this budget on dense displays. DiskCache backs older history.
+const BUDGET_BYTES: u64 = 8 * 1024 * 1024;
 /// Tighter sub-budget for multi-frame animated images (GIFs/WebPs) so hovered
 /// GIFs never evict static thumbnails or avatars.
-const ANIMATED_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
+const ANIMATED_BUDGET_BYTES: u64 = 6 * 1024 * 1024;
 /// Maximum off-screen in-flight downloads kept alive while scrolling fast;
 /// older scrolled-past loads are cancelled before they finish decoding.
-const MAX_INFLIGHT_PENDING: usize = 16;
+const MAX_INFLIGHT_PENDING: usize = 4;
 /// Recheck interval while visible/hovered images exceed budget or downloads
 /// are still in flight, freeing off-screen images even if the window goes idle.
 const RECHECK_DELAY: Duration = Duration::from_secs(1);
@@ -86,7 +85,13 @@ impl ImageLru {
                     lru.set_entry(*key, decoded_bytes(&image), image.frame_count() > 1);
                     false
                 }
-                Some(Some(Err(_))) | None => false,
+                Some(Some(Err(_))) => {
+                    // A negative entry also retains its error and task. Give
+                    // it an eviction cost so dead links cannot grow forever.
+                    lru.set_entry(*key, 4096, false);
+                    false
+                }
+                None => false,
             });
         // Cancel oldest off-screen in-flight downloads when scrolling fast so
         // dozens of scrolled-past images don't decode concurrently on workers.

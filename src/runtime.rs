@@ -12,8 +12,8 @@ use crate::disk_cache::{self, DiskCache};
 
 /// In-memory hot cache for small repeated media fetches (avatars, icons, SVGs)
 /// so cache hits avoid `spawn_blocking` and filesystem syscalls altogether.
-const MEM_CACHE_BUDGET: usize = 32 * 1024 * 1024;
-const MEM_CACHE_MAX_ITEM: usize = 512 * 1024;
+const MEM_CACHE_BUDGET: usize = 4 * 1024 * 1024;
+const MEM_CACHE_MAX_ITEM: usize = 64 * 1024;
 
 pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8));
@@ -194,6 +194,8 @@ impl HttpClient for ImageClient {
             }
             anyhow::Ok(builder.body(AsyncBody::from_bytes(bytes))?)
         });
+        // An evicted GPUI load must also stop its Tokio download.
+        let response = tokio_util::task::AbortOnDropHandle::new(response);
         Box::pin(async move { response.await? })
     }
 }
