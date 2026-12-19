@@ -2,6 +2,7 @@
 mod bench;
 mod inline;
 pub mod link;
+pub mod markdown;
 mod rich;
 
 pub use inline::{Block, blocks, inline};
