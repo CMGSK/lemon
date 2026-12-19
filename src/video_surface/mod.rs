@@ -91,10 +91,12 @@ impl StreamSurface {
             Ok(()) => {
                 let prev_size = self.last_bounds.replace(Some(bounds)).map(|b| b.size);
                 self.visible.set(true);
-                if prev_size != Some(bounds.size)
-                    && let Some(presenter) = &*self.presenter.borrow()
-                {
-                    presenter.resize((bounds.size.width.0 as u32, bounds.size.height.0 as u32));
+                if let Some(presenter) = &*self.presenter.borrow() {
+                    if prev_size == Some(bounds.size) {
+                        presenter.moved();
+                    } else {
+                        presenter.resize((bounds.size.width.0 as u32, bounds.size.height.0 as u32));
+                    }
                 }
             }
             Err(error) => eprintln!("stream surface: not placed: {error:#}"),
