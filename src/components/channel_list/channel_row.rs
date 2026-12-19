@@ -119,11 +119,8 @@ impl RenderOnce for ChannelRow {
             .when_some(self.on_click, |row, handler| {
                 row.cursor_pointer().on_click(handler)
             });
-        let row = if selected {
-            row.when_some(self.on_hover, |row, handler| row.on_hover(handler))
-        } else {
-            fade.track(row, self.on_hover)
-        };
+        // Keep tracking hover while the selection capsule covers the fade.
+        let row = fade.track(row, self.on_hover);
         // `list()` lays each row out as a root: a flex root shrinks to its
         // content and drops its own margins, so a block wrapper carries the
         // spacing and stretches the row to the sidebar's width.
