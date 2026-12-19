@@ -1,6 +1,7 @@
 //! A markdown document drawn block by block: headings, quotes, lists, code
 //! boxes, spoilers and tables around its styled text.
 
+mod copy_button;
 mod spoilers;
 
 use std::rc::Rc;
@@ -14,6 +15,7 @@ use crate::components::emoji_text::{EmojiText, RevealHandler};
 use crate::design::tokens::{Radius, Tokens};
 use crate::markup::document::{AlertKind, Align, Block, Item};
 use crate::markup::{Document, Rich, highlight};
+use copy_button::CopyButton;
 use spoilers::Spoilers;
 
 /// Space between a block and the next, in rems.
@@ -67,6 +69,7 @@ impl RenderOnce for Markdown {
         let look = Look::new(Tokens::get(cx), cx.theme().mono_font_family.clone());
         let size = window.text_style().font_size.to_pixels(window.rem_size());
         let mut draw = Draw {
+            id: Arc::new(self.id.clone()),
             spoilers,
             order: self.order,
             look,
@@ -117,6 +120,8 @@ impl Look {
 
 /// What drawing a document keeps track of as it goes.
 struct Draw {
+    /// The document's id, under which its code boxes keep their state.
+    id: Arc<ElementId>,
     look: Look,
     spoilers: Option<Entity<Spoilers>>,
     order: Option<u64>,
@@ -197,7 +202,13 @@ impl Draw {
                 .into_any_element(),
             Block::Code { language, text } => {
                 let rich = highlight::cached(language.as_ref(), text, cx);
+                let copy = CopyButton::new(
+                    ElementId::NamedChild(self.id.clone(), format!("copy-{}", self.next).into()),
+                    text.clone(),
+                );
                 div()
+                    .relative()
+                    .group(copy_button::GROUP)
                     .px_3()
                     .py_2()
                     .my(px(2.))
@@ -209,6 +220,7 @@ impl Draw {
                     .text_size(self.size * 0.9)
                     .line_height(relative(1.45))
                     .child(self.text(&rich, cx))
+                    .child(copy)
                     .into_any_element()
             }
             Block::Spoiler(index, blocks) => self.spoiler(*index, blocks, cx),
