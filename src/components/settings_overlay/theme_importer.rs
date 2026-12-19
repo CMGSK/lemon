@@ -19,7 +19,7 @@ use crate::design::surface::{Tip as _, icon_button, raised as raised_surface};
 use crate::design::theme_import::{
     OpenVsxExtension, fetch_vsix_themes, import_theme_file, parse_json_themes, search_open_vsx,
 };
-use crate::design::tokens::{CustomTheme, Mode, Tokens};
+use crate::design::tokens::{CustomTheme, Mode, Radius, Tokens};
 use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
 
@@ -363,7 +363,7 @@ impl ThemeImporter {
             t.edge(),
             t.hairline,
         );
-        let ctrl_r = t.control_radius();
+        let ctrl_r = t.radius(Radius::Control);
 
         let body: AnyElement = match &self.search_state {
             SearchState::Idle => return None,
@@ -402,7 +402,7 @@ impl ThemeImporter {
                     let icon: AnyElement = match &ext.icon_url {
                         Some(url) => img(url.clone())
                             .size(px(28.))
-                            .rounded(px(6.))
+                            .rounded(t.radius(Radius::Chip))
                             .object_fit(ObjectFit::Cover)
                             .flex_none()
                             .into_any_element(),
@@ -412,7 +412,7 @@ impl ThemeImporter {
                             .items_center()
                             .justify_center()
                             .size(px(28.))
-                            .rounded(px(6.))
+                            .rounded(t.radius(Radius::Chip))
                             .bg(well)
                             .child(Icon::new(IconName::Palette).size(px(14.)).text_color(muted))
                             .into_any_element(),
@@ -566,7 +566,7 @@ impl ThemeImporter {
                                             .py(px(6.))
                                             .gap(px(10.))
                                             .items_center()
-                                            .rounded(px(7.))
+                                            .rounded(t.radius(Radius::Control))
                                             .bg(well)
                                             .shadow(vec![edge.clone()])
                                             .child(
@@ -576,14 +576,16 @@ impl ThemeImporter {
                                                     .h(px(22.))
                                                     .p(px(3.))
                                                     .gap(px(3.))
-                                                    .rounded(px(5.))
+                                                    .rounded(t.radius(Radius::Chip))
                                                     .bg(win_c)
                                                     .shadow(vec![edge.clone()])
                                                     .child(
                                                         div()
                                                             .w(px(10.))
                                                             .h_full()
-                                                            .rounded(px(2.))
+                                                            .rounded(
+                                                                t.radius_within(Radius::Chip, 3.),
+                                                            )
                                                             .bg(sheet_c)
                                                             .opacity(0.65),
                                                     )
@@ -594,7 +596,9 @@ impl ThemeImporter {
                                                             .px(px(3.))
                                                             .items_center()
                                                             .justify_end()
-                                                            .rounded(px(2.))
+                                                            .rounded(
+                                                                t.radius_within(Radius::Chip, 3.),
+                                                            )
                                                             .bg(sheet_c)
                                                             .child(
                                                                 div()
@@ -619,7 +623,7 @@ impl ThemeImporter {
                                                     .flex_none()
                                                     .px(px(6.))
                                                     .py(px(2.))
-                                                    .rounded(px(999.))
+                                                    .rounded_full()
                                                     .bg(hover)
                                                     .text_size(px(10.5))
                                                     .text_color(muted)
@@ -710,7 +714,7 @@ impl Render for ThemeImporter {
             t.online,
             t.danger,
         );
-        let ctrl_r = t.control_radius();
+        let ctrl_r = t.radius(Radius::Control);
         let edge = t.edge();
         let mono = cx.theme().mono_font_family.clone();
         let has_json = !self.json_input.read(cx).value().trim().is_empty();
@@ -760,7 +764,7 @@ impl Render for ThemeImporter {
                     .id(("popular-theme", i))
                     .px(px(6.))
                     .py(px(2.))
-                    .rounded(px(6.))
+                    .rounded(t.radius(Radius::Chip))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(ink)
                     .cursor_pointer()
@@ -874,7 +878,7 @@ impl Render for ThemeImporter {
                 .w_full()
                 .px(px(12.))
                 .py(px(8.))
-                .rounded(px(8.))
+                .rounded(ctrl_r)
                 .bg(color.opacity(0.14))
                 .text_size(px(12.))
                 .text_color(color)

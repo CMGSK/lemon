@@ -14,7 +14,7 @@ use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::button;
 use crate::design::segmented::segmented;
 use crate::design::surface::Tip as _;
-use crate::design::tokens::{CONTROL_RADIUS, DarkTheme, LightTheme, Mode, Tokens};
+use crate::design::tokens::{DarkTheme, LightTheme, Mode, Radius, Tokens};
 use crate::settings::{AppSettings, Settings};
 
 /// Show the inline filter input once a mode has more than this many themes.
@@ -168,7 +168,7 @@ impl ThemePicker {
             .h(px(52.))
             .p(px(5.))
             .gap(px(5.))
-            .rounded(px(6.))
+            .rounded(t.radius(Radius::Chip))
             .bg(win_bg)
             .border_1()
             .border_color(theme_ink.opacity(0.08))
@@ -180,7 +180,7 @@ impl ThemePicker {
                     .flex_none()
                     .pt(px(2.))
                     .gap(px(4.))
-                    .child(div().w(px(16.)).h(px(5.)).rounded(px(2.5)).bg(theme_accent))
+                    .child(div().w(px(16.)).h(px(5.)).rounded_full().bg(theme_accent))
                     .child(
                         div()
                             .w(px(18.))
@@ -204,7 +204,7 @@ impl ThemePicker {
                     .p(px(6.))
                     .gap(px(6.))
                     .justify_center()
-                    .rounded(px(4.))
+                    .rounded(t.radius(Radius::Chip))
                     .bg(sheet_bg)
                     .child(
                         h_flex()
@@ -214,7 +214,7 @@ impl ThemePicker {
                                 div()
                                     .size(px(9.))
                                     .flex_none()
-                                    .rounded(px(3.))
+                                    .rounded(t.radius_within(Radius::Chip, 2.))
                                     .bg(theme_accent),
                             )
                             .child(
@@ -247,7 +247,7 @@ impl ThemePicker {
                                 div()
                                     .size(px(9.))
                                     .flex_none()
-                                    .rounded(px(3.))
+                                    .rounded(t.radius_within(Radius::Chip, 2.))
                                     .bg(theme_ink.opacity(0.22)),
                             )
                             .child(
@@ -269,7 +269,7 @@ impl ThemePicker {
                 .items_center()
                 .justify_center()
                 .size(px(20.))
-                .rounded(px(5.))
+                .rounded(t.radius(Radius::Chip))
                 .text_color(faint)
                 .invisible()
                 .group_hover(group.clone(), |s| s.visible())
@@ -321,7 +321,7 @@ impl ThemePicker {
             .debug_selector(move || format!("theme-card-{debug_name}"))
             .group(group)
             .min_w_0()
-            .rounded(t.control_radius())
+            .rounded(t.radius(Radius::Control))
             .border_1()
             .overflow_hidden()
             .cursor_pointer()
@@ -388,7 +388,7 @@ impl Render for ThemePicker {
                 .px(px(8.))
                 .gap(px(6.))
                 .items_center()
-                .rounded(px(CONTROL_RADIUS + 1.))
+                .rounded(t.radius(Radius::Control))
                 .bg(t.well)
                 .shadow(vec![t.edge()])
                 .when(search_focused, |el| el.border_1().border_color(t.accent))

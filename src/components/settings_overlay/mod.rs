@@ -1,8 +1,9 @@
-mod account;
 mod advanced;
 mod appearance;
 mod layout;
 mod links;
+mod profile;
+mod profile_preview;
 mod screen_share;
 mod slider_field;
 mod theme_families;
@@ -28,8 +29,11 @@ use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::UserAvatar;
 use crate::design::glide::Glide;
 use crate::design::surface::{Tip as _, icon_button, sheet};
-use crate::design::tokens::{GUTTER, Tokens};
+use crate::design::tokens::{GUTTER, Radius, Tokens};
+use crate::prefetch;
 use crate::settings::AppSettings;
+use profile_preview::OwnProfile;
+pub(super) use profile_preview::ProfileSource;
 use theme_importer::{ThemeImporter, ThemeImporterClosed};
 use theme_picker::{OpenThemeImporter, ThemePicker};
 
@@ -40,7 +44,7 @@ const CONTENT_MAX_WIDTH: Pixels = px(740.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
-    Account,
+    Profile,
     Appearance,
     Voice,
     ScreenShare,
@@ -50,7 +54,7 @@ enum Page {
 
 impl Page {
     const ALL: [Self; 6] = [
-        Self::Account,
+        Self::Profile,
         Self::Appearance,
         Self::Voice,
         Self::ScreenShare,
@@ -60,7 +64,7 @@ impl Page {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Account => "Account",
+            Self::Profile => "Profile",
             Self::Appearance => "Appearance",
             Self::Voice => "Voice & Audio",
             Self::ScreenShare => "Screen share",
@@ -71,7 +75,7 @@ impl Page {
 
     fn subtitle(self) -> &'static str {
         match self {
-            Self::Account => "Your profile and session on this device.",
+            Self::Profile => "How you appear to everyone else.",
             Self::Appearance => "How Lemon looks on this computer.",
             Self::Voice => "Choose your microphone, speakers and call levels.",
             Self::ScreenShare => "The quality of the screen you share in calls.",
@@ -82,7 +86,7 @@ impl Page {
 
     fn icon(self) -> IconName {
         match self {
-            Self::Account => IconName::User,
+            Self::Profile => IconName::CircleUser,
             Self::Appearance => IconName::Palette,
             Self::Voice => IconName::Mic,
             Self::ScreenShare => IconName::ScreenShare,
@@ -96,6 +100,8 @@ pub(super) struct SettingsOverlay {
     focus: FocusHandle,
     user: Author,
     sign_out: Entity<SignOutButton>,
+    own: OwnProfile,
+    _own_load: Option<Task<()>>,
     page: Page,
     search: Entity<InputState>,
     scroll: ScrollHandle,
@@ -113,6 +119,7 @@ impl SettingsOverlay {
         focus: FocusHandle,
         user: Author,
         sign_out: Entity<SignOutButton>,
+        profile: Option<ProfileSource>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -131,11 +138,13 @@ impl SettingsOverlay {
                 |this, _, _: &OpenThemeImporter, window, cx| this.open_theme_importer(window, cx),
             ),
         ];
-        Self {
+        let mut this = Self {
             focus,
             user,
             sign_out,
-            page: Page::Appearance,
+            own: OwnProfile::new(profile.as_ref()),
+            _own_load: None,
+            page: Page::Profile,
             search,
             scroll: ScrollHandle::new(),
             entrance: Entrance::new(Duration::from_millis(180)),
@@ -143,7 +152,20 @@ impl SettingsOverlay {
             importer: None,
             importer_sub: None,
             _subscriptions: subscriptions,
+        };
+        if let Some(ProfileSource {
+            pending,
+            media,
+            guild,
+            ..
+        }) = profile
+        {
+            this._own_load = prefetch::deliver(&mut this, pending, cx, move |this, result, cx| {
+                this.own.land(result, &media, &guild);
+                cx.notify();
+            });
         }
+        this
     }
 
     fn open_theme_importer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,8 +210,8 @@ impl SettingsOverlay {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         match page {
-            Page::Account => account::sections(&self.user, &self.sign_out, query, cx),
-            Page::Appearance => appearance::sections(query, &self.theme_picker, cx),
+            Page::Profile => profile::sections(&self.user, &self.own, query, cx),
+            Page::Appearance => appearance::sections(query, &self.theme_picker, window, cx),
             Page::Voice => voice::sections(query, window, cx),
             Page::ScreenShare => screen_share::sections(query, cx),
             Page::Links => links::sections(query, window, cx),
@@ -197,24 +219,82 @@ impl SettingsOverlay {
         }
     }
 
+    /// You, at the head of the nav: opens the Profile page.
+    fn profile_item(&self, query: &str, glide: &Glide, cx: &mut Context<Self>) -> AnyElement {
+        let t = Tokens::get(cx);
+        let (hover, ink, faint) = (t.hover, t.ink, t.ink_faint);
+        let active = query.is_empty() && self.page == Page::Profile;
+        h_flex()
+            .id("settings-profile")
+            .h(px(52.))
+            .px(px(8.))
+            .gap(px(10.))
+            .items_center()
+            .rounded(t.radius(Radius::Control))
+            .cursor_pointer()
+            .map(|row| {
+                if active {
+                    row.relative().child(glide.mark())
+                } else {
+                    row.hover(move |s| s.bg(hover))
+                }
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.select(Page::Profile, window, cx)))
+            .child(UserAvatar::new(self.user.name.clone(), self.user.avatar.clone()).size(px(36.)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink)
+                            .child(self.user.name.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(5.))
+                            .items_center()
+                            .text_size(px(12.))
+                            .text_color(faint)
+                            .child(Icon::new(IconName::Pencil).size(px(11.)))
+                            .child("Edit your profile"),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn render_sidebar(&self, query: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
         let (hover, ink, muted, faint) = (t.hover, t.ink, t.ink_muted, t.ink_faint);
-        let ctrl_r = t.control_radius();
+        let hairline = t.hairline;
+        let ctrl_r = t.radius(Radius::Control);
         let back = h_flex()
             .id("settings-back")
-            .h(px(32.))
+            .h(px(34.))
             .px(px(10.))
-            .gap(px(8.))
+            .gap(px(10.))
             .rounded(ctrl_r)
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(13.5))
             .text_color(muted)
             .cursor_pointer()
             .hover(move |s| s.bg(hover).text_color(ink))
             .on_click(modal_overlay::dismiss_listener(cx))
-            .child(Icon::new(IconName::ArrowLeft).size(px(14.)))
-            .child("Back to chats");
+            .child(Icon::new(IconName::ArrowLeft).size(px(15.)).flex_none())
+            .child(div().flex_1().child("Back to chats"))
+            .child(
+                div()
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(t.radius(Radius::Chip))
+                    .bg(t.hover)
+                    .text_size(px(10.5))
+                    .text_color(faint)
+                    .child("Esc"),
+            );
 
         let search_box = h_flex()
             .h(px(32.))
@@ -284,36 +364,8 @@ impl SettingsOverlay {
                 .into_any_element()
         };
 
-        let footer = h_flex()
-            .px(px(10.))
-            .py(px(10.))
-            .gap(px(10.))
-            .items_center()
-            .child(UserAvatar::new(self.user.name.clone(), self.user.avatar.clone()).size(px(26.)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(muted)
-                    .child(self.user.name.clone()),
-            )
-            .child(
-                div()
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(px(5.))
-                    .bg(t.hover)
-                    .text_size(px(10.5))
-                    .text_color(faint)
-                    .child("Esc"),
-            );
-
         let items = vec![
-            nav_heading("Your Account").into_any_element(),
-            nav_item(Page::Account, cx),
+            self.profile_item(query, &glide, cx),
             nav_heading("App Settings").into_any_element(),
             nav_item(Page::Appearance, cx),
             nav_item(Page::Voice, cx),
@@ -335,17 +387,13 @@ impl SettingsOverlay {
             .w(SIDEBAR_WIDTH)
             .h_full()
             .flex_none()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .p(px(12.))
-                    .gap(px(8.))
-                    .child(back)
-                    .child(search_box)
-                    .child(nav),
-            )
-            .child(footer)
+            .p(px(12.))
+            .gap(px(10.))
+            .child(back)
+            .child(search_box)
+            .child(div().flex_1().min_h_0().child(nav))
+            .child(div().h(px(1.)).mx(px(10.)).bg(hairline))
+            .child(self.sign_out.clone())
     }
 
     fn render_content(

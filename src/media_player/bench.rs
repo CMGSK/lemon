@@ -185,6 +185,7 @@ fn inline_video_benchmark() {
                         }
                     }
                     Signal::Settled => player.settled(),
+                    Signal::NeedsCpu => player.fall_back_to_cpu(),
                     Signal::Event(event) => player.handle(event),
                     #[allow(unreachable_patterns)]
                     other => handle_extra_signal(&mut player, other),

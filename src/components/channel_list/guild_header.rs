@@ -1,7 +1,7 @@
 use gpui_kit::*;
 
 use crate::components::emoji_text::EmojiText;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 use crate::design::window_chrome::drag_region;
 
 /// The open server's name, straight on the window frost, over its banner
@@ -34,7 +34,7 @@ impl RenderOnce for GuildHeader {
         let Some(banner) = self.banner else {
             return header.text_color(t.ink).child(title);
         };
-        let card_r = t.card_radius();
+        let card_r = t.radius(Radius::Card);
         header.px(px(6.)).pt(px(6.)).child(
             div()
                 .relative()

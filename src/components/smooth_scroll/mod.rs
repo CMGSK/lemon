@@ -1,6 +1,13 @@
-//! Smooth vertical scrolling driven by `gpui-scroll`'s pure-Rust physics,
-//! wrapping any `gpui-kit` scrollable element (`ListState`,
-//! `UniformListScrollHandle`, or `ScrollHandle`).
+//! Smooth vertical scrolling for any `gpui-kit` scrollable element
+//! (`ListState`, `UniformListScrollHandle`, or `ScrollHandle`).
+//!
+//! Wheel notches glide along a short ease-out [`Curve`] that never slows when
+//! more notches arrive, stepped by whole display frames ([`Cadence`])
+//! and drawn on whole device pixels, so motion is even and text stays crisp.
+//! Trackpads already scroll smoothly and move 1:1.
+
+mod cadence;
+mod curve;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,29 +19,22 @@ use gpui_kit::{
     HitboxBehavior, HitboxId, InspectorElementId, IntoElement, LayoutId, Pixels, ScrollDelta,
     ScrollEvent, Window, px,
 };
-use gpui_scroll::{ScrollPhysics, SmoothScrollConfig, WheelDelta};
 
 use crate::settings::AppSettings;
+use cadence::Cadence;
+use curve::Curve;
 
-/// Clamp per-frame `dt` so tab switches or pauses never leap across the list.
-const MAX_FRAME_DT_SECS: f32 = 0.05;
+/// How far one wheel notch scrolls.
+const LINE_HEIGHT: f32 = 48.;
 /// Drift above this between what we applied and what the handle reports means
 /// something outside `SmoothScroll` moved the list (a scrollbar drag, a
 /// programmatic jump, or newly measured / prepended rows). Exceeds
 /// `ListState`'s 1px snap-to-tail tolerance so tiny upward ticks don't cancel.
 const EXTERNAL_DRIFT_PX: f32 = 2.0;
-
-/// Default smooth-scroll feel for notched mouse wheels across Lemon.
-///
-/// Trackpad pixel gestures stay 1:1 via `direct_pixel_scroll(true)` so OS
-/// inertia isn't doubled, while discrete wheel ticks (`ScrollDelta::Lines`)
-/// glide smoothly with immediate direction reversal.
-pub fn default_config() -> SmoothScrollConfig {
-    SmoothScrollConfig::new()
-        .with_line_height(48.0)
-        .with_smoothing_half_life_secs(0.032)
-        .with_stop_epsilon(0.35)
-}
+/// How far past an edge the wheel may aim, in notches of [`LINE_HEIGHT`].
+/// Spinning into the top while older history loads keeps that intent, so the
+/// glide carries on into the new rows instead of stopping at the seam.
+const EDGE_CARRY_LINES: f32 = 9.;
 
 /// Which `SmoothScroll` under the pointer owns the current wheel event.
 ///
@@ -59,6 +59,15 @@ fn max_scroll_extent(handle: &dyn ScrollbarHandle) -> Pixels {
     (handle.content_size().height - handle.viewport_bounds().size.height).max(px(0.))
 }
 
+/// Vertical wheel input, positive downward.
+#[derive(Clone, Copy, Debug)]
+enum WheelDelta {
+    /// Notches of a mouse wheel.
+    Lines(f32),
+    /// A trackpad's own smooth pixels.
+    Pixels(f32),
+}
+
 fn vertical_wheel_delta(delta: ScrollDelta) -> Option<WheelDelta> {
     match delta {
         ScrollDelta::Lines(p) if p.y != 0. && p.y.abs() >= p.x.abs() => {
@@ -71,15 +80,24 @@ fn vertical_wheel_delta(delta: ScrollDelta) -> Option<WheelDelta> {
     }
 }
 
+/// Rounds `offset` to the nearest device pixel, so glyphs never land between
+/// pixels mid-glide.
+fn snap_to_device(offset: f32, scale: f32) -> f32 {
+    if scale > 0. {
+        (offset * scale).round() / scale
+    } else {
+        offset.round()
+    }
+}
+
 type ScrollCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Wraps a scrollable element (`list`, `uniform_list`, or `div().overflow_y_scroll()`)
-/// to smoothly interpolate discrete mouse-wheel scrolling via `gpui-scroll`.
+/// to glide discrete mouse-wheel scrolling.
 pub struct SmoothScroll {
     id: ElementId,
     handle: Rc<dyn ScrollbarHandle>,
     child: AnyElement,
-    config: SmoothScrollConfig,
     on_scroll: Option<ScrollCallback>,
 }
 
@@ -93,7 +111,6 @@ impl SmoothScroll {
             id: id.into(),
             handle: Rc::new(handle.clone()),
             child: child.into_any_element(),
-            config: default_config(),
             on_scroll: None,
         }
     }
@@ -107,7 +124,15 @@ impl SmoothScroll {
 }
 
 struct SmoothState {
-    physics: ScrollPhysics,
+    /// The glide in flight, if any.
+    glide: Option<Curve>,
+    /// Where the wheel is aiming, unclamped by up to [`EDGE_CARRY_LINES`]
+    /// past either edge. The glide heads for this clamped to the content.
+    wanted: f32,
+    /// Where the list rests while no glide runs.
+    resting: f32,
+    max: f32,
+    cadence: Cadence,
     last_tick: Option<Instant>,
     /// Positive top-down pixel offset we last wrote to the handle.
     last_applied: Option<f32>,
@@ -122,14 +147,18 @@ enum WheelOutcome {
     Noop,
     /// Immediate offset update (trackpad pixel scroll or reduced motion).
     Immediate(f32),
-    /// Smooth animation is now active; step on the next frame.
+    /// A glide is now running; step it on the next frame.
     Animate,
 }
 
 impl SmoothState {
-    fn new(config: SmoothScrollConfig) -> Self {
+    fn new() -> Self {
         Self {
-            physics: ScrollPhysics::new(config).with_direct_pixel_scroll(true),
+            glide: None,
+            wanted: 0.,
+            resting: 0.,
+            max: 0.,
+            cadence: Cadence::new(),
             last_tick: None,
             last_applied: None,
             last_max: None,
@@ -138,60 +167,70 @@ impl SmoothState {
     }
 
     fn is_animating(&self) -> bool {
-        self.physics.is_animating()
+        self.glide.is_some()
+    }
+
+    fn current(&self) -> f32 {
+        self.glide.map_or(self.resting, |glide| glide.position())
     }
 
     fn reset(&mut self) {
-        self.physics.set_max_offset(0.0);
-        self.physics.jump_to(0.0);
-        self.last_tick = None;
-        self.last_applied = None;
+        self.stop_at(0.);
+        self.max = 0.;
         self.last_max = None;
     }
 
-    /// Reconciles `physics` with the handle's real offset and max extent.
+    /// Ends any glide with the list resting at `offset`.
+    fn stop_at(&mut self, offset: f32) {
+        self.glide = None;
+        self.resting = offset;
+        self.last_tick = None;
+        self.last_applied = None;
+    }
+
+    /// Jumps a running glide to where it was headed.
+    fn settle(&mut self) {
+        if let Some(glide) = self.glide {
+            self.stop_at(glide.target());
+        }
+    }
+
+    /// Reconciles the glide with the handle's real offset and max extent.
     ///
-    /// - When idle, snaps `physics` to the handle so external jumps are kept.
-    /// - When animating and `actual` drifted while `max` also changed (e.g. a
-    ///   `ListState` measured new rows or prepended history), preserves the
-    ///   remaining scroll distance so the glide doesn't stutter.
-    /// - When animating and `actual` jumped while `max` stayed fixed (e.g. a
+    /// - When idle, follows the handle so external jumps are kept.
+    /// - When gliding and `actual` drifted while `max` also changed (e.g. a
+    ///   `ListState` measured new rows or prepended history), shifts the glide
+    ///   with the content so it carries on without a stutter.
+    /// - When gliding and `actual` jumped while `max` stayed fixed (e.g. a
     ///   scrollbar drag or `scroll_to_end`), cancels the glide so we never
     ///   fight the user.
     fn sync_external(&mut self, actual: f32, max: f32) {
-        let max = max.max(0.0);
-        let actual = actual.clamp(0.0, max);
-        if !self.physics.is_animating() {
-            self.physics.set_max_offset(max);
-            self.physics.jump_to(actual);
-            self.last_applied = None;
-            self.last_max = Some(max);
-            return;
-        }
-
-        let drift = self.last_applied.map_or(0.0, |applied| actual - applied);
+        let max = max.max(0.);
+        let actual = actual.clamp(0., max);
         let max_changed = self
             .last_max
-            .is_some_and(|prev_max| (max - prev_max).abs() > EXTERNAL_DRIFT_PX);
-
+            .is_some_and(|prev| (max - prev).abs() > EXTERNAL_DRIFT_PX);
+        self.max = max;
+        self.last_max = Some(max);
+        let Some(glide) = self.glide.as_mut() else {
+            self.resting = actual;
+            self.last_applied = None;
+            return;
+        };
+        let drift = self.last_applied.map_or(0., |applied| actual - applied);
         if drift.abs() > EXTERNAL_DRIFT_PX {
             if max_changed {
-                let remaining = self.physics.target() - self.physics.current();
-                self.physics.set_max_offset(max);
-                self.physics.jump_to(actual);
-                self.physics.retarget((actual + remaining).clamp(0.0, max));
+                glide.shift(drift);
+                self.wanted += drift;
                 self.last_applied = Some(actual);
-                self.last_max = Some(max);
             } else {
-                self.physics.set_max_offset(max);
-                self.physics.jump_to(actual);
-                self.last_applied = None;
-                self.last_tick = None;
-                self.last_max = Some(max);
+                self.stop_at(actual);
+                return;
             }
-        } else {
-            self.physics.set_max_offset(max);
-            self.last_max = Some(max);
+        }
+        let aim = self.wanted.clamp(0., max);
+        if (aim - glide.target()).abs() > f32::EPSILON {
+            *glide = glide.retarget(aim);
         }
     }
 
@@ -201,69 +240,67 @@ impl SmoothState {
         actual: f32,
         max: f32,
         reduce_motion: bool,
-        now: Instant,
     ) -> WheelOutcome {
-        let was_animating = self.physics.is_animating();
         self.sync_external(actual, max);
-        let before_current = self.physics.current();
-        let before_target = self.physics.target();
-        let _overflow = self.physics.apply_wheel(delta);
-
+        let current = self.current();
+        let notches = match delta {
+            WheelDelta::Pixels(pixels) => {
+                let next = (current + pixels).clamp(0., self.max);
+                self.stop_at(next);
+                return if (next - current).abs() > f32::EPSILON {
+                    WheelOutcome::Immediate(next)
+                } else {
+                    WheelOutcome::Noop
+                };
+            }
+            WheelDelta::Lines(notches) => notches,
+        };
+        let from = if self.glide.is_some() {
+            self.wanted
+        } else {
+            current
+        };
+        let carry = EDGE_CARRY_LINES * LINE_HEIGHT;
+        self.wanted = (from + notches * LINE_HEIGHT).clamp(-carry, self.max + carry);
+        let target = self.wanted.clamp(0., self.max);
         if reduce_motion {
-            self.physics.settle_position();
-        }
-
-        if !self.physics.is_animating() {
-            self.last_tick = None;
-            self.last_applied = None;
-            let next = self.physics.current();
-            return if (next - before_current).abs() > f32::EPSILON {
-                WheelOutcome::Immediate(next)
+            self.stop_at(target);
+            return if (target - current).abs() > f32::EPSILON {
+                WheelOutcome::Immediate(target)
             } else {
                 WheelOutcome::Noop
             };
         }
-
-        if !was_animating {
-            self.last_tick = Some(now);
-            self.last_applied = Some(before_current);
-            self.last_max = Some(max.max(0.0));
-        }
-
-        if (self.physics.target() - before_target).abs() > f32::EPSILON || self.is_animating() {
-            WheelOutcome::Animate
-        } else {
-            WheelOutcome::Noop
+        match self.glide {
+            Some(glide) if glide.target() == target => WheelOutcome::Noop,
+            Some(glide) => {
+                self.glide = Some(glide.retarget(target));
+                WheelOutcome::Animate
+            }
+            None if (target - current).abs() <= f32::EPSILON => WheelOutcome::Noop,
+            None => {
+                self.glide = Some(Curve::new(current, target));
+                self.last_tick = None;
+                self.last_applied = Some(current);
+                WheelOutcome::Animate
+            }
         }
     }
 
-    /// Advances an active smooth-scroll glide by elapsed time since the last
-    /// tick. Returns `Some((new_offset, still_animating))` when the handle
-    /// should be moved.
-    fn advance(&mut self, actual: f32, max: f32, now: Instant) -> Option<(f32, bool)> {
-        if !self.physics.is_animating() {
-            return None;
-        }
+    /// Advances the glide by the display frames since the last tick, on whole
+    /// device pixels at `scale`. Returns
+    /// `Some((new_offset, still_animating))` when the handle should move.
+    fn advance(&mut self, actual: f32, max: f32, scale: f32, now: Instant) -> Option<(f32, bool)> {
+        self.glide.as_ref()?;
         self.sync_external(actual, max);
-        if !self.physics.is_animating() {
-            return None;
-        }
-
-        let dt = self.last_tick.replace(now).map_or(1.0 / 60.0, |prev| {
-            now.saturating_duration_since(prev)
-                .as_secs_f32()
-                .min(MAX_FRAME_DT_SECS)
-        });
-        let still_animating = self.physics.step(dt);
-        let next = self.physics.current();
-
+        let glide = self.glide.as_mut()?;
+        let dt = self.cadence.step(self.last_tick.replace(now), now);
+        let still_animating = glide.advance(dt);
+        let next = snap_to_device(glide.position(), scale).clamp(0., self.max);
         if still_animating {
             self.last_applied = Some(next);
-            self.last_max = Some(max.max(0.0));
         } else {
-            self.last_applied = None;
-            self.last_tick = None;
-            self.last_max = Some(max.max(0.0));
+            self.stop_at(next);
         }
         Some((next, still_animating))
     }
@@ -301,13 +338,11 @@ fn schedule_tick(
                 (None, false)
             } else if instant_scroll(cx) {
                 s.sync_external(actual, max);
-                s.physics.settle_position();
-                let next = s.physics.current();
-                s.last_tick = None;
-                s.last_applied = None;
+                s.settle();
+                let next = s.current();
                 (Some((next, false)), false)
             } else {
-                let step = s.advance(actual, max, Instant::now());
+                let step = s.advance(actual, max, window.scale_factor(), Instant::now());
                 let cancelled = step.is_none();
                 (step, cancelled)
             }
@@ -368,12 +403,10 @@ impl Element for SmoothScroll {
         window: &mut Window,
         cx: &mut App,
     ) -> SmoothScrollPrepaint {
-        let config = self.config;
         let state = window.with_element_state(
             id.expect("SmoothScroll has an id"),
             |state: Option<Rc<RefCell<SmoothState>>>, _| {
-                let state =
-                    state.unwrap_or_else(|| Rc::new(RefCell::new(SmoothState::new(config))));
+                let state = state.unwrap_or_else(|| Rc::new(RefCell::new(SmoothState::new())));
                 (state.clone(), state)
             },
         );
@@ -431,10 +464,9 @@ impl Element for SmoothScroll {
             }
             let before = handle.offset();
             let actual = (-before.y.as_f32()).max(0.0);
-            let outcome =
-                state
-                    .borrow_mut()
-                    .on_wheel(delta, actual, max, instant_scroll(cx), Instant::now());
+            let outcome = state
+                .borrow_mut()
+                .on_wheel(delta, actual, max, instant_scroll(cx));
 
             match outcome {
                 WheelOutcome::Noop => {
@@ -465,45 +497,90 @@ impl Element for SmoothScroll {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use gpui_scroll::WheelDelta;
+    use super::{LINE_HEIGHT, SmoothState, WheelDelta, WheelOutcome};
 
-    use super::{SmoothState, WheelOutcome, default_config};
+    const FRAME: Duration = Duration::from_micros(6944);
 
-    #[test]
-    fn mouse_wheel_glides_smoothly_to_target() {
-        let t0 = Instant::now();
-        let mut state = SmoothState::new(default_config());
-        let outcome = state.on_wheel(WheelDelta::Lines(3.0), 0.0, 1000.0, false, t0);
-        assert!(matches!(outcome, WheelOutcome::Animate));
-
-        let mut offset = 0.0;
-        let mut t = t0;
-        let mut frames = 0;
-        while let Some((next, animating)) = state.advance(offset, 1000.0, {
-            t += Duration::from_millis(8);
-            t
-        }) {
-            assert!(next >= offset, "offset should advance monotonically");
+    /// Runs a glide to rest, feeding back what the handle would report.
+    fn glide_to_rest(state: &mut SmoothState, mut offset: f32, max: f32, scale: f32) -> Vec<f32> {
+        let mut t = Instant::now();
+        let mut path = Vec::new();
+        for _ in 0..200 {
+            t += FRAME;
+            let Some((next, animating)) = state.advance(offset, max, scale, t) else {
+                break;
+            };
             offset = next;
-            frames += 1;
+            path.push(next);
             if !animating {
                 break;
             }
-            assert!(frames < 200, "smooth scroll did not settle");
         }
-        assert!(frames > 5, "should interpolate across multiple frames");
-        let expected = 3.0 * default_config().line_height;
-        assert!((offset - expected).abs() < 0.5);
+        path
+    }
+
+    #[test]
+    fn mouse_wheel_glides_to_target_and_stops_cleanly() {
+        let mut state = SmoothState::new();
+        let outcome = state.on_wheel(WheelDelta::Lines(3.), 0., 1000., false);
+        assert!(matches!(outcome, WheelOutcome::Animate));
+        let path = glide_to_rest(&mut state, 0., 1000., 1.);
+        assert!(path.len() > 5, "should glide across several frames");
+        assert!(
+            path.len() < 40,
+            "should land within ~250ms, took {} frames",
+            path.len()
+        );
+        assert!(path.windows(2).all(|pair| pair[1] >= pair[0]));
+        assert_eq!(*path.last().unwrap(), 3. * LINE_HEIGHT);
         assert!(!state.is_animating());
     }
 
     #[test]
+    fn every_frame_lands_on_a_device_pixel() {
+        for scale in [1., 1.5, 2.] {
+            let mut state = SmoothState::new();
+            let _ = state.on_wheel(WheelDelta::Lines(2.), 0., 1000., false);
+            let path = glide_to_rest(&mut state, 0., 1000., scale);
+            assert!(
+                path.iter()
+                    .all(|&p| ((p * scale) - (p * scale).round()).abs() < 1e-3),
+                "off-pixel offset at scale {scale}: {path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn notches_mid_glide_keep_moving_forward() {
+        let mut state = SmoothState::new();
+        let _ = state.on_wheel(WheelDelta::Lines(1.), 0., 2000., false);
+        let mut offset = 0.;
+        let mut t = Instant::now();
+        let mut path = Vec::new();
+        for frame in 0..120 {
+            if frame % 4 == 0 && frame < 24 {
+                let _ = state.on_wheel(WheelDelta::Lines(1.), offset, 2000., false);
+            }
+            t += FRAME;
+            let Some((next, animating)) = state.advance(offset, 2000., 1., t) else {
+                break;
+            };
+            offset = next;
+            path.push(next);
+            if !animating {
+                break;
+            }
+        }
+        assert!(path.windows(2).all(|pair| pair[1] >= pair[0]), "{path:?}");
+        assert_eq!(*path.last().unwrap(), 7. * LINE_HEIGHT);
+    }
+
+    #[test]
     fn trackpad_pixels_apply_immediately_without_lag() {
-        let t0 = Instant::now();
-        let mut state = SmoothState::new(default_config());
-        let outcome = state.on_wheel(WheelDelta::Pixels(42.0), 10.0, 500.0, false, t0);
+        let mut state = SmoothState::new();
+        let outcome = state.on_wheel(WheelDelta::Pixels(42.), 10., 500., false);
         match outcome {
-            WheelOutcome::Immediate(next) => assert!((next - 52.0).abs() < 1e-3),
+            WheelOutcome::Immediate(next) => assert!((next - 52.).abs() < 1e-3),
             _ => panic!("expected immediate pixel scroll"),
         }
         assert!(!state.is_animating());
@@ -512,52 +589,71 @@ mod tests {
     #[test]
     fn external_jump_with_fixed_height_cancels_glide() {
         let t0 = Instant::now();
-        let mut state = SmoothState::new(default_config());
-        let _ = state.on_wheel(WheelDelta::Lines(5.0), 0.0, 1000.0, false, t0);
+        let mut state = SmoothState::new();
+        let _ = state.on_wheel(WheelDelta::Lines(5.), 0., 1000., false);
         let (mid, animating) = state
-            .advance(0.0, 1000.0, t0 + Duration::from_millis(16))
+            .advance(0., 1000., 1., t0 + FRAME)
             .expect("first frame");
-        assert!(animating && mid > 0.0);
+        assert!(animating && mid > 0.);
 
-        // User drags scrollbar to 800 while max_offset stayed 1000.
-        let res = state.advance(800.0, 1000.0, t0 + Duration::from_millis(32));
+        // User drags scrollbar to 800 while max stayed 1000.
+        let res = state.advance(800., 1000., 1., t0 + FRAME * 2);
         assert!(res.is_none());
         assert!(!state.is_animating());
-        assert!((state.physics.current() - 800.0).abs() < 1e-3);
+        assert!((state.current() - 800.).abs() < 1e-3);
     }
 
     #[test]
     fn prepend_shifting_offset_and_max_preserves_glide() {
         let t0 = Instant::now();
-        let mut state = SmoothState::new(default_config());
-        // Scrolling up from 400 towards 220 (lines = -5 -> -180px).
-        let _ = state.on_wheel(WheelDelta::Lines(-5.0), 400.0, 1000.0, false, t0);
+        let mut state = SmoothState::new();
+        let _ = state.on_wheel(WheelDelta::Lines(-5.), 400., 1000., false);
         let (mid, animating) = state
-            .advance(400.0, 1000.0, t0 + Duration::from_millis(16))
+            .advance(400., 1000., 1., t0 + FRAME)
             .expect("first frame");
-        assert!(animating && mid < 400.0);
+        assert!(animating && mid < 400.);
+        let remaining = state.glide.unwrap().target() - mid;
 
-        // Older messages prepend 500px of content above: both max and actual shift by +500.
-        let remaining_before = state.physics.target() - state.physics.current();
+        // Older messages prepend 500px above: both max and actual shift by +500.
         let (after, still) = state
-            .advance(mid + 500.0, 1500.0, t0 + Duration::from_millis(32))
+            .advance(mid + 500., 1500., 1., t0 + FRAME * 2)
             .expect("should keep gliding");
         assert!(still);
-        assert!(after < mid + 500.0, "should continue scrolling upward");
+        assert!(after < mid + 500., "should continue scrolling upward");
+        let target = state.glide.unwrap().target();
+        assert!(((target - (mid + 500.)) - remaining).abs() < 1.);
+    }
+
+    #[test]
+    fn spinning_into_the_top_carries_on_into_prepended_history() {
+        let t0 = Instant::now();
+        let mut state = SmoothState::new();
+        // Four notches up from 100px: the wheel aims well past the top.
+        let _ = state.on_wheel(WheelDelta::Lines(-4.), 100., 1000., false);
+        let (mid, _) = state
+            .advance(100., 1000., 1., t0 + FRAME)
+            .expect("first frame");
+        assert_eq!(state.glide.unwrap().target(), 0.);
+
+        // Older history lands 2000px above mid-glide.
+        let (after, still) = state
+            .advance(mid + 2000., 3000., 1., t0 + FRAME * 2)
+            .expect("should keep gliding");
+        assert!(still);
+        let target = state.glide.unwrap().target();
         assert!(
-            ((state.physics.target() - (mid + 500.0)) - remaining_before).abs() < 1.0,
-            "target should preserve remaining upward distance"
+            (target - (2000. - (4. * LINE_HEIGHT - 100.))).abs() < 1.,
+            "should keep the notches past the old top, aiming at {target}"
         );
+        assert!(after < mid + 2000.);
     }
 
     #[test]
     fn reduced_motion_snaps_immediately() {
-        let t0 = Instant::now();
-        let mut state = SmoothState::new(default_config());
-        let outcome = state.on_wheel(WheelDelta::Lines(3.0), 0.0, 1000.0, true, t0);
-        let expected = 3.0 * default_config().line_height;
+        let mut state = SmoothState::new();
+        let outcome = state.on_wheel(WheelDelta::Lines(3.), 0., 1000., true);
         match outcome {
-            WheelOutcome::Immediate(next) => assert!((next - expected).abs() < 1e-3),
+            WheelOutcome::Immediate(next) => assert!((next - 3. * LINE_HEIGHT).abs() < 1e-3),
             _ => panic!("expected immediate snap under reduced motion"),
         }
         assert!(!state.is_animating());
@@ -565,29 +661,27 @@ mod tests {
 
     #[test]
     fn scrolling_up_from_tail_escapes_one_pixel_snap_zone() {
-        let t0 = Instant::now();
-        let mut state = SmoothState::new(default_config());
-        let max = 1000.0;
-        let outcome = state.on_wheel(WheelDelta::Lines(-1.0), max, max, false, t0);
+        let mut state = SmoothState::new();
+        let max = 1000.;
+        let outcome = state.on_wheel(WheelDelta::Lines(-1.), max, max, false);
         assert!(matches!(outcome, WheelOutcome::Animate));
 
         let mut offset = max;
-        let mut t = t0;
+        let mut t = Instant::now();
         for _ in 0..100 {
-            t += Duration::from_millis(8);
-            let Some((next, animating)) = state.advance(offset, max, t) else {
+            t += FRAME;
+            let Some((next, animating)) = state.advance(offset, max, 1., t) else {
                 break;
             };
             // Simulate `ListState::set_offset_from_scrollbar`'s 1px tail snap.
-            offset = if next >= max - 1.0 { max } else { next };
+            offset = if next >= max - 1. { max } else { next };
             if !animating {
                 break;
             }
         }
-        let expected = max - default_config().line_height;
         assert!(
-            (offset - expected).abs() < 0.5,
-            "expected upward scroll to settle at {expected}, got {offset}",
+            (offset - (max - LINE_HEIGHT)).abs() < 0.5,
+            "settled at {offset}"
         );
     }
 }

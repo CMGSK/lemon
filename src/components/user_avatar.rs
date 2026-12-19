@@ -4,7 +4,7 @@ use crate::api::ImageUrls;
 use crate::design::{hue, tokens::Tokens};
 
 /// The corner radius of an avatar `size` across, driven by [`AvatarShape`]
-/// independently of `rounded_edges`. Rings drawn around an avatar use it too,
+/// independently of `corner_radius`. Rings drawn around an avatar use it too,
 /// at their own size, so they follow the same curve.
 pub fn corner(size: Pixels, cx: &App) -> Pixels {
     Tokens::get(cx).look.avatar_shape.corner_radius(size)

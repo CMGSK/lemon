@@ -26,7 +26,7 @@ use crate::components::page_cover::{PageCover, PageCovered};
 use crate::components::pane_header::{PaneHeader, tool_button};
 use crate::components::profile_card::ProfileCard;
 use crate::components::profile_trigger::{Gesture, ProfileRequested};
-use crate::components::settings_overlay::SettingsOverlay;
+use crate::components::settings_overlay::{ProfileSource, SettingsOverlay};
 use crate::components::sidebar_resize::{self, SidebarDrag};
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::stream_pip::{ExpandPip, StreamPip};
@@ -951,9 +951,18 @@ impl MainView {
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let user = self.me.clone();
         let sign_out = self.sign_out.clone();
+        let profile = self.guild.as_ref().map(|guild| ProfileSource {
+            pending: self.lookahead.profile(&guild.id, &user.id),
+            media: self.session.media().clone(),
+            guild: guild.id.clone(),
+            presence: self
+                .members
+                .as_ref()
+                .and_then(|members| members.view.read(cx).presence(&user.id)),
+        });
         if self
             .show_overlay(window, cx, |focus, window, cx| {
-                SettingsOverlay::new(focus, user, sign_out, window, cx)
+                SettingsOverlay::new(focus, user, sign_out, profile, window, cx)
             })
             .is_some()
         {

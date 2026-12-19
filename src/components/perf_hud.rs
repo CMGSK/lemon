@@ -12,7 +12,7 @@ use gpui_kit::profiler::FrameDurationSnapshot;
 use gpui_kit::*;
 
 use crate::design::surface::{Tip as _, icon_button, raised};
-use crate::design::tokens::{GUTTER, Tokens};
+use crate::design::tokens::{GUTTER, Radius, Tokens};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const HISTORY_BARS: usize = 48;
@@ -201,7 +201,7 @@ impl Render for PerfHud {
             .h(px(GRAPH_HEIGHT))
             .px(px(6.))
             .py(px(4.))
-            .rounded(px(6.))
+            .rounded(t.radius(Radius::Chip))
             .bg(t.well)
             .child(
                 canvas(

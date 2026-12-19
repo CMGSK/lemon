@@ -162,7 +162,7 @@ impl Render for GuildRail {
                     .pt(px(14.))
                     .gap(px(12.))
                     .child(brand::mark(TILE, RADIUS, IconName::Citrus, cx))
-                    .child(div().w(px(18.)).h(px(2.)).rounded(px(999.)).bg(t.hairline)),
+                    .child(div().w(px(18.)).h(px(2.)).rounded_full().bg(t.hairline)),
             )
             .child(SmoothScroll::new(
                 "guild-rail-smooth",

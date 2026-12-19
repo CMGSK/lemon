@@ -36,6 +36,28 @@ fn clip(dir: &Path) -> String {
         .into()
 }
 
+/// A one second 320x180 VP9 WebM with an alpha channel, like animated
+/// stickers: decodes to a format the VA-API scaler refuses.
+fn transparent_clip(dir: &Path) -> String {
+    let path = dir.join("clip.webm");
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=320x180:rate=30",
+        ])
+        .args(["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p"])
+        .arg(&path)
+        .status()
+        .expect("run ffmpeg from the dev shell");
+    assert!(status.success(), "ffmpeg failed");
+    gst::glib::filename_to_uri(&path, None)
+        .expect("file uri")
+        .into()
+}
+
 struct Run {
     states: Vec<PlayerState>,
     frames: Vec<(u32, u32, usize)>,
@@ -77,6 +99,7 @@ fn deliver(player: &mut Player, signal: Signal) -> Option<Frame> {
         Signal::Opened { result, size } => player.finish_open(result, size),
         Signal::Frame => return player.take_frame(),
         Signal::Settled => player.settled(),
+        Signal::NeedsCpu => player.fall_back_to_cpu(),
         Signal::Event(event) => player.handle(event),
     }
     None
@@ -301,4 +324,32 @@ async fn pausing_while_opening_holds_the_pipeline_once_ready() {
     }
     assert!(opened, "pipeline did not finish opening");
     assert!(matches!(player.state(), PlayerState::Paused(_)));
+}
+
+#[tokio::test]
+async fn a_transparent_webm_plays_instead_of_failing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (player, signals) = open(transparent_clip(dir.path()), Playback::Watch);
+
+    let run = play(player, signals, Duration::from_secs(10), |states| {
+        matches!(
+            states.last(),
+            Some(PlayerState::Ended | PlayerState::Failed(_))
+        )
+    })
+    .await;
+
+    assert_eq!(
+        run.states.last(),
+        Some(&PlayerState::Ended),
+        "states: {:?}",
+        run.states
+    );
+    let pixels = (SIZE.0 * SIZE.1 * 4) as usize;
+    assert!(!run.frames.is_empty());
+    assert!(
+        run.frames
+            .iter()
+            .all(|&frame| frame == (SIZE.0, SIZE.1, pixels))
+    );
 }

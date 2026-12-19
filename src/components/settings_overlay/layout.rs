@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use super::FIELD_WIDTH;
 use crate::design::surface::{Tip as _, icon_button};
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 
 /// A choice inside a [`field`], as tall as a segmented picker's.
 const SEGMENT: Pixels = px(26.);
@@ -27,7 +27,7 @@ pub(super) fn field(cx: &App) -> Div {
         .p(px(3.))
         .gap(px(2.))
         .items_center()
-        .rounded(px(CONTROL_RADIUS + 2.))
+        .rounded(t.radius_around(Radius::Control, 3.))
         .bg(t.well)
         .shadow(vec![t.edge()])
 }
@@ -38,7 +38,6 @@ pub(super) fn dropdown(id: impl Into<ElementId>, label: SharedString) -> Button 
         .w_full()
         .h(SEGMENT)
         .px(px(10.))
-        .rounded(px(CONTROL_RADIUS - 1.))
         .ghost()
         .small()
         .label(label)
@@ -49,7 +48,7 @@ pub(super) fn dropdown(id: impl Into<ElementId>, label: SharedString) -> Button 
 pub(super) fn field_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
     icon_button(id, icon, cx)
         .size(SEGMENT)
-        .rounded(px(CONTROL_RADIUS - 1.))
+        .rounded(Tokens::get(cx).radius(Radius::Control))
 }
 
 /// The rest of a [`field`], for its dropdown or input.
@@ -69,7 +68,7 @@ pub(super) fn section(title: Option<&'static str>, rows: Vec<AnyElement>, cx: &A
     let hairline = t.hairline;
     let mut card = v_flex()
         .w_full()
-        .rounded(t.card_radius())
+        .rounded(t.radius(Radius::Card))
         .bg(card_bg)
         .shadow(vec![t.edge()]);
     for (index, item) in rows.into_iter().enumerate() {
@@ -161,7 +160,7 @@ pub(super) fn reset_button(
             .items_center()
             .justify_center()
             .size(px(26.))
-            .rounded(px(CONTROL_RADIUS - 2.))
+            .rounded(t.radius(Radius::Control))
             .text_color(t.ink_faint)
             .cursor_pointer()
             .hover(move |s| s.bg(hover).text_color(ink))

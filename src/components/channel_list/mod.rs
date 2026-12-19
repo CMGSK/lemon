@@ -19,7 +19,7 @@ use crate::components::profile_trigger::{ProfileHandler, ProfileRequested, emit_
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::voice_members::{VoiceMember, VoiceMembers, VoiceMembersChanged};
 use crate::design::glide::Glide;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 use crate::prefetch::{self, Pointing};
 use crate::voice::{CallState, VoiceCall};
 use category_header::CategoryHeader;
@@ -683,7 +683,7 @@ impl Render for ChannelList {
             div().flex_1().min_h_0(),
             SharedString::from(format!("channels-glide-{}", guild.id.as_str())),
             &guild.selected,
-            Tokens::get(cx).control_radius(),
+            Tokens::get(cx).radius(Radius::Control),
             cx,
             [body],
         );

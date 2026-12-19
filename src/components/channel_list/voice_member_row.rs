@@ -9,7 +9,7 @@ use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 use crate::voice::SpeakingState;
 
 const AVATAR: f32 = 20.;
@@ -64,7 +64,7 @@ impl RenderOnce for VoiceMemberRow {
             .h(px(28.))
             .pl(px(INDENT))
             .pr(px(8.))
-            .rounded(t.control_radius())
+            .rounded(t.radius(Radius::Control))
             .text_color(if self.speaking { ink } else { t.ink_muted })
             .hover(move |row| row.bg(hover).text_color(ink))
             .child(
@@ -121,7 +121,7 @@ impl RenderOnce for VoiceMemberRow {
                         .justify_center()
                         .h(px(16.))
                         .px(px(6.))
-                        .rounded(px(999.))
+                        .rounded_full()
                         .bg(danger)
                         .text_color(white())
                         .text_size(px(10.))

@@ -344,6 +344,7 @@ impl MediaPlayer {
                 self.player.settled();
                 cx.notify();
             }
+            Signal::NeedsCpu => self.player.fall_back_to_cpu(),
             Signal::Event(event) => self.handle(event, cx),
         }
     }

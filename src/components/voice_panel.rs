@@ -17,7 +17,7 @@ use crate::components::share_settings_menu;
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use crate::design::button;
 use crate::design::surface::{Tip as _, capsule, icon_button, plain_button, toggled};
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 use crate::design::waveform::Waveform;
 use crate::voice::{CallState, Sharing, VoiceCall, denoise};
 
@@ -205,7 +205,7 @@ impl Render for VoicePanel {
                     .items_center()
                     .justify_center()
                     .size(px(32.))
-                    .rounded(px(10.))
+                    .rounded(t.radius(Radius::Control))
                     .bg(color.opacity(0.16))
                     .text_color(color)
                     .child(Icon::new(icon).size(px(16.))),
@@ -270,7 +270,7 @@ impl Render for VoicePanel {
             .gap(px(8.))
             .h(px(TILE))
             .px(px(6.))
-            .rounded(px(CONTROL_RADIUS + 1.))
+            .rounded(t.radius(Radius::Control))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .tip("Show call")
@@ -327,7 +327,7 @@ impl Render for VoicePanel {
                             .items_center()
                             .justify_center()
                             .size(px(TILE))
-                            .rounded(px(CONTROL_RADIUS + 1.))
+                            .rounded(t.radius(Radius::Control))
                             .child(share_settings_menu::button(&self.call)),
                     ),
             )

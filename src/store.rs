@@ -227,7 +227,7 @@ mod tests {
                 active_light_custom: None,
                 lemon: true,
                 glass: false,
-                rounded_edges: false,
+                corner_radius: 0,
                 avatar_shape: AvatarShape::Circle,
                 smooth_scroll: false,
                 animations: false,

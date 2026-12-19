@@ -24,7 +24,7 @@ pub fn toggle_switch(
         .w(px(42.))
         .h(px(24.))
         .p(px(2.))
-        .rounded(px(999.))
+        .rounded_full()
         .bg(track)
         .cursor_pointer()
         .flex()
@@ -33,7 +33,7 @@ pub fn toggle_switch(
         .child(
             div()
                 .size(px(20.))
-                .rounded(px(999.))
+                .rounded_full()
                 .bg(white())
                 .shadow(vec![BoxShadow {
                     color: black().opacity(0.24),

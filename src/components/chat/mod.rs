@@ -14,6 +14,7 @@ mod embed;
 mod embed_card;
 mod embed_media;
 mod external_video;
+mod history_pill;
 mod lemon_phrase;
 #[cfg(test)]
 mod live_tests;

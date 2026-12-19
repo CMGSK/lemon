@@ -20,7 +20,7 @@ use crate::components::profile_trigger::{
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::corner;
 use crate::design::button;
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::remembered::Remembered;
 
@@ -248,7 +248,7 @@ impl MemberListView {
                         .rounded(corner(px(AVATAR), cx))
                         .bg(t.hover),
                 )
-                .child(div().h(px(10.)).w_24().rounded(px(999.)).bg(t.hover))
+                .child(div().h(px(10.)).w_24().rounded_full().bg(t.hover))
                 .into_any_element();
         };
         match item {
@@ -306,7 +306,7 @@ impl MemberListView {
             .px(px(8.))
             .h(px(CARD_HEIGHT))
             .gap(px(10.))
-            .rounded(px(CONTROL_RADIUS + 2.))
+            .rounded(t.radius(Radius::Control))
             .cursor_pointer()
             // Offline members recede, and come back while pointed at.
             .when(offline, |row| row.opacity(0.5))

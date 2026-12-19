@@ -29,7 +29,7 @@ impl DarkTheme {
         let t = Tokens::new(Look {
             palette: Palette::Dark(self),
             glass: false,
-            rounded_edges: true,
+            corner_radius: Radius::DEFAULT_SCALE,
             avatar_shape: AvatarShape::default(),
         });
         [t.window, t.sheet, t.ink, t.accent]
@@ -52,7 +52,7 @@ impl LightTheme {
         let t = Tokens::new(Look {
             palette: Palette::Light(self),
             glass: false,
-            rounded_edges: true,
+            corner_radius: Radius::DEFAULT_SCALE,
             avatar_shape: AvatarShape::default(),
         });
         [t.window, t.sheet, t.ink, t.accent]
@@ -122,7 +122,7 @@ impl Palette {
     }
 }
 
-/// How user avatars are masked, independent of `rounded_edges`.
+/// How user avatars are masked, independent of `corner_radius`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AvatarShape {
@@ -143,15 +143,17 @@ impl AvatarShape {
 }
 
 /// Paint flags the user picks. `glass` lets the compositor's blur through the
-/// window; off, every surface is opaque. `rounded_edges` rounds embeds, photos,
-/// and attachments in chat; off, their edges stay square while app chrome keeps
-/// its shape. `avatar_shape` controls user avatar masking independently of
-/// `rounded_edges`.
+/// window; off, every surface is opaque. `corner_radius` scales every box
+/// (sheets, cards, popovers, buttons, rows, fields and chat media) in percent
+/// of its designed [`Radius`]; 0 is square. Shapes whose outline is the control
+/// itself (switches, sliders, pills, dots, play buttons), avatars, guild icons,
+/// the brand mark and the window frame keep their shape. `avatar_shape`
+/// controls user avatar masking independently of `corner_radius`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     pub palette: Palette,
     pub glass: bool,
-    pub rounded_edges: bool,
+    pub corner_radius: u8,
     pub avatar_shape: AvatarShape,
 }
 
@@ -195,9 +197,37 @@ pub struct Tokens {
 }
 
 pub const WINDOW_RADIUS: f32 = 16.;
-pub const SHEET_RADIUS: f32 = 18.;
-pub const CARD_RADIUS: f32 = 14.;
-pub const CONTROL_RADIUS: f32 = 9.;
+
+/// The corner every box picks from. Pills, circles, avatars, guild icons, the
+/// brand mark and the window frame are shapes rather than boxes and stay out
+/// of this scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Radius {
+    /// The content sheet and inspector.
+    Sheet,
+    /// Cards, popovers, the composer, embeds, chat media.
+    Card,
+    /// Buttons, rows, fields, tiles.
+    Control,
+    /// Tags, tiny icon buttons, thumbnails, miniatures.
+    Chip,
+}
+
+impl Radius {
+    /// `Look::corner_radius` at the designed shape.
+    pub const DEFAULT_SCALE: u8 = 100;
+    /// The roundest `Look::corner_radius` the settings offer.
+    pub const MAX_SCALE: u8 = 150;
+
+    const fn base(self) -> f32 {
+        match self {
+            Self::Sheet => 18.,
+            Self::Card => 14.,
+            Self::Control => 9.,
+            Self::Chip => 5.,
+        }
+    }
+}
 pub const GUTTER: f32 = 10.;
 /// The user dock and the composer share this height and sit on one line
 /// across the window, as they do in other chat apps.
@@ -342,27 +372,26 @@ impl Tokens {
         self.look.palette == Palette::Lemon
     }
 
-    /// Returns `px(radius)` when `rounded_edges` is on, or `px(0.)` when off.
-    /// Used for chat embeds, photos, and attachments; app chrome keeps its
-    /// rounding via `sheet_radius`, `card_radius`, and `control_radius`.
-    pub fn radius(&self, radius: f32) -> Pixels {
-        if self.look.rounded_edges {
-            px(radius)
-        } else {
-            px(0.)
-        }
+    /// The one knob every box corner scales by: 0 is square, 1 is the
+    /// designed shape.
+    fn roundness(&self) -> f32 {
+        f32::from(self.look.corner_radius) / f32::from(Radius::DEFAULT_SCALE)
     }
 
-    pub fn sheet_radius(&self) -> Pixels {
-        px(SHEET_RADIUS)
+    pub fn radius(&self, role: Radius) -> Pixels {
+        px(role.base() * self.roundness())
     }
 
-    pub fn card_radius(&self) -> Pixels {
-        px(CARD_RADIUS)
+    /// The corner of a shell that wraps a `role` shape across `pad` of
+    /// padding, so the two curves stay concentric.
+    pub fn radius_around(&self, role: Radius, pad: f32) -> Pixels {
+        px((role.base() + pad) * self.roundness())
     }
 
-    pub fn control_radius(&self) -> Pixels {
-        px(CONTROL_RADIUS)
+    /// The corner of a shape nested `pad` inside a `role` shell, so the two
+    /// curves stay concentric.
+    pub fn radius_within(&self, role: Radius, pad: f32) -> Pixels {
+        px((role.base() - pad).max(0.) * self.roundness())
     }
 
     /// The top-edge highlight every piece of glass gets, so it reads as a
@@ -641,5 +670,37 @@ fn shadow(x: f32, y: f32, blur: f32, spread: f32, alpha: f32) -> BoxShadow {
         blur_radius: px(blur),
         spread_radius: px(spread),
         inset: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tokens(corner_radius: u8) -> Tokens {
+        Tokens::new(Look {
+            palette: Palette::Dark(DarkTheme::default()),
+            glass: false,
+            corner_radius,
+            avatar_shape: AvatarShape::default(),
+        })
+    }
+
+    #[test]
+    fn corner_radius_scales_every_role_from_square_to_rounder() {
+        assert_eq!(tokens(0).radius(Radius::Card), px(0.));
+        assert_eq!(tokens(0).radius_around(Radius::Control, 3.), px(0.));
+        assert_eq!(tokens(100).radius(Radius::Control), px(9.));
+        assert_eq!(tokens(150).radius(Radius::Sheet), px(27.));
+    }
+
+    #[test]
+    fn nested_corners_stay_concentric_at_any_scale() {
+        for scale in [50, 100, 150] {
+            let t = tokens(scale);
+            let k = f32::from(scale) / 100.;
+            assert_eq!(t.radius_around(Radius::Control, 3.), px((9. + 3.) * k));
+            assert_eq!(t.radius_within(Radius::Chip, 3.), px((5. - 3.) * k));
+        }
     }
 }

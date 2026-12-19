@@ -7,7 +7,7 @@ use gpui_kit::*;
 
 use crate::design::glide::Glide;
 use crate::design::surface::Tip as _;
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 
 pub struct Segmented<T: 'static> {
     id: &'static str,
@@ -51,7 +51,7 @@ impl<T: Copy + PartialEq + 'static> Segmented<T> {
     ) -> Div {
         let t = Tokens::get(cx);
         let (ink, muted, faint) = (t.ink, t.ink_muted, t.ink_faint);
-        let seg_r = px(CONTROL_RADIUS - 1.);
+        let seg_r = t.radius(Radius::Control);
         let Self {
             id,
             options,
@@ -64,7 +64,7 @@ impl<T: Copy + PartialEq + 'static> Segmented<T> {
         let track = h_flex()
             .p(px(3.))
             .gap(px(2.))
-            .rounded(px(CONTROL_RADIUS + 2.))
+            .rounded(t.radius_around(Radius::Control, 3.))
             .bg(t.well)
             .shadow(vec![t.edge()])
             .when(stretch, |track| track.w_full());

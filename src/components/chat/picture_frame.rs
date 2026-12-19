@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use super::picture::Picture;
 use crate::components::context_menu::image_menu;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 
 pub type ImagePreviewHandler = Rc<dyn Fn(ImagePreview, &mut App)>;
 
@@ -20,7 +20,7 @@ pub struct PictureFrame {
     id: ElementId,
     picture: Picture,
     playing: bool,
-    radius: Pixels,
+    radius: Option<Pixels>,
     on_preview: Option<ImagePreviewHandler>,
     message_text: Option<SharedString>,
 }
@@ -31,7 +31,7 @@ impl PictureFrame {
             id: id.into(),
             picture,
             playing: false,
-            radius: px(12.),
+            radius: None,
             on_preview: None,
             message_text: None,
         }
@@ -43,7 +43,7 @@ impl PictureFrame {
     }
 
     pub fn radius(mut self, radius: Pixels) -> Self {
-        self.radius = radius;
+        self.radius = Some(radius);
         self
     }
 
@@ -69,11 +69,7 @@ impl RenderOnce for PictureFrame {
         } = self.picture;
         let t = Tokens::get(cx);
         let (muted, well) = (t.ink_muted, t.well);
-        let radius = if t.look.rounded_edges {
-            self.radius
-        } else {
-            px(0.)
-        };
+        let radius = self.radius.unwrap_or_else(|| t.radius(Radius::Card));
         // `overflow_hidden` clips to a rectangle, so the image rounds itself.
         let frame = move |url: SharedString| {
             img(url)

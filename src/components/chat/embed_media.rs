@@ -5,7 +5,7 @@ use super::clip_frame::ClipFrame;
 use super::embed::CardMedia;
 use super::external_video::ExternalVideo;
 use super::picture_frame::{ImagePreviewHandler, PictureFrame};
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 
 /// Matches the 2px the gallery cells leave between them.
 const GAP: Pixels = px(2.);
@@ -54,7 +54,7 @@ impl RenderOnce for EmbedMedia {
             .flex_none()
             .overflow_hidden()
             .child(content)
-            .child(corners(t.radius(CONTROL_RADIUS), t.bar()))
+            .child(corners(t.radius(Radius::Control), t.bar()))
     }
 }
 

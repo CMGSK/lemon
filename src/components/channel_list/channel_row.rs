@@ -7,7 +7,7 @@ use crate::components::context_menu::channel_menu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::{ClickHandler, HoverHandler};
 use crate::design::glide::Glide;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 
 #[derive(IntoElement)]
 pub struct ChannelRow {
@@ -63,7 +63,7 @@ impl RenderOnce for ChannelRow {
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(t.control_radius())
+            .rounded(t.radius(Radius::Control))
             .text_color(t.ink_muted)
             .map(|row| match &self.selected {
                 Some(glide) => row.relative().text_color(ink).child(glide.mark()),

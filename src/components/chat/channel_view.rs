@@ -5,9 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::motion::{Transition, transition};
-use gpui_kit::component::{
-    Sizable as _, h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex,
-};
+use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -15,6 +13,7 @@ use super::channel_welcome::ChannelWelcome;
 use super::composer::{Composer, Submit};
 pub use super::composer::{LemonWish, Typed};
 use super::day_divider::DayDivider;
+use super::history_pill::HistoryPill;
 use super::mention_completion::{MentionCompletion, MentionContext};
 use super::mention_query::MAX_MEMBERS;
 use super::message_row::MessageRow;
@@ -33,7 +32,7 @@ use crate::guild_roles::GuildRoles;
 use crate::prefetch;
 
 pub const PAGE_SIZE: usize = 50;
-const PREFETCH_ROWS: usize = 15;
+const PREFETCH_ROWS: usize = 40;
 const LIST_OVERDRAW: Pixels = px(400.);
 const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
 /// Brief hover-intent delay before starting GIF / looping clip playback so
@@ -51,6 +50,7 @@ pub struct ChannelView {
     scroller: ListState,
     scrolled_up: bool,
     jump_button: Entity<JumpButton>,
+    history_pill: Entity<HistoryPill>,
     composer: Entity<Composer>,
     history: History,
     /// Isolated leaf views for rows that animate on hover (animated avatar,
@@ -268,6 +268,7 @@ impl ChannelView {
             shown: false,
             channel: jump_channel,
         });
+        let history_pill = cx.new(|_| HistoryPill::new());
         let composer =
             cx.new(|cx| Composer::new(format!("Message #{}", channel.name), limits, window, cx));
 
@@ -294,6 +295,7 @@ impl ChannelView {
             scroller,
             scrolled_up: false,
             jump_button,
+            history_pill,
             composer,
             history: History::Idle,
             animated_rows: RefCell::new(HashMap::new()),
@@ -342,7 +344,11 @@ impl ChannelView {
     fn load(&mut self, page: prefetch::Pending<Vec<api::Message>>, cx: &mut Context<Self>) {
         if let Some(request) = prefetch::deliver(self, page, cx, Self::take_page) {
             self.history = History::Loading { _request: request };
-            cx.notify();
+            if self.timeline.is_empty() {
+                cx.notify();
+            } else {
+                self.sync_history_pill(cx);
+            }
         }
     }
 
@@ -367,6 +373,7 @@ impl ChannelView {
             }
             Err(error) => History::Failed(error),
         };
+        self.sync_history_pill(cx);
         cx.notify();
     }
 
@@ -429,6 +436,7 @@ impl ChannelView {
                 self.scroller.reset(count);
                 self.scroller.set_follow_mode(FollowMode::Tail);
                 self.set_scrolled_up(false, cx);
+                self.sync_history_pill(cx);
                 cx.notify();
             }
         }
@@ -552,6 +560,16 @@ impl ChannelView {
         });
     }
 
+    /// Shows the loading pill only while older history is on its way and the
+    /// oldest row is in view, which prefetching ahead makes rare.
+    fn sync_history_pill(&self, cx: &mut App) {
+        let shown = matches!(self.history, History::Loading { .. })
+            && !self.timeline.is_empty()
+            && self.scroller.logical_scroll_top().item_ix == 0;
+        self.history_pill
+            .update(cx, |pill, cx| pill.set_shown(shown, cx));
+    }
+
     fn set_scrolled_up(&mut self, up: bool, cx: &mut App) {
         if up != self.scrolled_up {
             self.scrolled_up = up;
@@ -563,6 +581,7 @@ impl ChannelView {
         if self.scroller.logical_scroll_top().item_ix < PREFETCH_ROWS {
             self.load_older(cx);
         }
+        self.sync_history_pill(cx);
         // Only update the isolated `JumpButton` leaf entity so crossing the
         // bottom threshold never re-renders `ChannelView`.
         let up = self.is_scrolled_up();
@@ -808,14 +827,8 @@ impl ChannelView {
             return None;
         }
         let content = match &self.history {
-            History::Loading { .. } => h_flex()
-                .gap_2()
-                .text_xs()
-                .child(Spinner::new().xsmall())
-                .child("Loading older messages…")
-                .into_any_element(),
             History::Failed(error) => self.render_history_error(error.clone(), cx),
-            History::Idle | History::Complete => return None,
+            History::Loading { .. } | History::Idle | History::Complete => return None,
         };
         Some(
             h_flex()
@@ -829,7 +842,7 @@ impl ChannelView {
                         .occlude()
                         .px_3()
                         .py_1()
-                        .rounded(px(999.))
+                        .rounded_full()
                         .bg(Tokens::get(cx).raised)
                         .shadow(Tokens::get(cx).float_shadow())
                         .text_color(Tokens::get(cx).ink_muted)
@@ -884,7 +897,8 @@ impl Render for ChannelView {
                     .min_h_0()
                     .drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(0.6))
                     .child(self.render_messages(window, cx))
-                    .children(self.render_history_banner(cx)),
+                    .children(self.render_history_banner(cx))
+                    .child(self.history_pill.clone()),
             )
             .child(self.composer.clone())
     }

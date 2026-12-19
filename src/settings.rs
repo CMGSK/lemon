@@ -8,7 +8,7 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
 use crate::design::{
     self,
-    tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette},
+    tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius},
 };
 use crate::voice::StreamQuality;
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
@@ -46,9 +46,10 @@ pub(crate) struct Settings {
     /// composer. It wins over the themes above and glass until a theme is
     /// picked again or "make lemonade" pours it out.
     pub(crate) lemon: bool,
-    /// Rounds embeds, photos, and attachments in chat. Off, their edges are square.
-    pub(crate) rounded_edges: bool,
-    /// Masks user avatars as square, squircle, or circle, independent of `rounded_edges`.
+    /// Scales every box corner, in percent of the designed radius: 0 is
+    /// square, 100 the default. See [`Radius`](crate::design::tokens::Radius).
+    pub(crate) corner_radius: u8,
+    /// Masks user avatars as square, squircle, or circle, independent of `corner_radius`.
     pub(crate) avatar_shape: AvatarShape,
     /// Glides smoothly on discrete mouse-wheel ticks. Off, scrolling snaps immediately.
     pub(crate) smooth_scroll: bool,
@@ -162,7 +163,7 @@ impl Settings {
         Look {
             palette,
             glass: self.glass && !self.lemon,
-            rounded_edges: self.rounded_edges,
+            corner_radius: self.corner_radius.min(Radius::MAX_SCALE),
             avatar_shape: self.avatar_shape,
         }
     }
@@ -208,7 +209,7 @@ impl Default for Settings {
             active_light_custom: None,
             lemon: false,
             glass: true,
-            rounded_edges: true,
+            corner_radius: Radius::DEFAULT_SCALE,
             avatar_shape: AvatarShape::default(),
             smooth_scroll: true,
             animations: true,

@@ -18,7 +18,7 @@ use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::user_avatar::UserAvatar;
 use crate::components::{ClickHandler, HoverHandler};
 use crate::design::button;
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 
 /// The avatar, and the gutter follow-ups keep free under it.
 const AVATAR: f32 = 38.;
@@ -297,7 +297,7 @@ fn render_file(
         .gap(px(10.))
         .px(px(12.))
         .py(px(9.))
-        .rounded(t.radius(CONTROL_RADIUS + 3.))
+        .rounded(t.radius(Radius::Control))
         .bg(t.well)
         .shadow(vec![t.edge()])
         .child(Icon::new(IconName::File).text_color(t.ink_faint))

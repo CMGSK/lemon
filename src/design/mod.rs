@@ -20,7 +20,7 @@ use gpui_kit::base::{ScrollbarEntrance, ScrollbarMode, ScrollbarMotion};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, WindowBackgroundAppearance, px};
 
-use tokens::{Look, Mode, Palette, Tokens, WINDOW_RADIUS};
+use tokens::{Look, Mode, Palette, Radius, Tokens, WINDOW_RADIUS};
 
 /// How long scrollbars stay visible after scrolling stops before fading out.
 const SCROLLBAR_IDLE: Duration = Duration::from_millis(900);
@@ -44,8 +44,11 @@ pub fn install(look: Look, cx: &mut App) {
         theme.font_family = crate::fonts::sans(look.palette == Palette::Lemon).into();
         theme.focus_ring = false;
         theme.shadow = false;
-        theme.radius = tokens.control_radius();
-        theme.radius_lg = tokens.card_radius();
+        // The library squares its pills (slider track and thumb) whenever this
+        // is zero, so square mode keeps it a hair above zero: boxes still read
+        // square and pills stay round.
+        theme.radius = tokens.radius(Radius::Control).max(px(0.01));
+        theme.radius_lg = tokens.radius(Radius::Card);
         theme.window_radius = px(WINDOW_RADIUS);
         theme.scrollbar_mode = ScrollbarMode::Scrolling;
         let opaque = |color: Hsla| Hsla { a: 1., ..color };

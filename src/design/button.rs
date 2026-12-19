@@ -5,10 +5,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, spinner::Spinner};
 use gpui_kit::*;
 
 use crate::design::surface::{capsule, plain_button, press_guard};
-use crate::design::tokens::{CONTROL_RADIUS, Palette, Tokens};
-
-/// Corner radius shared by raised buttons and icon tiles.
-pub const RADIUS: f32 = CONTROL_RADIUS + 1.;
+use crate::design::tokens::{Palette, Radius, Tokens};
 
 /// A raised capsule button with a text label.
 pub fn raised(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
@@ -55,7 +52,7 @@ pub fn primary_busy(
         .gap(px(8.))
         .items_center()
         .justify_center()
-        .rounded(px(RADIUS))
+        .rounded(t.radius(Radius::Control))
         .bg(t.accent)
         .shadow(primary_shadow(t))
         .opacity(0.8)
@@ -101,7 +98,7 @@ pub fn tinted_with_icon(
             .gap(px(6.))
             .items_center()
             .justify_center()
-            .rounded(px(RADIUS))
+            .rounded(t.radius(Radius::Control))
             .bg(fill)
             .shadow(t.capsule_shadow())
             .text_size(px(12.5))
@@ -121,7 +118,7 @@ pub fn icon_tile(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful
     let (hover_bg, ink) = (t.capsule.blend(t.hover), t.ink);
     capsule(plain_button(id, icon, cx), cx)
         .flex_none()
-        .rounded(px(RADIUS))
+        .rounded(t.radius(Radius::Control))
         .hover(move |s| s.bg(hover_bg).text_color(ink))
 }
 
@@ -135,7 +132,7 @@ fn raised_shell(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
             .h(px(30.))
             .items_center()
             .justify_center()
-            .rounded(px(RADIUS))
+            .rounded(t.radius(Radius::Control))
             .text_size(px(12.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(ink)
@@ -155,7 +152,7 @@ fn primary_shell(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
             .h(px(30.))
             .items_center()
             .justify_center()
-            .rounded(px(RADIUS))
+            .rounded(t.radius(Radius::Control))
             .bg(t.accent)
             .shadow(primary_shadow(t))
             .text_size(px(12.5))

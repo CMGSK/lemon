@@ -3338,12 +3338,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui-scroll"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9dbd1ce65c5c4725b97c65fc2b5cf9a8682cc4000ae314fee007b938bde9441"
-
-[[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4788,7 +4782,6 @@ dependencies = [
  "fontdb 0.23.0",
  "futures",
  "gpui-kit",
- "gpui-scroll",
  "gstreamer",
  "gstreamer-allocators",
  "gstreamer-app",

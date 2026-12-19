@@ -6,7 +6,7 @@ use gpui_kit::*;
 use crate::components::share_settings_menu;
 use crate::components::stream_volume::StreamVolume;
 use crate::design::surface::{Tip as _, plain_button, raised};
-use crate::design::tokens::{BAR_HEIGHT, GUTTER, Tokens};
+use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 use crate::voice::{CallState, Sharing, VoiceCall};
 
 pub fn bar(call: &Entity<VoiceCall>, stream_volume: &Entity<StreamVolume>, cx: &App) -> Div {
@@ -77,7 +77,7 @@ fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Sta
     let (hover, ink, well) = (t.hover, t.ink, t.well);
     let button = plain_button(id, icon, cx)
         .size(px(36.))
-        .rounded(t.control_radius());
+        .rounded(t.radius(Radius::Control));
     match lit {
         Some(color) => button
             .bg(color.opacity(0.16))
@@ -169,7 +169,7 @@ fn leave_button(call: &Entity<VoiceCall>, cx: &App) -> impl IntoElement {
     plain_button("leave-voice", IconName::PhoneOff, cx)
         .w(px(48.))
         .h(px(36.))
-        .rounded(t.control_radius())
+        .rounded(t.radius(Radius::Control))
         .bg(t.danger)
         .text_color(white())
         .hover(|s| s.opacity(0.88))

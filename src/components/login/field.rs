@@ -8,7 +8,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 
 const ROW_HEIGHT: f32 = 44.;
 
@@ -19,7 +19,7 @@ pub(super) fn group(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div
         .flex()
         .flex_col()
         .w_full()
-        .rounded(t.card_radius())
+        .rounded(t.radius(Radius::Card))
         .overflow_hidden()
         .bg(t.well)
         .shadow(vec![t.edge()])

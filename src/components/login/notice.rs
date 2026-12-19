@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 
 pub(super) fn notice(message: SharedString, cx: &App) -> Div {
     let t = Tokens::get(cx);
@@ -15,7 +15,7 @@ pub(super) fn notice(message: SharedString, cx: &App) -> Div {
         .gap(px(10.))
         .px(px(12.))
         .py(px(10.))
-        .rounded(px(t.control_radius().as_f32() + 3.))
+        .rounded(t.radius(Radius::Control))
         .bg(t.danger.opacity(0.14))
         .text_sm()
         .text_color(t.ink)

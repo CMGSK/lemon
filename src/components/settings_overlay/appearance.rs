@@ -1,14 +1,40 @@
 use gpui_kit::*;
 
 use super::layout::{matches_query, row, section};
+use super::slider_field::{SliderSpec, slider_field};
 use super::theme_families::families;
 use super::theme_picker::ThemePicker;
 use crate::design::segmented::segmented;
 use crate::design::switch::toggle_switch;
-use crate::design::tokens::AvatarShape;
+use crate::design::tokens::{AvatarShape, Radius};
 use crate::settings::{AppSettings, ThemeChoice};
 
-pub(super) fn sections(query: &str, picker: &Entity<ThemePicker>, cx: &App) -> Vec<AnyElement> {
+pub(super) fn sections(
+    query: &str,
+    picker: &Entity<ThemePicker>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    // Built first: the slider needs `cx` mutably, the rows below borrow it.
+    let corners = matches_query(
+        query,
+        &[
+            "appearance",
+            "corner",
+            "corners",
+            "radius",
+            "rounded",
+            "roundness",
+            "edges",
+            "square",
+            "panels",
+            "buttons",
+            "cards",
+            "embeds",
+            "media",
+        ],
+    )
+    .then(|| corner_radius(window, cx));
     let settings = AppSettings::get(cx);
     let mut out = Vec::new();
 
@@ -76,37 +102,8 @@ pub(super) fn sections(query: &str, picker: &Entity<ThemePicker>, cx: &App) -> V
         );
     }
 
-    if matches_query(
-        query,
-        &[
-            "appearance",
-            "rounded",
-            "edges",
-            "corners",
-            "square",
-            "embeds",
-            "photos",
-            "images",
-            "media",
-        ],
-    ) {
-        let rounded = toggle_switch(
-            "settings-rounded-edges",
-            settings.rounded_edges,
-            cx,
-            |enabled, _, cx| {
-                AppSettings::update(cx, |s| s.rounded_edges = enabled);
-            },
-        );
-        look_rows.push(
-            row(
-                "Rounded edges",
-                Some("Round corners on embeds, photos, and attachments in chat. Off, their edges are square."),
-                rounded,
-                cx,
-            )
-            .into_any_element(),
-        );
+    if let Some(corners) = corners {
+        look_rows.push(corners);
     }
 
     if matches_query(
@@ -138,7 +135,7 @@ pub(super) fn sections(query: &str, picker: &Entity<ThemePicker>, cx: &App) -> V
         look_rows.push(
             row(
                 "Avatar shape",
-                Some("Choose how user avatars are framed, independent of rounded edges."),
+                Some("Choose how user avatars are framed, independent of corner radius."),
                 shape,
                 cx,
             )
@@ -245,4 +242,27 @@ pub(super) fn sections(query: &str, picker: &Entity<ThemePicker>, cx: &App) -> V
     }
 
     out
+}
+
+fn corner_radius(window: &mut Window, cx: &mut App) -> AnyElement {
+    let label = "Corner radius";
+    let control = slider_field(
+        SliderSpec {
+            key: "settings-corner-radius",
+            label: label.into(),
+            max: Radius::MAX_SCALE,
+            default: Radius::DEFAULT_SCALE,
+        },
+        |cx| AppSettings::get(cx).corner_radius,
+        |percent, cx| AppSettings::update(cx, |s| s.corner_radius = percent),
+        window,
+        cx,
+    );
+    row(
+        label,
+        Some("How round panels, cards, buttons, and chat media are. 0% is square. Switches, sliders, and avatars keep their shape."),
+        control,
+        cx,
+    )
+    .into_any_element()
 }

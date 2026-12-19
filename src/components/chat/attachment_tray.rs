@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::tray_physics::{Pose, TILE};
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 
 /// The tray's bounds from the last paint, to place a drop in tray space.
 pub(super) type TrayBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -63,7 +63,7 @@ fn drop_well(well: Well, cx: &App) -> Div {
                 .items_center()
                 .justify_center()
                 .size(px(TILE))
-                .rounded(t.radius(8.))
+                .rounded(t.radius(Radius::Control))
                 .border_2()
                 .border_dashed()
                 .border_color(t.accent.opacity(0.7))
@@ -91,7 +91,7 @@ fn render_tile(tile: Tile, cx: &App) -> Stateful<Div> {
         height,
         opacity,
     } = tile.pose;
-    let radius = t.radius(8.);
+    let radius = t.radius(Radius::Control);
     div()
         .id(("draft-attachment", id))
         .absolute()

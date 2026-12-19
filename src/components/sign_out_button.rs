@@ -1,10 +1,9 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::design::button;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 
 pub(crate) struct SignOutRequested;
 
@@ -40,37 +39,48 @@ impl SignOutButton {
 
 impl Render for SignOutButton {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let danger = Tokens::get(cx).danger;
+        let t = Tokens::get(cx);
+        let danger = t.danger;
         let label = if self.pending {
             "Signing out…"
         } else {
             "Sign out"
         };
         v_flex()
-            .items_end()
             .gap_1()
             .child(
-                button::tinted_with_icon("settings-sign-out", IconName::LogOut, label, danger, cx)
+                h_flex()
+                    .id("settings-sign-out")
                     .track_focus(&self.focus)
-                    .h(px(32.))
-                    .px(px(12.))
-                    .text_size(px(13.))
-                    .when(self.pending, |button| button.opacity(0.55))
-                    .when(!self.pending, |button| {
-                        button.on_click(cx.listener(|this, _, _, cx| {
-                            if !this.pending {
-                                this.pending = true;
-                                this.error = None;
-                                cx.emit(SignOutRequested);
-                                cx.notify();
-                            }
-                        }))
+                    .h(px(34.))
+                    .px(px(10.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(t.radius(Radius::Control))
+                    .text_size(px(13.5))
+                    .text_color(danger)
+                    .child(Icon::new(IconName::LogOut).size(px(15.)).flex_none())
+                    .child(label)
+                    .when(self.pending, |row| row.opacity(0.55))
+                    .when(!self.pending, |row| {
+                        row.cursor_pointer()
+                            .hover(move |s| s.bg(danger.opacity(0.1)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !this.pending {
+                                    this.pending = true;
+                                    this.error = None;
+                                    cx.emit(SignOutRequested);
+                                    cx.notify();
+                                }
+                            }))
                     }),
             )
-            .children(
-                self.error
-                    .as_ref()
-                    .map(|error| div().text_xs().text_color(danger).child(error.clone())),
-            )
+            .children(self.error.as_ref().map(|error| {
+                div()
+                    .px(px(10.))
+                    .text_xs()
+                    .text_color(danger)
+                    .child(error.clone())
+            }))
     }
 }

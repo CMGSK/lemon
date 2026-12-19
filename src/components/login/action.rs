@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use crate::design::button;
 use crate::design::surface::press_guard;
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 
 /// The form's one main action, full width. While `busy` it shows a spinner
 /// beside the label and stops reacting to the pointer.
@@ -23,7 +23,7 @@ pub(super) fn primary(
     };
     btn.w_full()
         .h(px(40.))
-        .rounded(px(CONTROL_RADIUS + 2.))
+        .rounded(Tokens::get(cx).radius(Radius::Control))
         .text_size(px(14.))
 }
 
@@ -32,7 +32,7 @@ pub(super) fn segment(id: &'static str, label: &'static str, cx: &App) -> Statef
     button::raised(id, label, cx)
         .h(px(28.))
         .px(px(12.))
-        .rounded(px(CONTROL_RADIUS - 1.))
+        .rounded(Tokens::get(cx).radius(Radius::Control))
         .text_size(px(13.))
 }
 
@@ -46,7 +46,7 @@ pub(super) fn link(id: &'static str, label: &'static str, cx: &App) -> Stateful<
             .self_center()
             .px(px(10.))
             .py(px(6.))
-            .rounded(t.control_radius())
+            .rounded(t.radius(Radius::Control))
             .text_sm()
             .text_color(t.ink_muted)
             .cursor_pointer()

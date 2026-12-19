@@ -20,7 +20,7 @@ use crate::components::profile_trigger::ProfileRequested;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
 use crate::design::surface::raised;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::markup::inline;
 use crate::prefetch;
@@ -147,7 +147,7 @@ impl ProfileCard {
 
     fn render_header(&self, cx: &App) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let card_r = t.card_radius();
+        let card_r = t.radius(Radius::Card);
         let cutout = Hsla { a: 1., ..t.raised };
         let color = match &self.profile {
             Loadable::Loaded(profile) => profile.color(),
@@ -248,9 +248,13 @@ impl ProfileCard {
                     Skeleton::new()
                         .w_24()
                         .h(px(14.))
-                        .rounded(t.control_radius()),
+                        .rounded(t.radius(Radius::Control)),
                 )
-                .child(Skeleton::new().h(px(14.)).rounded(t.control_radius()))
+                .child(
+                    Skeleton::new()
+                        .h(px(14.))
+                        .rounded(t.radius(Radius::Control)),
+                )
                 .into_any_element(),
             Loadable::Failed(error) => div()
                 .text_size(px(13.))
@@ -305,7 +309,8 @@ impl ProfileCard {
 
     fn render_roles(&self, member: &ProfileMember, cx: &App) -> Option<AnyElement> {
         let t = Tokens::get(cx);
-        let (well, ink, muted, edge, pill_r) = (t.well, t.ink, t.ink_muted, t.edge(), px(6.));
+        let (well, ink, muted, edge, pill_r) =
+            (t.well, t.ink, t.ink_muted, t.edge(), t.radius(Radius::Chip));
         let roles = self.roles.read(cx).roles();
         let mut roles: Vec<&GuildRole> =
             member.roles.iter().filter_map(|id| roles.get(id)).collect();
@@ -407,7 +412,7 @@ fn section(title: &'static str, cx: &App) -> Div {
     )
 }
 
-fn date_label(date: Timestamp) -> SharedString {
+pub(super) fn date_label(date: Timestamp) -> SharedString {
     date.to_zoned_datetime(TimeZone::system())
         .strftime("%b %-d, %Y")
         .to_string()

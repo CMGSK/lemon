@@ -21,6 +21,9 @@ pub struct Player {
     signals: UnboundedSender<Signal>,
     sound: Sound,
     seeking: Seeking,
+    /// Cleared once the GPU scaler refused this clip, so it reopens and
+    /// stays on the CPU.
+    gpu: bool,
 }
 
 /// Seeks run one at a time. A drag asks for many, so only the newest waits
@@ -44,6 +47,7 @@ impl Player {
             signals,
             sound,
             seeking: Seeking::default(),
+            gpu: true,
         };
         (player, receiver)
     }
@@ -146,6 +150,18 @@ impl Player {
         }
     }
 
+    /// The GPU scaler refused this clip: reopen it on the CPU, keeping its
+    /// state, so it plays instead of failing.
+    pub fn fall_back_to_cpu(&mut self) {
+        if !self.gpu || matches!(self.state, PlayerState::Failed(_)) {
+            return;
+        }
+        self.gpu = false;
+        self.pipeline = None;
+        self.seeking = Seeking::default();
+        self.open();
+    }
+
     pub fn frames(&self) -> Arc<FrameSlot> {
         self.frames.clone()
     }
@@ -172,8 +188,9 @@ impl Player {
         };
         let frames = self.frames.clone();
         let signals = self.signals.clone();
+        let gpu = self.gpu;
         crate::runtime::RUNTIME.spawn_blocking(move || {
-            let result = Pipeline::open(&uri, &options, frames, signals.clone());
+            let result = Pipeline::open(&uri, &options, gpu, frames, signals.clone());
             let _ = signals.unbounded_send(Signal::Opened { result, size });
         });
     }
@@ -184,6 +201,11 @@ impl Player {
         match result {
             Ok(pipeline) => {
                 if matches!(self.state, PlayerState::Failed(_)) {
+                    return;
+                }
+                // Opened on the GPU before it refused the clip; the CPU one
+                // is on its way.
+                if !self.gpu && pipeline.on_gpu() {
                     return;
                 }
                 pipeline.set_gain(self.sound.gain());

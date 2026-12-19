@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use crate::components::emoji_text::EmojiText;
 use crate::design::surface::press_guard;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 use crate::design::window_chrome::drag_region;
 
 #[derive(IntoElement)]
@@ -45,7 +45,7 @@ pub fn tool_button(id: impl Into<ElementId>, icon: IconName, on: bool, cx: &App)
             .items_center()
             .justify_center()
             .size(px(34.))
-            .rounded(t.control_radius())
+            .rounded(t.radius(Radius::Control))
             .text_color(t.ink_muted)
             .cursor_pointer()
             .active(|s| s.opacity(0.75))

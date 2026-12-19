@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::surface::{Tip as _, plain_button, raised};
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 use crate::voice::stats::{StreamStats, VideoStats};
 use crate::voice::types::TrackSid;
 
@@ -243,7 +243,7 @@ pub fn badge(
         .gap(px(5.))
         .px(px(8.))
         .py(px(4.))
-        .rounded(t.control_radius())
+        .rounded(t.radius(Radius::Control))
         .bg(t.raised.opacity(if active { 0.96 } else { 0.86 }))
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
@@ -294,10 +294,11 @@ pub fn panel(
     let audio = stats.and_then(|s| s.audio.as_ref());
     let connection = stats.and_then(|s| s.connection.as_ref());
 
+    let chip_r = t.radius(Radius::Chip);
     // Header pills: hardware decode + zero-copy output + codec.
     let hw_pill = video.and_then(|v| v.hardware).map(|hw| {
         let (label, color) = if hw { ("GPU", online) } else { ("CPU", idle) };
-        status_pill(label, color)
+        status_pill(label, color, chip_r)
     });
     let mem_pill = video.and_then(|v| v.dmabuf).map(|dmabuf| {
         let (label, color) = if dmabuf {
@@ -305,13 +306,13 @@ pub fn panel(
         } else {
             ("SYS MEM", idle)
         };
-        status_pill(label, color)
+        status_pill(label, color, chip_r)
     });
     let codec_pill = video.and_then(|v| v.codec.as_deref()).map(|_| {
         div()
             .px(px(6.))
             .py(px(2.))
-            .rounded(px(5.))
+            .rounded(t.radius(Radius::Chip))
             .bg(well)
             .shadow(vec![t.edge()])
             .text_size(px(10.))
@@ -538,7 +539,7 @@ pub fn panel(
                             plain_button("stats-close", IconName::Close, cx)
                                 .ml(px(2.))
                                 .size(px(22.))
-                                .rounded(px(6.))
+                                .rounded(t.radius(Radius::Chip))
                                 .hover(move |s| s.bg(hover).text_color(ink))
                                 .tip("Close")
                                 .on_click(on_close)
@@ -600,11 +601,11 @@ pub fn panel(
         .child(SmoothScroll::new("stats-for-nerds-smooth", scroll, body))
 }
 
-fn status_pill(label: &'static str, color: Hsla) -> Div {
+fn status_pill(label: &'static str, color: Hsla, radius: Pixels) -> Div {
     div()
         .px(px(6.))
         .py(px(2.))
-        .rounded(px(5.))
+        .rounded(radius)
         .bg(color.opacity(0.16))
         .text_size(px(10.))
         .font_weight(FontWeight::BOLD)
@@ -663,7 +664,7 @@ fn card(cx: &App) -> Div {
         .min_w_0()
         .p(px(10.))
         .gap(px(6.))
-        .rounded(t.control_radius())
+        .rounded(t.radius(Radius::Control))
         .bg(t.well)
         .shadow(vec![t.edge()])
 }
@@ -737,7 +738,7 @@ fn counter_chip(
         .px(px(9.))
         .py(px(7.))
         .gap(px(2.))
-        .rounded(t.control_radius())
+        .rounded(t.radius(Radius::Control))
         .bg(t.well)
         .shadow(vec![t.edge()])
         .child(

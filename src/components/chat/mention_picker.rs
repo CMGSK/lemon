@@ -9,7 +9,7 @@ use super::mention_target::MentionTarget;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::surface::{capsule, raised};
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -48,7 +48,7 @@ impl RenderOnce for MentionPicker {
             t.hairline,
             Hsla { a: 1., ..t.raised },
         );
-        let row_r = t.control_radius();
+        let row_r = t.radius(Radius::Control);
         let heading = heading(&self.suggestions);
         let sections: Vec<_> = self
             .suggestions

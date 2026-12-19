@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::design::surface::{Tip as _, plain_button};
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 use crate::voice::VoiceCall;
 
 const WHEEL_STEP: i16 = 5;
@@ -115,7 +115,7 @@ impl Render for StreamVolume {
             cx,
         )
         .size(px(36.))
-        .rounded(t.control_radius())
+        .rounded(t.radius(Radius::Control))
         .map(|btn| {
             if audio.muted {
                 btn.bg(danger.opacity(0.16))

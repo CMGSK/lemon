@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, tooltip::Tooltip};
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 
 /// A floating pane of glass over the window frost: the content sheet and the
 /// inspector.
@@ -13,7 +13,7 @@ pub fn sheet(cx: &App) -> Div {
     let t = Tokens::get(cx);
     div()
         .bg(t.sheet)
-        .rounded(t.sheet_radius())
+        .rounded(t.radius(Radius::Sheet))
         .shadow(t.sheet_shadow())
         .overflow_hidden()
 }
@@ -23,7 +23,7 @@ pub fn raised(cx: &App) -> Div {
     let t = Tokens::get(cx);
     div()
         .bg(t.raised)
-        .rounded(t.card_radius())
+        .rounded(t.radius(Radius::Card))
         .shadow(t.float_shadow())
 }
 
@@ -56,7 +56,7 @@ pub fn plain_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> State
             .items_center()
             .justify_center()
             .size(px(30.))
-            .rounded(t.control_radius())
+            .rounded(t.radius(Radius::Control))
             .text_color(t.ink_muted)
             .cursor_pointer()
             .active(move |s| s.opacity(0.75))

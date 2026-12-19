@@ -24,7 +24,7 @@ use super::tray_physics::Tray;
 use crate::api::{AttachmentLimits, AttachmentUpload};
 use crate::design::button;
 use crate::design::surface::{Tip as _, icon_button, plain_button};
-use crate::design::tokens::{BAR_HEIGHT, GUTTER, Tokens};
+use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 use crate::link_rewrite::rewrite;
 use crate::markup::link;
 use crate::runtime::spawn_request;
@@ -173,7 +173,7 @@ impl Render for AttachmentTray {
                         cx,
                     )
                     .size(px(22.))
-                    .rounded(px(6.))
+                    .rounded(Tokens::get(cx).radius(Radius::Chip))
                     .tip(file.error.clone().unwrap_or_else(|| label.into()));
                     if disabled {
                         btn.opacity(0.5).into_any_element()
@@ -766,7 +766,7 @@ impl Render for Composer {
         }
         let bar = t.bar();
         let (accent, accent_ink) = (t.accent, t.accent_ink);
-        let (card_r, ctrl_r) = (t.card_radius(), t.control_radius());
+        let (card_r, ctrl_r) = (t.radius(Radius::Card), t.radius(Radius::Control));
         let ready = self.filled || !self.attachments.is_empty();
         let input = InputGroup::new("composer-input")
             .rounded(card_r)

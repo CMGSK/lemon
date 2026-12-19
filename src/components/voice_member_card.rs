@@ -13,7 +13,7 @@ use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
 use crate::components::window_focus::WindowFocus;
 use crate::design::button;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{Radius, Tokens};
 use crate::voice::{ParticipantIdentity, SelfView, SpeakingState, StreamPreviews, VoiceCall};
 
 /// Width over height.
@@ -254,7 +254,7 @@ impl VoiceMemberCard {
 impl RenderOnce for VoiceMemberCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let card_r = t.card_radius();
+        let card_r = t.radius(Radius::Card);
         let VoiceMember {
             connection_id,
             author,
@@ -273,7 +273,7 @@ impl RenderOnce for VoiceMemberCard {
             .gap_1()
             .px_2()
             .py(px(3.))
-            .rounded(t.control_radius())
+            .rounded(t.radius(Radius::Control))
             .bg(t.raised.opacity(0.84))
             .text_color(t.ink)
             .shadow(vec![t.edge()])
@@ -379,7 +379,7 @@ fn live_badge(cx: &App) -> Div {
         .justify_center()
         .h(px(18.))
         .px(px(7.))
-        .rounded(px(999.))
+        .rounded_full()
         .bg(t.danger)
         .text_color(white())
         .text_size(px(10.5))

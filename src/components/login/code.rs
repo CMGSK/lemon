@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::design::surface::capsule;
-use crate::design::tokens::{CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 
 pub(super) const DIGITS: usize = 6;
 const BOX_WIDTH: f32 = 44.;
@@ -46,7 +46,7 @@ pub(super) fn boxes(state: &Entity<InputState>, input: Input, window: &Window, c
             .h(px(BOX_HEIGHT))
             // A wider gap splits the code into two threes.
             .when(index == DIGITS / 2, |cell| cell.ml(px(8.)))
-            .rounded(px(CONTROL_RADIUS + 2.))
+            .rounded(t.radius(Radius::Control))
             // The box the next digit goes in is lit like a picked segment.
             .map(|cell| {
                 if current {

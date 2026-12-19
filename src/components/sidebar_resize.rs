@@ -64,7 +64,7 @@ pub(crate) fn grip(cx: &App) -> impl IntoElement {
             div()
                 .w(px(2.))
                 .my(px(24.))
-                .rounded(px(1.))
+                .rounded_full()
                 .group_hover("sidebar-grip", move |s| s.bg(line)),
         )
 }

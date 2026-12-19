@@ -9,7 +9,7 @@ use super::embed::{Byline, Card, Field, Footer, Site};
 use super::embed_media::EmbedMedia;
 use super::picture_frame::{ImagePreviewHandler, PictureFrame};
 use crate::components::emoji_text::EmojiText;
-use crate::design::tokens::{CARD_RADIUS, CONTROL_RADIUS, Tokens};
+use crate::design::tokens::{Radius, Tokens};
 use crate::markup::Block;
 
 const MAX_WIDTH: Pixels = px(432.);
@@ -83,7 +83,7 @@ impl RenderOnce for EmbedCard {
             });
         let thumbnail = card.thumbnail.as_ref().map(|thumbnail| {
             PictureFrame::new("thumbnail", thumbnail.clone())
-                .radius(t.radius(CONTROL_RADIUS))
+                .radius(t.radius(Radius::Control))
                 .playing(self.playing)
                 .on_preview(self.on_preview.clone())
                 .with_message_menu(self.message_text.clone())
@@ -96,7 +96,7 @@ impl RenderOnce for EmbedCard {
             .min_w_0()
             .p(PADDING)
             .gap(px(8.))
-            .rounded(t.radius(CARD_RADIUS))
+            .rounded(t.radius(Radius::Card))
             .bg(t.bar())
             .shadow(t.card_shadow())
             .children(
@@ -157,7 +157,8 @@ fn render_author(author: &Byline, cx: &App) -> impl IntoElement {
         .font_weight(FontWeight::MEDIUM)
         .text_color(Tokens::get(cx).ink_muted)
         .children(author.icon.as_ref().map(|icon| {
-            PictureFrame::new("avatar", icon.clone()).radius(Tokens::get(cx).radius(10.))
+            PictureFrame::new("avatar", icon.clone())
+                .radius(Tokens::get(cx).radius(Radius::Control))
         }))
         .child(
             div()
@@ -252,7 +253,8 @@ fn render_footer(footer: &Footer, cx: &App) -> impl IntoElement {
         .text_size(px(11.5))
         .text_color(faint)
         .children(footer.icon.as_ref().map(|icon| {
-            PictureFrame::new("footer-icon", icon.clone()).radius(Tokens::get(cx).radius(4.))
+            PictureFrame::new("footer-icon", icon.clone())
+                .radius(Tokens::get(cx).radius(Radius::Chip))
         }))
         .child(div().min_w_0().truncate().child(EmojiText::new(text)))
 }
