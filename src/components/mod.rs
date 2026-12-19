@@ -47,6 +47,7 @@ mod stream_stats;
 mod stream_surface;
 mod stream_video;
 mod stream_volume;
+mod unhandled_shortcut;
 pub mod user_avatar;
 mod user_dock;
 mod video_overlay;

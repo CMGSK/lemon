@@ -12,27 +12,16 @@ use gpui_kit::base::{
 };
 use gpui_kit::*;
 
+use crate::components::unhandled_shortcut::pressed_unhandled;
+
 /// Copies the window's text selection on the Copy shortcut while nothing in
 /// the window holds focus. `gpui_kit::base::Root` binds Copy under its own
 /// `"Root"` key context, which GPUI only reaches when a descendant is focused;
 /// clicking in the chat blurs the composer, leaving no focused element.
 pub fn copy_when_unfocused(window: &Window, cx: &mut App) -> Subscription {
-    let window_handle = window.window_handle();
+    let owner = window.window_handle();
     cx.observe_keystrokes(move |event, window, cx| {
-        if event.action.is_some()
-            || !(event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
-            || window.window_handle() != window_handle
-        {
-            return;
-        }
-        let is_copy = cx
-            .key_bindings()
-            .borrow()
-            .bindings_for_action(&Copy)
-            .any(|binding| {
-                binding.match_keystrokes(std::slice::from_ref(&event.keystroke)) == Some(false)
-            });
-        if !is_copy {
+        if !pressed_unhandled(&Copy, event, window, owner, cx) {
             return;
         }
         let text = TextSelection::selected_text(window, cx);

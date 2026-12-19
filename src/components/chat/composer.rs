@@ -336,6 +336,12 @@ impl Composer {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    /// Focuses the input and pastes into it, as Paste does inside it.
+    pub fn paste(&self, window: &mut Window, cx: &mut App) {
+        self.focus(window, cx);
+        window.dispatch_action(Paste.boxed_clone(), cx);
+    }
+
     /// Suggests whom to mention while an `@query` is typed.
     pub fn suggest_mentions(
         &mut self,
@@ -1126,7 +1132,7 @@ mod tests {
 #[cfg(test)]
 mod quote_tests {
     use gpui_kit::base::Root;
-    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{AppContext as _, Entity, Focusable as _, TestAppContext, VisualTestContext};
 
     use super::Composer;
     use crate::api::AttachmentLimits;
@@ -1168,5 +1174,22 @@ mod quote_tests {
         cx.simulate_input("plain");
         cx.simulate_keystrokes("shift-enter");
         assert_eq!(draft(&composer, cx), "> hi\nplain\n");
+    }
+
+    #[gpui_kit::test]
+    fn paste_without_focus_focuses_the_input_and_pastes(cx: &mut TestAppContext) {
+        let (composer, cx) = composer(cx);
+        cx.update(|window, cx| {
+            window.blur(cx);
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("hello".into()));
+            let composer = composer.clone();
+            composer.update(cx, |composer, cx| composer.paste(window, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(draft(&composer, cx), "hello");
+        cx.update(|window, cx| {
+            let focused = composer.read(cx).input.read(cx).focus_handle(cx);
+            assert!(focused.is_focused(window));
+        });
     }
 }

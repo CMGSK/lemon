@@ -1,5 +1,6 @@
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Paste;
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -38,6 +39,7 @@ use crate::components::settings_overlay::{Page, ProfileSource, SettingsDoor, Set
 use crate::components::sidebar_resize::{self, SidebarDrag};
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::stream_pip::{ExpandPip, StreamPip};
+use crate::components::unhandled_shortcut::pressed_unhandled;
 use crate::components::video_overlay::VideoOverlay;
 use crate::components::voice_lobby::{LobbyChannel, VoiceLobby};
 use crate::components::voice_members::VoiceMembers;
@@ -125,7 +127,7 @@ pub struct MainView {
     /// again. Starts with the chat open when the app last closed.
     last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 16],
+    _subscriptions: [Subscription; 17],
 }
 
 enum Pane {
@@ -291,6 +293,7 @@ impl MainView {
                 this.theater_changed(window, cx)
             }),
             cx.observe_global_in::<AppSettings>(window, Self::sync_juice),
+            Self::paste_when_unfocused(window, cx),
         ];
 
         let (gateway, mut events) = Gateway::connect(&auth.session);
@@ -601,6 +604,23 @@ impl MainView {
         let open_drawer = now_chat && self.members_open && self.members.is_some();
         self.member_drawer
             .update(cx, |drawer, cx| drawer.set_open(open_drawer, true, cx));
+    }
+
+    /// Pastes into the shown chat's composer on the Paste shortcut while
+    /// nothing focused takes it, so pasting needs no click in the input first.
+    fn paste_when_unfocused(window: &Window, cx: &mut Context<Self>) -> Subscription {
+        let owner = window.window_handle();
+        cx.observe_keystrokes(move |this, event, window, cx| {
+            if !pressed_unhandled(&Paste, event, window, owner, cx)
+                || this.overlay.is_some()
+                || this.page_cover.is_some()
+            {
+                return;
+            }
+            if let Some(chat) = this.shown_chat() {
+                chat.update(cx, |chat, cx| chat.paste(window, cx));
+            }
+        })
     }
 
     fn shown_chat(&self) -> Option<&Entity<ChannelView>> {

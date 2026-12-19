@@ -269,6 +269,11 @@ impl ChannelView {
         self.composer.read(cx).has_draft(cx)
     }
 
+    pub fn paste(&self, window: &mut Window, cx: &mut App) {
+        self.composer
+            .update(cx, |composer, cx| composer.paste(window, cx));
+    }
+
     pub fn channel_id(&self) -> &ChannelId {
         &self.channel
     }
