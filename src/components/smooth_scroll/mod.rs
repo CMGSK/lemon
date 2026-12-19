@@ -50,9 +50,15 @@ fn claim_scroll(hitbox: HitboxId, cx: &mut App) {
     cx.default_global::<SmoothScrollOwner>().0 = Some(hitbox);
 }
 
-fn owns_scroll(hitbox: HitboxId, cx: &App) -> bool {
+fn claimed_scroll(cx: &App) -> Option<HitboxId> {
     cx.try_global::<SmoothScrollOwner>()
-        .is_some_and(|owner| owner.0 == Some(hitbox))
+        .and_then(|owner| owner.0)
+}
+
+/// Clears the claim once its owner handled the event, so the next event starts
+/// unclaimed.
+fn release_scroll(cx: &mut App) {
+    cx.default_global::<SmoothScrollOwner>().0 = None;
 }
 
 fn max_scroll_extent(handle: &dyn ScrollbarHandle) -> Pixels {
@@ -448,15 +454,27 @@ impl Element for SmoothScroll {
         let handle = self.handle.clone();
         let on_scroll = self.on_scroll.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if phase != DispatchPhase::Capture
-                || !hitbox.should_handle_scroll(window)
-                || !owns_scroll(hitbox, cx)
-            {
+            if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                 return;
             }
             let Some(delta) = vertical_wheel_delta(event.delta) else {
                 return;
             };
+            // A vertical wheel under a wrapper is never left to the wrapped
+            // element: a `List` notifies its view on every wheel event, even
+            // one that can't move it, and that redraw during gpui-fast's hover
+            // freeze hides the hovered row. So the owner takes the event, and
+            // when nothing under the pointer can scroll the innermost wrapper
+            // swallows it.
+            match claimed_scroll(cx) {
+                Some(owner) if owner == hitbox => release_scroll(cx),
+                Some(_) => return,
+                None => {
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+            cx.stop_propagation();
             let max = max_scroll_extent(handle.as_ref()).as_f32();
             if max <= 0.0 {
                 state.borrow_mut().reset();
@@ -475,7 +493,6 @@ impl Element for SmoothScroll {
                     }
                 }
                 WheelOutcome::Immediate(next) => {
-                    cx.stop_propagation();
                     let mut offset = before;
                     offset.y = px(-next);
                     handle.set_offset(offset);
@@ -485,7 +502,6 @@ impl Element for SmoothScroll {
                     }
                 }
                 WheelOutcome::Animate => {
-                    cx.stop_propagation();
                     schedule_tick(state.clone(), handle.clone(), on_scroll.clone(), window);
                 }
             }

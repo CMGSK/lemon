@@ -21,9 +21,9 @@ use crate::design::button;
 use crate::design::tokens::{Radius, Tokens};
 
 /// The avatar, and the gutter follow-ups keep free under it.
-const AVATAR: f32 = 38.;
+const AVATAR: f32 = 36.;
 /// Horizontal content inset inside the full-width row.
-const PAD_X: f32 = 22.;
+const PAD_X: f32 = 16.;
 
 #[derive(IntoElement)]
 pub struct MessageRow {
@@ -43,6 +43,8 @@ pub struct MessageRow {
     mentioned: bool,
     on_retry: Option<ClickHandler>,
     playing: bool,
+    /// Paints the hover state outright, for a row that tracks its own hover.
+    highlighted: bool,
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
     on_profile: Option<ProfileHandler>,
@@ -82,6 +84,7 @@ impl MessageRow {
             mentioned: false,
             on_retry: None,
             playing: false,
+            highlighted: false,
             on_hover: None,
             on_image_preview: None,
             on_profile: None,
@@ -96,6 +99,11 @@ impl MessageRow {
 
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
+        self
+    }
+
+    pub fn highlighted(mut self, highlighted: bool) -> Self {
+        self.highlighted = highlighted;
         self
     }
 
@@ -130,6 +138,7 @@ impl RenderOnce for MessageRow {
         let (ink, faint, muted, danger) = (t.ink, t.ink_faint, t.ink_muted, t.danger);
         let (hover, wash, accent) = (t.hover, t.accent_wash, t.accent);
         let group = self.group.clone();
+        let highlighted = self.highlighted;
 
         let gutter = div().w(px(AVATAR)).flex_none().map(|gutter| {
             if self.continues_group {
@@ -138,7 +147,7 @@ impl RenderOnce for MessageRow {
                     .pt(px(4.))
                     .text_size(px(10.5))
                     .text_color(faint)
-                    .opacity(0.)
+                    .opacity(if highlighted { 1. } else { 0. })
                     .group_hover(group.clone(), |time| time.opacity(1.))
                     .child(self.time.clone());
             }
@@ -161,7 +170,7 @@ impl RenderOnce for MessageRow {
         let header =
             AuthorLine::new(self.author, self.time, self.user_menu).on_profile(self.on_profile);
 
-        let body_text = || div().text_size(px(14.5)).line_height(relative(1.5));
+        let body_text = || div().text_size(px(14.5)).line_height(relative(1.4));
         let body = self.body.map(|body| match body {
             Body::Text(content) => body_text()
                 .text_color(match self.status {
@@ -245,13 +254,17 @@ impl RenderOnce for MessageRow {
             .relative()
             .w_full()
             .items_start()
-            .gap(px(14.))
+            .gap(px(12.))
             .px(px(PAD_X))
-            .py(px(3.))
-            .when(!self.continues_group, |this| this.pt(px(6.)))
+            .py(px(2.))
+            .when(!self.continues_group, |this| this.pt(px(4.)))
             .map(|this| match self.mentioned {
                 true => this
-                    .bg(wash)
+                    .bg(if highlighted {
+                        accent.opacity(0.18)
+                    } else {
+                        wash
+                    })
                     .hover(move |this| this.bg(accent.opacity(0.18)))
                     .child(
                         div()
@@ -262,7 +275,9 @@ impl RenderOnce for MessageRow {
                             .w(px(2.))
                             .bg(accent),
                     ),
-                false => this.hover(move |this| this.bg(hover)),
+                false => this
+                    .when(highlighted, |this| this.bg(hover))
+                    .hover(move |this| this.bg(hover)),
             })
             .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
             .child(gutter)
@@ -270,7 +285,7 @@ impl RenderOnce for MessageRow {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(px(1.))
                     .when(!self.continues_group, |this| this.child(header))
                     .children(body)
                     .children(attachments)
@@ -278,7 +293,7 @@ impl RenderOnce for MessageRow {
                     .children(failure),
             );
         div()
-            .when(!self.continues_group, |this| this.mt(px(12.)))
+            .when(!self.continues_group, |this| this.mt(px(8.)))
             .child(message_menu(row, self.source_text))
     }
 }

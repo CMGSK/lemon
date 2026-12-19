@@ -754,7 +754,8 @@ impl Render for Composer {
             self.tray.read(cx).bounds.set(None);
         }
         let t = Tokens::get(cx);
-        let mut shadow = t.float_shadow();
+        // A filled field inside the sheet, so no frame or lift of its own.
+        let mut shadow = Vec::new();
         if self.files_dragged {
             shadow.push(BoxShadow {
                 color: t.accent.opacity(0.55),
@@ -766,7 +767,10 @@ impl Render for Composer {
         }
         let bar = t.bar();
         let (accent, accent_ink) = (t.accent, t.accent_ink);
-        let (card_r, ctrl_r) = (t.radius(Radius::Card), t.radius(Radius::Control));
+        let (card_r, ctrl_r) = (
+            t.radius_within(Radius::Sheet, GUTTER),
+            t.radius(Radius::Control),
+        );
         let ready = self.filled || !self.attachments.is_empty();
         let input = InputGroup::new("composer-input")
             .rounded(card_r)

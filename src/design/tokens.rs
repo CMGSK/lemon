@@ -228,7 +228,12 @@ impl Radius {
         }
     }
 }
-pub const GUTTER: f32 = 10.;
+/// The one gap between floating panels, the window edge, and the bars inset
+/// in a panel.
+pub const GUTTER: f32 = 8.;
+/// The server header and the pane header share this height, so their bottom
+/// edges run as one line across the window.
+pub const HEADER_HEIGHT: f32 = 52.;
 /// The user dock and the composer share this height and sit on one line
 /// across the window, as they do in other chat apps.
 pub const BAR_HEIGHT: f32 = 54.;

@@ -35,7 +35,7 @@ use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_panel::ShowCall;
 use crate::components::voice_view::VoiceView;
 use crate::design::surface::{Tip as _, sheet};
-use crate::design::tokens::{GUTTER, Tokens};
+use crate::design::tokens::GUTTER;
 use crate::design::window_chrome::drag_region;
 use crate::emoji;
 use crate::guild_roles::GuildRoles;
@@ -1122,53 +1122,40 @@ impl Render for MainView {
             },
             None => empty_pane(),
         };
-        // Rail and channels side by side, the dock spanning both underneath.
-        let navigation = div()
-            .flex()
-            .flex_col()
+        // Two floating panels on the window frost: the sidebar, which holds
+        // the channels and the dock, and the content sheet. The rail sits
+        // bare on the frost beside them.
+        let sidebar = div()
+            .relative()
             .flex_none()
-            .gap(px(8.))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .children(self.juice.clone())
-                    .child(self.servers.clone())
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(1.))
-                            .h_full()
-                            .bg(Tokens::get(cx).hairline),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .w(sidebar_resize::width(cx))
-                            .h_full()
-                            .on_drag_move(cx.listener(
-                                |_, event: &DragMoveEvent<SidebarDrag>, window, cx| {
-                                    cx.set_active_drag_cursor_style(
-                                        CursorStyle::ResizeLeftRight,
-                                        window,
-                                    );
-                                    if sidebar_resize::follow(
-                                        event.event.position.x,
-                                        event.bounds.left(),
-                                        cx,
-                                    ) {
-                                        cx.notify();
-                                    }
-                                },
-                            ))
-                            .child(self.channels.clone())
-                            .child(sidebar_resize::grip(cx)),
-                    ),
+            .w(sidebar_resize::width(cx))
+            .h_full()
+            .on_drag_move(
+                cx.listener(|_, event: &DragMoveEvent<SidebarDrag>, window, cx| {
+                    cx.set_active_drag_cursor_style(CursorStyle::ResizeLeftRight, window);
+                    if sidebar_resize::follow(event.event.position.x, event.bounds.left(), cx) {
+                        cx.notify();
+                    }
+                }),
             )
-            // Lifted by the composer's inset so the two bars share a line.
-            .child(div().pl(px(GUTTER)).pb(px(GUTTER)).child(self.dock.clone()));
+            .child(
+                sheet(cx)
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().child(self.channels.clone()))
+                    // Inset like the composer, so the two bars share a line.
+                    .child(div().p(px(GUTTER)).pt_0().child(self.dock.clone())),
+            )
+            .child(sidebar_resize::grip(cx));
+        let navigation = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .h_full()
+            .children(self.juice.clone())
+            .child(self.servers.clone())
+            .child(sidebar);
         let content = sheet(cx)
             .relative()
             .flex_1()

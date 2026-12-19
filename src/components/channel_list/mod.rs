@@ -56,6 +56,8 @@ struct GuildView {
     /// Cached flattened visible rows rendered lazily via `list(list_state)`.
     rows: Vec<FlatRow>,
     list_state: ListState,
+    /// The channels have scrolled off the top, so the banner folds away.
+    banner_folded: bool,
     _load: Option<Task<()>>,
 }
 
@@ -214,6 +216,7 @@ impl ChannelList {
             collapsed: HashSet::new(),
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
+            banner_folded: false,
             _load: None,
         });
         let load = prefetch::deliver(self, tree, cx, |this, result, cx| {
@@ -232,10 +235,31 @@ impl ChannelList {
         });
         if let Some(guild) = &mut self.guild {
             guild._load = load;
+            let weak = cx.weak_entity();
+            guild.list_state.set_scroll_handler(move |_, _, cx| {
+                let weak = weak.clone();
+                cx.defer(move |cx| {
+                    let _ = weak.update(cx, |this, cx| this.sync_banner(cx));
+                });
+            });
         }
         self.rebuild_rows(cx);
         self.try_restore(cx);
         cx.notify();
+    }
+
+    /// Folds the banner once the channels leave the top and opens it when
+    /// they return. Rebuilds the list only when that flips.
+    fn sync_banner(&mut self, cx: &mut Context<Self>) {
+        let Some(guild) = &mut self.guild else {
+            return;
+        };
+        let top = guild.list_state.logical_scroll_top();
+        let folded = top.item_ix > 0 || top.offset_in_item > px(0.);
+        if guild.banner_folded != folded {
+            guild.banner_folded = folded;
+            cx.notify();
+        }
     }
 
     fn try_restore(&mut self, cx: &mut Context<Self>) {
@@ -691,7 +715,10 @@ impl Render for ChannelList {
             .size_full()
             .flex()
             .flex_col()
-            .child(GuildHeader::new(guild.name.clone(), guild.banner.clone()))
+            .child(
+                GuildHeader::new(guild.name.clone(), guild.banner.clone())
+                    .folded(guild.banner_folded),
+            )
             .child(channels.id("channels"))
     }
 }
@@ -866,6 +893,7 @@ mod bench {
                         collapsed: HashSet::new(),
                         rows: Vec::new(),
                         list_state: ListState::new(0, ListAlignment::Top, px(200.)),
+                        banner_folded: false,
                         _load: None,
                     });
                     list.rebuild_rows(cx);

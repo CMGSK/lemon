@@ -149,6 +149,11 @@ struct AnimatedMessageRow {
     channel: WeakEntity<ChannelView>,
     index: usize,
     playing: bool,
+    /// What the row's hover listener last heard. gpui-fast holds listeners
+    /// still while the wheel scrolls but hides `.hover()` styles in every
+    /// frame it draws then, and a playing GIF draws frames, so the row paints
+    /// its highlight from this.
+    hovered: bool,
     hover_delay: Option<Task<()>>,
 }
 
@@ -165,6 +170,10 @@ impl Render for AnimatedMessageRow {
         };
         let playing = self.playing;
         let on_hover = cx.listener(|this, hovered: &bool, _, cx| {
+            if this.hovered != *hovered {
+                this.hovered = *hovered;
+                cx.notify();
+            }
             if *hovered {
                 if this.playing || this.hover_delay.is_some() {
                     return;
@@ -193,6 +202,7 @@ impl Render for AnimatedMessageRow {
         };
         let row = build_message_row(this, &channel, entry, self.index)
             .playing(playing)
+            .highlighted(self.hovered)
             .on_hover(on_hover);
         row.into_any_element()
     }
@@ -689,6 +699,7 @@ impl ChannelView {
                         channel,
                         index,
                         playing: false,
+                        hovered: false,
                         hover_delay: None,
                     });
                     let this = view.read(cx);

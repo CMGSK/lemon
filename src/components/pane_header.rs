@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use crate::components::emoji_text::EmojiText;
 use crate::design::surface::press_guard;
-use crate::design::tokens::{Radius, Tokens};
+use crate::design::tokens::{HEADER_HEIGHT, Radius, Tokens};
 use crate::design::window_chrome::drag_region;
 
 #[derive(IntoElement)]
@@ -62,11 +62,11 @@ impl RenderOnce for PaneHeader {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(64.))
+            .h(px(HEADER_HEIGHT))
             .border_b_1()
             .border_color(t.hairline)
-            .pl(px(20.))
-            .pr(px(14.))
+            .pl(px(16.))
+            .pr(px(10.))
             .gap(px(10.))
             .child(self.icon.flex_none().size(px(20.)).text_color(t.ink_muted))
             .child(

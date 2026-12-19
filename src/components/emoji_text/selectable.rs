@@ -97,7 +97,9 @@ impl Selectable {
 
 impl Element for Selectable {
     type RequestLayoutState = (TextSelectionHandle, Rc<RefCell<Selected>>);
-    type PrepaintState = Hitbox;
+    // The whole block, for the selection, then one box per laid-out line,
+    // only as wide as its glyphs, for the text cursor.
+    type PrepaintState = (Hitbox, Vec<Hitbox>);
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -162,7 +164,11 @@ impl Element for Selectable {
             .with_text_bounds(vec![bounds])
             .with_rendered_element(handle, window, cx);
         handle.register(registration, window, cx);
-        hitbox
+        let lines = line_boxes(&self.layout)
+            .into_iter()
+            .map(|line| window.insert_hitbox(line, HitboxBehavior::Normal))
+            .collect();
+        (hitbox, lines)
     }
 
     fn paint(
@@ -171,7 +177,7 @@ impl Element for Selectable {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         (handle, selected): &mut Self::RequestLayoutState,
-        hitbox: &mut Self::PrepaintState,
+        (_, lines): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -192,9 +198,43 @@ impl Element for Selectable {
             range,
         };
         // Before the text paints, so a link's pointer wins over it.
-        window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        for line in lines.iter() {
+            window.set_cursor_style(CursorStyle::IBeam, line);
+        }
         self.text.paint(window, cx);
     }
+}
+
+/// Where `layout` has glyphs: one box per visual line, from its left edge to
+/// the end of its text, so the space beside a short line is not text.
+fn line_boxes(layout: &TextLayout) -> Vec<Bounds<Pixels>> {
+    let (origin, line_height) = (layout.bounds().origin, layout.line_height());
+    let mut boxes = Vec::new();
+    let mut top = origin.y;
+    for line in layout.line_layouts() {
+        let glyph_x = |boundary: &WrapBoundary| {
+            line.unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix]
+                .position
+                .x
+        };
+        let mut start = Pixels::ZERO;
+        let ends = line
+            .wrap_boundaries
+            .iter()
+            .map(glyph_x)
+            .chain(std::iter::once(line.unwrapped_layout.width));
+        for end in ends {
+            if end > start {
+                boxes.push(Bounds::new(
+                    point(origin.x, top),
+                    size(end - start, line_height),
+                ));
+            }
+            start = end;
+            top += line_height;
+        }
+    }
+    boxes
 }
 
 /// The boxes `range` of `layout` covers: its first line from the start on,

@@ -9,8 +9,7 @@ use crate::components::chat::Author;
 use crate::components::user_dock::UserDock;
 use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_panel::{ShowCall, VoicePanel};
-use crate::design::surface::raised;
-use crate::design::tokens::Tokens;
+use crate::design::tokens::{GUTTER, Radius, Tokens};
 use crate::voice::VoiceCall;
 
 pub struct Dock {
@@ -86,8 +85,11 @@ impl Dock {
 impl Render for Dock {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
-        raised(cx)
+        // A filled bar inside the sidebar panel: no frame or lift of its own.
+        div()
             .bg(t.bar())
+            .rounded(t.radius_within(Radius::Sheet, GUTTER))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .when_some(self.call.as_ref(), |dock, docked| {
