@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use super::embed::{Byline, Card, Field, Footer, Site};
 use super::embed_media::EmbedMedia;
+use super::hover_link::HoverLink;
 use super::image_preview::ImagePreviewHandler;
 use super::picture_frame::PictureFrame;
 use crate::components::emoji_text::EmojiText;
@@ -123,69 +124,87 @@ impl RenderOnce for EmbedCard {
     }
 }
 
-fn render_site(site: &Site, card_url: Option<&SharedString>, cx: &App) -> impl IntoElement {
+fn render_site(site: &Site, card_url: Option<&SharedString>, cx: &App) -> AnyElement {
     let t = Tokens::get(cx);
     let (muted, foreground) = (t.ink_faint, t.ink_muted);
-    let target = site.url.as_ref().or(card_url).cloned();
-    h_flex()
-        .id("site")
-        .gap(px(6.))
-        .items_center()
-        .text_size(px(11.5))
-        .text_color(muted)
-        .child(div().flex_1().min_w_0().truncate().child(site.name.clone()))
-        .when_some(target, |this, url| {
-            this.cursor_pointer()
-                .hover(move |this| this.text_color(foreground))
-                .on_click(move |_, _, cx| cx.open_url(&url))
-                .child(
+    let name = site.name.clone();
+    let look = move |hovered: bool, linked: bool| {
+        h_flex()
+            .id("site")
+            .gap(px(6.))
+            .items_center()
+            .text_size(px(11.5))
+            .text_color(if hovered { foreground } else { muted })
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .when(linked, |this| {
+                this.child(
                     div()
                         .flex_none()
-                        .text_color(muted.opacity(0.))
+                        .text_color(muted.opacity(if hovered { 1. } else { 0. }))
                         .group_hover(GROUP, move |this| this.text_color(muted))
                         .child(Icon::new(IconName::ExternalLink).size_3p5()),
                 )
-        })
+            })
+    };
+    match site.url.as_ref().or(card_url).cloned() {
+        Some(url) => HoverLink::new("site-link", url, move |hovered, _| look(hovered, true))
+            .into_any_element(),
+        None => look(false, false).into_any_element(),
+    }
 }
 
-fn render_author(author: &Byline, cx: &App) -> impl IntoElement {
-    h_flex()
-        .id("author")
-        .gap_2()
-        .items_center()
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(Tokens::get(cx).ink_muted)
-        .children(author.icon.as_ref().map(|icon| {
-            PictureFrame::new("avatar", icon.clone())
-                .radius(Tokens::get(cx).radius(Radius::Control))
-        }))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(EmojiText::new(author.name.clone())),
-        )
-        .when_some(author.url.clone(), |this, url| {
-            this.cursor_pointer()
-                .hover(|this| this.underline())
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        })
+fn render_author(author: &Byline, cx: &App) -> AnyElement {
+    let (ink, radius) = (
+        Tokens::get(cx).ink_muted,
+        Tokens::get(cx).radius(Radius::Control),
+    );
+    let (name, icon) = (author.name.clone(), author.icon.clone());
+    let look = move |hovered: bool| {
+        h_flex()
+            .id("author")
+            .gap_2()
+            .items_center()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(ink)
+            .when(hovered, |this| this.underline())
+            .children(
+                icon.clone()
+                    .map(|icon| PictureFrame::new("avatar", icon).radius(radius)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(EmojiText::new(name.clone())),
+            )
+    };
+    match author.url.clone() {
+        Some(url) => {
+            HoverLink::new("author-link", url, move |hovered, _| look(hovered)).into_any_element()
+        }
+        None => look(false).into_any_element(),
+    }
 }
 
-fn render_title(title: SharedString, url: Option<SharedString>, cx: &App) -> impl IntoElement {
-    div()
-        .id("title")
-        .text_size(px(14.5))
-        .line_height(relative(1.35))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(Tokens::get(cx).ink)
-        .child(EmojiText::new(title))
-        .when_some(url, |this, url| {
-            this.cursor_pointer()
-                .hover(|this| this.underline())
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        })
+fn render_title(title: SharedString, url: Option<SharedString>, cx: &App) -> AnyElement {
+    let ink = Tokens::get(cx).ink;
+    let look = move |hovered: bool| {
+        div()
+            .id("title")
+            .text_size(px(14.5))
+            .line_height(relative(1.35))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(ink)
+            .when(hovered, |this| this.underline())
+            .child(EmojiText::new(title.clone()))
+    };
+    match url {
+        Some(url) => {
+            HoverLink::new("title-link", url, move |hovered, _| look(hovered)).into_any_element()
+        }
+        None => look(false).into_any_element(),
+    }
 }
 
 fn render_fields(rows: &[Vec<Field>], cx: &App) -> impl IntoElement {

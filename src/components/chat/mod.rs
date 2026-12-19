@@ -17,6 +17,8 @@ mod embed_media;
 mod external_video;
 mod gif_badge;
 mod history_pill;
+mod hover_link;
+mod hover_scope;
 mod image_preview;
 mod lemon_phrase;
 #[cfg(test)]

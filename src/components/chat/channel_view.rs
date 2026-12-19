@@ -14,6 +14,7 @@ use super::composer::{Composer, Submit};
 pub use super::composer::{LemonWish, Typed};
 use super::day_divider::DayDivider;
 use super::history_pill::HistoryPill;
+use super::hover_scope::HoverScope;
 use super::image_preview::ImagePreview;
 use super::mention_completion::{MentionCompletion, MentionContext};
 use super::mention_query::MAX_MEMBERS;
@@ -865,9 +866,25 @@ impl ChannelView {
                         None => Err(key),
                     }
                 } else {
-                    Ok(build_message_row(this, &view, entry, index)
-                        .pose(pose)
-                        .into_any_element())
+                    let view = view.clone();
+                    let scope = HoverScope::new(
+                        ElementId::Name(entry.group.clone()),
+                        move |hovered, on_hover, window, cx| {
+                            let this = view.read(cx);
+                            let Some(entry) = this.timeline.get(index) else {
+                                return Empty.into_any_element();
+                            };
+                            let pose =
+                                this.row_motions
+                                    .pose(&RowKey::of(&entry.delivery), window, cx);
+                            build_message_row(this, &view, entry, index)
+                                .pose(pose)
+                                .highlighted(hovered)
+                                .on_hover(on_hover)
+                                .into_any_element()
+                        },
+                    );
+                    Ok(scope.into_any_element())
                 };
                 (welcome, divider, row, pose)
             };

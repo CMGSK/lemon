@@ -31,8 +31,6 @@ const PAD_X: f32 = 16.;
 #[derive(IntoElement)]
 pub struct MessageRow {
     id: ElementId,
-    /// Names the row for its children's hover styles.
-    group: SharedString,
     /// Where the message reads among the others, for a drag that selects text across them.
     order: u64,
     author: Author,
@@ -46,7 +44,8 @@ pub struct MessageRow {
     mentioned: bool,
     on_retry: Option<ClickHandler>,
     playing: bool,
-    /// Paints the hover state outright, for a row that tracks its own hover.
+    /// Paints the hover state. The row never reads hover itself: its owner
+    /// tracks it from the hover listener, which the wheel never hides.
     highlighted: bool,
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
@@ -70,7 +69,6 @@ impl MessageRow {
         };
         Self {
             id: entry.group.clone().into(),
-            group: entry.group.clone(),
             order: entry.order,
             author: entry.author.clone(),
             // A follow-up shows its time beside a header that names the day.
@@ -146,7 +144,6 @@ impl RenderOnce for MessageRow {
         let t = Tokens::get(cx);
         let (ink, faint, muted, danger) = (t.ink, t.ink_faint, t.ink_muted, t.danger);
         let (hover, wash, accent) = (t.hover, t.accent_wash, t.accent);
-        let group = self.group.clone();
         let highlighted = self.highlighted;
 
         let gutter = div().w(px(AVATAR)).flex_none().map(|gutter| {
@@ -157,7 +154,6 @@ impl RenderOnce for MessageRow {
                     .text_size(px(10.5))
                     .text_color(faint)
                     .opacity(if highlighted { 1. } else { 0. })
-                    .group_hover(group.clone(), |time| time.opacity(1.))
                     .child(self.time.clone());
             }
             let Author { name, avatar, .. } = self.author.clone();
@@ -262,7 +258,6 @@ impl RenderOnce for MessageRow {
 
         let row = h_flex()
             .id(self.id)
-            .group(group)
             .relative()
             .w_full()
             .items_start()
@@ -277,7 +272,6 @@ impl RenderOnce for MessageRow {
                     } else {
                         wash
                     })
-                    .hover(move |this| this.bg(accent.opacity(0.18)))
                     .child(
                         div()
                             .absolute()
@@ -287,9 +281,7 @@ impl RenderOnce for MessageRow {
                             .w(px(2.))
                             .bg(accent),
                     ),
-                false => this
-                    .when(highlighted, |this| this.bg(hover))
-                    .hover(move |this| this.bg(hover)),
+                false => this.when(highlighted, |this| this.bg(hover)),
             })
             .when_some(self.on_hover, |this, on_hover| this.on_hover(on_hover))
             .child(gutter)
