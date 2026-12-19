@@ -30,7 +30,7 @@ use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::UserAvatar;
 use crate::design::glide::Glide;
 use crate::design::motion;
-use crate::design::surface::{Tip as _, icon_button, sheet};
+use crate::design::surface::sheet;
 use crate::design::tokens::{GUTTER, Radius, Tokens};
 use crate::prefetch;
 use crate::settings::AppSettings;
@@ -485,37 +485,27 @@ impl SettingsOverlay {
             items
         };
 
-        let close = icon_button("close-settings", IconName::Close, cx)
-            .tip("Close (Esc)")
-            .on_click(modal_overlay::dismiss_listener(cx));
-
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(SmoothScroll::new(
-                "settings-body-smooth",
-                &self.scroll,
-                div()
-                    .id("settings-body")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .max_w(CONTENT_MAX_WIDTH)
-                            .mx_auto()
-                            .px(px(36.))
-                            .pt(px(32. + 6. * (1. - shown)))
-                            .pb(px(40.))
-                            .opacity(shown)
-                            .gap(px(18.))
-                            .children(body),
-                    ),
-            ))
-            .child(div().absolute().top(px(14.)).right(px(14.)).child(close))
+        div().flex_1().min_w_0().h_full().child(SmoothScroll::new(
+            "settings-body-smooth",
+            &self.scroll,
+            div()
+                .id("settings-body")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    v_flex()
+                        .w_full()
+                        .max_w(CONTENT_MAX_WIDTH)
+                        .mx_auto()
+                        .px(px(36.))
+                        .pt(px(32. + 6. * (1. - shown)))
+                        .pb(px(40.))
+                        .opacity(shown)
+                        .gap(px(18.))
+                        .children(body),
+                ),
+        ))
     }
 }
 
