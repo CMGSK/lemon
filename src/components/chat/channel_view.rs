@@ -50,6 +50,8 @@ const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
 const HOVER_PLAY_DELAY: Duration = Duration::from_millis(120);
 /// How long a message stays marked after jumping to it.
 const JUMP_HIGHLIGHT: Duration = Duration::from_secs(2);
+/// The least room left above a message jumped to, as Fluxer leaves.
+const REVEAL_PADDING: Pixels = px(16.);
 
 pub struct ChannelView {
     session: Session,
@@ -909,25 +911,37 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Fluxer centres the message it jumps to, lifted a little above the
-        // middle: its top goes a third of the way down. The rows above it may
-        // never have been drawn, and the list counts those as no height, so
-        // stepping back now would overshoot. Bring it to the top, then step
-        // back once a frame has laid it out and measured the rows around it.
-        // The first callback runs before that frame, so wait for the second.
-        self.scroller.scroll_to(ListOffset {
-            item_ix: index,
-            offset_in_item: px(0.),
-        });
-        let scroller = self.scroller.clone();
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |window, _| {
-                let height = scroller.viewport_bounds().size.height;
-                scroller.scroll_by(-(height / 3.));
-                window.refresh();
-            });
-            window.refresh();
-        });
+        let view = self.scroller.viewport_bounds();
+        match reveal_step(view, self.scroller.bounds_for_item(index)) {
+            Reveal::Stay => {}
+            Reveal::By(distance) => self.scroller.scroll_by(distance),
+            Reveal::Unmeasured => {
+                self.scroller.scroll_to(ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
+                // A row drawn before (one just above the view) has its height
+                // already, so settle it now, before any frame shows it at the
+                // top.
+                if let Some(row) = self.scroller.bounds_for_item(index) {
+                    self.scroller.scroll_by(settle_by(view, row));
+                } else {
+                    // One never drawn has no height yet. Wait for a frame to lay
+                    // it out and measure them. The first callback runs before
+                    // that frame, so wait for the second.
+                    let scroller = self.scroller.clone();
+                    window.on_next_frame(move |window, _| {
+                        window.on_next_frame(move |window, _| {
+                            if let Some(row) = scroller.bounds_for_item(index) {
+                                scroller.scroll_by(settle_by(scroller.viewport_bounds(), row));
+                                window.refresh();
+                            }
+                        });
+                        window.refresh();
+                    });
+                }
+            }
+        }
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(JUMP_HIGHLIGHT).await;
             this.update(cx, |this, cx| {
@@ -1335,6 +1349,32 @@ impl ChannelView {
     }
 }
 
+/// How a jump scrolls to its message, from where the list last drew it.
+#[derive(Debug, PartialEq)]
+enum Reveal {
+    /// It is in full view already, so the scroll stays put.
+    Stay,
+    /// Scrolling this far settles it.
+    By(Pixels),
+    /// It was never drawn, so its height is unknown.
+    Unmeasured,
+}
+
+fn reveal_step(view: Bounds<Pixels>, row: Option<Bounds<Pixels>>) -> Reveal {
+    match row {
+        None => Reveal::Unmeasured,
+        Some(row) if row.top() >= view.top() && row.bottom() <= view.bottom() => Reveal::Stay,
+        Some(row) => Reveal::By(settle_by(view, row)),
+    }
+}
+
+/// How far to scroll so `row` sits as Fluxer settles a jump: centred, but
+/// never so high that the start of a tall message leaves the view.
+fn settle_by(view: Bounds<Pixels>, row: Bounds<Pixels>) -> Pixels {
+    let at = ((view.size.height - row.size.height) / 2.).max(REVEAL_PADDING);
+    row.top() - view.top() - at
+}
+
 fn build_message_row(
     this: &ChannelView,
     view: &Entity<ChannelView>,
@@ -1436,12 +1476,13 @@ mod tests {
 
     use gpui_kit::assets::IconName;
     use gpui_kit::{
-        Context, FollowMode, InteractiveElement as _, IntoElement, ListAlignment, ListState,
-        Modifiers, MouseButton, ParentElement as _, Render, StatefulInteractiveElement as _,
-        Styled as _, TestAppContext, Window, div, list, point, px, rems,
+        Bounds, Context, FollowMode, InteractiveElement as _, IntoElement, ListAlignment,
+        ListState, Modifiers, MouseButton, ParentElement as _, Render,
+        StatefulInteractiveElement as _, Styled as _, TestAppContext, Window, div, list, point, px,
+        rems, size,
     };
 
-    use super::{ChannelView, Delivery};
+    use super::{ChannelView, Delivery, Reveal, reveal_step};
     use crate::design::button;
 
     impl ChannelView {
@@ -1480,6 +1521,29 @@ mod tests {
             };
             self.retry_send(&nonce.clone(), cx);
         }
+    }
+
+    #[test]
+    fn a_jump_leaves_a_message_in_full_view_and_settles_one_that_is_not() {
+        let view = Bounds::new(point(px(0.), px(100.)), size(px(800.), px(600.)));
+        let row = |top: f32, height: f32| {
+            Some(Bounds::new(
+                point(px(16.), px(top)),
+                size(px(700.), px(height)),
+            ))
+        };
+        assert_eq!(reveal_step(view, row(300., 80.)), Reveal::Stay);
+        // Cut off at the bottom: brought up to sit centred, 260px down.
+        assert_eq!(
+            reveal_step(view, row(650., 80.)),
+            Reveal::By(px(650. - 100. - 260.))
+        );
+        // Taller than the view: its start stays in sight, just under the top.
+        assert_eq!(
+            reveal_step(view, row(150., 900.)),
+            Reveal::By(px(150. - 100. - 16.))
+        );
+        assert_eq!(reveal_step(view, None), Reveal::Unmeasured);
     }
 
     struct JumpButtonOverlay {
