@@ -707,7 +707,11 @@ mod bench {
                     cx,
                     move |window, cx| {
                         let friends = cx.new(|cx| {
-                            crate::components::friends::FriendsView::new(session.clone(), window, cx)
+                            crate::components::friends::FriendsView::new(
+                                session.clone(),
+                                window,
+                                cx,
+                            )
                         });
                         let user_menu = super::UserMenu::new(me.id.clone(), friends.downgrade());
                         let entity = cx.new(|cx| {
