@@ -1,5 +1,6 @@
 //! The draft's markdown as the composer shows it while you type: markers
-//! dimmed, the text between them styled the way it will read once sent.
+//! dimmed, the text between them styled the way it will read once sent, and
+//! a quote's marker drawn as its bar.
 //! The textarea has one font, so code gets a colour of its own instead of
 //! mono.
 
@@ -8,6 +9,7 @@ use std::ops::Range;
 use gpui_kit::component::input::TextDecoration;
 use gpui_kit::{
     FontStyle, FontWeight, HighlightStyle, Hsla, StrikethroughStyle, UnderlineStyle, px,
+    transparent_black,
 };
 
 use crate::design::tokens::Tokens;
@@ -19,8 +21,12 @@ use crate::markup::markdown::{self, Block, Format, Inline, Style};
 pub struct Look {
     pub marker: HighlightStyle,
     pub muted: HighlightStyle,
-    /// A quote's `>`, standing in for the bar the sent message draws.
+    /// A quote's first `>`, drawn as the bar a sent quote has: its glyph
+    /// hidden on a fill that runs the full line height, so the bars of
+    /// quoted lines join up.
     pub quote: HighlightStyle,
+    /// The rest of a quote's marker, out of sight.
+    pub hidden: HighlightStyle,
     pub link: HighlightStyle,
     pub code: HighlightStyle,
     pub spoiler: HighlightStyle,
@@ -36,10 +42,11 @@ impl Look {
             marker: color(t.ink_faint),
             muted: color(t.ink_muted),
             quote: HighlightStyle {
-                color: Some(t.ink_muted),
-                font_weight: Some(FontWeight::BOLD),
+                color: Some(transparent_black()),
+                background_color: Some(t.ink_faint),
                 ..Default::default()
             },
+            hidden: color(transparent_black()),
             link: color(t.link),
             code: color(t.tint(25.).1),
             spoiler: HighlightStyle {
@@ -130,14 +137,11 @@ impl Paint<'_> {
                 markers, blocks, ..
             } => {
                 for marker in markers {
-                    // `>>> ` quotes the rest of the draft, `> ` its own line.
-                    let quoted = match self.source[marker.clone()].starts_with(">>>") {
-                        true => marker.end..self.source.len(),
-                        false => self.line_from(marker.end),
-                    };
-                    self.style(quoted, self.look.muted);
+                    let bar = marker.start..marker.start + 1;
                     self.markers
-                        .push(TextDecoration::new(marker.clone(), self.look.quote));
+                        .push(TextDecoration::new(bar.clone(), self.look.quote));
+                    self.markers
+                        .push(TextDecoration::new(bar.end..marker.end, self.look.hidden));
                 }
                 self.blocks(blocks);
             }
@@ -254,6 +258,7 @@ mod tests {
             marker: color(0.1),
             muted: color(0.2),
             quote: color(0.6),
+            hidden: color(0.7),
             link: color(0.3),
             code: color(0.4),
             spoiler: color(0.5),
@@ -273,6 +278,8 @@ mod tests {
                     "muted"
                 } else if style == look.quote {
                     "quote"
+                } else if style == look.hidden {
+                    "hidden"
                 } else if style == look.link {
                     "link"
                 } else if style == look.code {
@@ -351,15 +358,17 @@ mod tests {
     }
 
     #[test]
-    fn a_quote_marks_its_line_and_a_block_quote_the_rest() {
+    fn a_quote_marker_becomes_a_bar() {
         assert_eq!(
-            painted("> quoted\nplain"),
-            [("quoted", "muted"), ("> ", "quote")]
+            painted("> quoted\n> more"),
+            [
+                (">", "quote"),
+                (" ", "hidden"),
+                (">", "quote"),
+                (" ", "hidden")
+            ]
         );
-        assert_eq!(
-            painted(">>> all\nof it"),
-            [("all\nof it", "muted"), (">>> ", "quote")]
-        );
+        assert_eq!(painted(">>> all"), [(">", "quote"), (">> ", "hidden")]);
     }
 
     #[test]

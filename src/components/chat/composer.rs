@@ -20,6 +20,7 @@ use super::mention_completion::MentionCompletion;
 use super::mention_picker::MentionPicker;
 use super::mention_query::{Query, active_query};
 use super::mention_target::MentionTarget;
+use super::quote_continue::{self, NewLine};
 use super::tray_physics::Tray;
 use crate::api::{AttachmentLimits, AttachmentUpload};
 use crate::design::button;
@@ -421,6 +422,27 @@ impl Composer {
         }
     }
 
+    /// Shift+Enter in a quote: carry the quote onto the new line, or end it
+    /// on an empty quote line.
+    fn continue_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let range = input.selected_range();
+        if !range.is_empty() {
+            return;
+        }
+        let Some(edit) = quote_continue::new_line(&input.value(), range.start) else {
+            return;
+        };
+        cx.stop_propagation();
+        self.input.update(cx, |input, cx| match edit {
+            NewLine::Insert(text) => input.insert(text, window, cx),
+            NewLine::EndQuote(marker) => {
+                input.set_selected_range(marker, cx);
+                input.replace("", window, cx);
+            }
+        });
+    }
+
     fn accept_selected_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(mentions) = self.open_mentions(cx) {
             cx.stop_propagation();
@@ -801,8 +823,10 @@ impl Render for Composer {
                 cx.listener(|this, _: &MoveDown, _, cx| this.move_mention_selection(1, cx)),
             )
             .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
-                if !enter.secondary && !enter.shift {
-                    this.accept_selected_mention(window, cx);
+                match (enter.secondary, enter.shift) {
+                    (false, false) => this.accept_selected_mention(window, cx),
+                    (false, true) => this.continue_quote(window, cx),
+                    _ => {}
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
@@ -1090,5 +1114,53 @@ mod tests {
         assert_eq!(attachment.upload.filename, "clipboard.png");
         assert_eq!(attachment.upload.content_type, "image/png");
         assert_eq!(attachment.upload.size(), size);
+    }
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use gpui_kit::base::Root;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+
+    use super::Composer;
+    use crate::api::AttachmentLimits;
+    use crate::settings::AppSettings;
+
+    fn composer(cx: &mut TestAppContext) -> (Entity<Composer>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            AppSettings::default().install(cx);
+        });
+        let mut composer = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view =
+                cx.new(|cx| Composer::new("Message", AttachmentLimits::default(), window, cx));
+            composer = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let composer = composer.unwrap();
+        cx.update(|window, cx| {
+            let composer = composer.clone();
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+            window.draw(cx).clear(cx);
+        });
+        (composer, cx)
+    }
+
+    fn draft(composer: &Entity<Composer>, cx: &mut VisualTestContext) -> String {
+        cx.update(|_, cx| composer.read(cx).input.read(cx).value().to_string())
+    }
+
+    #[gpui_kit::test]
+    fn shift_enter_carries_a_quote_and_ends_it_on_an_empty_line(cx: &mut TestAppContext) {
+        let (composer, cx) = composer(cx);
+        cx.simulate_input("> hi");
+        cx.simulate_keystrokes("shift-enter");
+        assert_eq!(draft(&composer, cx), "> hi\n> ");
+        cx.simulate_keystrokes("shift-enter");
+        assert_eq!(draft(&composer, cx), "> hi\n");
+        cx.simulate_input("plain");
+        cx.simulate_keystrokes("shift-enter");
+        assert_eq!(draft(&composer, cx), "> hi\nplain\n");
     }
 }
