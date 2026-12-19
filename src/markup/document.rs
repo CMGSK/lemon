@@ -98,10 +98,14 @@ impl Document {
 
 /// One line's markdown, such as a field or bio, with no blocks.
 pub fn inline(source: &str) -> Rich {
-    let reader = Reader::local();
+    inline_with(source, &Reader::local())
+}
+
+/// The same, read by `reader`.
+pub fn inline_with(source: &str, reader: &Reader) -> Rich {
     let mut convert = Convert {
         source,
-        reader: &reader,
+        reader,
         spoilers: 0,
     };
     convert.rich(&markdown::inline(source))

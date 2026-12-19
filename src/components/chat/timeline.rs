@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::clip::{Clip, Playback};
-use super::content::content;
+use super::content::{content, inline_content};
 use super::embed::{self, EmbedView};
 use super::mention::Names;
 use super::mention_target::MentionTarget;
@@ -20,8 +20,7 @@ use crate::api::{self, Media, MessageId, MessageKind, ReplyTo, User, UserId};
 use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
-use crate::markup::document::Block;
-use crate::markup::{Document, Rich, Span, SpanKind};
+use crate::markup::{Document, Rich, SpanKind};
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
 const ATTACHMENT: Frame = Frame::Fit(400, 300);
@@ -70,8 +69,9 @@ pub struct Entry {
     /// attachments and embeds every frame.
     animates: bool,
     pub reactions: Reactions,
-    /// Kept to relabel role mentions once the roles load.
-    mentions_roles: Option<Box<api::Message>>,
+    /// Kept while its text has mention tags, to name them again: when the
+    /// roles load, and when a reply being sent quotes it.
+    tagged: Option<Box<api::Message>>,
 }
 
 #[derive(Clone)]
@@ -181,102 +181,31 @@ impl Reply {
 
 impl Quote {
     fn of(message: &api::Message, media: &Media, roles: &Roles) -> Self {
-        let text = (!message.content.is_empty()).then(|| {
-            let document = content(&message.content, &Names::sent(message), roles);
-            one_line(&document.blocks)
-        });
         Self {
             author: Author::new(&message.author, media),
             by_webhook: message.webhook_id.is_some(),
-            text,
+            text: quote_text(&message.content, &Names::sent(message), roles),
         }
     }
 }
 
-/// Blocks run together on one line, as a reply quotes them. Links stay as
-/// text, so a click on the quote always jumps to the message.
-fn one_line(blocks: &[Block]) -> Rich {
-    let mut line = Line::default();
-    line.blocks(blocks);
-    let text = line.text.replace(['\n', '\r'], " ");
-    line.spans
-        .sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
-    Rich {
-        text: text.into(),
-        spans: line.spans.into(),
+/// A message's text on one line, as a reply quotes it, or `None` when it has
+/// none. As in Fluxer, only inline markup renders: block markup such as
+/// `# Title` or `> text` stays as written. Links stay text, so a click on the
+/// quote always jumps to the message.
+fn quote_text(source: &str, names: &Names, roles: &Roles) -> Option<Rich> {
+    if source.is_empty() {
+        return None;
     }
-}
-
-#[derive(Default)]
-struct Line {
-    text: String,
-    spans: Vec<Span>,
-}
-
-impl Line {
-    fn blocks(&mut self, blocks: &[Block]) {
-        for block in blocks {
-            match block {
-                Block::Paragraph(rich) | Block::Heading(_, rich) | Block::Subtext(rich) => {
-                    self.rich(rich)
-                }
-                Block::Quote(blocks) | Block::Alert(_, blocks) => self.blocks(blocks),
-                Block::List(items) => items.iter().for_each(|item| self.blocks(&item.blocks)),
-                Block::Code { text, .. } => {
-                    let start = self.space();
-                    self.text.push_str(text);
-                    self.span(start, SpanKind::Code);
-                }
-                Block::Spoiler(index, blocks) => {
-                    let start = self.space();
-                    self.blocks(blocks);
-                    let index = *index;
-                    self.span(
-                        start,
-                        SpanKind::Spoiler {
-                            index,
-                            shown: false,
-                        },
-                    );
-                }
-                Block::Table { header, rows, .. } => header
-                    .iter()
-                    .chain(rows.iter().flatten())
-                    .for_each(|cell| self.rich(cell)),
-                Block::Gap(_) => {}
-            }
-        }
-    }
-
-    fn rich(&mut self, rich: &Rich) {
-        let start = self.space();
-        self.text.push_str(&rich.text);
-        let spans = rich
-            .spans
-            .iter()
-            .filter(|span| !matches!(span.kind, SpanKind::Link(_)));
-        self.spans.extend(spans.map(|span| Span {
-            range: span.range.start + start..span.range.end + start,
-            kind: span.kind.clone(),
-        }));
-    }
-
-    /// Where the next block starts, a space after the last.
-    fn space(&mut self) -> usize {
-        if !self.text.is_empty() && !self.text.ends_with(' ') {
-            self.text.push(' ');
-        }
-        self.text.len()
-    }
-
-    fn span(&mut self, start: usize, kind: SpanKind) {
-        if start < self.text.len() {
-            self.spans.push(Span {
-                range: start..self.text.len(),
-                kind,
-            });
-        }
-    }
+    let rich = inline_content(&source.replace(['\n', '\r'], " "), names, roles);
+    let spans = rich
+        .spans
+        .iter()
+        .filter(|span| !matches!(span.kind, SpanKind::Link(_)));
+    Some(Rich {
+        spans: spans.cloned().collect(),
+        text: rich.text,
+    })
 }
 
 impl Entry {
@@ -319,8 +248,8 @@ impl Entry {
             _ if !message.attachments.is_empty() || !embeds.is_empty() => None,
             _ => Some(Body::Notice("Sent a message lemon can't show yet.".into())),
         };
-        let mentions_roles = (matches!(body, Some(Body::Text(_)))
-            && message.content.contains("<@&"))
+        let tagged = (matches!(body, Some(Body::Text(_)))
+            && (message.content.contains("<@") || message.content.contains("<#")))
         .then(|| Box::new(message.clone()));
         let attachments: Arc<[Attachment]> = message
             .attachments
@@ -354,7 +283,7 @@ impl Entry {
             group,
             delivery: Delivery::Sent(message.id),
             animates,
-            mentions_roles,
+            tagged,
             reactions,
         }
     }
@@ -407,7 +336,7 @@ impl Entry {
             group,
             delivery,
             animates,
-            mentions_roles: None,
+            tagged: None,
             reactions: Reactions::default(),
         }
     }
@@ -431,16 +360,12 @@ impl Entry {
         })
     }
 
-    /// How a reply to it shows it.
-    fn quote(&self) -> Quote {
-        let text = match &self.body {
-            Some(Body::Text(document)) => Some(one_line(&document.blocks)),
-            Some(Body::Notice(notice)) => Some(Rich::plain(notice.clone())),
-            // Its text became an embed, which the quote can't show.
-            None if !self.source_text.is_empty() => Some(one_line(&[Block::Paragraph(
-                Rich::plain(self.source_text.clone()),
-            )])),
-            None => None,
+    /// How a reply to it shows it, the same as the server's copy will.
+    fn quote(&self, roles: &Roles) -> Quote {
+        // Untagged text has nothing to name.
+        let text = match &self.tagged {
+            Some(message) => quote_text(&message.content, &Names::sent(message), roles),
+            None => quote_text(&self.source_text, &Names::drafted(&[]), roles),
         };
         Quote {
             author: self.author.clone(),
@@ -549,7 +474,11 @@ impl Timeline {
         let mut changed = Vec::new();
         for (index, entry) in self.entries.iter_mut().enumerate() {
             let mut relabeled = false;
-            if let Some(message) = &entry.mentions_roles {
+            if let Some(message) = entry
+                .tagged
+                .as_ref()
+                .filter(|message| message.content.contains("<@&"))
+            {
                 entry.body = Some(Body::Text(content(
                     &message.content,
                     &Names::sent(message),
@@ -561,8 +490,7 @@ impl Timeline {
                 && let (Some(original), Original::Shown(quote)) =
                     (&reply.mentions_roles, &mut reply.original)
             {
-                let document = content(&original.content, &Names::sent(original), roles);
-                quote.text = Some(one_line(&document.blocks));
+                quote.text = quote_text(&original.content, &Names::sent(original), roles);
                 relabeled = true;
             }
             if relabeled {
@@ -752,7 +680,7 @@ impl Timeline {
         let original = self
             .find(&reply.message)
             .map_or(Original::Unknown, |index| {
-                Original::Shown(self.entries[index].quote())
+                Original::Shown(self.entries[index].quote(&self.roles))
             });
         Reply {
             id: reply.message.clone(),
@@ -1130,22 +1058,23 @@ mod tests {
     }
 
     #[test]
-    fn a_quote_runs_every_block_onto_one_line() {
-        let document = content(
-            "# Title\n> quoted **bold**\n- one\n- two\n```\nlet a;\nlet b;\n```",
+    fn a_quote_renders_inline_markup_and_leaves_blocks_as_written() {
+        let quote = quote_text(
+            "# Title\n> quoted **bold** `code` [site](https://a.test)",
             &Names::drafted(&[]),
             &Roles::default(),
-        );
-        let line = one_line(&document.blocks);
-        assert_eq!(line.text, "Title quoted bold one two let a; let b;");
-        let kinds: Vec<_> = line
+        )
+        .expect("text");
+        assert_eq!(quote.text, "# Title > quoted bold code site");
+        let kinds: Vec<_> = quote
             .spans
             .iter()
-            .map(|span| (&line.text[span.range.clone()], span.kind.clone()))
+            .map(|span| (&quote.text[span.range.clone()], span.kind.clone()))
             .collect();
+        assert_eq!(kinds, [("bold", SpanKind::Bold), ("code", SpanKind::Code)]);
         assert_eq!(
-            kinds,
-            [("bold", SpanKind::Bold), ("let a; let b;", SpanKind::Code)]
+            quote_text("", &Names::drafted(&[]), &Roles::default()),
+            None
         );
     }
 
