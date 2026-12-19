@@ -8,7 +8,7 @@ use crate::design::tokens::{GUTTER, Tokens};
 use crate::settings::AppSettings;
 
 pub(crate) const DEFAULT_WIDTH: u16 = 252;
-const MIN_WIDTH: u16 = 200;
+pub(crate) const MIN_WIDTH: u16 = 240;
 const MAX_WIDTH: u16 = 440;
 
 /// What a drag of the grip carries, and the nothing it draws under the pointer.

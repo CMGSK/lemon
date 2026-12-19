@@ -69,9 +69,10 @@ impl RenderOnce for UserDock {
                 .items_center()
                 .gap(px(4.))
                 .text_color(t.online)
-                .child(Icon::new(IconName::Volume2).size(px(12.)))
-                .child("In voice"),
-            false => div().text_color(t.ink_faint).child("Online"),
+                .min_w_0()
+                .child(Icon::new(IconName::Volume2).size(px(12.)).flex_none())
+                .child(div().truncate().child("In voice")),
+            false => div().truncate().text_color(t.ink_faint).child("Online"),
         };
         let hover = t.hover;
         let who = press_guard(
@@ -107,7 +108,11 @@ impl RenderOnce for UserDock {
                                 .text_color(t.ink)
                                 .child(self.me.name.clone()),
                         )
-                        .child(status.text_size(px(11.5))),
+                        .child(
+                            status
+                                .debug_selector(|| "dock-status".to_owned())
+                                .text_size(px(11.5)),
+                        ),
                 ),
         );
         let who = opens_profile_above(who, self.me.clone(), self.on_profile);
@@ -142,4 +147,65 @@ fn switch(
     let danger = Tokens::get(cx).danger;
     let button = plain_button(id, if off { off_icon } else { on_icon }, cx);
     toggled(button, id, off, danger, transparent_black(), window, cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use gpui_kit::base::Root;
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, div, px,
+    };
+
+    use super::UserDock;
+    use crate::api::UserId;
+    use crate::components::chat::Author;
+    use crate::components::sidebar_resize::MIN_WIDTH;
+    use crate::settings::AppSettings;
+
+    struct Narrow {
+        in_voice: bool,
+    }
+
+    impl Render for Narrow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let me = Author {
+                id: UserId::new("1"),
+                name: "Someone with a long name".into(),
+                avatar: None,
+            };
+            div().w(px(MIN_WIDTH as f32)).child(UserDock::new(
+                me,
+                self.in_voice,
+                0.,
+                Rc::new(|_, _| {}),
+                |_, _, _| {},
+            ))
+        }
+    }
+
+    fn status_height(in_voice: bool, cx: &mut TestAppContext) -> f32 {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            AppSettings::default().install(cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Narrow { in_voice });
+            Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        f32::from(cx.debug_bounds("dock-status").unwrap().size.height)
+    }
+
+    #[gpui_kit::test]
+    fn online_stays_on_one_line_in_the_narrowest_sidebar(cx: &mut TestAppContext) {
+        assert!(status_height(false, cx) < 20.);
+    }
+
+    #[gpui_kit::test]
+    fn in_voice_stays_on_one_line_in_the_narrowest_sidebar(cx: &mut TestAppContext) {
+        assert!(status_height(true, cx) < 20.);
+    }
 }
