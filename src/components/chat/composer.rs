@@ -2,11 +2,12 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Context as _;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
     MoveDown, MoveUp, Paste, TextDecoration, Textarea, TextareaState,
 };
-use gpui_kit::component::{FocusableExt as _, Sizable as _, v_flex};
+use gpui_kit::component::{FocusableExt as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -22,9 +23,10 @@ use super::mention_query::{Query, active_query};
 use super::mention_target::MentionTarget;
 use super::quote_continue::{self, NewLine};
 use super::tray_physics::Tray;
-use crate::api::{AttachmentLimits, AttachmentUpload};
+use crate::api::{AttachmentLimits, AttachmentUpload, MessageId, ReplyTo};
+use crate::components::emoji_text::EmojiText;
 use crate::design::button;
-use crate::design::surface::{Tip as _, icon_button_sized};
+use crate::design::surface::{Lit, Tip as _, icon_button_sized, lit};
 use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 use crate::link_rewrite::rewrite;
 use crate::runtime::spawn_request;
@@ -49,8 +51,27 @@ pub struct Composer {
     mentions: Option<Mentions>,
     /// The text's length in bytes, to tell typing from deleting.
     typed: usize,
+    reply: Option<Replying>,
     _input_events: Subscription,
 }
+
+/// The message the draft answers.
+pub struct Replying {
+    pub id: MessageId,
+    pub author: SharedString,
+    /// Whether its author gets pinged, or `None` when they can't be: it is
+    /// their own message, or a webhook sent it.
+    pub mention: Option<bool>,
+}
+
+pub enum ReplyEvent {
+    /// The reply bar was clicked, to show the message it answers.
+    Jump(MessageId),
+    /// A reply started, ended or was sent.
+    Changed,
+}
+
+impl EventEmitter<ReplyEvent> for Composer {}
 
 struct AttachmentTray {
     composer: WeakEntity<Composer>,
@@ -228,6 +249,7 @@ pub struct Submit {
     pub uploads: Vec<AttachmentUpload>,
     /// The users its pills named, so it reads the same while it sends.
     pub mentioned: Vec<Named>,
+    pub reply: Option<ReplyTo>,
 }
 
 impl EventEmitter<Submit> for Composer {}
@@ -328,7 +350,48 @@ impl Composer {
             attachment_error: None,
             mentions: None,
             typed: 0,
+            reply: None,
             _input_events: input_events,
+        }
+    }
+
+    /// Makes the draft answer a message, replacing any reply already set.
+    pub fn reply_to(&mut self, replying: Replying, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_reply(Some(replying), cx);
+        self.focus(window, cx);
+    }
+
+    pub fn replying_to(&self) -> Option<&MessageId> {
+        self.reply.as_ref().map(|reply| &reply.id)
+    }
+
+    /// Drops the reply when it answers `id`, as when that message is deleted.
+    pub fn stop_replying_to(&mut self, id: &MessageId, cx: &mut Context<Self>) {
+        if self.replying_to() == Some(id) {
+            self.set_reply(None, cx);
+        }
+    }
+
+    fn set_reply(&mut self, reply: Option<Replying>, cx: &mut Context<Self>) {
+        self.reply = reply;
+        cx.emit(ReplyEvent::Changed);
+        cx.notify();
+    }
+
+    fn toggle_reply_mention(&mut self, cx: &mut Context<Self>) {
+        if let Some(mention) = self.reply.as_mut().and_then(|reply| reply.mention.as_mut()) {
+            *mention = !*mention;
+            cx.notify();
+        }
+    }
+
+    /// Escape closes the mention list first, then the reply.
+    fn escape(&mut self, cx: &mut Context<Self>) {
+        if self.open_mentions(cx).is_some() {
+            self.dismiss_mentions(cx);
+        } else if self.reply.is_some() {
+            cx.stop_propagation();
+            self.set_reply(None, cx);
         }
     }
 
@@ -567,10 +630,18 @@ impl Composer {
             tray.tray.throw_all();
             cx.notify();
         });
+        let reply = self.reply.take().map(|reply| ReplyTo {
+            message: reply.id,
+            mention: reply.mention.unwrap_or(false),
+        });
+        if reply.is_some() {
+            cx.emit(ReplyEvent::Changed);
+        }
         cx.emit(Submit {
             text: rewrite(value.trim(), &AppSettings::get(cx).links).into(),
             uploads,
             mentioned,
+            reply,
         });
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -733,6 +804,97 @@ impl Composer {
         }
     }
 
+    /// Fluxer's reply bar: who the draft answers, whether they get pinged,
+    /// and a way out. It caps the composer card, a hairline above the text.
+    fn render_reply(
+        &self,
+        reply: &Replying,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = Tokens::get(cx);
+        let (ink, ink_muted, accent, hairline, bar) =
+            (t.ink, t.ink_muted, t.accent_text, t.hairline, t.bar());
+        let (card_r, control_r) = (
+            t.radius_within(Radius::Sheet, GUTTER),
+            t.radius(Radius::Control),
+        );
+        let id = reply.id.clone();
+        let target = h_flex()
+            .id("reply-target")
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .cursor_pointer()
+            .child("Replying to")
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
+                    .child(EmojiText::new(reply.author.clone())),
+            )
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ReplyEvent::Jump(id.clone()))));
+        let mention = reply.mention.map(|on| {
+            // Lit in the accent while on, as other switched-on buttons are.
+            let Lit {
+                fill,
+                hover_fill,
+                text,
+                hover_text,
+            } = lit("reply-mention", on, accent, transparent_black(), window, cx);
+            let (label, tip) = match on {
+                true => (
+                    "ON",
+                    "Click to disable pinging the user you're replying to.",
+                ),
+                false => (
+                    "OFF",
+                    "Click to enable pinging the user you're replying to.",
+                ),
+            };
+            h_flex()
+                .id("reply-mention")
+                .flex_none()
+                .gap_1()
+                .h(px(24.))
+                .px(px(8.))
+                .rounded(control_r)
+                .cursor_pointer()
+                .bg(fill)
+                .text_color(text)
+                .hover(move |s| s.bg(hover_fill).text_color(hover_text))
+                .child(Icon::new(IconName::AtSign).size(px(14.)))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(label),
+                )
+                .tip(tip)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_reply_mention(cx)))
+        });
+        h_flex()
+            .gap_2()
+            .pl(px(14.))
+            .pr(px(6.))
+            .py(px(4.))
+            .text_size(px(13.))
+            .text_color(ink_muted)
+            .rounded_t(card_r)
+            .bg(bar)
+            .border_b_1()
+            .border_color(hairline)
+            .child(target)
+            .children(mention)
+            .child(
+                icon_button_sized("cancel-reply", IconName::Close, 14., cx)
+                    .tip("Cancel reply")
+                    .on_click(cx.listener(|this, _, _, cx| this.set_reply(None, cx))),
+            )
+    }
+
     fn render_attachments(&self) -> InputGroupAddon {
         InputGroupAddon::new("composer-attachments")
             .align(InputGroupAddonAlignment::BlockStart)
@@ -741,7 +903,7 @@ impl Composer {
 }
 
 impl Render for Composer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
             self.files_dragged = false;
         }
@@ -767,6 +929,7 @@ impl Render for Composer {
         let input = InputGroup::new("composer-input")
             .large()
             .rounded(card_r)
+            .when(self.reply.is_some(), |input| input.rounded_t_none())
             .border_0()
             .focus_ring(false)
             .min_h(px(BAR_HEIGHT))
@@ -844,7 +1007,7 @@ impl Render for Composer {
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
                 this.accept_selected_mention(window, cx)
             }))
-            .capture_action(cx.listener(|this, _: &Escape, _, cx| this.dismiss_mentions(cx)))
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| this.escape(cx)))
             .child(input)
             .children(picker);
         v_flex()
@@ -859,7 +1022,15 @@ impl Render for Composer {
                     }
                 }),
             )
-            .child(input)
+            .child(
+                v_flex()
+                    .children(
+                        self.reply
+                            .as_ref()
+                            .map(|reply| self.render_reply(reply, window, cx)),
+                    )
+                    .child(input),
+            )
             .when_some(self.attachment_error.clone(), |this, error| {
                 this.child(
                     div()

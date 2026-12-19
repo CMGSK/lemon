@@ -34,8 +34,8 @@ pub use members::{
 };
 pub use models::{
     Attachment, AttachmentUpload, Channel, ChannelId, ChannelKind, ChannelTree, Guild, GuildId,
-    Message, MessageId, MessageKind, PermissionOverwrite, StreamKey, User, UserId, VoiceState,
-    parse_permissions,
+    Message, MessageId, MessageKind, PermissionOverwrite, ReplyTo, StreamKey, User, UserId,
+    VoiceState, parse_permissions,
 };
 pub use profile::{Profile, ProfileBanner, ProfileMember};
 pub use reaction::{Reaction, ReactionChange, ReactionEmoji};

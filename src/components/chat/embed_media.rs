@@ -6,6 +6,7 @@ use super::embed::CardMedia;
 use super::external_video::ExternalVideo;
 use super::image_preview::ImagePreviewHandler;
 use super::picture_frame::PictureFrame;
+use crate::components::context_menu::MessageActions;
 use crate::design::tokens::{Radius, Tokens};
 
 /// Matches the 2px the gallery cells leave between them.
@@ -18,7 +19,7 @@ pub struct EmbedMedia {
     pub media: CardMedia,
     pub playing: bool,
     pub on_preview: Option<ImagePreviewHandler>,
-    pub message_text: SharedString,
+    pub actions: MessageActions,
 }
 
 impl RenderOnce for EmbedMedia {
@@ -31,7 +32,7 @@ impl RenderOnce for EmbedMedia {
                 .playing(self.playing)
                 .shown_radius(rounded)
                 .on_preview(self.on_preview.clone())
-                .with_message_menu(self.message_text.clone())
+                .with_message_menu(self.actions.clone())
         };
         let content = match self.media {
             CardMedia::Picture(picture) => frame("media".into(), picture).into_any_element(),

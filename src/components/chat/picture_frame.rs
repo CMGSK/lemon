@@ -5,7 +5,7 @@ use super::gif_badge::gif_badge;
 use super::image_preview::{ImagePreviewHandler, previewable};
 use super::picture::Picture;
 use crate::components::animated_image;
-use crate::components::context_menu::image_menu;
+use crate::components::context_menu::{MessageActions, image_menu};
 use crate::design::tokens::{Radius, Tokens};
 
 /// A picture in the box it was sized for, animating while `playing`.
@@ -16,7 +16,7 @@ pub struct PictureFrame {
     playing: bool,
     radius: Option<Pixels>,
     on_preview: Option<ImagePreviewHandler>,
-    message_text: Option<SharedString>,
+    actions: Option<MessageActions>,
     gif_badge: Option<bool>,
     shown_radius: Option<Pixels>,
 }
@@ -29,7 +29,7 @@ impl PictureFrame {
             playing: false,
             radius: None,
             on_preview: None,
-            message_text: None,
+            actions: None,
             gif_badge: None,
             shown_radius: None,
         }
@@ -50,8 +50,8 @@ impl PictureFrame {
         self
     }
 
-    pub fn with_message_menu(mut self, message_text: SharedString) -> Self {
-        self.message_text = Some(message_text);
+    pub fn with_message_menu(mut self, actions: MessageActions) -> Self {
+        self.actions = Some(actions);
         self
     }
 
@@ -144,8 +144,10 @@ impl RenderOnce for PictureFrame {
             })
             .children(playing)
             .children(badge);
-        match self.message_text {
-            Some(text) => image_menu(frame, text, image_name, original, preview).into_any_element(),
+        match self.actions {
+            Some(actions) => {
+                image_menu(frame, actions, image_name, original, preview).into_any_element()
+            }
             None => frame.into_any_element(),
         }
     }

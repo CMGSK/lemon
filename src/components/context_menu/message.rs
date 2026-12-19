@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -16,9 +18,19 @@ const QUICK: usize = 4;
 const QUICK_TILE: Pixels = px(36.);
 const QUICK_GLYPH: Pixels = px(22.);
 
+pub type ReplyHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What a message's menu can do, for the message and every picture in it.
+#[derive(Clone, Default)]
+pub struct MessageActions {
+    pub text: SharedString,
+    /// Set once the message is sent.
+    pub on_reply: Option<ReplyHandler>,
+}
+
 pub(in crate::components) fn message_menu(
     element: Stateful<Div>,
-    text: SharedString,
+    actions: MessageActions,
     react: Option<ReactActions>,
 ) -> ContextMenu<Stateful<Div>> {
     element.context_menu(move |menu, window, cx| {
@@ -27,17 +39,22 @@ pub(in crate::components) fn message_menu(
             Some(react) => reaction_items(menu, react, window, cx),
             None => menu,
         };
-        message_items(menu, &text)
+        message_items(menu, &actions)
     })
 }
 
-pub(super) fn message_items(menu: PopupMenu, text: &SharedString) -> PopupMenu {
+pub(super) fn message_items(menu: PopupMenu, actions: &MessageActions) -> PopupMenu {
+    let reply = row("Reply", IconName::Reply);
+    let reply = match actions.on_reply.clone() {
+        Some(on_reply) => reply.on_click(move |_, window, cx| on_reply(window, cx)),
+        None => reply.disabled(),
+    };
     menu.item(row("Edit message", IconName::Pencil).disabled())
-        .item(row("Reply", IconName::Reply).disabled())
+        .item(reply)
         .item(row("Forward", IconName::Forward).disabled())
         .separator()
-        .when(!text.is_empty(), |menu| {
-            let text = text.clone();
+        .when(!actions.text.is_empty(), |menu| {
+            let text = actions.text.clone();
             menu.item(row("Copy text", IconName::Copy).on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
             }))

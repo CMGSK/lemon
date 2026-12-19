@@ -16,13 +16,14 @@ use super::picture_frame::PictureFrame;
 use super::reaction_bar::ReactionBar;
 use super::reactions::Reactions;
 use super::row_motion::Pose;
-use super::timeline::{Attachment, Author, Body, Delivery, Entry};
+use super::timeline::{Attachment, Author, Body, Delivery, Entry, Original, Quote, Reply};
 use crate::api::Media;
-use crate::components::context_menu::{UserMenu, message_menu};
+use crate::components::context_menu::{MessageActions, UserMenu, message_menu};
+use crate::components::emoji_text::EmojiText;
 use crate::components::markdown::Markdown;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::react_actions::ReactActions;
-use crate::components::user_avatar::UserAvatar;
+use crate::components::user_avatar::{self, UserAvatar};
 use crate::components::{ClickHandler, HoverHandler};
 use crate::design::button;
 use crate::design::motion;
@@ -32,6 +33,21 @@ use crate::design::tokens::{Radius, Tokens};
 const AVATAR: f32 = 36.;
 /// Horizontal content inset inside the full-width row.
 const PAD_X: f32 = 16.;
+/// Between the avatar and the text.
+const GAP: f32 = 12.;
+/// The line above a reply that says what it answers.
+const REPLY_HEIGHT: f32 = 18.;
+const REPLY_TEXT: f32 = 13.;
+/// The picture beside the quoted author's name.
+const REPLY_AVATAR: f32 = 16.;
+/// Below the reply line, before the message.
+const REPLY_SPACING: f32 = 4.;
+/// Fluxer's reply spine: the bent line from above the avatar to the quote.
+const SPINE_WIDTH: f32 = 2.;
+const SPINE_RADIUS: f32 = 10.;
+/// How far short of the quote the spine stops, and how far it runs on
+/// down, tucking under the avatar.
+const SPINE_GAP: f32 = 3.;
 
 #[derive(IntoElement)]
 pub struct MessageRow {
@@ -41,7 +57,8 @@ pub struct MessageRow {
     author: Author,
     time: SharedString,
     body: Option<Body>,
-    source_text: SharedString,
+    reply: Option<Reply>,
+    actions: MessageActions,
     attachments: Arc<[Attachment]>,
     embeds: Arc<[EmbedView]>,
     reactions: Reactions,
@@ -59,6 +76,9 @@ pub struct MessageRow {
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
     on_profile: Option<ProfileHandler>,
+    on_jump: Option<ClickHandler>,
+    /// Being replied to, or just jumped to.
+    targeted: bool,
     /// Where its send motions stand: the text firming, the failure fading in.
     pose: Pose,
 }
@@ -87,7 +107,11 @@ impl MessageRow {
                 entry.header_stamp()
             },
             body: entry.body.clone(),
-            source_text: entry.source_text.clone(),
+            reply: entry.reply.clone(),
+            actions: MessageActions {
+                text: entry.source_text.clone(),
+                on_reply: None,
+            },
             attachments: entry.attachments.clone(),
             embeds: entry.embeds.clone(),
             reactions: entry.reactions.clone(),
@@ -102,6 +126,8 @@ impl MessageRow {
             on_hover: None,
             on_image_preview: None,
             on_profile: None,
+            on_jump: None,
+            targeted: false,
             pose: Pose::SETTLED,
         }
     }
@@ -110,6 +136,25 @@ impl MessageRow {
     pub fn reacting(mut self, actions: ReactActions, media: Media) -> Self {
         self.react = Some(actions);
         self.media = Some(media);
+        self
+    }
+
+    pub fn targeted(mut self, targeted: bool) -> Self {
+        self.targeted = targeted;
+        self
+    }
+
+    pub fn on_reply(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.actions.on_reply = Some(Rc::new(handler));
+        self
+    }
+
+    /// Makes clicking the quote show the message it answers.
+    pub fn on_jump(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_jump = Some(Box::new(handler));
         self
     }
 
@@ -160,9 +205,18 @@ impl MessageRow {
 
 impl RenderOnce for MessageRow {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Fluxer eases the mark in and out rather than snapping it.
+        let target = motion::fade(
+            (self.id.clone(), "targeted"),
+            self.targeted,
+            motion::EXPRESSIVE,
+            window,
+            cx,
+        );
         let t = Tokens::get(cx);
         let (ink, faint, muted, danger) = (t.ink, t.ink_faint, t.ink_muted, t.danger);
-        let (hover, wash, accent) = (t.hover, t.accent_wash, t.accent);
+        let hover = t.hover;
+        let (accent, link, wash) = (t.accent, t.link, t.accent_wash.a);
         let highlighted = self.highlighted;
         // The toolbar rises over the row above, so the row and the bar share
         // one hover.
@@ -201,7 +255,7 @@ impl RenderOnce for MessageRow {
             })
         });
 
-        let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile);
+        let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile.clone());
 
         let body_text = || div().text_size(px(14.5)).line_height(relative(1.4));
         let body = self.body.map(|body| match body {
@@ -219,7 +273,7 @@ impl RenderOnce for MessageRow {
             PictureFrame::new(id, picture)
                 .playing(self.playing)
                 .on_preview(self.on_image_preview.clone())
-                .with_message_menu(self.source_text.clone())
+                .with_message_menu(self.actions.clone())
                 .into_any_element()
         };
         let attachments =
@@ -255,7 +309,7 @@ impl RenderOnce for MessageRow {
                             .on_preview(self.on_image_preview.clone())
                             .into_any_element(),
                         EmbedView::Card(card) => {
-                            EmbedCard::new(("embed", index), card.clone(), self.source_text.clone())
+                            EmbedCard::new(("embed", index), card.clone(), self.actions.clone())
                                 .playing(self.playing)
                                 .on_preview(self.on_image_preview.clone())
                                 .into_any_element()
@@ -285,52 +339,67 @@ impl RenderOnce for MessageRow {
             Status::Sent | Status::Sending => None,
         };
 
-        let row = h_flex()
+        // A mention washes the row in the accent. The message being replied to
+        // or jumped to takes the link colour instead, as Fluxer marks it in
+        // blue, so the two never read the same; a mention wins, as in Fluxer.
+        let mark = match (self.mentioned, target > 0.) {
+            (true, _) => Some((accent, 1.)),
+            (false, true) => Some((link, target)),
+            (false, false) => None,
+        };
+        let reply = self
+            .reply
+            .map(|reply| render_reply(reply, self.on_profile, self.on_jump, cx));
+
+        let row = v_flex()
             .id(self.id)
             .relative()
             .w_full()
-            .items_start()
-            .gap(px(12.))
             .px(px(PAD_X))
             .py(px(2.))
             .when(!self.continues_group, |this| this.pt(px(4.)))
-            .map(|this| match self.mentioned {
-                true => this
-                    .bg(if highlighted {
-                        accent.opacity(0.18)
-                    } else {
-                        wash
-                    })
-                    .child(
+            .map(|this| match mark {
+                Some((mark, shown)) => {
+                    let fill = mark.opacity(if highlighted { 0.18 } else { wash });
+                    let rest = if highlighted { hover } else { fill.opacity(0.) };
+                    this.bg(motion::mix(rest, fill, shown)).child(
                         div()
                             .absolute()
                             .top_0()
                             .bottom_0()
                             .left_0()
                             .w(px(2.))
-                            .bg(accent),
-                    ),
-                false => this.when(highlighted, |this| this.bg(hover)),
+                            .bg(mark.opacity(shown)),
+                    )
+                }
+                None => this.when(highlighted, |this| this.bg(hover)),
             })
             .when_some(row_hover, |this, on_hover| this.on_hover(on_hover))
-            .child(gutter)
+            .children(reply)
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .when(!self.continues_group, |this| this.child(header))
-                    .children(body)
-                    .children(attachments)
-                    .children(embeds)
-                    .when(self.reactions.shows_anything(), |this| {
-                        this.child(
-                            ReactionBar::new(self.reactions)
-                                .actions(self.react.clone())
-                                .media(self.media),
-                        )
-                    })
-                    .children(failure),
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap(px(GAP))
+                    .child(gutter)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.))
+                            .when(!self.continues_group, |this| this.child(header))
+                            .children(body)
+                            .children(attachments)
+                            .children(embeds)
+                            .when(self.reactions.shows_anything(), |this| {
+                                this.child(
+                                    ReactionBar::new(self.reactions)
+                                        .actions(self.react.clone())
+                                        .media(self.media),
+                                )
+                            })
+                            .children(failure),
+                    ),
             )
             .when_some(
                 self.react.clone().filter(|_| highlighted),
@@ -338,8 +407,129 @@ impl RenderOnce for MessageRow {
             );
         div()
             .when(!self.continues_group, |this| this.mt(px(8.)))
-            .child(message_menu(row, self.source_text, self.react))
+            .child(message_menu(row, self.actions, self.react))
     }
+}
+
+/// Fluxer's `.repliedMessage`: a line above the message saying who and what
+/// it answers, with an arrow rising from above the avatar to point at it.
+fn render_reply(
+    reply: Reply,
+    on_profile: Option<ProfileHandler>,
+    on_jump: Option<ClickHandler>,
+    cx: &App,
+) -> impl IntoElement {
+    let t = Tokens::get(cx);
+    // Fluxer's `.repliedMessage:before`: from the avatar's middle it rises,
+    // bends and runs to just short of the quote, along the line's middle,
+    // and down past the spacing to tuck under the avatar.
+    let top = REPLY_HEIGHT / 2. - SPINE_WIDTH / 2.;
+    let spine = div()
+        .absolute()
+        .left(px(AVATAR / 2.))
+        .top(px(top))
+        .w(px(AVATAR / 2. + GAP - SPINE_GAP))
+        .h(px(REPLY_HEIGHT + REPLY_SPACING + SPINE_GAP - top))
+        .border_t(px(SPINE_WIDTH))
+        .border_l(px(SPINE_WIDTH))
+        .rounded_tl(px(SPINE_RADIUS))
+        .border_color(t.ink_faint);
+    let line = h_flex()
+        .relative()
+        .w_full()
+        .h(px(REPLY_HEIGHT))
+        .mb(px(REPLY_SPACING))
+        .pl(px(AVATAR + GAP))
+        .gap(px(4.))
+        .text_size(px(REPLY_TEXT))
+        .line_height(px(REPLY_HEIGHT))
+        .text_color(t.ink_muted)
+        .child(spine);
+    let quote = match reply.original {
+        Original::Shown(quote) => quote,
+        Original::Deleted => return line.child(missing("Original message was deleted", cx)),
+        Original::Unknown => return line.child(missing("Original message failed to load", cx)),
+    };
+    let Quote {
+        author,
+        by_webhook,
+        text,
+    } = quote;
+    let on_profile = on_profile.filter(|_| !by_webhook);
+    let avatar = div()
+        .id("reply-avatar")
+        .flex_none()
+        .child(UserAvatar::new(author.name.clone(), author.avatar.clone()).size(px(REPLY_AVATAR)));
+    let name = match reply.pinged {
+        true => format!("@{}", author.name).into(),
+        false => author.name.clone(),
+    };
+    let name = div()
+        .id("reply-author")
+        .flex_none()
+        .max_w(relative(0.3))
+        .truncate()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.ink_muted)
+        .child(EmojiText::new(name));
+    let (avatar, name) = match on_profile {
+        Some(on_profile) => (
+            opens_profile(avatar, author.clone(), on_profile.clone()),
+            opens_profile(name, author, on_profile).hover(|name| name.underline()),
+        ),
+        None => (avatar, name),
+    };
+    let ink = t.ink;
+    let preview = div()
+        .id("reply-text")
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .map(|preview| match text {
+            Some(text) => preview.child(EmojiText::rich("reply-quote", text)),
+            None => preview.italic().child("Message contains attached media"),
+        })
+        .when_some(on_jump, |preview, on_jump| {
+            preview
+                .cursor_pointer()
+                .hover(move |preview| preview.text_color(ink))
+                .on_click(on_jump)
+        });
+    line.child(avatar).child(name).child(preview)
+}
+
+/// What a reply shows when its original can't be: a reply badge where the
+/// avatar would be, and why.
+fn missing(reason: &'static str, cx: &App) -> impl IntoElement {
+    let t = Tokens::get(cx);
+    let size = px(REPLY_AVATAR);
+    h_flex()
+        .min_w_0()
+        .gap(px(4.))
+        .child(
+            div()
+                .flex_none()
+                .size(size)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(user_avatar::corner(size, cx))
+                .bg(t.well)
+                .shadow(vec![t.edge()])
+                .child(
+                    Icon::new(IconName::Reply)
+                        .size(px(10.))
+                        .text_color(t.ink_muted),
+                ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .italic()
+                .text_color(t.ink_faint)
+                .child(reason),
+        )
 }
 
 fn render_file(

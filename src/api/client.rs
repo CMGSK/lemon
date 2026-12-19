@@ -16,7 +16,7 @@ use super::captcha;
 use super::limits::LimitConfig;
 use super::models::{
     AttachmentFileMetadata, AttachmentSource, AttachmentUpload, Channel, ChannelId, ChannelTree,
-    Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId, SendMessageRequest, StreamKey,
+    Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId, ReplyTo, StreamKey,
     TokenResponse, TotpRequest, User, UserId, WellKnown,
 };
 use super::{
@@ -132,6 +132,8 @@ pub enum MessagePage<'a> {
     Latest,
     Before(&'a MessageId),
     After(&'a MessageId),
+    /// The message itself with about as many on either side.
+    Around(&'a MessageId),
 }
 
 pub enum LoginOutcome {
@@ -495,21 +497,14 @@ impl Session {
         self.send_expecting_nothing(request).await
     }
 
-    /// Up to `limit` messages sent before `before`, or the latest ones,
-    /// oldest first.
+    /// Up to `limit` messages of `page`, oldest first.
     pub async fn messages(
         &self,
         channel: &ChannelId,
         page: MessagePage<'_>,
         limit: usize,
     ) -> Result<Vec<Message>> {
-        let mut path = format!("/channels/{}/messages?limit={limit}", channel.as_str());
-        match page {
-            MessagePage::Latest => {}
-            MessagePage::Before(id) => path.push_str(&format!("&before={}", id.as_str())),
-            MessagePage::After(id) => path.push_str(&format!("&after={}", id.as_str())),
-        }
-        let mut messages: Vec<Message> = self.get(&path).await?;
+        let mut messages: Vec<Message> = self.get(&messages_path(channel, page, limit)).await?;
         // The server answers newest first.
         messages.reverse();
         Ok(messages)
@@ -522,6 +517,7 @@ impl Session {
         channel: &ChannelId,
         content: &str,
         nonce: &str,
+        reply: Option<&ReplyTo>,
         uploads: &[AttachmentUpload],
     ) -> Result<Message> {
         let request = self
@@ -530,10 +526,9 @@ impl Session {
                 &format!("/channels/{}/messages", channel.as_str()),
             )
             .timeout(Duration::from_secs(60));
+        let mut payload = message_payload(channel, content, nonce, reply);
         if uploads.is_empty() {
-            return self
-                .send(request.json(&SendMessageRequest { content, nonce }))
-                .await;
+            return self.send(request.json(&payload)).await;
         }
 
         let attachments: Vec<_> = uploads
@@ -541,10 +536,7 @@ impl Session {
             .enumerate()
             .map(|(index, upload)| json!({ "id": index, "filename": upload.filename }))
             .collect();
-        let mut payload = json!({ "nonce": nonce, "attachments": attachments });
-        if !content.is_empty() {
-            payload["content"] = json!(content);
-        }
+        payload["attachments"] = json!(attachments);
         let mut form = Form::new().text("payload_json", payload.to_string());
         for (index, upload) in uploads.iter().enumerate() {
             form = form.part(format!("files[{index}]"), upload.multipart_part().await?);
@@ -553,6 +545,29 @@ impl Session {
             .await
             .map_err(Error::from_upload_request)
     }
+}
+
+/// A new message's JSON. Allowed mentions only say whether a reply pings its
+/// author; the server still pings every other mention as usual.
+fn message_payload(
+    channel: &ChannelId,
+    content: &str,
+    nonce: &str,
+    reply: Option<&ReplyTo>,
+) -> serde_json::Value {
+    let mut payload = json!({ "nonce": nonce });
+    if !content.is_empty() {
+        payload["content"] = json!(content);
+    }
+    if let Some(reply) = reply {
+        payload["message_reference"] = json!({
+            "channel_id": channel.as_str(),
+            "message_id": reply.message.as_str(),
+            "type": 0,
+        });
+        payload["allowed_mentions"] = json!({ "replied_user": reply.mention });
+    }
+    payload
 }
 
 impl AttachmentUpload {
@@ -642,6 +657,18 @@ fn reaction_path(channel: &ChannelId, message: &MessageId, emoji: &ReactionEmoji
     )
 }
 
+fn messages_path(channel: &ChannelId, page: MessagePage<'_>, limit: usize) -> String {
+    let mut path = format!("/channels/{}/messages?limit={limit}", channel.as_str());
+    let (key, id) = match page {
+        MessagePage::Latest => return path,
+        MessagePage::Before(id) => ("before", id),
+        MessagePage::After(id) => ("after", id),
+        MessagePage::Around(id) => ("around", id),
+    };
+    path.push_str(&format!("&{key}={}", id.as_str()));
+    path
+}
+
 fn preview_path(stream: &StreamKey) -> String {
     format!("/streams/{}/preview", stream.as_str())
 }
@@ -668,6 +695,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_page_of_messages_asks_for_its_side_of_a_message() {
+        let channel: ChannelId = serde_json::from_value(json!("5")).expect("channel");
+        let message: MessageId = serde_json::from_value(json!("7")).expect("message");
+        let path = |page| messages_path(&channel, page, 50);
+        assert_eq!(path(MessagePage::Latest), "/channels/5/messages?limit=50");
+        assert_eq!(
+            path(MessagePage::Before(&message)),
+            "/channels/5/messages?limit=50&before=7"
+        );
+        assert_eq!(
+            path(MessagePage::After(&message)),
+            "/channels/5/messages?limit=50&after=7"
+        );
+        assert_eq!(
+            path(MessagePage::Around(&message)),
+            "/channels/5/messages?limit=50&around=7"
+        );
+    }
+
+    #[test]
     fn animated_banners_come_as_a_still_and_a_gif() {
         let profile: Profile = serde_json::from_value(json!({
             "user": {"id": "1", "username": "aria"},
@@ -686,6 +733,27 @@ mod tests {
         assert_eq!(
             banner.animated.as_deref(),
             Some("https://media.test/banners/1/a_moves.gif?size=600")
+        );
+    }
+
+    #[test]
+    fn a_reply_points_at_its_message_and_says_whether_to_ping() {
+        let channel: ChannelId = serde_json::from_value(json!("5")).unwrap();
+        assert_eq!(
+            message_payload(&channel, "hi", "n1", None),
+            json!({"nonce": "n1", "content": "hi"})
+        );
+        let reply = ReplyTo {
+            message: serde_json::from_value(json!("9")).unwrap(),
+            mention: false,
+        };
+        assert_eq!(
+            message_payload(&channel, "", "n2", Some(&reply)),
+            json!({
+                "nonce": "n2",
+                "message_reference": {"channel_id": "5", "message_id": "9", "type": 0},
+                "allowed_mentions": {"replied_user": false},
+            })
         );
     }
 

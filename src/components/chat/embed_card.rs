@@ -10,6 +10,7 @@ use super::embed_media::EmbedMedia;
 use super::hover_link::HoverLink;
 use super::image_preview::ImagePreviewHandler;
 use super::picture_frame::PictureFrame;
+use crate::components::context_menu::MessageActions;
 use crate::components::emoji_text::EmojiText;
 use crate::components::markdown::Markdown;
 use crate::design::tokens::{Radius, Tokens};
@@ -24,17 +25,17 @@ const GROUP: &str = "embed-card";
 pub struct EmbedCard {
     id: ElementId,
     card: Arc<Card>,
-    message_text: SharedString,
+    actions: MessageActions,
     playing: bool,
     on_preview: Option<ImagePreviewHandler>,
 }
 
 impl EmbedCard {
-    pub fn new(id: impl Into<ElementId>, card: Arc<Card>, message_text: SharedString) -> Self {
+    pub fn new(id: impl Into<ElementId>, card: Arc<Card>, actions: MessageActions) -> Self {
         Self {
             id: id.into(),
             card,
-            message_text,
+            actions,
             playing: false,
             on_preview: None,
         }
@@ -87,7 +88,7 @@ impl RenderOnce for EmbedCard {
                 .radius(t.radius(Radius::Control))
                 .playing(self.playing)
                 .on_preview(self.on_preview.clone())
-                .with_message_menu(self.message_text.clone())
+                .with_message_menu(self.actions.clone())
         });
 
         v_flex()
@@ -118,7 +119,7 @@ impl RenderOnce for EmbedCard {
                 media: media.clone(),
                 playing: self.playing,
                 on_preview: self.on_preview,
-                message_text: self.message_text,
+                actions: self.actions,
             }))
             .children(card.footer.as_ref().map(|footer| render_footer(footer, cx)))
     }

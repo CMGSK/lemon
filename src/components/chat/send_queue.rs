@@ -166,11 +166,22 @@ impl SendQueue {
         queue.in_flight = Some(cx.spawn(async move |this, cx| {
             let request_channel = channel.clone();
             let request_nonce = send.nonce.clone();
-            let Submit { text, uploads, .. } = send.submission;
+            let Submit {
+                text,
+                uploads,
+                reply,
+                ..
+            } = send.submission;
             let result = RUNTIME
                 .spawn(async move {
                     session
-                        .send_message(&request_channel, &text, request_nonce.as_str(), &uploads)
+                        .send_message(
+                            &request_channel,
+                            &text,
+                            request_nonce.as_str(),
+                            reply.as_ref(),
+                            &uploads,
+                        )
                         .await
                 })
                 .await
@@ -221,6 +232,7 @@ mod tests {
             text: text.into(),
             uploads: Vec::new(),
             mentioned: Vec::new(),
+            reply: None,
         })
     }
 
