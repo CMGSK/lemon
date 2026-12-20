@@ -137,7 +137,7 @@ impl Render for DeleteConfirm {
                         div()
                             .text_xs()
                             .text_color(t.ink_faint)
-                            .child("Tip: hold Shift when you choose Delete message to skip this."),
+                            .child("Tip: hold Shift when you delete to skip this."),
                     )
                     .child(
                         h_flex()

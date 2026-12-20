@@ -409,7 +409,13 @@ impl RenderOnce for MessageRow {
             )
             .when_some(
                 self.react.clone().filter(|_| highlighted),
-                |this, actions| this.child(HoverToolbar::new(actions).on_hover(bar_hover)),
+                |this, actions| {
+                    this.child(
+                        HoverToolbar::new(actions)
+                            .on_delete(self.actions.on_delete.clone())
+                            .on_hover(bar_hover),
+                    )
+                },
             );
         div()
             .when(!self.continues_group, |this| this.mt(px(8.)))

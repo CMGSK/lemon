@@ -1,5 +1,5 @@
 //! The bar over a hovered message's top right corner: the latest emoji to
-//! react with in one click, and the picker for any other.
+//! react with in one click, the picker for any other, and deleting.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -7,14 +7,18 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::h_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::api::ReactionEmoji;
 use crate::components::HoverHandler;
+use crate::components::context_menu::DeleteHandler;
 use crate::components::emoji_glyph::EmojiGlyph;
 use crate::components::emoji_picker::recents;
 use crate::components::react_actions::ReactActions;
-use crate::design::surface::{Tip as _, icon_button_sized, press_guard, raised};
+use crate::design::surface::{
+    Tip as _, icon_button_sized, plain_button_sized, press_guard, raised,
+};
 use crate::design::tokens::{Radius, Tokens};
 
 /// Emoji the bar offers before the picker.
@@ -53,6 +57,7 @@ pub fn share_hover(
 pub struct HoverToolbar {
     actions: ReactActions,
     on_hover: Option<HoverHandler>,
+    on_delete: Option<DeleteHandler>,
 }
 
 impl HoverToolbar {
@@ -60,6 +65,7 @@ impl HoverToolbar {
         Self {
             actions,
             on_hover: None,
+            on_delete: None,
         }
     }
 
@@ -67,12 +73,18 @@ impl HoverToolbar {
         self.on_hover = on_hover;
         self
     }
+
+    /// Offers deleting it, as the menu does: Shift skips the confirmation.
+    pub fn on_delete(mut self, on_delete: Option<DeleteHandler>) -> Self {
+        self.on_delete = on_delete;
+        self
+    }
 }
 
 impl RenderOnce for HoverToolbar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let (hover, button_radius) = (t.hover, t.radius(Radius::Control));
+        let (hover, button_radius, danger) = (t.hover, t.radius(Radius::Control), t.danger);
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let measured = bounds.clone();
         let picker = self.actions.clone();
@@ -125,7 +137,18 @@ impl RenderOnce for HoverToolbar {
                     .tip("Add reaction")
                     .on_prepaint(move |bounds, _, _| measured.set(bounds))
                     .on_click(move |_, window, cx| picker.pick(bounds.get(), window, cx)),
-                ),
+                )
+                .when_some(self.on_delete, |bar, on_delete| {
+                    bar.child(
+                        plain_button_sized("toolbar-delete", IconName::Trash, 18., cx)
+                            .size(BUTTON)
+                            .hover(move |s| s.bg(hover).text_color(danger))
+                            .tip("Delete")
+                            .on_click(move |event, window, cx| {
+                                on_delete(event.modifiers().shift, window, cx)
+                            }),
+                    )
+                }),
         )
     }
 }
