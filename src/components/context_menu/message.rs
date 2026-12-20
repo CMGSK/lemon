@@ -19,13 +19,14 @@ const QUICK_TILE: Pixels = px(36.);
 const QUICK_GLYPH: Pixels = px(22.);
 
 pub type ReplyHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type DeleteHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// What a message's menu can do, for the message and every picture in it.
 #[derive(Clone, Default)]
 pub struct MessageActions {
     pub text: SharedString,
-    /// Set once the message is sent.
     pub on_reply: Option<ReplyHandler>,
+    pub on_delete: Option<DeleteHandler>,
 }
 
 pub(in crate::components) fn message_menu(
@@ -49,6 +50,13 @@ pub(super) fn message_items(menu: PopupMenu, actions: &MessageActions) -> PopupM
         Some(on_reply) => reply.on_click(move |_, window, cx| on_reply(window, cx)),
         None => reply.disabled(),
     };
+    let delete = row("Delete message", IconName::Trash).danger();
+    let delete = match actions.on_delete.clone() {
+        Some(on_delete) => {
+            delete.on_click(move |event, window, cx| on_delete(event.modifiers().shift, window, cx))
+        }
+        None => delete.disabled(),
+    };
     menu.item(row("Edit message", IconName::Pencil).disabled())
         .item(reply)
         .item(row("Forward", IconName::Forward).disabled())
@@ -60,8 +68,9 @@ pub(super) fn message_items(menu: PopupMenu, actions: &MessageActions) -> PopupM
             }))
         })
         .item(row("Pin message", IconName::Pin).disabled())
-        .separator()
-        .item(row("Delete message", IconName::Trash).danger().disabled())
+        .when(actions.on_delete.is_some(), |menu| {
+            menu.separator().item(delete)
+        })
 }
 
 /// The latest emoji in a row, then the picker, opened where the menu was.

@@ -34,9 +34,9 @@ use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::button;
 use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
-use crate::guild_roles::GuildRoles;
+use crate::guild_roles::{ChannelPermissions, GuildRoles, MANAGE_MESSAGES};
 use crate::prefetch;
-use crate::runtime::spawn_request;
+use crate::runtime::{RUNTIME, spawn_request};
 
 pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 40;
@@ -80,6 +80,7 @@ pub struct ChannelView {
     jumped: Option<(api::MessageId, Task<()>)>,
     /// The messages around one being jumped to that isn't loaded.
     _fetching_jump: Option<Task<()>>,
+    permissions: Option<ChannelPermissions>,
     _catching_up: Option<Task<()>>,
     _subscriptions: [Subscription; 5],
     _roles_loaded: Option<Subscription>,
@@ -265,6 +266,14 @@ pub struct ReactionPickRequested {
 
 impl EventEmitter<ReactionPickRequested> for ChannelView {}
 
+/// Asks to confirm deleting `message`, with why the last try failed.
+pub struct DeleteRequested {
+    pub message: MessageId,
+    pub error: Option<SharedString>,
+}
+
+impl EventEmitter<DeleteRequested> for ChannelView {}
+
 enum History {
     Idle,
     Loading { _request: Task<()> },
@@ -368,6 +377,7 @@ impl ChannelView {
             row_motions: RowMotions::default(),
             jumped: None,
             _fetching_jump: None,
+            permissions: None,
             _catching_up: None,
             _subscriptions: subscriptions,
             _roles_loaded: None,
@@ -377,7 +387,8 @@ impl ChannelView {
     }
 
     pub fn in_guild(mut self, mentions: MentionContext, cx: &mut Context<Self>) -> Self {
-        let roles = mentions.roles.clone();
+        self.permissions = Some(mentions.permissions.clone());
+        let roles = mentions.permissions.roles.clone();
         roles.update(cx, |roles, cx| roles.load(cx));
         let completion = cx.new(|cx| MentionCompletion::new(mentions, cx));
         self.composer
@@ -835,6 +846,74 @@ impl ChannelView {
         };
         self.composer
             .update(cx, |composer, cx| composer.reply_to(replying, window, cx));
+    }
+
+    /// Whether we may delete the message at `entry`: ours, or anyone's in a
+    /// guild channel where we have Manage Messages.
+    fn can_delete(&self, entry: &Entry, cx: &App) -> bool {
+        entry.author.id == self.me.id
+            || self
+                .permissions
+                .as_ref()
+                .is_some_and(|permissions| permissions.can(MANAGE_MESSAGES, cx))
+    }
+
+    /// Asks to confirm deleting message `id`, or deletes it at once when
+    /// `skip_confirm`, as Shift does in Fluxer. A failure then asks after all,
+    /// saying why.
+    fn request_delete(&mut self, id: &MessageId, skip_confirm: bool, cx: &mut Context<Self>) {
+        let message = id.clone();
+        if !skip_confirm {
+            return cx.emit(DeleteRequested {
+                message,
+                error: None,
+            });
+        }
+        let deleting = self.delete(id, cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = deleting.await {
+                this.update(cx, |_, cx| {
+                    cx.emit(DeleteRequested {
+                        message,
+                        error: Some(error.to_string().into()),
+                    })
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Deletes message `id`, and takes it out once the server has rather than
+    /// waiting for the gateway to say so.
+    pub fn delete(&self, id: &MessageId, cx: &mut Context<Self>) -> Task<api::Result<()>> {
+        let (session, channel, id) = (self.session.clone(), self.channel.clone(), id.clone());
+        let request = {
+            let (channel, id) = (channel.clone(), id.clone());
+            RUNTIME.spawn(async move { session.delete_message(&channel, &id).await })
+        };
+        cx.spawn(async move |this, cx| {
+            let result = request.await.unwrap_or_else(|error| Err(error.into()));
+            if result.is_ok() {
+                this.update(cx, |this, cx| {
+                    this.apply_live(
+                        MessageEvent::Deleted {
+                            id,
+                            channel_id: channel,
+                        },
+                        cx,
+                    )
+                })
+                .ok();
+            }
+            result
+        })
+    }
+
+    /// Message `id` as a confirmation shows it, or `None` once it is gone.
+    pub fn preview(&self, id: &MessageId) -> Option<AnyElement> {
+        let entry = self.timeline.get(self.timeline.index_of(id)?)?;
+        Some(MessageRow::new(entry, false).into_any_element())
     }
 
     /// Scrolls to the message `id` and highlights it,
@@ -1420,6 +1499,14 @@ fn build_message_row(
                     .ok();
             },
         );
+        if this.can_delete(entry, cx) {
+            let (delete_view, delete_id) = (view.clone(), id.clone());
+            row = row.on_delete(move |skip_confirm, _, cx| {
+                delete_view.update(cx, |this, cx| {
+                    this.request_delete(&delete_id, skip_confirm, cx)
+                });
+            });
+        }
         let (view, id) = (view.clone(), id.clone());
         row = row
             .reacting(actions, this.session.media().clone())

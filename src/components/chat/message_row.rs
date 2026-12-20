@@ -110,7 +110,7 @@ impl MessageRow {
             reply: entry.reply.clone(),
             actions: MessageActions {
                 text: entry.source_text.clone(),
-                on_reply: None,
+                ..Default::default()
             },
             attachments: entry.attachments.clone(),
             embeds: entry.embeds.clone(),
@@ -146,6 +146,12 @@ impl MessageRow {
 
     pub fn on_reply(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.actions.on_reply = Some(Rc::new(handler));
+        self
+    }
+
+    /// Deletes it, `true` skipping the confirmation.
+    pub fn on_delete(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.actions.on_delete = Some(Rc::new(handler));
         self
     }
 
@@ -403,7 +409,13 @@ impl RenderOnce for MessageRow {
             )
             .when_some(
                 self.react.clone().filter(|_| highlighted),
-                |this, actions| this.child(HoverToolbar::new(actions).on_hover(bar_hover)),
+                |this, actions| {
+                    this.child(
+                        HoverToolbar::new(actions)
+                            .on_delete(self.actions.on_delete.clone())
+                            .on_hover(bar_hover),
+                    )
+                },
             );
         div()
             .when(!self.continues_group, |this| this.mt(px(8.)))
