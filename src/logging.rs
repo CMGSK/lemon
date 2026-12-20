@@ -6,7 +6,8 @@
 //! flag `--logs=<level>` overrides the saved level.
 //!
 //! The writer rotates `lemon.log` at 10 MiB. It keeps two backups,
-//! `lemon.log.1` (newest) and `lemon.log.2`.
+//! `lemon.log.1` (newest) and `lemon.log.2`. The worker reuses open
+//! file handles and checks for rotation once per buffered write.
 //!
 //! Lemon registers a panic hook on startup. When a panic happens,
 //! Rust calls it before unwinding the stack. If the main thread panics,
@@ -189,12 +190,12 @@ fn open(level: LogLevel) -> Result<Logger> {
         .or_else(dirs::data_local_dir)
         .context("couldn't locate a directory for logs")?
         .join("lemon");
-    let files = LogFiles::open(directory.clone(), LOG_SIZE_LIMIT)
+    let files = LogFiles::new(&directory, LOG_SIZE_LIMIT);
+    let writer = files
+        .open()
         .with_context(|| format!("opening logs in {}", directory.display()))?;
 
-    // The background worker buffers ordinary records before writing to LogFiles.
-    let buffered_files = BufWriter::new(files.clone());
-    let (writer, guard) = tracing_appender::non_blocking(buffered_files);
+    let (writer, guard) = tracing_appender::non_blocking(BufWriter::new(writer));
     let (filter, handle) = reload::Layer::new(level.targets());
     let format = tracing_subscriber::fmt::layer()
         .with_ansi(false)
