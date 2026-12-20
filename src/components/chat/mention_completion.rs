@@ -1,14 +1,13 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Context, Entity, Subscription, Task};
+use gpui_kit::{Context, Subscription, Task};
 
 use super::mention_query::{MAX_MEMBERS, Query, suggestions};
 use super::mention_target::MentionTarget;
-use crate::api::{GuildId, MemberSearch, PermissionOverwrite, UserId};
-use crate::guild_roles::GuildRoles;
-use crate::member_directory::{GuildDirectoryUpdated, MemberDirectory};
+use crate::api::MemberSearch;
+use crate::guild_roles::{ChannelPermissions, MENTION_EVERYONE};
+use crate::member_directory::GuildDirectoryUpdated;
 
 /// Typing pauses this long before the server is asked in the background, so a
 /// burst of keys makes one search (matching Fluxer's 200ms debounce).
@@ -17,28 +16,16 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
 /// window (matching Fluxer's `MEMBER_FETCH_DEDUPE_MS`).
 const FETCH_DEDUPE: Duration = Duration::from_secs(60);
 
-/// Guild and channel permission context for mention completion.
+/// What mention completion needs to know about a guild channel.
 pub struct MentionContext {
-    pub guild: GuildId,
-    pub me: UserId,
-    pub owner_id: Option<UserId>,
-    pub guild_permissions: Option<u64>,
-    pub overwrites: Arc<[PermissionOverwrite]>,
+    pub permissions: ChannelPermissions,
     pub search: MemberSearch,
-    pub roles: Entity<GuildRoles>,
-    pub directory: Entity<MemberDirectory>,
 }
 
 /// What an `@query` in the composer could mention, and which one is chosen.
 pub struct MentionCompletion {
-    guild: GuildId,
-    me: UserId,
-    owner_id: Option<UserId>,
-    guild_permissions: Option<u64>,
-    overwrites: Arc<[PermissionOverwrite]>,
+    permissions: ChannelPermissions,
     search: MemberSearch,
-    roles: Entity<GuildRoles>,
-    directory: Entity<MemberDirectory>,
     /// Unique non-webhook recent authors in this channel, newest first.
     recent_speakers: Vec<MentionTarget>,
     recent_fetches: HashMap<String, Instant>,
@@ -52,15 +39,15 @@ pub struct MentionCompletion {
 
 impl MentionCompletion {
     pub fn new(ctx: MentionContext, cx: &mut Context<Self>) -> Self {
-        let guild_for_dir = ctx.guild.clone();
+        let guild_for_dir = ctx.permissions.guild.clone();
         let subscriptions = [
-            cx.observe(&ctx.roles, |this, _, cx| {
+            cx.observe(&ctx.permissions.roles, |this, _, cx| {
                 if this.query.is_some() {
                     this.refresh(true, cx);
                 }
             }),
             cx.subscribe(
-                &ctx.directory,
+                &ctx.permissions.directory,
                 move |this, _, event: &GuildDirectoryUpdated, cx| {
                     if event.0 == guild_for_dir && this.query.is_some() {
                         this.refresh(true, cx);
@@ -69,14 +56,8 @@ impl MentionCompletion {
             ),
         ];
         Self {
-            guild: ctx.guild,
-            me: ctx.me,
-            owner_id: ctx.owner_id,
-            guild_permissions: ctx.guild_permissions,
-            overwrites: ctx.overwrites,
+            permissions: ctx.permissions,
             search: ctx.search,
-            roles: ctx.roles,
-            directory: ctx.directory,
             recent_speakers: Vec::new(),
             recent_fetches: HashMap::new(),
             query: None,
@@ -206,18 +187,10 @@ impl MentionCompletion {
 
         let next = match &self.query {
             Some(query) => {
-                let dir = self.directory.read(cx);
-                let owner_id = self.owner_id.as_ref().or_else(|| dir.owner_id(&self.guild));
-                let my_roles = dir.member_roles(&self.guild, &self.me);
-                let roles_data = self.roles.read(cx).roles();
-                let can_mention_everyone = roles_data.can_mention_everyone(
-                    &self.guild,
-                    owner_id,
-                    &self.me,
-                    my_roles,
-                    self.guild_permissions,
-                    &self.overwrites,
-                );
+                let can_mention_everyone = self.permissions.can(MENTION_EVERYONE, cx);
+                let guild = &self.permissions.guild;
+                let dir = self.permissions.directory.read(cx);
+                let roles_data = self.permissions.roles.read(cx).roles();
                 let trimmed = query.text.trim();
                 let members = if trimmed.is_empty() {
                     let recent: Vec<MentionTarget> = self
@@ -225,19 +198,19 @@ impl MentionCompletion {
                         .iter()
                         .take(MAX_MEMBERS)
                         .map(|speaker| match speaker {
-                            MentionTarget::User { id, .. } => dir
-                                .resolve(&self.guild, id)
-                                .unwrap_or_else(|| speaker.clone()),
+                            MentionTarget::User { id, .. } => {
+                                dir.resolve(guild, id).unwrap_or_else(|| speaker.clone())
+                            }
                             other => other.clone(),
                         })
                         .collect();
                     if recent.is_empty() {
-                        dir.fallback_members(&self.guild, MAX_MEMBERS)
+                        dir.fallback_members(guild, MAX_MEMBERS)
                     } else {
                         recent
                     }
                 } else {
-                    dir.search(&self.guild, trimmed, &self.recent_speakers, MAX_MEMBERS)
+                    dir.search(guild, trimmed, &self.recent_speakers, MAX_MEMBERS)
                 };
                 suggestions(
                     trimmed,

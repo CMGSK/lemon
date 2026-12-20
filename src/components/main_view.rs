@@ -17,11 +17,12 @@ use crate::components::channel_list::{
     ChannelList, ChannelSelected, CloseDmRequested, EmojiSettingsRequested, FriendsSelected,
 };
 use crate::components::chat::{
-    Author, ChannelView, ImagePreview, LemonWish, MentionContext, ReactionPickRequested,
-    SendFinished, SendQueue, Stage, Theater, Typed,
+    Author, ChannelView, DeleteRequested, ImagePreview, LemonWish, MentionContext,
+    ReactionPickRequested, SendFinished, SendQueue, Stage, Theater, Typed,
 };
 use crate::components::community_settings::{Access, Community, CommunitySettings, EmojiPage};
 use crate::components::context_menu::CurrentUser;
+use crate::components::delete_confirm::DeleteConfirm;
 use crate::components::dock::{Dock, SettingsRequested};
 use crate::components::emoji_picker::{EmojiPicker, Server};
 use crate::components::friends::{Friends, FriendsPane};
@@ -53,7 +54,7 @@ use crate::design::surface::{Tip as _, sheet};
 use crate::design::tokens::GUTTER;
 use crate::design::window_chrome::drag_region;
 use crate::emoji;
-use crate::guild_roles::GuildRoles;
+use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::image_lru::ImageLru;
 use crate::lookahead::Lookahead;
 use crate::member_directory::MemberDirectory;
@@ -147,7 +148,7 @@ enum Pane {
 
 struct OpenChat {
     view: Entity<ChannelView>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 /// What a guild left behind keeps, or one pointed at starts on.
@@ -675,14 +676,16 @@ impl MainView {
             .as_ref()
             .zip(self.roles.clone())
             .map(|(guild, roles)| MentionContext {
-                guild: guild.id.clone(),
-                me: self.me.id.clone(),
-                owner_id: guild.owner_id.clone(),
-                guild_permissions: guild.permissions,
-                overwrites: channel.overwrites.clone(),
+                permissions: ChannelPermissions {
+                    guild: guild.id.clone(),
+                    me: self.me.id.clone(),
+                    owner_id: guild.owner_id.clone(),
+                    guild_permissions: guild.permissions,
+                    overwrites: channel.overwrites.clone(),
+                    roles,
+                    directory: self.directory.clone(),
+                },
                 search: self.gateway.member_search(guild.id.clone()),
-                roles,
-                directory: self.directory.clone(),
             });
         let view = cx.new(|cx| {
             let mut view = ChannelView::new(sends, me, channel, limits, newest, window, cx);
@@ -696,6 +699,7 @@ impl MainView {
             cx.subscribe_in(&view, window, Self::open_image_preview),
             cx.subscribe_in(&view, window, Self::open_profile),
             cx.subscribe_in(&view, window, Self::open_reaction_picker),
+            cx.subscribe_in(&view, window, Self::confirm_delete),
             cx.subscribe(&view, |this, _, _: &Typed, cx| this.drop_lemon(cx)),
             cx.subscribe_in(&view, window, |this, _, wish: &LemonWish, window, cx| {
                 this.pour(wish, window, cx)
@@ -1195,6 +1199,19 @@ impl MainView {
         let images = self.images.clone();
         self.show_overlay(window, cx, |focus, _, cx| {
             ImagePreviewOverlay::new(image.clone(), images, focus, cx)
+        });
+    }
+
+    fn confirm_delete(
+        &mut self,
+        chat: &Entity<ChannelView>,
+        request: &DeleteRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chat = chat.downgrade();
+        self.show_overlay(window, cx, |focus, _, _| {
+            DeleteConfirm::new(chat, request, focus)
         });
     }
 

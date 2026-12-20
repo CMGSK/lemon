@@ -6,6 +6,7 @@ pub mod channel_list;
 pub mod chat;
 mod community_settings;
 mod context_menu;
+mod delete_confirm;
 mod dock;
 mod emoji_glyph;
 mod emoji_picker;

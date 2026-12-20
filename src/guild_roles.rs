@@ -1,13 +1,51 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::{AsyncApp, Context, Task, WeakEntity};
+use gpui_kit::{App, AsyncApp, Context, Entity, Task, WeakEntity};
 
 use crate::api::{GuildId, GuildRole, PermissionOverwrite, Session, UserId};
+use crate::member_directory::MemberDirectory;
 use crate::runtime::RUNTIME;
 
 const ADMINISTRATOR: u64 = 1 << 3;
-const MENTION_EVERYONE: u64 = 1 << 17;
+/// Delete others' messages.
+pub const MANAGE_MESSAGES: u64 = 1 << 13;
+pub const MENTION_EVERYONE: u64 = 1 << 17;
+
+/// Everything that decides what we may do in one guild channel.
+#[derive(Clone)]
+pub struct ChannelPermissions {
+    pub guild: GuildId,
+    pub me: UserId,
+    pub owner_id: Option<UserId>,
+    /// Our permissions in the guild as the server last said, for while our
+    /// roles aren't known.
+    pub guild_permissions: Option<u64>,
+    pub overwrites: Arc<[PermissionOverwrite]>,
+    pub roles: Entity<GuildRoles>,
+    /// Knows our roles, and the owner when `owner_id` doesn't.
+    pub directory: Entity<MemberDirectory>,
+}
+
+impl ChannelPermissions {
+    /// Whether we have `permission` in this channel.
+    pub fn can(&self, permission: u64, cx: &App) -> bool {
+        let directory = self.directory.read(cx);
+        let owner_id = self
+            .owner_id
+            .as_ref()
+            .or_else(|| directory.owner_id(&self.guild));
+        self.roles.read(cx).roles().can(
+            permission,
+            &self.guild,
+            owner_id,
+            &self.me,
+            directory.member_roles(&self.guild, &self.me),
+            self.guild_permissions,
+            &self.overwrites,
+        )
+    }
+}
 
 /// A guild's roles, shared by the member list, message labels and mentions.
 pub struct GuildRoles {
@@ -135,10 +173,11 @@ impl Roles {
         fallback.unwrap_or(everyone)
     }
 
-    /// Whether `me` can mention `@everyone`, `@here`, and unmentionable roles
-    /// in a channel with `overwrites`, matching Fluxer's `Permission.can`.
-    pub fn can_mention_everyone(
+    /// Whether `me` has `permission` in a channel with `overwrites`,
+    #[allow(clippy::too_many_arguments)]
+    pub fn can(
         &self,
+        permission: u64,
         guild: &GuildId,
         owner_id: Option<&UserId>,
         me: &UserId,
@@ -178,7 +217,7 @@ impl Roles {
             perms = (perms & !member.deny_bits()) | member.allow_bits();
         }
 
-        (perms & MENTION_EVERYONE) != 0
+        (perms & permission) != 0
     }
 }
 
@@ -241,6 +280,42 @@ mod tests {
     }
 
     #[test]
+    fn checks_any_permission_the_same_way() {
+        let guild = GuildId::new("1");
+        let (me, owner) = (UserId::new("42"), UserId::new("99"));
+        let roles = Roles::new(
+            &guild,
+            vec![
+                role_with_perms("1", "@everyone", 0, false, 0),
+                role_with_perms("2", "mods", 1, false, MANAGE_MESSAGES),
+            ],
+        );
+        let can = |my_roles: &[String]| {
+            roles.can(
+                MANAGE_MESSAGES,
+                &guild,
+                Some(&owner),
+                &me,
+                Some(my_roles),
+                None,
+                &[],
+            )
+        };
+        assert!(!can(&[]));
+        assert!(can(&["2".to_owned()]));
+        // Managing messages doesn't let one mention everyone.
+        assert!(!roles.can(
+            MENTION_EVERYONE,
+            &guild,
+            Some(&owner),
+            &me,
+            Some(&["2".to_owned()]),
+            None,
+            &[],
+        ));
+    }
+
+    #[test]
     fn computes_mention_everyone_from_owner_roles_and_overwrites() {
         let guild = GuildId::new("1");
         let me = UserId::new("42");
@@ -254,11 +329,28 @@ mod tests {
             ],
         );
         // Guild owner can always mention everyone.
-        assert!(roles.can_mention_everyone(&guild, Some(&me), &me, Some(&[]), None, &[]));
+        assert!(roles.can(
+            MENTION_EVERYONE,
+            &guild,
+            Some(&me),
+            &me,
+            Some(&[]),
+            None,
+            &[]
+        ));
         // Regular member without role cannot.
-        assert!(!roles.can_mention_everyone(&guild, Some(&other), &me, Some(&[]), None, &[]));
+        assert!(!roles.can(
+            MENTION_EVERYONE,
+            &guild,
+            Some(&other),
+            &me,
+            Some(&[]),
+            None,
+            &[]
+        ));
         // Member with MENTION_EVERYONE role can.
-        assert!(roles.can_mention_everyone(
+        assert!(roles.can(
+            MENTION_EVERYONE,
             &guild,
             Some(&other),
             &me,
@@ -273,7 +365,8 @@ mod tests {
             allow: None,
             deny: Some(MENTION_EVERYONE.to_string()),
         };
-        assert!(!roles.can_mention_everyone(
+        assert!(!roles.can(
+            MENTION_EVERYONE,
             &guild,
             Some(&other),
             &me,
@@ -282,7 +375,8 @@ mod tests {
             std::slice::from_ref(&deny),
         ));
         // ...but ADMINISTRATOR bypasses channel overwrites.
-        assert!(roles.can_mention_everyone(
+        assert!(roles.can(
+            MENTION_EVERYONE,
             &guild,
             Some(&other),
             &me,
