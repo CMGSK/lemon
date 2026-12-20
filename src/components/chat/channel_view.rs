@@ -420,8 +420,7 @@ impl ChannelView {
                 if event.0 == guild {
                     this.refresh_rows(cx);
                 }
-            }
-
+            },
         ));
 
         self
@@ -1495,11 +1494,13 @@ impl ChannelView {
         }
 
         let permissions = self.permissions.as_ref()?;
-        let member_roles = permissions.directory
+        let member_roles = permissions
+            .directory
             .read(cx)
             .member_roles(&permissions.guild, user_id)?;
 
-        permissions.roles
+        permissions
+            .roles
             .read(cx)
             .roles()
             .member_color(member_roles)

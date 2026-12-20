@@ -399,4 +399,36 @@ mod tests {
             std::slice::from_ref(&deny),
         ));
     }
+
+    #[test]
+    fn picks_highest_non_zero_role_color() {
+        let colored = |id: &str, position: i32, color: u32| -> GuildRole {
+            serde_json::from_value(json!({
+                "id": id, "name": id, "color": color, "position": position,
+            }))
+            .expect("role")
+        };
+        let guild = GuildId::new("1");
+        let roles = Roles::new(
+            &guild,
+            vec![
+                colored("2", 1, 0x112233),
+                colored("9", 3, 0xaa00ff),
+                colored("10", 3, 0xff0000),
+                colored("11", 5, 0),
+            ],
+        );
+
+        let ids = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+
+        // Ignores color == 0 even at a higher position.
+        assert_eq!(roles.member_color(&ids(&["2", "11"])), Some(0x112233));
+        // Higher position wins.
+        assert_eq!(roles.member_color(&ids(&["2", "10"])), Some(0xff0000));
+        // Equal position tie-breaks by smallest snowflake id ("9" < "10").
+        assert_eq!(roles.member_color(&ids(&["10", "9"])), Some(0xaa00ff));
+        // Returns None when only uncolored or unknown roles are present.
+        assert_eq!(roles.member_color(&ids(&["11", "999"])), None);
+        assert_eq!(roles.member_color(&[]), None);
+    }
 }
