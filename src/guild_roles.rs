@@ -219,6 +219,20 @@ impl Roles {
 
         (perms & permission) != 0
     }
+
+    pub fn member_color(&self, member_roles: &[String]) -> Option<u32> {
+        member_roles
+            .iter()
+            .filter_map(|id| self.get(id))
+            .filter(|role| role.color != 0)
+            .max_by(|a, b| {
+                a.position
+                    .cmp(&b.position)
+                    .then_with(|| b.id.len().cmp(&a.id.len()))
+                    .then_with(|| b.id.cmp(&a.id))
+            })
+            .map(|role| role.color)
+    }
 }
 
 #[cfg(test)]

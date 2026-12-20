@@ -24,7 +24,7 @@ use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
 use crate::api::{
     self, AttachmentLimits, ChannelId, ChannelKind, MessageEvent, MessageId, MessagePage,
-    ReactionEmoji, Session,
+    ReactionEmoji, Session, UserId,
 };
 use crate::components::channel_list::ChannelSelected;
 use crate::components::emoji_picker::recents;
@@ -35,6 +35,7 @@ use crate::design::button;
 use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::guild_roles::{ChannelPermissions, GuildRoles, MANAGE_MESSAGES};
+use crate::member_directory::GuildDirectoryUpdated;
 use crate::prefetch;
 use crate::runtime::{RUNTIME, spawn_request};
 
@@ -86,6 +87,7 @@ pub struct ChannelView {
     _catching_up: Option<Task<()>>,
     _subscriptions: [Subscription; 6],
     _roles_loaded: Option<Subscription>,
+    _directory_updated: Option<Subscription>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -394,6 +396,7 @@ impl ChannelView {
             _catching_up: None,
             _subscriptions: subscriptions,
             _roles_loaded: None,
+            _directory_updated: None,
         };
         this.load(newest, cx);
         this
@@ -402,6 +405,8 @@ impl ChannelView {
     pub fn in_guild(mut self, mentions: MentionContext, cx: &mut Context<Self>) -> Self {
         self.permissions = Some(mentions.permissions.clone());
         let roles = mentions.permissions.roles.clone();
+        let guild = mentions.permissions.guild.clone();
+        let directory = mentions.permissions.directory.clone();
         roles.update(cx, |roles, cx| roles.load(cx));
         let completion = cx.new(|cx| MentionCompletion::new(mentions, cx));
         self.composer
@@ -409,6 +414,16 @@ impl ChannelView {
         self.sync_recent_speakers(cx);
         self.relabel(&roles, cx);
         self._roles_loaded = Some(cx.observe(&roles, |this, roles, cx| this.relabel(&roles, cx)));
+        self._directory_updated = Some(cx.subscribe(
+            &directory,
+            move |this, _, event: &GuildDirectoryUpdated, cx| {
+                if event.0 == guild {
+                    this.refresh_rows(cx);
+                }
+            }
+
+        ));
+
         self
     }
 
@@ -1231,14 +1246,13 @@ impl ChannelView {
     fn relabel(&mut self, roles: &Entity<GuildRoles>, cx: &mut Context<Self>) {
         let roles = roles.read(cx).roles().clone();
         let changed = self.timeline.set_roles(roles);
-        if changed.is_empty() {
-            return;
+        if !changed.is_empty() {
+            self.sync_animated_rows(cx);
+            for index in changed {
+                self.remeasure_scroller(index..index + 1);
+            }
         }
-        self.sync_animated_rows(cx);
-        for index in changed {
-            self.remeasure_scroller(index..index + 1);
-        }
-        cx.notify();
+        self.refresh_rows(cx);
     }
 
     fn render_messages(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1474,6 +1488,22 @@ impl ChannelView {
                 .into_any_element(),
         )
     }
+
+    fn author_color(&self, user_id: &UserId, by_webhook: bool, cx: &App) -> Option<u32> {
+        if by_webhook {
+            return None;
+        }
+
+        let permissions = self.permissions.as_ref()?;
+        let member_roles = permissions.directory
+            .read(cx)
+            .member_roles(&permissions.guild, user_id)?;
+
+        permissions.roles
+            .read(cx)
+            .roles()
+            .member_color(member_roles)
+    }
 }
 
 /// How a jump scrolls to its message, from where the list last drew it.
@@ -1524,7 +1554,8 @@ fn build_message_row(
         .targeted(targeted)
         .on_image_preview(move |preview, cx| {
             image_view.update(cx, |_, cx| cx.emit(preview)).ok();
-        });
+        })
+        .author_color(this.author_color(&entry.author.id, entry.by_webhook, cx));
     if !entry.by_webhook {
         row = row.on_profile(emit_from(view.downgrade()));
     }
