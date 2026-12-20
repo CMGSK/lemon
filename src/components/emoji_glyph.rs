@@ -64,7 +64,8 @@ impl RenderOnce for EmojiGlyph {
         match picture {
             Some(url) => frame
                 .child(
-                    img(url)
+                    img(url.clone())
+                        .id(url)
                         .size(shown)
                         .flex_none()
                         .object_fit(ObjectFit::Contain),

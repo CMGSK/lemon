@@ -12,7 +12,9 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::api::Media;
 use crate::components::emoji_text::{EmojiText, RevealHandler};
+use crate::components::server_emotes::GuildEmotes;
 use crate::design::tokens::{Radius, Tokens};
 use crate::markup::document::{AlertKind, Align, Block, Item};
 use crate::markup::{Document, Rich, highlight};
@@ -29,6 +31,8 @@ pub struct Markdown {
     /// A message's own text, whose lone paragraph of emoji draws them jumbo.
     message: bool,
     order: Option<u64>,
+    media: Option<Media>,
+    emotes: Option<Entity<GuildEmotes>>,
 }
 
 impl Markdown {
@@ -39,7 +43,19 @@ impl Markdown {
             document,
             message: true,
             order: None,
+            media: None,
+            emotes: None,
         }
+    }
+
+    pub(super) fn custom_emoji(
+        mut self,
+        media: Option<Media>,
+        emotes: Option<Entity<GuildEmotes>>,
+    ) -> Self {
+        self.media = media;
+        self.emotes = emotes;
+        self
     }
 
     /// Text such as an embed's, where emoji stay text-sized.
@@ -73,6 +89,8 @@ impl RenderOnce for Markdown {
             id: Arc::new(self.id.clone()),
             spoilers,
             order: self.order,
+            media: self.media,
+            emotes: self.emotes,
             look,
             jumbo: self.message && self.document.paragraph().is_some(),
             next: 0,
@@ -127,6 +145,8 @@ struct Draw {
     spoilers: Option<Entity<Spoilers>>,
     order: Option<u64>,
     jumbo: bool,
+    media: Option<Media>,
+    emotes: Option<Entity<GuildEmotes>>,
     /// The next text's number, for its id and selection order.
     next: usize,
     size: Pixels,
@@ -315,10 +335,32 @@ impl Draw {
             Some(spoilers) => spoilers.update(cx, |spoilers, _| spoilers.apply(rich)),
             None => rich.clone(),
         };
+        let mut rich = rich;
+        if let Some(emotes) = &self.emotes
+            && rich.spans.iter().any(|span| {
+                matches!(
+                    span.kind,
+                    crate::markup::SpanKind::CustomEmoji { id: None, .. }
+                )
+            })
+        {
+            for span in Arc::make_mut(&mut rich.spans) {
+                if let crate::markup::SpanKind::CustomEmoji { id, animated } = &mut span.kind
+                    && id.is_none()
+                    && let Some(emoji) = emotes.read(cx).emojis.iter().find(|emoji| {
+                        emoji.name == rich.text[span.range.start + 1..span.range.end - 1]
+                    })
+                {
+                    *id = emoji.id.parse().ok();
+                    *animated = emoji.animated;
+                }
+            }
+        }
         let mut text = match self.jumbo {
             true => EmojiText::message(("text", index), rich),
             false => EmojiText::rich(("text", index), rich),
         };
+        text = text.custom_media(self.media.clone());
         if let Some(order) = self.order {
             text = text.selectable(order.saturating_add(index as u64));
         }

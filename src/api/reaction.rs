@@ -13,6 +13,8 @@ pub struct ReactionEmoji {
     pub id: Option<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub name: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub animated: bool,
 }
 
 impl ReactionEmoji {
@@ -20,6 +22,7 @@ impl ReactionEmoji {
         Self {
             id: None,
             name: emoji.into(),
+            animated: false,
         }
     }
 
@@ -181,6 +184,7 @@ mod tests {
         let custom = ReactionEmoji {
             id: Some("123".into()),
             name: "lemon".into(),
+            animated: false,
         };
         assert_eq!(custom.path_segment(), "lemon%3A123");
     }
@@ -201,6 +205,7 @@ mod tests {
         let old = ReactionEmoji {
             id: Some("9".into()),
             name: "old".into(),
+            animated: false,
         };
         let renamed = ReactionEmoji {
             name: "new".into(),

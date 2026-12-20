@@ -57,6 +57,7 @@ pub type Mentioned = (String, Option<u32>);
 pub struct Reader<'a> {
     /// Names a `<@id>`-like tag, or leaves it as written.
     pub mention: &'a dyn Fn(&str) -> Option<Mentioned>,
+    pub custom_emoji: bool,
     pub now: Timestamp,
     pub zone: TimeZone,
 }
@@ -66,6 +67,7 @@ impl Reader<'_> {
     pub fn local() -> Reader<'static> {
         Reader {
             mention: &|_| None,
+            custom_emoji: false,
             now: Timestamp::now(),
             zone: TimeZone::system(),
         }
@@ -190,6 +192,19 @@ impl Convert<'_> {
         let source = self.source;
         match node {
             Inline::Text(range) => out.push_str(&source[range.clone()]),
+            Inline::CustomEmoji { span, id, animated } => {
+                let start = out.len();
+                out.push_str(&source[span.clone()]);
+                if self.reader.custom_emoji {
+                    out.span(
+                        start,
+                        SpanKind::CustomEmoji {
+                            id: *id,
+                            animated: *animated,
+                        },
+                    );
+                }
+            }
             Inline::Break(_) => out.push('\n'),
             Inline::Escape(range) => out.push_str(&source[range.start + 1..range.end]),
             Inline::Format(format) => {
@@ -255,6 +270,7 @@ mod tests {
         let mention = |tag: &str| (tag == "<@1>").then(|| ("@ame".to_owned(), Some(0xff0000)));
         let reader = Reader {
             mention: &mention,
+            custom_emoji: false,
             now: Timestamp::UNIX_EPOCH,
             zone: TimeZone::UTC,
         };

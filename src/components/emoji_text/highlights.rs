@@ -133,7 +133,9 @@ fn style(kind: &SpanKind, styles: &Styles) -> HighlightStyle {
         SpanKind::Code => styles.code,
         SpanKind::Timestamp => styles.timestamp,
         SpanKind::Spoiler { shown: true, .. } => styles.shown,
-        SpanKind::Spoiler { shown: false, .. } => HighlightStyle::default(),
+        SpanKind::Spoiler { shown: false, .. } | SpanKind::CustomEmoji { .. } => {
+            HighlightStyle::default()
+        }
         SpanKind::Color(color) => HighlightStyle {
             color: Some(*color),
             ..Default::default()

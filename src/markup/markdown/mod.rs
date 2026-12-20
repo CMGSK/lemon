@@ -113,6 +113,11 @@ pub struct Table {
 pub enum Inline {
     /// Text as written, never across a line break.
     Text(Range<usize>),
+    CustomEmoji {
+        span: Range<usize>,
+        id: Option<u64>,
+        animated: bool,
+    },
     /// A line break inside a paragraph, at the given source offset.
     Break(usize),
     /// `\*`: the source, of which everything after the `\` shows.

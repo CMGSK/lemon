@@ -60,6 +60,7 @@ pub struct ChannelList {
     /// that row must still mark this glide.
     glide: Glide,
     _voice_subscribed: Subscription,
+    emoji_settings: bool,
     #[cfg(test)]
     render_count: Option<Arc<AtomicUsize>>,
 }
@@ -238,6 +239,10 @@ impl EventEmitter<CloseDmRequested> for ChannelList {}
 
 impl EventEmitter<ProfileRequested> for ChannelList {}
 
+pub(super) struct EmojiSettingsRequested;
+
+impl EventEmitter<EmojiSettingsRequested> for ChannelList {}
+
 impl EventEmitter<Pointing<ChannelId>> for ChannelList {}
 
 impl ChannelList {
@@ -260,6 +265,7 @@ impl ChannelList {
             media,
             selected_dm: None,
             _voice_subscribed: voice_subscribed,
+            emoji_settings: false,
             voice,
             call: None,
             live_rows: HashMap::new(),
@@ -280,6 +286,13 @@ impl ChannelList {
             (call, observed)
         });
         if self.rebuild_rows(cx) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_emoji_settings(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.emoji_settings != shown {
+            self.emoji_settings = shown;
             cx.notify();
         }
     }
@@ -1038,15 +1051,21 @@ impl Render for ChannelList {
             cx,
             [body],
         );
+        let mut header =
+            GuildHeader::new(guild.name.clone(), guild.banner.clone()).folded(guild.banner_folded);
+        if self.emoji_settings {
+            let view = cx.weak_entity();
+            header = header.emoji_settings(guild.id.as_str().to_owned().into(), move |_, cx| {
+                view.update(cx, |_, cx| cx.emit(EmojiSettingsRequested))
+                    .ok();
+            });
+        }
         div()
             .size_full()
             .flex()
             .flex_col()
             .when(shown < 1., |list| list.opacity(shown))
-            .child(
-                GuildHeader::new(guild.name.clone(), guild.banner.clone())
-                    .folded(guild.banner_folded),
-            )
+            .child(header)
             .child(channels.id("channels"))
     }
 }

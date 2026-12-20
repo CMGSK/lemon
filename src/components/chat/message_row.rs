@@ -65,6 +65,7 @@ pub struct MessageRow {
     /// `None` until the message is sent, when no one can react yet.
     react: Option<ReactActions>,
     media: Option<Media>,
+    emotes: Option<Entity<crate::components::server_emotes::GuildEmotes>>,
     status: Status,
     continues_group: bool,
     mentioned: bool,
@@ -117,6 +118,7 @@ impl MessageRow {
             reactions: entry.reactions.clone(),
             react: None,
             media: None,
+            emotes: None,
             status,
             continues_group,
             mentioned: false,
@@ -132,10 +134,18 @@ impl MessageRow {
         }
     }
 
-    /// Lets the reader react, with custom emoji pictures from `media`.
-    pub fn reacting(mut self, actions: ReactActions, media: Media) -> Self {
-        self.react = Some(actions);
+    pub(super) fn custom_emoji(
+        mut self,
+        media: Media,
+        emotes: Option<Entity<crate::components::server_emotes::GuildEmotes>>,
+    ) -> Self {
         self.media = Some(media);
+        self.emotes = emotes;
+        self
+    }
+
+    pub fn reacting(mut self, actions: ReactActions) -> Self {
+        self.react = Some(actions);
         self
     }
 
@@ -271,7 +281,11 @@ impl RenderOnce for MessageRow {
                     Status::Sent => motion::mix(faint, ink.opacity(0.88), self.pose.settle),
                     Status::Failed(_) => ink.opacity(0.88),
                 })
-                .child(Markdown::message("content", content).selectable(self.order)),
+                .child(
+                    Markdown::message("content", content)
+                        .selectable(self.order)
+                        .custom_emoji(self.media.clone(), self.emotes.clone()),
+                ),
             Body::Notice(notice) => body_text().italic().text_color(muted).child(notice),
         });
 

@@ -54,6 +54,8 @@ const JUMP_HIGHLIGHT: Duration = Duration::from_secs(2);
 const REVEAL_PADDING: Pixels = px(16.);
 
 pub struct ChannelView {
+    emotes: Option<Entity<crate::components::server_emotes::GuildEmotes>>,
+    emotes_changed: Option<Subscription>,
     session: Session,
     sends: Entity<SendQueue>,
     channel: ChannelId,
@@ -82,7 +84,7 @@ pub struct ChannelView {
     _fetching_jump: Option<Task<()>>,
     permissions: Option<ChannelPermissions>,
     _catching_up: Option<Task<()>>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
     _roles_loaded: Option<Subscription>,
 }
 
@@ -260,7 +262,7 @@ impl EventEmitter<LemonWish> for ChannelView {}
 
 /// Asks for the emoji picker beside `beside`, to react to `message` with.
 pub struct ReactionPickRequested {
-    pub message: MessageId,
+    pub message: Option<MessageId>,
     pub beside: Bounds<Pixels>,
 }
 
@@ -351,6 +353,15 @@ impl ChannelView {
                     ReplyEvent::Changed => this.refresh_rows(cx),
                 },
             ),
+            cx.subscribe(
+                &composer,
+                |_, _, request: &super::composer::EmojiPickRequested, cx| {
+                    cx.emit(ReactionPickRequested {
+                        message: None,
+                        beside: request.0,
+                    });
+                },
+            ),
             cx.subscribe(&composer, |_, _, _: &Typed, cx| cx.emit(Typed)),
             cx.subscribe(&composer, |_, _, wish: &LemonWish, cx| {
                 cx.emit(LemonWish { lemon: wish.lemon })
@@ -359,6 +370,8 @@ impl ChannelView {
 
         let mut this = Self {
             session,
+            emotes: None,
+            emotes_changed: None,
             sends,
             channel: channel.id.clone(),
             name: channel.name.clone(),
@@ -637,9 +650,44 @@ impl ChannelView {
         cx.notify();
     }
 
-    fn send(&mut self, submission: Submit, cx: &mut Context<Self>) {
+    pub(in crate::components) fn set_emotes(
+        &mut self,
+        emotes: Option<Entity<crate::components::server_emotes::GuildEmotes>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.emotes_changed = emotes.as_ref().map(|emotes| {
+            cx.observe(emotes, |this, _, cx| {
+                this.remeasure_scroller(0..this.scroller.item_count());
+                this.refresh_rows(cx);
+            })
+        });
+        self.emotes = emotes;
+        self.remeasure_scroller(0..self.scroller.item_count());
+    }
+
+    pub(in crate::components) fn emotes(
+        &self,
+    ) -> Option<Entity<crate::components::server_emotes::GuildEmotes>> {
+        self.emotes.clone()
+    }
+
+    pub(in crate::components) fn insert_emoji(
+        &mut self,
+        emoji: ReactionEmoji,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer
+            .update(cx, |composer, cx| composer.insert_emoji(emoji, window, cx));
+    }
+
+    fn send(&mut self, mut submission: Submit, cx: &mut Context<Self>) {
         if !matches!(self.newer, History::Complete) {
             self.scroll_to_end(cx);
+        }
+        if let Some(emotes) = &self.emotes {
+            submission.text =
+                super::content::expand_emotes(&submission.text, &emotes.read(cx).emojis).into();
         }
         let send = Pending::new(submission);
         self.timeline.push_pending(self.me.clone(), &send);
@@ -1471,6 +1519,7 @@ fn build_message_row(
     let jumped = this.jumped.as_ref().map(|(id, _)| id);
     let targeted = sent.is_some_and(|id| replying_to == Some(id) || jumped == Some(id));
     let mut row = MessageRow::new(entry, continues_group)
+        .custom_emoji(this.session.media().clone(), this.emotes.clone())
         .mentioned(entry.mentions(&this.me.id))
         .targeted(targeted)
         .on_image_preview(move |preview, cx| {
@@ -1494,7 +1543,10 @@ fn build_message_row(
                 let message = pick_id.clone();
                 pick_view
                     .update(cx, |_, cx| {
-                        cx.emit(ReactionPickRequested { message, beside })
+                        cx.emit(ReactionPickRequested {
+                            message: Some(message),
+                            beside,
+                        })
                     })
                     .ok();
             },
@@ -1508,11 +1560,9 @@ fn build_message_row(
             });
         }
         let (view, id) = (view.clone(), id.clone());
-        row = row
-            .reacting(actions, this.session.media().clone())
-            .on_reply(move |window, cx| {
-                view.update(cx, |this, cx| this.start_reply(&id, window, cx));
-            });
+        row = row.reacting(actions).on_reply(move |window, cx| {
+            view.update(cx, |this, cx| this.start_reply(&id, window, cx));
+        });
     }
     if let Some(reply) = &entry.reply {
         let (view, id) = (view.clone(), reply.id.clone());

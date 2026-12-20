@@ -39,6 +39,7 @@ const PREPARED_GENERATION_LIMIT: usize = 512;
 pub struct EmojiText {
     id: Option<ElementId>,
     rich: Rich,
+    media: Option<crate::api::Media>,
     kind: Kind,
     /// Where the text sits among the window's selectable text, if it can be selected.
     order: Option<u64>,
@@ -206,6 +207,7 @@ impl EmojiText {
         Self {
             id: None,
             rich: Rich::plain(text),
+            media: None,
             kind: Kind::Name,
             order: None,
             on_reveal: None,
@@ -217,6 +219,7 @@ impl EmojiText {
         Self {
             id: Some(id.into()),
             rich,
+            media: None,
             kind: Kind::Message,
             order: None,
             on_reveal: None,
@@ -228,10 +231,16 @@ impl EmojiText {
         Self {
             id: Some(id.into()),
             rich,
+            media: None,
             kind: Kind::Prose,
             order: None,
             on_reveal: None,
         }
+    }
+
+    pub(super) fn custom_media(mut self, media: Option<crate::api::Media>) -> Self {
+        self.media = media;
+        self
     }
 
     /// Lets a drag select the text, with the window's other selectable text
@@ -258,7 +267,11 @@ impl RenderOnce for EmojiText {
 
         // Zero-allocation fast path for ASCII, mention padding, Latin, Cyrillic,
         // Arabic, and CJK text without emoji trigger characters.
-        if !emoji::may_contain_emoji(&source) {
+        let custom = self.media.is_some()
+            && spans
+                .iter()
+                .any(|span| matches!(span.kind, SpanKind::CustomEmoji { id: Some(_), .. }));
+        if !custom && !emoji::may_contain_emoji(&source) {
             if spans.is_empty() && selection.is_none() {
                 return source.into_any_element();
             }
@@ -284,6 +297,7 @@ impl RenderOnce for EmojiText {
                 &meta,
                 selection,
                 self.on_reveal,
+                None,
                 font_size,
                 window,
                 cx,
@@ -323,6 +337,7 @@ impl RenderOnce for EmojiText {
                     self.kind,
                     source,
                     spans,
+                    custom,
                     &style,
                     font_size,
                     line_height,
@@ -348,6 +363,7 @@ impl RenderOnce for EmojiText {
             &prepared.meta,
             selection,
             self.on_reveal,
+            self.media.as_ref(),
             font_size,
             window,
             cx,
@@ -360,6 +376,7 @@ fn prepare(
     kind: Kind,
     source: SharedString,
     spans: Arc<[Span]>,
+    custom: bool,
     style: &TextStyle,
     font_size: Pixels,
     line_height: Pixels,
@@ -368,9 +385,23 @@ fn prepare(
     cx: &mut App,
 ) -> Prepared {
     let images = kind != Kind::Name;
-    let segments = match images {
-        true => emoji::message_segments(&source),
-        false => emoji::segments(&source),
+    let segments = match (images, custom) {
+        (true, true) => {
+            let mut segments = Vec::new();
+            let mut start = 0;
+            for span in spans
+                .iter()
+                .filter(|span| matches!(span.kind, SpanKind::CustomEmoji { id: Some(_), .. }))
+            {
+                segments.extend(emoji::message_segments(&source[start..span.range.start]));
+                segments.push(Segment::Emoji(&source[span.range.clone()]));
+                start = span.range.end;
+            }
+            segments.extend(emoji::message_segments(&source[start..]));
+            segments
+        }
+        (true, false) => emoji::message_segments(&source),
+        (false, _) => emoji::segments(&source),
     };
     let has_emoji = segments.iter().any(|s| matches!(s, Segment::Emoji(_)));
     if !has_emoji {
@@ -410,7 +441,19 @@ fn prepare(
         Vec::with_capacity(segments.len() + 1)
     };
     let mut index = 0;
+    let mut custom_spans = spans
+        .iter()
+        .filter_map(|span| match span.kind {
+            SpanKind::CustomEmoji {
+                id: Some(id),
+                animated,
+            } if custom => Some((span.range.start, id, animated)),
+            _ => None,
+        })
+        .peekable();
     for segment in segments {
+        let custom = custom_spans.next_if(|(start, _, _)| *start == index);
+
         if !spans.is_empty() {
             // Where the segment starts in the source and in the text, and
             // whether spaces stand in for it.
@@ -427,7 +470,10 @@ fn prepare(
             Segment::Emoji(emoji) => emoji,
         };
         let draw = match images {
-            true => Draw::Image,
+            true => custom.map_or(Draw::Image, |(_, id, animated)| Draw::Custom {
+                id,
+                animated,
+            }),
             false => match emoji::metrics_for_size(emoji, em_px, cx) {
                 Some(metrics) => Draw::Glyph(metrics),
                 None => {
@@ -438,7 +484,7 @@ fn prepare(
         };
         let width = match draw {
             Draw::Glyph(metrics) => metrics.advance * layout.size,
-            Draw::Image => layout.size,
+            Draw::Image | Draw::Custom { .. } => layout.size,
         };
         let start = text.len();
         let Some(last_space) = push_placeholder(&mut text, width, &cached_font.spaces) else {
@@ -561,6 +607,7 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
             | SpanKind::Underline
             | SpanKind::Strike
             | SpanKind::Spoiler { .. }
+            | SpanKind::CustomEmoji { .. }
             | SpanKind::Timestamp
             | SpanKind::Color(_) => {}
         }
@@ -607,10 +654,13 @@ fn render_prepared(
     meta: &SpanMetadata,
     selection: Option<(ElementId, u64)>,
     on_reveal: Option<RevealHandler>,
+    media: Option<&crate::api::Media>,
     font_size: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let image_id = id.clone();
+    let order = selection.as_ref().map(|(_, order)| *order);
     let clickable = id.filter(|_| !meta.links.is_empty() || !meta.spoilers.is_empty());
     let id_with_links = clickable.clone().filter(|_| !meta.links.is_empty());
     let id_arc = id_with_links.as_ref().map(|id| Arc::new(id.clone()));
@@ -725,6 +775,37 @@ fn render_prepared(
             .cloned()
             .collect(),
     };
+    let custom_images = media
+        .map(|media| {
+            placed
+                .iter()
+                .filter_map(|emoji| {
+                    let Draw::Custom { id, animated } = emoji.draw else {
+                        return None;
+                    };
+                    let animated = animated && !cx.reduce_motion();
+                    let url: SharedString = media
+                        .emoji_image(
+                            &id.to_string(),
+                            animated,
+                            if sizing == Sizing::Jumbo { 128 } else { 64 },
+                        )
+                        .into();
+                    let image = if animated {
+                        let key = ElementId::NamedChild(
+                            Arc::new(image_id.clone().unwrap_or_else(|| "emoji".into())),
+                            format!("custom-{}-{}", order.unwrap_or_default(), emoji.start).into(),
+                        );
+                        super::animated_image::frame(key, &url, window, cx)
+                    } else {
+                        window.use_asset::<ImgResourceLoader>(&Resource::Uri(url.into()), cx)
+                    };
+                    image.and_then(Result::ok).map(|image| (emoji.start, image))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
     let has_pills = !meta.pills.is_empty();
     let needs_canvas = has_pills || !placed.is_empty();
     let grow_line = layout.filter(|_| sizing != Sizing::Text && !placed.is_empty());
@@ -754,7 +835,7 @@ fn render_prepared(
                             pill::paint(&text_layout, content, pills, font_size, window);
                         }
                         if let Some(layout) = layout {
-                            paint(&text_layout, &placed, layout, window, cx);
+                            paint(&text_layout, &placed, &custom_images, layout, window, cx);
                         }
                     },
                 )

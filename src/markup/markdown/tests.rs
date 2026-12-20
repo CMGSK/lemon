@@ -78,7 +78,9 @@ fn show_inlines(source: &str, nodes: &[Inline]) -> String {
 
 fn show_inline(source: &str, node: &Inline) -> String {
     match node {
-        Inline::Text(range) => source[range.clone()].to_owned(),
+        Inline::Text(range) | Inline::CustomEmoji { span: range, .. } => {
+            source[range.clone()].to_owned()
+        }
         Inline::Break(_) => "⏎".to_owned(),
         Inline::Escape(range) => source[range.start + 1..range.end].to_owned(),
         Inline::Format(format) => {

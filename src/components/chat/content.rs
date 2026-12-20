@@ -11,6 +11,7 @@ pub fn content(source: &str, names: &Names, roles: &Roles) -> Document {
         source,
         &Reader {
             mention: &name,
+            custom_emoji: true,
             ..Reader::local()
         },
     )
@@ -32,6 +33,63 @@ fn named(tag: &str, names: &Names, roles: &Roles) -> Option<Mentioned> {
     mention(tag, names, roles)
         .filter(|found| found.len == tag.len())
         .map(|found| (found.label, found.color))
+}
+
+/// Serializes approved shortcodes to native emoji tags while keeping
+/// code, escaped punctuation and link targets as entered.
+pub(super) fn expand_emotes(source: &str, emojis: &[crate::api::GuildEmoji]) -> String {
+    use crate::markup::markdown::{Block, Inline, parse};
+
+    fn visits_inlines(nodes: &[Inline], visitor: &mut impl FnMut(&std::ops::Range<usize>)) {
+        for node in nodes {
+            match node {
+                Inline::CustomEmoji { span, id: None, .. } => visitor(span),
+                Inline::Format(format) => visits_inlines(&format.children, visitor),
+                Inline::Link { label, .. } => visits_inlines(label, visitor),
+                _ => {}
+            }
+        }
+    }
+
+    fn visits_blocks(blocks: &[Block], visitor: &mut impl FnMut(&std::ops::Range<usize>)) {
+        for block in blocks {
+            match block {
+                Block::Paragraph(nodes)
+                | Block::Heading { content: nodes, .. }
+                | Block::Subtext { content: nodes, .. } => visits_inlines(nodes, visitor),
+                Block::Quote { blocks, .. }
+                | Block::Alert { blocks, .. }
+                | Block::Spoiler { blocks, .. } => visits_blocks(blocks, visitor),
+                Block::List { items, .. } => {
+                    for item in items {
+                        visits_blocks(&item.blocks, visitor);
+                    }
+                }
+                Block::Table(table) => {
+                    for cell in table.header.iter().chain(table.rows.iter().flatten()) {
+                        visits_inlines(cell, visitor);
+                    }
+                }
+                Block::Blank(_) | Block::Code(_) => {}
+            }
+        }
+    }
+
+    if emojis.is_empty() || !source.contains(':') {
+        return source.to_owned();
+    }
+    let mut expanded = String::new();
+    let mut at = 0;
+    visits_blocks(&parse(source), &mut |span| {
+        let name = &source[span.start + 1..span.end - 1];
+        if let Some(emoji) = emojis.iter().find(|emoji| emoji.name == name) {
+            expanded.push_str(&source[at..span.start]);
+            expanded.push_str(&emoji.tag());
+            at = span.end;
+        }
+    });
+    expanded.push_str(&source[at..]);
+    expanded
 }
 
 #[cfg(test)]
@@ -57,6 +115,47 @@ mod tests {
 
     fn link(url: &str) -> SpanKind {
         SpanKind::Link(url.to_owned().into())
+    }
+
+    #[test]
+    fn sends_only_approved_shortcodes_as_native_emoji() {
+        let emotes = [crate::api::GuildEmoji {
+            id: "42".into(),
+            name: "cat_JAM".into(),
+            animated: true,
+            user: None,
+        }];
+        let source = "> :cat_JAM: **:cat_JAM:** :else:\n\n`:cat_JAM:` \\:cat_JAM: \\<:cat_JAM:123> https://example.test/:cat_JAM:\n\n```\n:cat_JAM:\n```";
+        assert_eq!(
+            expand_emotes(source, &emotes),
+            "> <a:cat_JAM:42> **<a:cat_JAM:42>** :else:\n\n`:cat_JAM:` \\:cat_JAM: \\<:cat_JAM:123> https://example.test/:cat_JAM:\n\n```\n:cat_JAM:\n```",
+        );
+        assert_eq!(expand_emotes(":cat_JAM:", &[]), ":cat_JAM:");
+    }
+
+    #[test]
+    fn marks_native_emoji_and_shortcodes_outside_inline_code() {
+        let rich = sent("<a:cat_JAM:42> :cat_JAM: `<:cat_JAM:42>`");
+        assert_eq!(
+            spans(&rich),
+            [
+                (
+                    "<a:cat_JAM:42>".to_owned(),
+                    SpanKind::CustomEmoji {
+                        id: Some(42),
+                        animated: true
+                    }
+                ),
+                (
+                    ":cat_JAM:".to_owned(),
+                    SpanKind::CustomEmoji {
+                        id: None,
+                        animated: false
+                    }
+                ),
+                ("<:cat_JAM:42>".to_owned(), SpanKind::Code),
+            ]
+        );
     }
 
     #[test]
@@ -112,13 +211,7 @@ mod tests {
 
     #[test]
     fn leaves_other_text_as_written() {
-        for text in [
-            "a < b > c",
-            "<@abc>",
-            "mail@host",
-            "<:emoji:12>",
-            "nohttps://a.test",
-        ] {
+        for text in ["a < b > c", "<@abc>", "mail@host", "nohttps://a.test"] {
             let rich = sent(text);
             assert_eq!(rich.text.as_ref(), text);
             assert!(rich.spans.is_empty(), "{text}");

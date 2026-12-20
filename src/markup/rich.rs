@@ -20,6 +20,10 @@ pub struct Span {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpanKind {
+    CustomEmoji {
+        id: Option<u64>,
+        animated: bool,
+    },
     Mention(Option<u32>),
     Link(SharedString),
     Bold,

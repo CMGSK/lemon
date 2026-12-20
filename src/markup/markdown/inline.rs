@@ -86,6 +86,7 @@ impl Scanner<'_> {
                 b'\\' => self.escape(index, end),
                 b'h' => self.bare_link(index, start, end),
                 b'<' => self.angle(index, end),
+                b':' => self.shortcode(index, end),
                 b'@' => self.everyone(index, end),
                 b'[' => self.masked(index, end, active, depth),
                 b'_' if self.inside_word(index, start, end) => Some(Found::Plain(index + 1)),
@@ -194,7 +195,11 @@ impl Scanner<'_> {
         let next = close + 1;
         let span = self.source(index..next);
         let node = match angle::read(&self.text[index..next])? {
-            Tag::Emoji => return Some(Found::Plain(next)),
+            Tag::Emoji(id, animated) => Inline::CustomEmoji {
+                span,
+                id: Some(id),
+                animated,
+            },
             Tag::Timestamp(unix, style) => Inline::Timestamp { span, unix, style },
             Tag::Mention => Inline::Mention(span),
             Tag::Link(url) => Inline::AutoLink {
@@ -203,6 +208,31 @@ impl Scanner<'_> {
             },
         };
         Some(Found::Node(node, next))
+    }
+
+    fn shortcode(&self, index: usize, end: usize) -> Option<Found> {
+        let before = &self.text[..index];
+        if before.ends_with('<') || before.ends_with("<a") {
+            return None;
+        }
+        let name = &self.text[index + 1..end];
+        let length = name
+            .bytes()
+            .take(33)
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            .count();
+        if !(2..=32).contains(&length) || name.as_bytes().get(length) != Some(&b':') {
+            return None;
+        }
+        let next = index + length + 2;
+        Some(Found::Node(
+            Inline::CustomEmoji {
+                span: self.source(index..next),
+                id: None,
+                animated: false,
+            },
+            next,
+        ))
     }
 
     fn everyone(&self, index: usize, end: usize) -> Option<Found> {

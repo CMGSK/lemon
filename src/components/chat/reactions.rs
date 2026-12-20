@@ -91,6 +91,7 @@ impl Reactions {
         self.chips.len() == live.clone().count()
             && self.chips.iter().zip(live).all(|(chip, reaction)| {
                 chip.emoji == reaction.emoji
+                    && chip.emoji.animated == reaction.emoji.animated
                     && chip.count == reaction.count
                     && chip.me == reaction.me
             })
@@ -163,6 +164,7 @@ impl Reactions {
         let chips = Arc::make_mut(&mut self.chips);
         match chips.iter_mut().find(|chip| chip.emoji == emoji) {
             Some(chip) => {
+                chip.emoji.animated |= emoji.animated;
                 chip.count += 1;
                 chip.me |= mine;
                 chip.bump = Some(Bump {

@@ -32,6 +32,7 @@ const MEMBER_SEARCH_LIMIT: usize = 25;
 pub enum GatewayEvent {
     UserTraits(UserTraits),
     GuildFeatures(GuildFeatures),
+    GuildEmojis(super::guild_emoji::GuildEmojisUpdate),
     Message(MessageEvent),
     SocialReady(SocialReady),
     PrivateChannelChanged(Channel),
@@ -381,6 +382,8 @@ pub struct GuildVoiceStates {
     pub presences: Vec<ChunkPresence>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub roles: Vec<GuildRole>,
+    #[serde(default)]
+    pub emojis: Option<Vec<super::GuildEmoji>>,
 }
 
 #[derive(Deserialize)]
@@ -654,6 +657,9 @@ impl Connection {
             }
             Some("CHANNEL_DELETE") => {
                 serde_json::from_str(raw_d).map(|Removed { id }| GatewayEvent::ChannelRemoved(id))
+            }
+            Some("GUILD_EMOJIS_UPDATE") => {
+                serde_json::from_str(raw_d).map(GatewayEvent::GuildEmojis)
             }
             Some("GUILD_UPDATE") => serde_json::from_str(raw_d).map(GatewayEvent::GuildFeatures),
             Some("MESSAGE_CREATE") => serde_json::from_str(raw_d)

@@ -2,7 +2,7 @@ mod channel;
 mod image;
 mod message;
 mod stream;
-mod style;
+pub(super) mod style;
 mod user;
 
 pub(super) use channel::channel_menu;

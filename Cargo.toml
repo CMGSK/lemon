@@ -42,7 +42,7 @@ livekit-protocol = "0.11.0"
 prost = "0.14"
 # LiveKit FrameCryptor E2EE (AES-128-GCM + PBKDF2-HMAC-SHA256); already used by rustls.
 ring = "0.17"
-image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 emojis = "0.9.1"
 unicode-segmentation = "1.13.3"
 # Draws emoji from the system color emoji font; the versions cosmic-text already uses.

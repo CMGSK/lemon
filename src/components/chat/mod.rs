@@ -34,7 +34,7 @@ mod picture;
 mod picture_frame;
 mod play_button;
 mod quote_continue;
-mod reaction_bar;
+pub(in crate::components) mod reaction_bar;
 mod reactions;
 mod row_motion;
 mod scrub_track;
