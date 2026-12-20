@@ -35,6 +35,7 @@ pub struct Relationship {
 pub struct UserPresence {
     pub user: PresenceUser,
     pub status: Option<String>,
+    #[serde(default)]
     pub mobile: bool,
 }
 

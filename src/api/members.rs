@@ -84,6 +84,7 @@ impl GuildMember {
 #[derive(Debug, Deserialize)]
 pub struct MemberPresence {
     pub status: Option<String>,
+    #[serde(default)]
     pub mobile: bool,
 }
 
@@ -105,6 +106,7 @@ pub struct MembersChunk {
 pub struct ChunkPresence {
     pub user: PresenceUser,
     pub status: Option<String>,
+    #[serde(default)]
     pub mobile: bool,
 }
 
