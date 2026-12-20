@@ -64,12 +64,12 @@ pub fn available() -> bool {
                 .filter(|name| gst::ElementFactory::find(name).is_none())
                 .collect();
             if !missing.is_empty() {
-                eprintln!("media player: missing GStreamer elements {missing:?}");
+                tracing::warn!("media player: missing GStreamer elements {missing:?}");
             }
             missing.is_empty()
         }
         Err(error) => {
-            eprintln!("media player: GStreamer unavailable: {error}");
+            tracing::warn!("media player: GStreamer unavailable: {error}");
             false
         }
     })
@@ -140,7 +140,7 @@ impl Pipeline {
         match self.playbin.seek_simple(flags, position) {
             Ok(()) => true,
             Err(error) => {
-                eprintln!("media player: seek: {error}");
+                tracing::warn!("media player: seek: {error}");
                 false
             }
         }
@@ -176,7 +176,7 @@ impl Pipeline {
 
     fn set_state(&self, state: gst::State) {
         if let Err(error) = self.playbin.set_state(state) {
-            eprintln!("media player: set {state:?}: {error}");
+            tracing::error!("media player: set {state:?}: {error}");
         }
     }
 }
@@ -297,7 +297,7 @@ fn watch_bus(playbin: &gst::Element, on_gpu: bool, signals: UnboundedSender<Sign
                 None
             }
             MessageView::Error(error) => {
-                eprintln!(
+                tracing::error!(
                     "media player: {} ({:?})",
                     error.error(),
                     error.debug().unwrap_or_default()

@@ -600,7 +600,7 @@ fn handle_cmd(
             if let Some(mut writer) = rtc.writer(mid) {
                 let result = writer.request_keyframe(None, KeyframeRequestKind::Pli);
                 if let Err(e) = result {
-                    eprintln!("voice: request keyframe failed: {e}");
+                    tracing::warn!("voice: request keyframe failed: {e}");
                 }
             }
         }
@@ -631,7 +631,7 @@ async fn step_peer(
         Ok(t) if rtc.is_alive() => Some(t),
         Ok(_) => None,
         Err(e) => {
-            eprintln!("voice: str0m {role:?} poll_output error: {e}");
+            tracing::error!("voice: str0m {role:?} poll_output error: {e}");
             None
         }
     }
@@ -661,7 +661,7 @@ async fn run_peer_loop(
         let now = Instant::now();
         if next_timeout <= now {
             if let Err(e) = rtc.handle_input(Input::Timeout(now)) {
-                eprintln!("voice: str0m {role:?} timeout error: {e}");
+                tracing::error!("voice: str0m {role:?} timeout error: {e}");
                 return;
             }
             let Some(t) = step_peer(role, &mut rtc, &mut transport, &mut event_tx).await else {
@@ -688,12 +688,12 @@ async fn run_peer_loop(
                         Ok(Incoming::Candidate(candidate)) => event_tx.add_candidate(&mut rtc, candidate),
                         Ok(Incoming::Packet(packet)) => {
                             if let Err(e) = rtc.handle_input(Input::Receive(Instant::now(), packet)) {
-                                eprintln!("voice: {role:?} receive: {e}");
+                                tracing::warn!("voice: {role:?} receive: {e}");
                             }
                         }
                         Ok(Incoming::Ignored) => break,
                         Err(e) => {
-                            eprintln!("voice: {role:?} transport: {e}");
+                            tracing::warn!("voice: {role:?} transport: {e}");
                             return;
                         }
                     }
@@ -723,7 +723,7 @@ async fn run_peer_loop(
             }
             _ = &mut sleep => {
                 if let Err(e) = rtc.handle_input(Input::Timeout(Instant::now())) {
-                    eprintln!("voice: str0m {role:?} timeout error: {e}");
+                    tracing::error!("voice: str0m {role:?} timeout error: {e}");
                     return;
                 }
                 let Some(t) = step_peer(role, &mut rtc, &mut transport, &mut event_tx).await else {

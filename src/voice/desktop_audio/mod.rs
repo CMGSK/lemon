@@ -251,7 +251,7 @@ impl Router {
                     let listener = watch_link(&self.broken, link, &proxy);
                     self.links.insert(link, (listener, proxy));
                 }
-                Err(error) => eprintln!("voice: could not route app audio: {error}"),
+                Err(error) => tracing::warn!("voice: could not route app audio: {error}"),
             }
         }
     }
@@ -270,7 +270,7 @@ fn watch_link(
             on_removed.borrow_mut().insert(link);
         })
         .error(move |_, _, message| {
-            eprintln!("voice: PipeWire refused to route app audio: {message}");
+            tracing::warn!("voice: PipeWire refused to route app audio: {message}");
             on_error.borrow_mut().insert(link);
         })
         .register()
@@ -284,7 +284,7 @@ fn watch_node(
     let node: pw::node::Node = match registry.bind(global) {
         Ok(node) => node,
         Err(error) => {
-            eprintln!("voice: could not inspect an audio node: {error}");
+            tracing::warn!("voice: could not inspect an audio node: {error}");
             return;
         }
     };

@@ -62,7 +62,7 @@ impl DeviceManager {
                         updates.clone(),
                     );
                     if let Err(e) = result {
-                        eprintln!("voice: PipeWire unavailable: {e}");
+                        tracing::warn!("voice: PipeWire unavailable: {e}");
                     }
                     shared.input.invalidate();
                     updates.send_replace(unavailable);
@@ -218,7 +218,7 @@ fn run_audio_thread(
                 mic_tx.clone(),
                 updates.clone(),
             )
-            .inspect_err(|e| eprintln!("voice: microphone failed: {e}"))
+            .inspect_err(|e| tracing::warn!("voice: microphone failed: {e}"))
             .ok();
         }
         if !healthy(&output) {
@@ -230,7 +230,7 @@ fn run_audio_thread(
                 shared.mixer.clone(),
                 updates.clone(),
             )
-            .inspect_err(|e| eprintln!("voice: playback failed: {e}"))
+            .inspect_err(|e| tracing::warn!("voice: playback failed: {e}"))
             .ok();
         }
     }));

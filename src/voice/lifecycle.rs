@@ -68,7 +68,7 @@ impl Worker {
         Some(crate::runtime::RUNTIME.spawn_blocking(move || {
             let name = thread.thread().name().unwrap_or("voice worker").to_owned();
             if thread.join().is_err() {
-                eprintln!("voice: {name} panicked");
+                tracing::error!("voice: {name} panicked");
             }
         }))
     }

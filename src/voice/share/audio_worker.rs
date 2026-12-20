@@ -62,7 +62,7 @@ impl AudioInput {
                     while pcm.samples.len() >= frame_len && !cancel.is_cancelled() {
                         let Ok((pkt, ts)) = encoder.encode_20ms_float(&pcm.samples[..frame_len])
                         else {
-                            eprintln!("voice: desktop Opus encoder failed");
+                            tracing::warn!("voice: desktop Opus encoder failed");
                             return;
                         };
                         if pcm.expired(Instant::now()) {

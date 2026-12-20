@@ -416,13 +416,13 @@ impl Connection {
         let mut backoff = MIN_BACKOFF;
         loop {
             match self.connect_once(&mut commands, &mut backoff).await {
-                Disconnect::Retry(reason) => eprintln!("gateway: {reason}, reconnecting"),
+                Disconnect::Retry(reason) => tracing::warn!("gateway: {reason}, reconnecting"),
                 Disconnect::Expired(reason) => {
-                    eprintln!("gateway: {reason}, starting a new session");
+                    tracing::warn!("gateway: {reason}, starting a new session");
                     self.resume = None;
                 }
                 Disconnect::Fatal(reason) => {
-                    eprintln!("gateway: {reason}, giving up");
+                    tracing::error!("gateway: {reason}, giving up");
                     return;
                 }
                 Disconnect::Stop => return,
@@ -622,14 +622,14 @@ impl Connection {
                                 .map_err(|_| Disconnect::Stop)?;
                         }
                     }
-                    Err(error) => eprintln!("gateway: skipped malformed READY: {error}"),
+                    Err(error) => tracing::warn!("gateway: skipped malformed READY: {error}"),
                 }
                 match serde_json::from_str::<SocialReady>(raw_d) {
                     Ok(ready) => self
                         .events
                         .unbounded_send(GatewayEvent::SocialReady(ready))
                         .map_err(|_| Disconnect::Stop)?,
-                    Err(error) => eprintln!("gateway: skipped READY friends: {error}"),
+                    Err(error) => tracing::warn!("gateway: skipped READY friends: {error}"),
                 }
                 // The voice connection ended with the previous session.
                 if let Some(voice) = &mut self.voice {
@@ -693,7 +693,7 @@ impl Connection {
         let event = match event {
             Ok(event) => event,
             Err(error) => {
-                eprintln!("gateway: skipped a malformed event: {error}");
+                tracing::warn!("gateway: skipped a malformed event: {error}");
                 return Ok(());
             }
         };
@@ -720,7 +720,7 @@ impl Connection {
         let Ok(Refusal { code, message }) =
             serde_json::from_str(d.map(RawValue::get).unwrap_or("null"))
         else {
-            eprintln!("gateway: skipped a malformed gateway error");
+            tracing::warn!("gateway: skipped a malformed gateway error");
             return Ok(());
         };
         self.events

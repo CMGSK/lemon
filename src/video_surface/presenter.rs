@@ -46,7 +46,7 @@ impl Presenter {
                 let control = control.clone();
                 move || match Renderer::new(target) {
                     Ok(renderer) => RUNTIME.block_on(present(renderer, frames, streamer, &control)),
-                    Err(error) => eprintln!("stream surface: no renderer: {error:#}"),
+                    Err(error) => tracing::warn!("stream surface: no renderer: {error:#}"),
                 }
             })
             .expect("spawn the stream surface thread");
@@ -325,7 +325,7 @@ impl Pacing {
             return;
         }
         let per_frame = |total: Duration| total.as_secs_f64() * 1000. / f64::from(self.frames);
-        eprintln!(
+        tracing::debug!(
             "stream surface: {:.1} fps, import/upload {:.2} ms, present {:.2} ms, worst gap {:.1} ms",
             f64::from(self.frames) / elapsed.as_secs_f64(),
             per_frame(self.prepare),

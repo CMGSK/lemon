@@ -52,7 +52,7 @@ pub fn run(
     let capture = match Capture::open(remote, node, &state, sender) {
         Ok(capture) => capture,
         Err(error) => {
-            eprintln!("voice: could not read the screen cast: {error}");
+            tracing::error!("voice: could not read the screen cast: {error}");
             state.borrow_mut().publisher.end();
             return;
         }
@@ -68,7 +68,7 @@ pub fn run(
             }
             Control::Reconnect => {
                 if let Err(error) = reconnect(&stream, node, &state) {
-                    eprintln!("voice: could not read the screen cast: {error}");
+                    tracing::error!("voice: could not read the screen cast: {error}");
                     state.borrow_mut().publisher.end();
                     mainloop.quit();
                 }
@@ -201,7 +201,7 @@ impl Capture {
                     let mut state = state.borrow_mut();
                     match new {
                         StreamState::Error(error) if state.gpu.take().is_some() => {
-                            eprintln!("voice: GPU cast negotiation failed ({error}); retrying in shared memory");
+                            tracing::warn!("voice: GPU cast negotiation failed ({error}); retrying in shared memory");
                             state.reconnecting = true;
                             // Reconnect may synchronously enter this callback while
                             // PipeWire holds the control channel mutex.
@@ -210,7 +210,7 @@ impl Capture {
                             return;
                         }
                         StreamState::Error(error) => {
-                            eprintln!(
+                            tracing::error!(
                                 "voice: the screen cast failed: {error} (gpu={}, fps={})",
                                 state.gpu.is_some(),
                                 state.fps
@@ -243,7 +243,7 @@ impl Capture {
                     if let Some(pod) = Pod::from_bytes(&buffers)
                         && let Err(error) = stream.update_params(&mut [pod])
                     {
-                        eprintln!("voice: could not set up the screen cast's buffers: {error}");
+                        tracing::warn!("voice: could not set up the screen cast's buffers: {error}");
                     }
                 }
             })
@@ -407,7 +407,7 @@ impl State {
             };
             let want_gpu = crate::voice::video::will_encode_on_gpu(settings.encoder);
             let Some(frame) = gpu.convert(&image, resolution, want_gpu) else {
-                eprintln!("voice: the GPU could not convert the screen; using the CPU");
+                tracing::warn!("voice: the GPU could not convert the screen; using the CPU");
                 self.gpu = None;
                 return SendOutcome::Reconnect;
             };
@@ -416,7 +416,7 @@ impl State {
         } else {
             let Some(bytes) = data.data() else {
                 if !self.mapped_buffers {
-                    eprintln!(
+                    tracing::warn!(
                         "voice: shared-memory cast arrived without mapped buffers; reconnecting"
                     );
                     self.gpu = None;

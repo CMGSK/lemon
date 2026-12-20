@@ -18,6 +18,9 @@ altcha = "1.1"
 base64 = "0.22"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 anyhow = "1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 futures = "0.3"
 # Picks a host for each link when they are sent through a random one.
 fastrand = "2.5"

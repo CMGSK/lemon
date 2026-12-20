@@ -243,7 +243,7 @@ impl StreamVideo {
         match StreamSurface::new(window, frames, streamer.clone()) {
             Ok(surface) => Some(Display::Surface(Rc::new(surface))),
             Err(error) => {
-                eprintln!("stream surface: unavailable, drawing frames as images: {error:#}");
+                tracing::warn!("stream surface: unavailable, drawing frames as images: {error:#}");
                 None
             }
         }

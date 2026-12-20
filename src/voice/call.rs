@@ -446,7 +446,7 @@ impl VoiceCall {
     /// Only a join the server turned down fails the call. A refused update,
     /// such as watching a stream, leaves the call as it is.
     pub fn refused(&mut self, code: &str, message: &str, cx: &mut Context<Self>) {
-        eprintln!("voice: refused ({code}): {message}");
+        tracing::warn!("voice: refused ({code}): {message}");
         if matches!(self.state, CallState::Joining) {
             self.set_state(CallState::Failed(message.to_owned().into()), cx);
         }

@@ -320,7 +320,7 @@ impl GpuConverter {
                 return None;
             }
             if Instant::now() >= deadline {
-                eprintln!("voice: GPU capture pipeline timed out waiting for frame");
+                tracing::warn!("voice: GPU capture pipeline timed out waiting for frame");
                 self.active = None;
                 return None;
             }
@@ -455,7 +455,7 @@ fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
         bus.set_sync_handler(move |_, msg| {
             match msg.view() {
                 gst::MessageView::Error(err) => {
-                    eprintln!(
+                    tracing::warn!(
                         "voice: GPU capture pipeline error: {} ({:?})",
                         err.error(),
                         err.debug()

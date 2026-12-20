@@ -94,7 +94,7 @@ impl VideoSurface {
             }
         };
         if let Err(error) = painted {
-            eprintln!("media player: paint: {error:#}");
+            tracing::warn!("media player: paint: {error:#}");
         }
     }
 

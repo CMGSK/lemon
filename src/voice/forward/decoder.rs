@@ -62,7 +62,7 @@ pub(super) fn spawn(
                     Err(()) => {
                         decrypt_failures += 1;
                         if decrypt_failures.is_power_of_two() {
-                            eprintln!(
+                            tracing::warn!(
                                 "voice: {decrypt_failures} video frames failed to decrypt (last: {codec:?}, {} bytes)",
                                 md.data.len(),
                             );
@@ -132,7 +132,7 @@ pub(super) fn spawn(
                             }
                             Err(e) => {
                                 recovery.failed(Instant::now(), None);
-                                eprintln!("voice: failed to open video decoder for {codec:?}: {e}");
+                                tracing::warn!("voice: failed to open video decoder for {codec:?}: {e}");
                                 None
                             }
                         };
@@ -157,7 +157,7 @@ pub(super) fn spawn(
                     let now = Instant::now();
                     recovery.failed(now, dec.hardware().then_some(codec));
                     drop(decoder.take());
-                    eprintln!("voice: video decode error: {e}");
+                    tracing::warn!("voice: video decode error: {e}");
                     if recovery.request_due(now, false, false) {
                         room.request_keyframe(mid);
                     }

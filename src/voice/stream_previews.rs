@@ -95,7 +95,7 @@ impl StreamPreviews {
                         found
                     }
                     Err(error) => {
-                        eprintln!("voice: couldn't fetch a stream preview: {error}");
+                        tracing::warn!("voice: couldn't fetch a stream preview: {error}");
                         false
                     }
                 };
@@ -127,7 +127,7 @@ async fn fetch(session: Session, stream: StreamKey) -> api::Result<Option<Render
     };
     let image = RUNTIME.spawn_blocking(move || decode(&jpeg)).await?;
     if image.is_none() {
-        eprintln!("voice: couldn't decode a stream preview");
+        tracing::warn!("voice: couldn't decode a stream preview");
     }
     Ok(image)
 }

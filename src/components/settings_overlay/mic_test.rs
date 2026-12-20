@@ -92,7 +92,7 @@ impl MicTestControl {
                 self.start_failed = false;
             }
             Err(error) => {
-                eprintln!("voice: couldn't start microphone test: {error}");
+                tracing::warn!("voice: couldn't start microphone test: {error}");
                 self.start_failed = true;
             }
         }

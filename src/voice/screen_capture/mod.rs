@@ -81,14 +81,14 @@ impl ScreenCapture {
                         }
                         Ok(None) => return,
                         Err(error) => {
-                            eprintln!("voice: portal unavailable ({error})");
+                            tracing::warn!("voice: portal unavailable ({error})");
                         }
                     }
                 }
                 desktop::run(stopped, publisher);
             });
         if let Err(error) = spawned {
-            eprintln!("voice: could not start screen capture: {error}");
+            tracing::error!("voice: could not start screen capture: {error}");
             let _ = events.send(CaptureEvent::Ended);
         }
         (

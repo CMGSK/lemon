@@ -99,7 +99,7 @@ impl StreamSurface {
                     }
                 }
             }
-            Err(error) => eprintln!("stream surface: not placed: {error:#}"),
+            Err(error) => tracing::warn!("stream surface: not placed: {error:#}"),
         }
     }
 
@@ -122,7 +122,7 @@ impl StreamSurface {
                 .and_then(|composition| composition.remove_surface(surface.id()))
         });
         if !matches!(removed, Ok(Ok(()))) {
-            eprintln!("stream surface: left in the window");
+            tracing::warn!("stream surface: left in the window");
             if let Ok(surface) = surface.platform_surface() {
                 surface.set_visible(false).ok();
             }

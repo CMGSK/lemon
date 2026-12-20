@@ -61,7 +61,7 @@ async fn start_microphone(
             let encoder = match OpusEncoder::new(1, applied_br, true) {
                 Ok(e) => e,
                 Err(e) => {
-                    eprintln!("voice: mic opus encoder failed: {e}");
+                    tracing::warn!("voice: mic opus encoder failed: {e}");
                     RUNTIME.spawn(async move {
                         let _ = enc_room.unpublish_track(enc_track).await;
                     });
@@ -100,7 +100,7 @@ async fn start_microphone(
             _worker: Worker::new(thread),
         }),
         Err(error) => {
-            eprintln!("voice: starting microphone thread: {error}");
+            tracing::error!("voice: starting microphone thread: {error}");
             let _ = room.unpublish_track(track).await;
             None
         }
@@ -166,11 +166,11 @@ impl SessionAudio {
         let (audio, mic_pcm_rx) = match opened {
             Ok(Ok((engine, rx))) => (Some(engine), Some(rx)),
             Ok(Err(e)) => {
-                eprintln!("voice: no PipeWire audio device: {e}");
+                tracing::warn!("voice: no PipeWire audio device: {e}");
                 (None, None)
             }
             Err(e) => {
-                eprintln!("voice: audio initialization failed: {e}");
+                tracing::error!("voice: audio initialization failed: {e}");
                 (None, None)
             }
         };
@@ -386,7 +386,7 @@ impl SessionAudio {
                 microphone.can_retry = false;
                 self.pending_mic = Some(microphone);
             }
-            Err(error) => eprintln!("voice: listening only: {error}"),
+            Err(error) => tracing::warn!("voice: listening only: {error}"),
         }
     }
 
@@ -490,7 +490,7 @@ impl SessionAudio {
             }) {
                 Ok(decoder) => decoder,
                 Err(error) => {
-                    eprintln!("voice: failed to open audio decoder: {error}");
+                    tracing::warn!("voice: failed to open audio decoder: {error}");
                     return;
                 }
             };
@@ -505,7 +505,7 @@ impl SessionAudio {
                 if received.elapsed() <= Duration::from_millis(200)
                     && let Err(error) = decoder.push(pkt, pts_ns)
                 {
-                    eprintln!("voice: Opus decode failed: {error}");
+                    tracing::warn!("voice: Opus decode failed: {error}");
                     break;
                 }
             }

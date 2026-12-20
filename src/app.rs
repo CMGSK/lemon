@@ -12,6 +12,7 @@ use crate::components::perf_hud::PerfHud;
 use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
 use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
+use crate::logging::LogLevel;
 use crate::runtime::{RUNTIME, spawn_request};
 use crate::settings::AppSettings;
 use crate::store::Store;
@@ -42,18 +43,23 @@ enum Screen {
 }
 
 impl Lemon {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        log_override: Option<LogLevel>,
+    ) -> Self {
         let startup = spawn_request(
             window,
             cx,
-            async {
-                let store = Store::open()
-                    .await
+            async move {
+                let store = Store::open().await;
+                let settings = AppSettings::load(store.as_ref().ok().cloned(), log_override).await;
+                let store = store
                     .inspect_err(|error| {
-                        eprintln!("lemon: can't open preferences database: {error}")
+                        tracing::error!("lemon: can't open preferences database: {error}")
                     })
                     .ok();
-                let settings = AppSettings::load(store.clone()).await;
+                tracing::info!("Lemon settings loaded");
                 Ok((store, settings))
             },
             |this, result, window, cx| match result {

@@ -97,7 +97,7 @@ pub fn enable() {
     ENABLED.call_once(|| {
         RUNTIME.spawn(async {
             if let Err(error) = install().await {
-                eprintln!("voice: no noise suppression: {error:#}");
+                tracing::warn!("voice: no noise suppression: {error:#}");
             }
         });
     });
@@ -142,7 +142,7 @@ impl PreviewDenoiser {
         self.0.get_or_init(|| {
             Dpdfnet::load(path)
                 .map(Denoiser::new)
-                .inspect_err(|error| eprintln!("voice: mic test noise suppression: {error:#}"))
+                .inspect_err(|error| tracing::warn!("voice: mic test noise suppression: {error:#}"))
                 .ok()
         });
         self.0
