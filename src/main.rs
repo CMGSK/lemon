@@ -41,6 +41,7 @@ fn main() -> anyhow::Result<()> {
         unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
     }
 
+    logging::install_panic_hook();
     application()
         .with_assets(assets::AllAssets)
         .with_http_client(runtime::ImageClient::new())
@@ -70,13 +71,13 @@ fn main() -> anyhow::Result<()> {
                 let lemon = cx.new(|cx| Lemon::new(window, cx, log_override));
                 cx.new(|cx| base::Root::new(lemon, window, cx).bg(transparent_black()))
             });
-            cx.foreground_executor()
-                .spawn(async move {
-                    if let Err(error) = window.await {
-                        eprintln!("lemon: couldn't open the main window: {error:#}");
-                    }
-                })
-                .detach();
+            cx.spawn(async move |cx| {
+                if let Err(error) = window.await {
+                    logging::fatal(format_args!("couldn't open the main window: {error:#}"));
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     Ok(())
 }

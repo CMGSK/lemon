@@ -1,13 +1,91 @@
+//! Lemon uses `tracing` crate macros for regular logging. The subscriber
+//! filters records at the active log level defined in the app
+//! configuration, and queues enabled records for a background writer
+//! to append to the log file. The queue drops new records when full to
+//! keep producers responsive. Default levels can be overridden at launch
+//! with --logs=<level>.
+//!
+//! Lemon registers a panic hook on startup. When a panic happens,
+//! Rust calls it before unwinding the stack. If the main thread panics,
+//! the hook records as ERR, if a background thread panics, as WARN.
+//!
+//! The hook checks the active log level and appends the diagnostic
+//! directly to the log file synchronously, so a fatal error can
+//! leave records without the writer having to flush. If it fails to
+//! be recorded, it's redirected to stderr.
+
 use std::ffi::OsString;
+use std::fmt;
 use std::fs::{self, OpenOptions};
-use std::io::BufWriter;
+use std::io::{BufWriter, Write as _};
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
+use tracing::Level;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{Registry, reload};
+
+static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+pub(crate) fn install_panic_hook() {
+    let main_thread = std::thread::current().id();
+    // Rust existing panic handler
+    let previous = std::panic::take_hook();
+
+    // Inject logging before unwind
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let level = if thread.id() == main_thread || cfg!(panic = "abort") {
+            Level::ERROR
+        } else {
+            Level::WARN
+        };
+        let name = thread.name().unwrap_or("unknown thread");
+        let message = info
+            .payload_as_str()
+            .unwrap_or("panic payload is not a string");
+        let location = info
+            .location()
+            .map_or_else(|| "unknown location".to_owned(), ToString::to_string);
+        let diagnostic = format_args!("Lemon panicked: {message} (thread {name}, {location})");
+        if level == Level::ERROR {
+            fatal(diagnostic);
+        } else {
+            write_failure(level, diagnostic);
+        }
+        // Native panic handler call
+        previous(info);
+    }));
+}
+
+/// Try to write into log file, or else redirect to stderr
+pub(crate) fn fatal(message: fmt::Arguments<'_>) {
+    if !write_failure(Level::ERROR, message) {
+        let _ = writeln!(std::io::stderr(), "ERROR lemon: {message}");
+    }
+}
+
+fn write_failure(level: Level, message: fmt::Arguments<'_>) -> bool {
+    if level > LevelFilter::current() {
+        return false;
+    }
+    let Some(path) = LOG_PATH.get() else {
+        return false;
+    };
+    let timestamp = jiff::Timestamp::now();
+    let target = module_path!();
+    let record = format!("{timestamp} {level} {target}: {message}\n");
+    // Append directly bypassing background writer queue
+    OpenOptions::new()
+        .append(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(record.as_bytes()))
+        .is_ok()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,6 +204,7 @@ fn open(level: LogLevel) -> Result<Logger> {
         .with_filter(filter);
     tracing::subscriber::set_global_default(tracing_subscriber::registry().with(format))
         .context("installing the logging subscriber")?;
+    let _ = LOG_PATH.set(path);
     Ok(Logger {
         filter: handle,
         _guard: guard,

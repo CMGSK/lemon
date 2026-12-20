@@ -56,7 +56,7 @@ impl Lemon {
                 let settings = AppSettings::load(store.as_ref().ok().cloned(), log_override).await;
                 let store = store
                     .inspect_err(|error| {
-                        tracing::error!("lemon: can't open preferences database: {error}")
+                        tracing::warn!(%error, "couldn't open preferences database; using defaults");
                     })
                     .ok();
                 tracing::info!("Lemon settings loaded");
@@ -67,7 +67,10 @@ impl Lemon {
                     settings.install(cx);
                     this.restore_session(Sessions::new(store), window, cx);
                 }
-                Err(error) => this.show_login(Some(error.to_string()), window, cx),
+                Err(error) => {
+                    tracing::warn!(%error, "startup task failed; showing sign-in");
+                    this.show_login(Some(error.to_string()), window, cx);
+                }
             },
         );
         let settings_sub = cx.observe_global_in::<AppSettings>(window, |this, window, cx| {
@@ -109,7 +112,10 @@ impl Lemon {
             |this, result, window, cx| match result {
                 Ok(Startup::SignedIn(auth)) => this.show_main(&auth, window, cx),
                 Ok(Startup::SignIn { notice }) => this.show_login(notice, window, cx),
-                Err(error) => this.show_login(Some(error.to_string()), window, cx),
+                Err(error) => {
+                    tracing::warn!(%error, "session restore failed; showing sign-in");
+                    this.show_login(Some(error.to_string()), window, cx);
+                }
             },
         );
         self.screen = Screen::Starting { _task: task };
