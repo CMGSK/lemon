@@ -84,6 +84,7 @@ impl GuildMember {
 #[derive(Debug, Deserialize)]
 pub struct MemberPresence {
     pub status: Option<String>,
+    pub mobile: bool,
 }
 
 /// The answer to a member search, op 8.
@@ -104,6 +105,7 @@ pub struct MembersChunk {
 pub struct ChunkPresence {
     pub user: PresenceUser,
     pub status: Option<String>,
+    pub mobile: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,11 +120,19 @@ pub fn attach_presences(members: &mut [GuildMember], presences: Vec<ChunkPresenc
     }
     let mut statuses: HashMap<_, _> = presences
         .into_iter()
-        .map(|presence| (presence.user.id, presence.status))
+        .map(|presence| {
+            (
+                presence.user.id,
+                MemberPresence {
+                    status: presence.status,
+                    mobile: presence.mobile,
+                },
+            )
+        })
         .collect();
     for member in members {
-        if let Some(status) = statuses.remove(&member.user.id) {
-            member.presence = Some(MemberPresence { status });
+        if let Some(presence) = statuses.remove(&member.user.id) {
+            member.presence = Some(presence);
         }
     }
 }

@@ -51,16 +51,44 @@ impl RenderOnce for PresenceAvatar {
 /// The dot itself, at the bottom right of what it is in.
 pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> Div {
     let t = Tokens::get(cx);
+    let badge = div().absolute().bottom_0().right_0();
     let color = match presence {
+        Presence::Mobile => {
+            let cutout = Hsla { a: 1., ..ring };
+            return badge
+                .w(size * 1.05)
+                .h(size * 1.3)
+                .p(size * 0.2)
+                .rounded(size * 0.35)
+                .bg(cutout)
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(size * 0.08)
+                        .pt(size * 0.14)
+                        .pb(size * 0.10)
+                        .px(size * 0.11)
+                        .rounded(size * 0.16)
+                        .bg(t.online)
+                        .child(div().w_full().flex_1().rounded(px(1.)).bg(cutout))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(size * 0.14)
+                                .rounded_full()
+                                .bg(cutout),
+                        ),
+                );
+        }
         Presence::Online => t.online,
         Presence::Idle => t.idle,
         Presence::Busy => t.danger,
         Presence::Offline => t.offline(),
     };
-    div()
-        .absolute()
-        .bottom_0()
-        .right_0()
+    badge
         .size(size)
         .rounded_full()
         .border(size * 0.2)
