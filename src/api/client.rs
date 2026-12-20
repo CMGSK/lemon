@@ -497,6 +497,12 @@ impl Session {
         self.send_expecting_nothing(request).await
     }
 
+    /// Deletes `message`: ours, or anyone's with Manage Messages.
+    pub async fn delete_message(&self, channel: &ChannelId, message: &MessageId) -> Result<()> {
+        let request = self.request(Method::DELETE, &message_path(channel, message));
+        self.send_expecting_nothing(request).await
+    }
+
     /// Up to `limit` messages of `page`, oldest first.
     pub async fn messages(
         &self,
@@ -645,6 +651,14 @@ impl AttachmentUpload {
             source: source.into(),
         }
     }
+}
+
+fn message_path(channel: &ChannelId, message: &MessageId) -> String {
+    format!(
+        "/channels/{}/messages/{}",
+        channel.as_str(),
+        message.as_str()
+    )
 }
 
 /// Where this account's reaction of `emoji` on `message` lives.

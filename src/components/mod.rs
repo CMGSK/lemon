@@ -5,6 +5,7 @@ mod call_controls;
 pub mod channel_list;
 pub mod chat;
 mod context_menu;
+mod delete_confirm;
 mod dock;
 mod emoji_glyph;
 mod emoji_picker;

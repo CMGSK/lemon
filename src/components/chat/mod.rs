@@ -46,7 +46,7 @@ mod watched_clip;
 mod zoom_origin;
 
 pub use channel_view::{
-    ChannelView, LemonWish, NewestPage, ReactionPickRequested, Typed, newest_page,
+    ChannelView, DeleteRequested, LemonWish, NewestPage, ReactionPickRequested, Typed, newest_page,
 };
 pub use image_preview::ImagePreview;
 pub use mention_completion::MentionContext;
