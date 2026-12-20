@@ -640,6 +640,10 @@ impl VoiceCall {
                 return;
             }
             VoiceEvent::Disconnected(reason) => {
+                tracing::error!(
+                    was_connected = live.connected,
+                    "Voice connection ended unexpectedly"
+                );
                 self.set_state(
                     CallState::Failed(format!("Disconnected: {reason}").into()),
                     cx,

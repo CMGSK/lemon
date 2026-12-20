@@ -50,6 +50,7 @@ fn copy_image(original: SharedString, preview: SharedString, window: &Window, cx
     let image = cx.background_executor().spawn(async move {
         match clipboard_image(client.clone(), &original).await {
             Err(_) if !preview.is_empty() && preview != original => {
+                tracing::warn!("Could not copy original image; trying the preview");
                 clipboard_image(client, &preview).await
             }
             result => result,
@@ -64,6 +65,7 @@ fn copy_image(original: SharedString, preview: SharedString, window: &Window, cx
                 Err(error) => Err(error),
             };
             if let Err(error) = result {
+                tracing::error!("Could not copy image to clipboard");
                 show_error(cx, "Couldn't copy image", &error).await;
             }
         })
@@ -94,6 +96,7 @@ fn download_image(url: SharedString, name: SharedString, window: &Window, cx: &A
             }
             .await;
             if let Err(error) = result {
+                tracing::error!("Could not download image");
                 show_error(cx, "Couldn't download image", &error).await;
             }
         })

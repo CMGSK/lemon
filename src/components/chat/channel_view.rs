@@ -458,6 +458,7 @@ impl ChannelView {
         let page = match page {
             Ok(page) => page,
             Err(error) => {
+                tracing::warn!("Could not load newer messages");
                 self.newer = History::Failed(error);
                 cx.notify();
                 return;
@@ -550,7 +551,10 @@ impl ChannelView {
                     History::Idle
                 }
             }
-            Err(error) => History::Failed(error),
+            Err(error) => {
+                tracing::warn!("Could not load channel history");
+                History::Failed(error)
+            }
         };
         self.trim_history(cx);
         self.sync_history_pill(cx);
@@ -690,10 +694,11 @@ impl ChannelView {
             {
                 let message = message.clone();
                 move |this, result, _, cx| {
-                    if result.is_err()
-                        && let Some(change) = this
-                            .timeline
-                            .react(&message, |reactions| reactions.set_mine(&emoji, !mine))
+                    let Err(_) = result else { return };
+                    tracing::warn!(adding = mine, "Could not update message reaction");
+                    if let Some(change) = this
+                        .timeline
+                        .react(&message, |reactions| reactions.set_mine(&emoji, !mine))
                     {
                         this.apply_change(change, cx);
                     }
@@ -893,7 +898,12 @@ impl ChannelView {
             RUNTIME.spawn(async move { session.delete_message(&channel, &id).await })
         };
         cx.spawn(async move |this, cx| {
-            let result = request.await.unwrap_or_else(|error| Err(error.into()));
+            let result = request
+                .await
+                .unwrap_or_else(|error| Err(error.into()))
+                .inspect_err(|_| {
+                    tracing::error!("Could not delete message");
+                });
             if result.is_ok() {
                 this.update(cx, |this, cx| {
                     this.apply_live(
@@ -948,14 +958,21 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) {
         self._fetching_jump = None;
-        let Ok(page) = page else { return };
-        let Some(older) = page.iter().position(|message| message.id == *id) else {
-            return;
+        let page = match page {
+            Ok(page) => page,
+            Err(_) => {
+                tracing::warn!("Could not load messages around jump target");
+                return;
+            }
         };
         // Scrolling may have loaded it while the page was on its way.
         if let Some(index) = self.timeline.index_of(id) {
             return self.reveal(index, id, window, cx);
         }
+        let Some(older) = page.iter().position(|message| message.id == *id) else {
+            tracing::warn!("Jump target missing from message history response");
+            return;
+        };
         self.acknowledge(&page, cx);
         self.timeline.restart(page, self.session.media());
         self.sync_recent_speakers(cx);

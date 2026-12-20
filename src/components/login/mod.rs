@@ -202,7 +202,10 @@ impl LoginView {
             |this, result, _, cx| {
                 this.probe = match result {
                     Ok((client, latency)) => Probe::Online { client, latency },
-                    Err(_) => Probe::Unreachable,
+                    Err(_) => {
+                        tracing::warn!("Could not reach sign-in server");
+                        Probe::Unreachable
+                    }
                 };
                 this.probing = None;
                 cx.notify();
@@ -292,6 +295,10 @@ impl LoginView {
                 cx,
             ),
             Err(error) => {
+                tracing::warn!(
+                    two_factor = matches!(self.step, Step::Code(_)),
+                    "Sign-in failed"
+                );
                 if matches!(error, api::Error::NotAnInstance { .. }) {
                     self.probe = Probe::Unreachable;
                     self.enter(Step::SignIn);

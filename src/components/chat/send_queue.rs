@@ -186,6 +186,9 @@ impl SendQueue {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.into()))
+                .inspect_err(|_| {
+                    tracing::error!("Could not send message");
+                })
                 .map_err(|error| SharedString::from(error.to_string()));
             this.update(cx, |this, cx| {
                 this.finish(channel, send.nonce, result, cx);
