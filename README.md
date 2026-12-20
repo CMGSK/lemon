@@ -81,6 +81,8 @@ level for one launch. The flag accepts `off`, `error`, `warn`, `info`,
 `debug`, and `trace`. Choosing a level in Settings applies and saves that
 choice immediately, including when you launched with the flag.
 
-Logs are appended across launches. A background worker writes queued entries
-and flushes them on normal shutdown. If the queue fills, new entries are
-dropped to keep the application responsive.
+Logs are appended across launches. Lemon rotates `lemon.log` at 10 MiB and
+keeps two backups, `lemon.log.1` (newest) and `lemon.log.2`, for up to 30 MiB
+of logs. An existing oversized log is kept as a backup until it rotates out.
+A background worker writes queued entries and flushes them on normal shutdown.
+If the queue fills, new entries are dropped to keep the application responsive.

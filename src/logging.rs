@@ -2,23 +2,27 @@
 //! filters records at the active log level defined in the app
 //! configuration, and queues enabled records for a background writer
 //! to append to the log file. The queue drops new records when full to
-//! keep producers responsive. Default levels can be overridden at launch
-//! with --logs=<level>.
+//! keep producers responsive. The default level is Error and the launch
+//! flag `--logs=<level>` overrides the saved level.
+//!
+//! The writer rotates `lemon.log` at 10 MiB. It keeps two backups,
+//! `lemon.log.1` (newest) and `lemon.log.2`.
 //!
 //! Lemon registers a panic hook on startup. When a panic happens,
 //! Rust calls it before unwinding the stack. If the main thread panics,
-//! the hook records as ERR, if a background thread panics, as WARN.
+//! the hook records it as ERROR. Background-thread panics are WARN
+//! in unwind builds and ERROR in abort builds.
 //!
 //! The hook checks the active log level and appends the diagnostic
 //! directly to the log file synchronously, so a fatal error can
-//! leave records without the writer having to flush. If it fails to
-//! be recorded, it's redirected to stderr.
+//! leave a record without the writer having to flush. The hook tries
+//! the rotation lock once. Fatal diagnostics fall back to stderr if
+//! file logging is off, the lock is busy, or the write fails. The
+//! original Rust panic handler still runs afterward.
 
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write as _};
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use anyhow::{Context as _, Result};
@@ -29,7 +33,13 @@ use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{Registry, reload};
 
-static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
+mod rotation;
+
+use rotation::LogFiles;
+
+const LOG_SIZE_LIMIT: u64 = 10 * 1024 * 1024;
+// Published after subscriber setup so the panic hook can find the rotating logs.
+static LOG_FILES: OnceLock<LogFiles> = OnceLock::new();
 
 pub(crate) fn install_panic_hook() {
     let main_thread = std::thread::current().id();
@@ -73,18 +83,13 @@ fn write_failure(level: Level, message: fmt::Arguments<'_>) -> bool {
     if level > LevelFilter::current() {
         return false;
     }
-    let Some(path) = LOG_PATH.get() else {
+    let Some(files) = LOG_FILES.get() else {
         return false;
     };
     let timestamp = jiff::Timestamp::now();
     let target = module_path!();
     let record = format!("{timestamp} {level} {target}: {message}\n");
-    // Append directly bypassing background writer queue
-    OpenOptions::new()
-        .append(true)
-        .open(path)
-        .and_then(|mut file| file.write_all(record.as_bytes()))
-        .is_ok()
+    files.append_failure(record.as_bytes()).is_ok()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -184,18 +189,12 @@ fn open(level: LogLevel) -> Result<Logger> {
         .or_else(dirs::data_local_dir)
         .context("couldn't locate a directory for logs")?
         .join("lemon");
-    fs::create_dir_all(&directory).with_context(|| format!("creating {}", directory.display()))?;
-    let path = directory.join("lemon.log");
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options
-        .open(&path)
-        .with_context(|| format!("opening {}", path.display()))?;
+    let files = LogFiles::open(directory.clone(), LOG_SIZE_LIMIT)
+        .with_context(|| format!("opening logs in {}", directory.display()))?;
 
-    // Drop records during bursts instead of blocking UI and media threads.
-    let (writer, guard) = tracing_appender::non_blocking(BufWriter::new(file));
+    // The background worker buffers ordinary records before writing to LogFiles.
+    let buffered_files = BufWriter::new(files.clone());
+    let (writer, guard) = tracing_appender::non_blocking(buffered_files);
     let (filter, handle) = reload::Layer::new(level.targets());
     let format = tracing_subscriber::fmt::layer()
         .with_ansi(false)
@@ -204,7 +203,7 @@ fn open(level: LogLevel) -> Result<Logger> {
         .with_filter(filter);
     tracing::subscriber::set_global_default(tracing_subscriber::registry().with(format))
         .context("installing the logging subscriber")?;
-    let _ = LOG_PATH.set(path);
+    let _ = LOG_FILES.set(files);
     Ok(Logger {
         filter: handle,
         _guard: guard,
@@ -213,7 +212,8 @@ fn open(level: LogLevel) -> Result<Logger> {
 
 #[cfg(all(test, target_os = "linux", panic = "unwind"))]
 mod tests {
-    use std::path::Path;
+    use std::fs;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -236,8 +236,6 @@ mod tests {
                     .join()
                     .is_err()
             );
-            tracing::warn!("queued warning");
-
             struct CheckDuringUnwind<'a> {
                 path: &'a Path,
                 recorded: &'a AtomicBool,
@@ -266,6 +264,7 @@ mod tests {
                 "panic record must be visible during unwinding"
             );
 
+            tracing::warn!("queued warning");
             Logger::set_level(&mut logger, LogLevel::Error);
             assert!(
                 std::thread::spawn(|| panic!("filtered worker panic"))
