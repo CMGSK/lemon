@@ -210,3 +210,93 @@ fn open(level: LogLevel) -> Result<Logger> {
         _guard: guard,
     })
 }
+
+#[cfg(all(test, target_os = "linux", panic = "unwind"))]
+mod tests {
+    use std::path::Path;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn panic_logging() {
+        const CHILD: &str = "LEMON_PANIC_LOG_TEST";
+        const FATAL: &str = "owner thread panic";
+        if let Some(directory) = std::env::var_os(CHILD) {
+            let path = PathBuf::from(directory).join("lemon/lemon.log");
+            install_panic_hook();
+            fatal(format_args!("startup failure before logger initialization"));
+            assert!(!path.exists());
+
+            let mut logger = None;
+            Logger::set_level(&mut logger, LogLevel::Warn);
+            assert!(
+                std::thread::spawn(|| panic!("worker panic"))
+                    .join()
+                    .is_err()
+            );
+            tracing::warn!("queued warning");
+
+            struct CheckDuringUnwind<'a> {
+                path: &'a Path,
+                recorded: &'a AtomicBool,
+            }
+
+            impl Drop for CheckDuringUnwind<'_> {
+                fn drop(&mut self) {
+                    let recorded = fs::read_to_string(self.path).is_ok_and(|log| {
+                        log.contains("ERROR lemon::logging: Lemon panicked: owner thread panic")
+                    });
+                    self.recorded.store(recorded, Ordering::Relaxed);
+                }
+            }
+
+            let recorded = AtomicBool::new(false);
+            let result = std::panic::catch_unwind(|| {
+                let _check = CheckDuringUnwind {
+                    path: &path,
+                    recorded: &recorded,
+                };
+                panic!("{FATAL}");
+            });
+            assert!(result.is_err());
+            assert!(
+                recorded.load(Ordering::Relaxed),
+                "panic record must be visible during unwinding"
+            );
+
+            Logger::set_level(&mut logger, LogLevel::Error);
+            assert!(
+                std::thread::spawn(|| panic!("filtered worker panic"))
+                    .join()
+                    .is_err()
+            );
+            Logger::set_level(&mut logger, LogLevel::Off);
+            fatal(format_args!("failure with file logging off"));
+            return;
+        }
+
+        // The panic hook and tracing subscriber are global to the process.
+        let directory = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "logging::tests::panic_logging", "--nocapture"])
+            .env(CHILD, directory.path())
+            .env("XDG_STATE_HOME", directory.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let log = fs::read_to_string(directory.path().join("lemon/lemon.log")).unwrap();
+        assert!(log.contains("WARN lemon::logging: Lemon panicked: worker panic"));
+        assert!(log.contains("queued warning"));
+        assert!(!log.contains("filtered worker panic"));
+        assert!(!log.contains("failure with file logging off"));
+        assert!(stderr.contains("ERROR lemon: startup failure before logger initialization"));
+        assert!(stderr.contains("ERROR lemon: failure with file logging off"));
+        assert!(
+            stderr.contains(FATAL),
+            "the previous panic hook should still run"
+        );
+    }
+}
