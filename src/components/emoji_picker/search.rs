@@ -126,6 +126,7 @@ mod tests {
         assert!(at(&found, "🦮") < at(&found, "🧞‍♂️"));
     }
 
+    #[test]
     fn whole_parts_are_found() {
         assert!(is_part("green_heart", "heart"));
         assert!(is_part("PepeHearts", "heart"));
