@@ -130,9 +130,11 @@ Known and not fixed: when the gateway echo of our own message settles a send bef
 
 The channel list bench counts renders: 60 voice joins in another guild cause 0 renders, and 60 speaking changes in the open guild cause 60 ([benchmarks](benchmarks.md)). The other views have no render counter, so their counts are read from the code, not measured. Cloning in `components/` was not audited beyond the duplicate D5 removed.
 
-## Not yet investigated in depth
+## Left open by the audit
 
-These are deferred to the milestone that owns them:
+The audit left two areas for later milestones:
 
 - Settled in D8: cleanup in `lemon-voice`. Dropping a room now leaves the call. The other detached tasks end with their owner, or finish a bounded leave or delete on purpose.
-- Measured in D8 and left for later: CPU screen capture allocates a fresh output buffer per frame, which costs about half of its 1.91 ms at 1440p ([benchmarks](benchmarks.md)). Copies in the clip player were not audited.
+- Settled in D9: CPU screen capture allocated a fresh output buffer per frame. It now reuses them ([changes](changes.md)). Copies in the clip player were not audited.
+
+Known and not fixed: `GUILD_MEMBER_REMOVE` is not handled, so someone who left a server can still be suggested in mentions until a restart.

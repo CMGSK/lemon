@@ -265,7 +265,7 @@ The D2 method: an edit, then `cargo build --bin lemon`. The body edit puts `std:
 
 An edit inside the theme or a widget now rebuilds in half the time. `cargo build --timings` on one theme body edit gave `lemon-theme` 0.65 s, `lemon-components` 0.56 s and the binary 2.96 s, 4.23 s in all. The binary still rebuilds, but its own sources are unchanged, so incremental compilation reuses most of it. That leaves about what a `const` edit costs. Before, the same edit recompiled the one crate that held everything. A `const` edit costs 0.2 to 0.5 s more than before, about what D2 found an extra crate costs.
 
-An edit to a view gains nothing, which is why `lemon-ui` waits ([target.md](target.md)). The timeline figures were taken in one session, under the same load. The 9.18 s baseline is a rerun of `03282d6`, and the two after figures are two runs. A first baseline taken earlier that day under a lighter load read 7.94 s. The body edit ranges overlap: 8.74 to 9.89 s before, 8.53 to 9.91 s after.
+An edit to a view gained nothing from this split, which is why there is no `lemon-ui` crate ([target.md](target.md)). By D9 a view edit did rebuild faster (see below), without that crate. The timeline figures were taken in one session, under the same load. The 9.18 s baseline is a rerun of `03282d6`, and the two after figures are two runs. A first baseline taken earlier that day under a lighter load read 7.94 s. The body edit ranges overlap: 8.74 to 9.89 s before, 8.53 to 9.91 s after.
 
 ### Runtime suites after D7
 
@@ -347,12 +347,12 @@ Medians of 5, release build, `4655dc7` against `7593588`, run back to back in on
 Most rows moved by less than 5 %. Three did not:
 
 - **Pixel conversion** got 18 and 19 % slower, which is 0.17 ms and 0.10 ms per 1440p frame. Twenty alternating pairs of runs confirmed it. The source is not the cause: the same `lemon-video` source, built again in a second checkout, ran at the old speed (29.1 and 15.7 ms). Moving the buffers changed nothing. The speed depends on the built binary, which points to code layout, but the mechanism was not traced.
-- **`drop_call_us`** is 5 µs more per closed player. The player's code changed only in imports and tests, so the cause is unknown. It runs once per player.
+- **`drop_call_us`** is 5 µs more per closed player. The player's code changed only in imports and tests. The D9 run below measured the opposite, 49 % less, so the figure follows the built binary and not the code. It runs once per player.
 - **AV1 on the GPU at 1440p** had two slow first runs after the change (14.9 and 48.8 fps, where 60 is normal). Twelve more runs of the new build had four slow ones. Then 18 alternating runs of each build had none. Nothing in the encoder's logic changed, so something else on the GPU is the likely cause. The old build was not running during a slow spell, so that is not proven.
 
 The other codec setups kept their frame rate, in three runs each: 60 fps with a GPU encoder at 1080p and 1440p, 17.5 → 17.8 and 10.3 → 10.5 fps with H.264 on the CPU, 63.8 → 64.5 and 48.0 → 49.8 fps with AV1 on the CPU.
 
-### Performance libraries (D8, none adopted)
+### Performance libraries (timed in D8, `yuv` adopted in D9)
 
 Candidates were timed against the code they would replace, on the same inputs. Medians of 5. [`libraries.patch`](benchmarks/d8/libraries.patch) holds the benches. Their raw output was not kept.
 
@@ -364,16 +364,113 @@ Candidates were timed against the code they would replace, on the same inputs. M
 | parse a 550 KB READY | 0.73 ms with `serde_json` | `simd-json` 0.67 ms, before it builds any struct |
 | the same with `mimalloc` | 0.69 ms | `simd-json` 0.47 ms, before it builds any struct |
 
-- **`yuv` is worth it for CPU screen capture, later.** Half of the 1.91 ms is the fresh buffer: `main.rs` makes glibc return freed images to the system, so each frame faults its pages in again. A pool of buffers plus `yuv` Balanced would bring a frame to about 0.5 ms. Colours stay within 2 of 255 of today's. `yuv` Fast shifts brightness by about 1, so it is out. At 60 fps this would save about 8 % of one core, and only for captures that cannot use the GPU. The user chose to leave it for now.
+- **`yuv` is worth it for CPU screen capture.** Half of the 1.91 ms is the fresh buffer: `main.rs` makes glibc return freed images to the system, so each frame faults its pages in again. A pool of buffers plus `yuv` Balanced brings a frame to about 0.5 ms in this bench. Colours stay within 2 of 255 of today's. `yuv` Fast shifts brightness by about 1, so it is out. At 60 fps that is about 8 % of one core, and only for captures that cannot use the GPU. D9 adopted both, in `560eef7` and `4da61de`. The app itself was not timed again after that.
 - **`simd-json` and `sonic-rs`**: a READY arrives once per session and parses in under a millisecond, and a message takes 0.77 µs. `sonic-rs` asks for `target-cpu=native`, which a released binary cannot use. It was not timed.
 - **`nom` and `winnow`**: no parser of ours shows up as a cost, so they were not timed.
 - **`mimalloc`** saves 6 % of a READY and nothing on a message, and would drop the glibc setting above, which is there to keep memory low.
 
+### Before and after the whole refactor (D9)
+
+Every suite again, `5a17566` (the last commit before D0) against `2602007`. Runtime suites are medians of 5 release runs per side, and the two sides took turns. Raw runs: [`benchmarks/d9/`](benchmarks/d9/), where `d0` is before and `head` is after.
+
+The refactor was meant to change structure and keep speed. It did both. The gains a user or developer notices come from the changes measured above and in [changes.md](changes.md), such as the message log and the render fixes, which this table's suites mostly do not cover.
+
+**Builds**, one clean run per side:
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| `cargo build --all-targets` (dev), wall / user CPU | 217 s / 2 688 s | 221 s / 2 709 s |
+| `cargo build --release`, wall / user CPU | 260 s / 1 280 s | 215 s / 1 317 s |
+| release binary, stripped | 96.5 MiB | 98.9 MiB |
+| dev binary | 1.69 GiB | 1.73 GiB |
+
+The release build's CPU time went up 3 % while its wall time fell 17 %, so the crates now build side by side. With one run per side, treat that as a direction and not a figure.
+
+**Rebuilds after one edit**, `cargo build --bin lemon`, medians of six (three edits and three reverts):
+
+| Edit | Function body, before | After | `const`, before | After |
+| --- | ---: | ---: | ---: | ---: |
+| wire models | 9.25 s | 5.13 s | 3.80 s | 4.59 s |
+| theme tokens | 7.05 s | 4.58 s | 3.87 s | 3.51 s |
+| smooth scroll | 9.08 s | 3.89 s | 4.08 s | 3.22 s |
+| video encoder | 10.35 s | 6.36 s | 3.95 s | 5.54 s |
+| audio mixer | 9.30 s | 4.41 s | 3.84 s | 3.89 s |
+| composer `render` | 9.99 s | 3.89 s | 3.85 s | 3.20 s |
+| timeline `reply_to` | 10.21 s | 5.21 s | 3.99 s | 3.19 s |
+| timeline `header_stamp` | 10.27 s | 5.67 s | 3.97 s | 3.16 s |
+| timeline `index_of` | 10.22 s | 5.28 s | 4.43 s | 3.35 s |
+
+The last four rows are views, which stay in the binary. A real edit to one now rebuilds in 45 to 61 % less time. D7's split had not helped a view edit, so this came from later changes, and which one was not traced. The body edit ranges do not overlap in the composer (9.41 to 10.72 s before, 3.58 to 4.30 s after), `reply_to` (9.30 to 10.79, 4.46 to 6.00) or `index_of` (8.51 to 14.88, 4.55 to 6.41). `header_stamp` had one slow run after (9.80 to 10.60, 5.09 to 10.09). A new `const` in the wire models or the video encoder costs more than before, because each crate above them rebuilds in turn.
+
+**Runtime suites**:
+
+| Field | Before | After | Change | Ranges, before / after |
+| --- | ---: | ---: | ---: | --- |
+| `ready_10_ms` | 7.704 | 7.473 | −3.0 % | 7.522–8.375 / 7.434–7.482 |
+| `messages_5k_ms` | 3.789 | 3.836 | +1.2 % | 3.696–4.180 / 3.804–4.110 |
+| `ignored_10k_ms` | 2.778 | 2.660 | −4.2 % | 2.766–3.110 / 2.595–2.686 |
+| `e2ee_h264_1k_ms` | 32.07 | 30.28 | −5.6 % | 31.96–35.71 / 29.95–33.91 |
+| `e2ee_av1_1k_ms` | 12.16 | 12.04 | −1.0 % | 11.93–13.42 / 11.80–13.05 |
+| `track_sid_1m_ms` | 2.446 | 2.759 | +12.8 % | 2.416–2.785 / 2.583–2.995 |
+| `sqlite_50_ms` | 1.816 | 1.862 | +2.5 % | 1.741–1.911 / 1.775–2.038 |
+| `fonts_init_ms` | 0.060 | 0.060 | 0 % | 0.050–0.060 / 0.050–0.080 |
+| `disk_cache_open_ms` | 0.453 | 0.045 | −90.1 % | 0.424–0.474 / 0.035–0.047 |
+| `disk_cache_get_5k_ms` | 23.06 | 23.66 | +2.6 % | 22.80–23.84 / 23.29–25.36 |
+| `cross_guild_60_ms` | 1.564 | 1.517 | −3.0 % | 1.542–1.599 / 1.498–1.577 |
+| `in_channel_30_us` | 0.218 | 0.155 | −28.9 % | 0.214–0.220 / 0.155–0.157 |
+| `render_300ch_ms` | 0.353 | 0.352 | −0.3 % | 0.352–0.385 / 0.344–0.398 |
+| `speaking_60_ms` | 20.04 | 20.00 | −0.2 % | 19.87–21.49 / 19.71–20.35 |
+| `markup_adv_ms` | 1.014 | 0.876 | −13.6 % | 0.867–4.150 / 0.688–3.758 |
+| `timeline_prepend_5k_ms` | 5.781 | 5.124 | −11.4 % | 5.646–6.259 / 4.944–5.775 |
+| `rgb_to_nv12_scaled_30_ms` | 32.36 | 33.81 | +4.5 % | 31.94–33.99 / 32.63–35.03 |
+| `rgb_to_nv12_1440p_30_ms` | 29.16 | 34.61 | +18.7 % | 29.12–34.18 / 33.06–34.89 |
+| `nv12_to_bgra_1440p_30_ms` | 15.91 | 19.00 | +19.4 % | 15.65–18.99 / 18.42–19.25 |
+| `cold_frame_ms` | 1.489 | 1.586 | +6.5 % | 1.416–1.653 / 1.483–1.702 |
+| `steady_median_ms` | 0.888 | 0.886 | −0.2 % | 0.887–0.918 / 0.881–0.919 |
+| `emoji_render_only_us` | 80.60 | 79.00 | −2.0 % | 79.70–81.10 / 78.40–102.30 |
+| `dpdf_speech_200_ms` | 177.1 | 179.8 | +1.5 % | 176.6–181.9 / 176.9–184.8 |
+| `mixer_10spk_ms` | 9.618 | 9.878 | +2.7 % | 9.414–9.766 / 9.241–10.606 |
+| `routing_5k_ms` | 22.42 | 22.66 | +1.1 % | 22.17–22.72 / 22.19–23.33 |
+| `speaking_50k_ms` | 21.50 | 20.75 | −3.5 % | 20.98–22.83 / 20.27–21.20 |
+| `stft_10k_ms` | 18.98 | 19.08 | +0.5 % | 17.75–19.23 / 17.85–19.53 |
+| `gain_50k_ms` | 8.210 | 8.368 | +1.9 % | 8.173–8.572 / 8.154–8.746 |
+| `dec_cpu_ms` | 71.65 | 71.13 | −0.7 % | 70.08–74.63 / 70.84–71.78 |
+| `enc_cpu_ms` | 43.19 | 42.41 | −1.8 % | 42.26–44.03 / 41.88–43.01 |
+| `dec_setup_ms` | 0.204 | 0.242 | +18.6 % | 0.201–0.215 / 0.239–0.307 |
+| `enc_setup_ms` | 0.136 | 0.150 | +10.3 % | 0.133–1.175 / 0.136–0.166 |
+| `inline_cpu_ms` | 90.90 | 90.62 | −0.3 % | 85.92–108.54 / 87.49–91.31 |
+| `fullscreen_cpu_ms` | 48.47 | 48.87 | +0.8 % | 46.87–50.77 / 47.65–50.83 |
+| `ui_frame_median_ms` | 0.282 | 0.259 | −8.2 % | 0.263–0.299 / 0.245–0.294 |
+| `open_call_us` | 25.50 | 26.90 | +5.5 % | 23.00–38.50 / 24.00–33.00 |
+| `drop_call_us` | 12.80 | 6.50 | −49.2 % | 11.50–14.40 / 6.00–8.10 |
+
+What moved, and why:
+
+- **Pixel conversion** is 19 % slower at 1440p, up to 0.18 ms per frame. D8 traced this to the built binary and not to the source. This was measured before screen capture moved to `yuv`, which replaces the `rgb_to_nv12_1440p_30_ms` path.
+- **`in_channel_30_us`** fell 29 % and its ranges do not overlap. D7's "before" already read 0.155, so the change is older than D7. Its cause was not traced.
+- **`drop_call_us`** halved here, where D8 saw it rise 78 %. It follows the built binary, so neither figure says anything about the code.
+- **`disk_cache_open_ms`** is not a gain. The scan runs on a thread of its own now, so the timer no longer includes building the Tokio runtime (see D6).
+- **`timeline_prepend_5k_ms`** is not like for like, since D5 changed the order in which the bench feeds its pages.
+- **`dec_setup_ms`** costs 0.04 ms more each time a decoder is created. Its ranges do not overlap, and the cause was not traced.
+- **`track_sid_1m_ms`** is 0.3 ns more per ID, with overlapping ranges.
+- One of the three 1440p window runs before the refactor was an outlier, which the median leaves out.
+
+Not in this table: the screen capture commits `560eef7` and `4da61de`, and the live update fixes after them, all made after these runs. A last check right before the pull request covers them.
+
+**Window**, medians of 3:
+
+| Setup | fps | CPU before | CPU after | RSS before | RSS after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| image 1080p | 60.0 → 60.0 | 49.9 % | 50.6 % | 141.6 MiB | 141.6 MiB |
+| image 1440p | 59.7 → 60.0 | 95.0 % | 93.6 % | 195.1 MiB | 189.9 MiB |
+| hidden 1080p | | 0.81 % | 0.84 % | 98.5 MiB | 98.5 MiB |
+| hidden 1440p | | 1.32 % | 1.36 % | 105.4 MiB | 105.3 MiB |
+
 ## Gaps
 
-These measurements are still missing. Each will be filled in by the milestone that owns the code:
+These were never measured:
 
-- idle and steady-state RSS of the real app, and task counts. This needs a signed-in session against a real server, so it will be taken by hand or by extending `examples/window_bench`. D7 did not take it: the window bench draws no Lemon view (D9)
-- gateway event throughput into the real views, end to end. Renders per event are counted for the channel list only. The other views were audited by reading the code ([current.md](current.md)) (D9)
-- channel switching and scrolling frame times. They need the views under a real window, which waits for `lemon-ui` (D9)
-- `heaptrack` and `perf` are not in the dev shell. Allocation profiling will use `dhat` behind a dev feature when a milestone needs it.
+- idle and steady-state RSS of the real app, and task counts. This needs a signed-in session against a real server. The window bench draws no Lemon view, so it cannot stand in for one.
+- gateway event throughput into the real views, end to end. Renders per event are counted for the channel list, the voice member rows and the mute button. The other views were audited by reading the code ([current.md](current.md)).
+- frame times while switching channels and scrolling. They need the real views under a real window.
+- allocations. `heaptrack` and `perf` are not in the dev shell.

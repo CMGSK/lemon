@@ -67,7 +67,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 ## D7: UI, components, theme
 
 1. `design/` → `lemon-theme`. Break the `settings → components` cycle by moving the sidebar width bounds into settings or theme. Done. The bounds are tokens in `lemon-theme`, and the fonts moved with it. The Open VSX search went to the settings overlay instead, so the theme crate does no network.
-2. Move the reusable widgets with no app imports into `lemon-components`. Feature views go to `lemon-ui` as vertical slices. Done for `lemon-components`: 17 modules, emoji and markup among them, about 9 600 lines. Four widgets reached into the app first, and each now takes what it needs. Smooth scroll takes its on or off switch as a GPUI global that settings sets. The animated image decodes on a thread of its own instead of the app runtime. The avatar takes an image source, and the binary converts Fluxer's image URLs. Emoji text takes a function that builds a custom emoji URL instead of the Fluxer media client. `lemon-ui` is deferred to after D8, with the evidence in [target.md](target.md). The D5 leftovers split the same way. The direct message list moved to `lemon_state::DirectMessages` with tests. The member directory and voice members still answer with view types, so they move with `lemon-ui`.
+2. Move the reusable widgets with no app imports into `lemon-components`. Feature views go to `lemon-ui` as vertical slices. Done for `lemon-components`: 17 modules, emoji and markup among them, about 9 600 lines. Four widgets reached into the app first, and each now takes what it needs. Smooth scroll takes its on or off switch as a GPUI global that settings sets. The animated image decodes on a thread of its own instead of the app runtime. The avatar takes an image source, and the binary converts Fluxer's image URLs. Emoji text takes a function that builds a custom emoji URL instead of the Fluxer media client. `lemon-ui` was not created, with the evidence in [target.md](target.md). The D5 leftovers split the same way. The direct message list moved to `lemon_state::DirectMessages` with tests. The member directory and voice members still answer with view types, so they stay in the binary.
 3. Compare the window bench and the incremental rebuild of a UI file against the baseline. Done ([benchmarks](benchmarks.md)). An edit in a theme or widget file rebuilds in about half the time, an edit in a view rebuilds as before, and the runtime benches did not move beyond noise.
 
 ## D8: media and platform
@@ -81,8 +81,10 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 
 ## D9: consolidation
 
-- Merge any crate that turned out too thin. Delete leftover shims.
-- Run the full benchmark suite and finish [benchmarks.md](benchmarks.md) and [changes.md](changes.md).
+1. Merge any crate that turned out too thin. Delete leftover shims. Done. No crate was merged, for the reasons in [target.md](target.md). Unused dependencies and dead Opus code were deleted.
+2. Run the full benchmark suite and finish [benchmarks.md](benchmarks.md) and [changes.md](changes.md). Done. Runtime speed held apart from pixel conversion, and real edits rebuild in roughly half the time.
+3. Review the app for bugs and slow paths, which the user asked for. Done ([changes](changes.md)). Channels, servers, roles and bulk deletes now follow the gateway live, and CPU screen capture reuses its buffers.
+4. One last benchmark check right before the pull request. Pending. It should cover the new screen capture path.
 
 ## Progress
 
@@ -95,6 +97,6 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 | D4 | done | `refactor: move the API and gateway client into crates/fluxer-client`, `refactor: split the gateway into handle, connection, inbound and outbound modules`, `test: characterize the gateway connection against an in-memory server`, `fix: the gateway bounds its events and collapses stale commands`, `test: a sanitized READY snapshot reaches the app and its session resumes` |
 | D5 | done | `refactor: message order and send identity move to lemon-state`, `fix: messages keep id order, deletes win and edits never go back`, `bench: the timeline under live traffic, and prepend in scrollback order`, `refactor: the friends list and presence move to lemon-state` |
 | D6 | done, without credentials | `fix: a rewritten disk cache entry no longer counts twice`, `refactor: the store, migrations and disk cache move to lemon-storage`, `bench: time disk cache puts and rewrites in the startup bench` |
-| D7 | done, `lemon-ui` deferred to after D8 | `refactor: design tokens, controls and fonts move to lemon-theme`, `refactor: reusable widgets, emoji and markup move to lemon-components`, `refactor: the direct message list moves to lemon-state` |
+| D7 | done, `lemon-ui` not created | `refactor: design tokens, controls and fonts move to lemon-theme`, `refactor: reusable widgets, emoji and markup move to lemon-components`, `refactor: the direct message list moves to lemon-state` |
 | D8 | done, `lemon-platform` not created | `refactor: screen capture and video coding move into lemon-video`, `refactor: voice connections move into lemon-voice`, `fix: a room dropped without closing it still leaves the call`, `refactor: the binary groups its views into feature slices`, `fix: talking muted redraws only the mute button`, `fix: a gateway that never says hello is tried again` and the six commits after it |
-| D9 | pending | |
+| D9 | done, except the last check before the pull request | `build: remove dependencies nothing uses`, `refactor: remove dead code from the Opus wrapper`, `fix: a server's channels follow its changes while it is open`, `perf: screen frames converted on the CPU reuse their memory`, `perf: screen frames that keep their size are converted by the yuv crate`, `fix: servers joined, renamed or left elsewhere show in the rail at once`, `fix: role changes, role assignments and bulk deletes arrive live` |

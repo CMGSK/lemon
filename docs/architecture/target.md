@@ -7,7 +7,7 @@ A crate exists only when it earns its place in one of two ways:
 - it enforces a boundary that keeps GPUI, I/O or media out of code that must not depend on them, or
 - it measurably cuts rebuild time.
 
-The table below is the plan. Each row is confirmed or merged when its milestone lands, and [migration.md](migration.md) records the outcome.
+The table shows the layout after D9. `cargo tree` on each crate confirmed the last two columns. [migration.md](migration.md) records how each row came about.
 
 | Crate | Owns | May depend on | Must not depend on |
 | --- | --- | --- | --- |
@@ -16,10 +16,9 @@ The table below is the plan. Each row is confirmed or merged when its milestone 
 | `lemon-storage` | SQLite schema and migrations, the session, the settings blob, the disk cache | sqlx, serde, sha2, dirs | GPUI, `fluxer-client` |
 | `lemon-state` | application state and the reducers that apply gateway events and REST results: message order and identity, the friends list and presence, the direct message list | `fluxer-model`, jiff | GPUI, tokio, I/O |
 | `lemon-voice` | LiveKit signalling, WebRTC, Opus, denoise, mixing, PipeWire audio, sharing and watching streams | `fluxer-model`, `fluxer-client` for the session and the voice server, `lemon-video`, str0m, ort, pipewire | GPUI, chat state |
-| `lemon-video` | capture and its screencast portal, encode, decode, frame conversion | `fluxer-model` for the share limits, GStreamer, ashpd | GPUI, chat state, network |
+| `lemon-video` | capture and its screencast portal, encode, decode, frame conversion | `fluxer-model` for the share limits, GStreamer, ashpd, pipewire, str0m for its `Codec` type only | GPUI, chat state, network |
 | `lemon-theme` | design tokens and layout bounds, glass and surface controls, motion, fonts, theme import from local files | GPUI | state, network. The Open VSX theme search is HTTP, so it stays in the binary. |
 | `lemon-components` | reusable widgets with no app knowledge: avatars, emoji, markup, smooth scroll, image fit, modal overlay, pane header | GPUI, `lemon-theme` | state, `fluxer-client`. Images load through GPUI's own HTTP client. |
-| `lemon-ui` | feature views: chat, channel list, voice, settings. Not created: see below. | everything above | — |
 | `lemon` (root) | `main`, the Tokio runtime, the GPUI request bridge, asset wiring | everything | — |
 
 Dependencies point down the table. Nothing below `lemon-theme` sees GPUI.
@@ -29,6 +28,7 @@ Dependencies point down the table. Nothing below `lemon-theme` sees GPUI.
 - **No `lemon-runtime` crate.** After the cancellation fix the runtime is a `LazyLock<Runtime>` plus one GPUI bridge function. A crate for that adds a boundary and no enforcement. Library crates take a `tokio::runtime::Handle`, or run on whatever runtime the caller is in. The executor and the bridge stay in the binary.
 - **`lemon-assets` folds into `lemon-storage` and the binary.** The disk cache is storage. The image client and `image_lru` are GPUI cache adapters, so they belong with the presentation code. Embedded assets (`assets::AllAssets`) already come from `gpui-kit`.
 - **No `lemon-platform` crate.** The portal code is 105 lines that only screen capture uses, PipeWire audio is part of voice, and the clipboard is used by views. Each lives with its one user.
+- **`lemon-storage` and `lemon-state` stay separate.** They are the two smallest crates, at 446 and 747 lines without tests, so D9 looked at merging them. `lemon-storage` needs sqlx and Tokio, 107 packages in all. `lemon-state` needs neither and builds with 16. Merged with each other or with the client, the state tests would compile a database or a network stack, and nothing would stop a reducer from doing I/O. Folded into the binary, both would need GPUI to test.
 - **`lemon-ui` is not created.** At D7 the feature views still imported the binary: of the 158 view files, 24 used `voice`, 31 used `settings` and 14 used the `runtime` request bridge, which stays in the binary. Two binary modules, `member_directory` and `lookahead`, import the views back. A crate holding the views would also hold nearly all of the binary, and moving 9 600 lines out in D7 did not change the rebuild after a view edit ([benchmarks](benchmarks.md)). Voice became a crate in D8, which leaves settings, the bridge and the two modules that import views. The binary's folders are vertical slices already, so the crate would add a boundary without a rebuild gain.
 - **No `lemon-test-support` yet.** The shared fixtures are sanitized gateway JSON files. They live under `crates/fluxer-client/tests/fixtures/` and are read with `include_str!`. The crate gets added if a second crate needs the same builders.
 
