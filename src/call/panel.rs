@@ -31,6 +31,8 @@ pub struct VoicePanel {
     /// 60-144 Hz waveform never re-render the surrounding panel.
     clock: Entity<CallClock>,
     waveform: Entity<Waveform>,
+    /// The one setting the panel shows, so other settings changes pass by.
+    suppress: NoiseSuppression,
     _subscriptions: [Subscription; 3],
 }
 
@@ -102,9 +104,16 @@ impl VoicePanel {
             cx.observe(&speaking, |this, _, cx| {
                 this.sync_waveform(cx);
             }),
-            cx.observe_global::<AppSettings>(|_, cx| cx.notify()),
+            cx.observe_global::<AppSettings>(|this, cx| {
+                let now = AppSettings::get(cx).audio.noise_suppression;
+                if now != this.suppress {
+                    this.suppress = now;
+                    cx.notify();
+                }
+            }),
         ];
         let this = Self {
+            suppress: AppSettings::get(cx).audio.noise_suppression,
             call,
             guild,
             clock,
@@ -146,7 +155,7 @@ impl Render for VoicePanel {
             CallState::Live(live) => Some(live.sharing()),
             _ => None,
         };
-        let suppress_mode = AppSettings::get(cx).audio.noise_suppression;
+        let suppress_mode = self.suppress;
         let suppress = suppress_mode.is_on();
         let (danger, hover) = (t.danger, t.hover);
         let leave = self.call.clone();

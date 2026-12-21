@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use gpui_kit::*;
 
-use crate::call::members::VoiceMember;
+use crate::call::members::{VoiceMember, locally_muted};
 use crate::call::{SelfView, SpeakingState, StreamPreviews, VoiceCall};
 use crate::chat::Author;
-use crate::context_menu::{CurrentUser, UserMenu};
+use crate::context_menu::UserMenu;
 use crate::settings::AppSettings;
 use crate::widgets::ClickHandler;
 use lemon_components::avatar::avatar_tint;
@@ -57,6 +57,8 @@ pub struct LiveVoiceMemberCard {
     stream: CardStream,
     speaking: bool,
     paused: bool,
+    /// Whether you muted them for yourself, so other settings changes pass by.
+    locally_muted: bool,
     preview: Option<Arc<RenderImage>>,
     call: Entity<VoiceCall>,
     self_view: Entity<SelfView>,
@@ -126,9 +128,16 @@ impl LiveVoiceMemberCard {
                     }
                 }
             }),
-            cx.observe_global::<AppSettings>(|_, cx| cx.notify()),
+            cx.observe_global::<AppSettings>(|this, cx| {
+                let now = locally_muted(this.member.author.id, cx);
+                if now != this.locally_muted {
+                    this.locally_muted = now;
+                    cx.notify();
+                }
+            }),
         ];
         Self {
+            locally_muted: locally_muted(member.author.id, cx),
             member,
             show_watch_stream,
             stream,
@@ -292,8 +301,7 @@ impl RenderOnce for VoiceMemberCard {
             deafened,
             streaming: _,
         } = self.member;
-        let locally_muted = !CurrentUser::is_me(&author.id, cx)
-            && AppSettings::try_get(cx).is_some_and(|s| s.audio.user_audio(author.id).muted);
+        let locally_muted = locally_muted(author.id, cx);
         let status_icon = |icon: IconName| Icon::new(icon).size_3p5().text_color(t.danger);
         let label = div()
             .absolute()

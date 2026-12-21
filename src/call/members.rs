@@ -5,8 +5,10 @@ use gpui_kit::*;
 
 use crate::call::VoiceCall;
 use crate::chat::Author;
+use crate::context_menu::CurrentUser;
+use crate::settings::AppSettings;
 use fluxer_client::Media;
-use fluxer_model::{ChannelId, GuildId, VoiceState};
+use fluxer_model::{ChannelId, GuildId, UserId, VoiceState};
 
 /// Who is in which voice channel. Keyed by voice connection, since one user
 /// can connect more than once, and indexed by channel so per-channel lookups
@@ -23,6 +25,12 @@ struct Connected {
     guild: Option<GuildId>,
     channel: ChannelId,
     author: Author,
+}
+
+/// Whether you turned `user` off for yourself. You are never muted to you.
+pub fn locally_muted(user: UserId, cx: &App) -> bool {
+    !CurrentUser::is_me(&user, cx)
+        && AppSettings::try_get(cx).is_some_and(|s| s.audio.user_audio(user).muted)
 }
 
 /// Someone connected to a voice channel.

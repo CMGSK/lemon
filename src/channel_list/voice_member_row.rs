@@ -4,9 +4,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::call::SpeakingState;
-use crate::call::members::VoiceMember;
+use crate::call::members::{VoiceMember, locally_muted};
 use crate::chat::Author;
-use crate::context_menu::{CurrentUser, UserMenu};
+use crate::context_menu::UserMenu;
 use crate::members::profile_trigger::{ProfileHandler, opens_profile};
 use crate::settings::AppSettings;
 use lemon_components::avatar::{UserAvatar, corner};
@@ -59,8 +59,7 @@ impl RenderOnce for VoiceMemberRow {
         let avatar = UserAvatar::new(self.author.name.clone(), self.author.avatar.clone())
             .playing(self.speaking)
             .size(px(AVATAR));
-        let locally_muted = !CurrentUser::is_me(&self.author.id, cx)
-            && AppSettings::try_get(cx).is_some_and(|s| s.audio.user_audio(self.author.id).muted);
+        let locally_muted = locally_muted(self.author.id, cx);
         let row = opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
             .flex()
             .items_center()
@@ -156,6 +155,8 @@ pub(super) struct LiveVoiceMemberRow {
     streaming: bool,
     show_watch_stream: bool,
     speaking: bool,
+    /// Whether you muted them for yourself, so other settings changes pass by.
+    locally_muted: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -179,9 +180,16 @@ impl LiveVoiceMemberRow {
                     cx.notify();
                 }
             }),
-            cx.observe_global::<AppSettings>(|_, cx| cx.notify()),
+            cx.observe_global::<AppSettings>(|this, cx| {
+                let now = locally_muted(this.member.author.id, cx);
+                if now != this.locally_muted {
+                    this.locally_muted = now;
+                    cx.notify();
+                }
+            }),
         ];
         Self {
+            locally_muted: locally_muted(member.author.id, cx),
             member,
             on_profile,
             streaming,
@@ -225,5 +233,62 @@ impl Render for LiveVoiceMemberRow {
             streaming: self.streaming,
             show_watch_stream: self.show_watch_stream,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::LiveVoiceMemberRow;
+    use crate::call::SpeakingState;
+    use crate::call::members::VoiceMember;
+    use crate::chat::Author;
+    use crate::context_menu::CurrentUser;
+    use crate::settings::AppSettings;
+    use fluxer_model::UserId;
+
+    #[gpui_kit::test]
+    fn a_row_redraws_only_when_its_own_local_mute_flips(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            AppSettings::default().install(cx);
+            cx.set_global(CurrentUser(UserId::new(1)));
+        });
+        let speaking = cx.new(|_| SpeakingState::default());
+        let them = UserId::new(2);
+        let member = VoiceMember {
+            connection_id: "conn".into(),
+            author: Author {
+                id: them,
+                name: "Them".into(),
+                avatar: None,
+            },
+            muted: false,
+            deafened: false,
+            streaming: false,
+        };
+        let row = cx.new(|cx| {
+            LiveVoiceMemberRow::new(member, Rc::new(|_, _| {}), false, false, &speaking, cx)
+        });
+        let redraws = Rc::new(Cell::new(0));
+        let _count = cx.update(|cx| {
+            let redraws = redraws.clone();
+            cx.observe(&row, move |_, _| redraws.set(redraws.get() + 1))
+        });
+
+        // Dragging the sidebar writes the settings once per pointer move.
+        for width in 0..60 {
+            cx.update(|cx| AppSettings::update(cx, |s| s.sidebar_width = 200 + width));
+        }
+        cx.run_until_parked();
+        assert_eq!(redraws.get(), 0);
+
+        cx.update(|cx| AppSettings::update(cx, |s| s.audio.toggle_user_mute(them)));
+        cx.run_until_parked();
+        assert_eq!(redraws.get(), 1);
     }
 }
