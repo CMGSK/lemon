@@ -3,8 +3,8 @@
 
 use serde::Deserialize;
 
-use super::embed::or_default;
-use super::models::{ChannelId, MessageId, UserId};
+use crate::embed::or_default;
+use crate::{ChannelId, MessageId, UserId};
 
 /// A unicode emoji, or a custom one when `id` is set.
 #[derive(Debug, Clone, Deserialize)]
@@ -85,7 +85,7 @@ pub struct ReactionEvent {
 }
 
 #[derive(Deserialize)]
-pub(super) struct OneReaction {
+pub struct OneReaction {
     channel_id: ChannelId,
     message_id: MessageId,
     user_id: UserId,
@@ -93,7 +93,7 @@ pub(super) struct OneReaction {
 }
 
 impl OneReaction {
-    pub(super) fn into_event(self, added: bool) -> ReactionEvent {
+    pub fn into_event(self, added: bool) -> ReactionEvent {
         let (user, emoji) = (self.user_id, self.emoji);
         let change = if added {
             ReactionChange::Added { user, emoji }
@@ -109,7 +109,7 @@ impl OneReaction {
 }
 
 #[derive(Deserialize)]
-pub(super) struct ManyReactions {
+pub struct ManyReactions {
     channel_id: ChannelId,
     message_id: MessageId,
     #[serde(default)]
@@ -140,7 +140,7 @@ impl From<ManyReactions> for ReactionEvent {
 }
 
 #[derive(Deserialize)]
-pub(super) struct ClearedReactions {
+pub struct ClearedReactions {
     channel_id: ChannelId,
     message_id: MessageId,
     #[serde(default)]

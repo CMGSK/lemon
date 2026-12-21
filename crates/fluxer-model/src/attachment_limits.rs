@@ -1,5 +1,5 @@
 //! How many files a message may carry, and how large each may be.
-use super::limits::MatchedRules;
+use crate::limits::MatchedRules;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttachmentLimits {
@@ -34,7 +34,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::api::models::WellKnown;
+    use crate::WellKnown;
 
     #[test]
     fn resolves_attachment_limits_from_matching_discovery_rules() {

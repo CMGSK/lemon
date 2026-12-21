@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use super::{ChannelId, GuildId, User, UserId};
+use crate::{ChannelId, GuildId, User, UserId};
 
 /// Inclusive row indices, including group headers.
 pub type MemberRange = [usize; 2];
@@ -95,9 +95,6 @@ pub struct MembersChunk {
     /// Only for the members who are online.
     #[serde(default)]
     presences: Vec<ChunkPresence>,
-    #[cfg(test)]
-    #[serde(default)]
-    pub nonce: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

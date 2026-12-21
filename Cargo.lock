@@ -2235,6 +2235,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluxer-model"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.0.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4790,6 +4799,7 @@ dependencies = [
  "emojis",
  "fastrand",
  "flate2",
+ "fluxer-model",
  "fontdb 0.23.0",
  "futures",
  "gpui-kit",

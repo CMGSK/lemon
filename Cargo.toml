@@ -1,4 +1,5 @@
 [workspace]
+members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
@@ -7,6 +8,9 @@ edition = "2024"
 
 # Versions live here; each crate picks the features it needs.
 [workspace.dependencies]
+# Workspace crates.
+fluxer-model = { path = "crates/fluxer-model" }
+
 # gpui-fast: retained rendering, and native window composition for stream video.
 gpui-kit = { version = "1.0.0", default-features = false }
 reqwest = { version = "0.12", default-features = false }
@@ -85,6 +89,7 @@ edition.workspace = true
 workspace = true
 
 [dependencies]
+fluxer-model.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "tree-sitter-rust", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-python", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-go", "tree-sitter-toml", "tree-sitter-yaml"] }
 reqwest = { workspace = true, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess.workspace = true

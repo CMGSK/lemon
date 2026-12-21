@@ -12,17 +12,16 @@ use serde_json::json;
 use tokio::fs::File;
 use tokio::io::AsyncReadExt as _;
 
+use fluxer_model::{
+    Channel, ChannelId, ChannelTree, Guild, GuildEmoji, GuildId, GuildRole, Identity, LimitConfig,
+    Message, MessageId, Profile, ProfileBanner, ReactionEmoji, Relationship, ReplyTo, StreamKey,
+    User, UserId, WellKnown,
+};
+
 use super::captcha;
-use super::limits::LimitConfig;
-use super::models::{
-    AttachmentFileMetadata, AttachmentSource, AttachmentUpload, Channel, ChannelId, ChannelTree,
-    Guild, GuildId, LoginRequest, LoginResponse, Message, MessageId, ReplyTo, StreamKey,
-    TokenResponse, TotpRequest, User, UserId, WellKnown,
-};
-use super::{
-    ApiError, Error, GuildEmoji, GuildRole, Identity, Profile, ProfileBanner, ReactionEmoji,
-    Relationship, Result,
-};
+use super::login::{LoginRequest, LoginResponse, TokenResponse, TotpRequest};
+use super::upload::{AttachmentFileMetadata, AttachmentSource, AttachmentUpload};
+use super::{ApiError, Error, Result};
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 const CAPTCHA_HEADER: &str = "x-captcha-token";
@@ -957,7 +956,9 @@ mod tests {
             let client = Client::connect(&origin).await.unwrap();
             let auth = client.resume("local-test").await.unwrap();
             let resolve = |config: Arc<LimitConfig>| {
-                crate::api::ShareLimits::from_rules(&config.matching(&auth.user.traits, &[]))
+                crate::api::AccountLimits::new(config, auth.user.traits.clone())
+                    .for_call(&crate::api::GuildId::new("1"), None)
+                    .share
                     .bitrate
             };
             assert_eq!(resolve(auth.session.discovered_limits()), 22_000_000);

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{GuildId, ReactionEmoji, User};
+use crate::{GuildId, ReactionEmoji, User};
 
 pub const CREATE_EXPRESSIONS: u64 = 1 << 43;
 pub const MANAGE_EXPRESSIONS: u64 = 1 << 30;

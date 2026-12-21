@@ -1,5 +1,5 @@
 //! How large, fast and rich a screen share may be.
-use super::limits::MatchedRules;
+use crate::limits::MatchedRules;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShareLimits {
@@ -36,8 +36,8 @@ impl ShareLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::limits::LimitConfig;
-    use crate::api::models::WellKnown;
+    use crate::WellKnown;
+    use crate::limits::LimitConfig;
     use serde_json::{Value, json};
 
     fn resolve(config: &LimitConfig, traits: &[String], features: &[String]) -> ShareLimits {

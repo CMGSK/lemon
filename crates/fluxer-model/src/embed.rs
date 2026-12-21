@@ -105,7 +105,7 @@ impl EmbedMedia {
 }
 
 /// Fluxer sends `null` for empty optional fields.
-pub(super) fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(crate) fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Default + Deserialize<'de>,
@@ -115,7 +115,7 @@ where
 
 /// Drops the embeds this client cannot read, so one odd preview never hides
 /// its message.
-pub(super) fn lenient_embeds<'de, D: Deserializer<'de>>(
+pub(crate) fn lenient_embeds<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<Embed>, D::Error> {
     let values: Option<Vec<serde_json::Value>> = Option::deserialize(deserializer)?;

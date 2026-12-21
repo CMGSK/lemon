@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use serde::Deserialize;
 
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct LimitConfig {
+pub struct LimitConfig {
     rules: Vec<Rule>,
 }
 
 /// Rules this client cannot read fall back to the defaults, so a newer
 /// instance format never blocks sign-in.
-pub(crate) fn lenient<'de, D: serde::Deserializer<'de>>(
+pub fn lenient<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<LimitConfig>, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
@@ -43,7 +43,7 @@ enum Values {
 }
 
 /// The rules that apply to one account in one guild, least specific first.
-pub(crate) struct MatchedRules<'a>(Vec<(usize, &'a Values)>);
+pub struct MatchedRules<'a>(Vec<(usize, &'a Values)>);
 
 impl LimitConfig {
     pub fn matching(&self, traits: &[String], guild_features: &[String]) -> MatchedRules<'_> {

@@ -1,0 +1,15 @@
+[package]
+name = "fluxer-model"
+description = "Fluxer wire types: ids, guilds, channels, messages, members and instance limits."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff = { workspace = true, features = ["serde"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+

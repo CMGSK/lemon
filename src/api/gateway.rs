@@ -11,14 +11,13 @@ use tokio::time::{Instant, interval_at};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
-use super::members::{ChunkPresence, GuildMember, GuildRole};
-use super::models::{
-    Channel, ChannelId, GuildId, Message, MessageId, StreamKey, UserId, VoiceState,
+use fluxer_model::{
+    Channel, ChannelId, ChunkPresence, ClearedReactions, GuildEmojisUpdate, GuildId, GuildMember,
+    GuildRole, ManyReactions, MemberListUpdate, MemberRange, MembersChunk, Message, MessageId,
+    OneReaction, ReactionEvent, Relationship, StreamKey, User, UserId, UserPresence, VoiceState,
 };
-use super::reaction::{ClearedReactions, ManyReactions, OneReaction, ReactionEvent};
-use super::{
-    MemberListUpdate, MemberRange, MembersChunk, Relationship, Session, User, UserPresence,
-};
+
+use super::Session;
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
@@ -32,7 +31,7 @@ const MEMBER_SEARCH_LIMIT: usize = 25;
 pub enum GatewayEvent {
     UserTraits(UserTraits),
     GuildFeatures(GuildFeatures),
-    GuildEmojis(super::guild_emoji::GuildEmojisUpdate),
+    GuildEmojis(GuildEmojisUpdate),
     Message(MessageEvent),
     SocialReady(SocialReady),
     PrivateChannelChanged(Channel),
@@ -1026,7 +1025,6 @@ mod tests {
             }],
         }))
         .unwrap();
-        assert_eq!(chunk.nonce.as_deref(), Some("m3"));
         let members: Vec<_> = chunk
             .into_members()
             .into_iter()

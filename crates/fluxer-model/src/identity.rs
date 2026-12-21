@@ -13,7 +13,7 @@ pub struct Identity {
 
 /// The `app_public.branding` block of the discovery document.
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct Branding {
+pub struct Branding {
     product_name: Option<String>,
     icon_url: Option<String>,
     symbol_url: Option<String>,
@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn reads_branding_from_the_discovery_document() {
-        let document: crate::api::models::WellKnown = serde_json::from_str(
+        let document: crate::WellKnown = serde_json::from_str(
             r#"{"api_code_version":1,
                 "endpoints":{"api":"a","media":"m","gateway":"g"},
                 "app_public":{"branding":{"product_name":"calvos",

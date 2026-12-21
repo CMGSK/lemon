@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{User, UserId};
+use crate::{User, UserId};
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(from = "u8")]

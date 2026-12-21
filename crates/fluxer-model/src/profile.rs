@@ -1,7 +1,7 @@
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use super::User;
+use crate::User;
 
 /// The member shows no banner in this guild, not even their own.
 const BANNER_UNSET: u32 = 1 << 1;

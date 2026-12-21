@@ -66,3 +66,6 @@ jobs:
 
       - name: Run tests
         run: cargo nextest run --workspace --locked --all-targets
+
+      - name: Run doc tests
+        run: cargo test --workspace --locked --doc

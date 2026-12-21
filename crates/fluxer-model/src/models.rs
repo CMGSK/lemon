@@ -1,13 +1,9 @@
 use std::collections::HashMap;
-use std::fs::Metadata;
-use std::os::unix::fs::MetadataExt as _;
-use std::path::PathBuf;
 
-use bytes::Bytes;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 
-use super::GuildMember;
-use super::embed::Embed;
+use crate::GuildMember;
+use crate::embed::Embed;
 
 /// The start of 2015, which ids count milliseconds from.
 const FLUXER_EPOCH: i64 = 1_420_070_400_000;
@@ -315,7 +311,7 @@ pub struct Message {
     pub timestamp: jiff::Timestamp,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
-    #[serde(default, deserialize_with = "super::embed::lenient_embeds")]
+    #[serde(default, deserialize_with = "crate::embed::lenient_embeds")]
     pub embeds: Vec<Embed>,
     /// The users the content's `<@id>` tags notify.
     #[serde(default)]
@@ -332,8 +328,8 @@ pub struct Message {
     /// pending send.
     #[serde(default)]
     pub nonce: Option<String>,
-    #[serde(default, deserialize_with = "super::embed::or_default")]
-    pub reactions: Vec<super::Reaction>,
+    #[serde(default, deserialize_with = "crate::embed::or_default")]
+    pub reactions: Vec<crate::Reaction>,
     /// The message a reply answers.
     #[serde(default)]
     pub message_reference: Option<MessageReference>,
@@ -407,133 +403,38 @@ pub struct VoiceState {
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct WellKnown {
+pub struct WellKnown {
     pub api_code_version: u32,
     pub endpoints: Endpoints,
     #[serde(default)]
     pub features: InstanceFeatures,
-    #[serde(default, deserialize_with = "super::limits::lenient")]
-    pub limits: Option<super::limits::LimitConfig>,
+    #[serde(default, deserialize_with = "crate::limits::lenient")]
+    pub limits: Option<crate::limits::LimitConfig>,
     #[serde(default)]
     pub app_public: AppPublic,
 }
 
 /// What the server shows anyone, signed in or not.
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct AppPublic {
+pub struct AppPublic {
     #[serde(default)]
-    pub branding: super::identity::Branding,
+    pub branding: crate::identity::Branding,
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct InstanceFeatures {
+pub struct InstanceFeatures {
     #[serde(default)]
     pub self_hosted: bool,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct Endpoints {
+pub struct Endpoints {
     pub api: String,
     pub media: String,
     pub gateway: String,
     /// Serves standard emoji images; older instances may not list one.
     #[serde(default)]
     pub static_cdn: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct LoginRequest<'a> {
-    pub login: &'a str,
-    pub password: &'a str,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct TotpRequest<'a> {
-    pub code: &'a str,
-    pub ticket: &'a str,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AttachmentUpload {
-    pub filename: String,
-    pub content_type: &'static str,
-    pub(super) source: AttachmentSource,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum AttachmentSource {
-    File(PathBuf, AttachmentFileMetadata),
-    Bytes(Bytes),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AttachmentFileMetadata {
-    size: u64,
-    device: u64,
-    inode: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-}
-
-impl From<&Metadata> for AttachmentFileMetadata {
-    fn from(metadata: &Metadata) -> Self {
-        Self {
-            size: metadata.len(),
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            modified: (metadata.mtime(), metadata.mtime_nsec()),
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
-        }
-    }
-}
-
-impl AttachmentUpload {
-    pub fn new(
-        filename: String,
-        content_type: &'static str,
-        path: PathBuf,
-        metadata: &Metadata,
-    ) -> Self {
-        Self {
-            filename,
-            content_type,
-            source: AttachmentSource::File(path, metadata.into()),
-        }
-    }
-
-    pub fn from_bytes(filename: String, content_type: &'static str, bytes: Vec<u8>) -> Self {
-        Self {
-            filename,
-            content_type,
-            source: AttachmentSource::Bytes(bytes.into()),
-        }
-    }
-
-    pub fn size(&self) -> u64 {
-        match &self.source {
-            AttachmentSource::File(_, metadata) => metadata.size,
-            AttachmentSource::Bytes(bytes) => bytes.len() as u64,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-pub(crate) enum LoginResponse {
-    Mfa(MfaRequired),
-    Token(TokenResponse),
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct MfaRequired {
-    pub ticket: String,
-    pub totp: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct TokenResponse {
-    pub token: String,
-    pub user: User,
 }
 
 #[cfg(test)]
@@ -669,24 +570,5 @@ mod tests {
         }))
         .expect("leave");
         assert!(left.channel_id.is_none() && left.member.is_none());
-    }
-
-    #[test]
-    fn login_response_tells_mfa_from_token() {
-        let mfa: LoginResponse = serde_json::from_value(json!({
-            "mfa": true, "ticket": "t", "allowed_methods": ["totp"],
-            "totp": true, "webauthn": false, "backup_codes": true,
-        }))
-        .expect("mfa response");
-        assert!(matches!(
-            mfa,
-            LoginResponse::Mfa(MfaRequired { totp: true, .. })
-        ));
-
-        let token: LoginResponse = serde_json::from_value(json!({
-            "token": "flx_x", "user_id": "1", "user": {"id": "1", "username": "ame"},
-        }))
-        .expect("token response");
-        assert!(matches!(token, LoginResponse::Token(_)));
     }
 }
