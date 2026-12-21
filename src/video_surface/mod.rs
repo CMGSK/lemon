@@ -7,16 +7,16 @@ mod renderer;
 
 use std::cell::{Cell, RefCell};
 
-use crate::voice::ParticipantIdentity;
 use anyhow::{Context as _, Result, anyhow};
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, DevicePixels, DispatchEventResult, Window,
     WindowCompositionSurface,
 };
+use lemon_voice::ParticipantIdentity;
 use raw_window_handle::{HasDisplayHandle as _, RawWindowHandle};
 use tokio::sync::watch;
 
-use crate::voice::Frame;
+use lemon_voice::Frame;
 use presenter::Presenter;
 use renderer::Target;
 

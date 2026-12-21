@@ -8,26 +8,20 @@ use futures::StreamExt as _;
 use gpui_kit::*;
 use tokio::sync::watch;
 
-use super::AudioSettings;
-use super::audio::StreamVolumes;
-use super::connection::{Microphone, VoiceConnection, VoiceEvent};
-use super::forward::{self, Frame, FrameSize};
 use super::muted_voice::MutedVoiceLevel;
-use super::playback::StreamAudio;
-use super::preview_uploader::PreviewUploader;
-use super::screenshare::LiveStream;
 use super::self_view::SelfView;
-use super::share::ShareId;
-use super::stats::StreamStats;
 use super::stream_previews::StreamPreviews;
 use super::switches::VoiceSwitches;
-use super::types::ParticipantIdentity;
-use super::viewers::StreamViewer;
 use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
 use fluxer_client::{Gateway, Session, VoiceServer, VoiceSession};
 use fluxer_model::{CallLimits, ChannelId, GuildId, StreamKey};
 use lemon_video::ShareSettings;
+use lemon_voice::{
+    AudioSettings, DeviceStatus, Frame, FrameSize, LiveStream, Microphone, ParticipantIdentity,
+    PreviewUploader, ShareId, StreamAudio, StreamStats, StreamViewer, StreamVolumes,
+    VoiceConnection, VoiceEvent,
+};
 
 pub struct VoiceCall {
     guild: GuildId,
@@ -83,7 +77,7 @@ pub struct Live {
     sharing: Sharing,
     share_audio_failed: bool,
     remote_audio_failed: bool,
-    devices: Option<super::audio_io::DeviceStatus>,
+    devices: Option<DeviceStatus>,
     /// The latest share asked for, whose events are the only ones that count.
     share_id: ShareId,
     /// Set while our share is live.
@@ -409,10 +403,9 @@ impl VoiceCall {
                 }
             }
         });
-        let muted_voice = connection
-            .muted_voice()
-            .follow(self.muted_voice.downgrade(), cx);
-        let sizes = forward::sizes(RUNTIME.handle(), frames.clone());
+        let muted_voice =
+            super::muted_voice::follow(connection.muted_voice(), self.muted_voice.downgrade(), cx);
+        let sizes = lemon_voice::frame_sizes(RUNTIME.handle(), frames.clone());
         let mut changes = sizes.clone();
         let resized = cx.spawn(async move |this, cx| {
             while changes.changed().await.is_ok() {

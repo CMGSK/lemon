@@ -6,7 +6,6 @@ use tokio::{sync::watch, task::JoinHandle};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
-use crate::voice::{AudioSettings, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME};
 use fluxer_model::{ChannelId, GuildId, UserId};
 use lemon_components::smooth_scroll;
@@ -15,6 +14,7 @@ use lemon_theme::tokens::{
     AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius,
 };
 use lemon_video::StreamQuality;
+use lemon_voice::{AudioSettings, denoise};
 
 /// Which family of themes shows: one the user picked, or whichever the
 /// desktop prefers. Saves as the same `"light"` and `"dark"` as before.
@@ -367,9 +367,9 @@ mod tests {
     fn every_setting_survives_the_database_and_a_sign_out() {
         use super::LastChat;
         use crate::link_rewrite::{LinkSettings, Replacement};
-        use crate::voice::{AudioSettings, DeviceSettings};
         use lemon_theme::tokens::{AvatarShape, CustomPalette, CustomTheme, DarkTheme, LightTheme};
         use lemon_video::{Encoder, FrameRate, Resolution, StreamQuality};
+        use lemon_voice::{AudioSettings, DeviceSettings};
 
         let settings = Settings {
             theme: ThemeChoice::Light,
@@ -414,10 +414,10 @@ mod tests {
                     volume: 150,
                 },
                 output: DeviceSettings::default(),
-                noise_suppression: crate::voice::NoiseSuppression::Strong,
+                noise_suppression: lemon_voice::NoiseSuppression::Strong,
                 users: [(
                     fluxer_model::UserId::new(2),
-                    crate::voice::UserAudio {
+                    lemon_voice::UserAudio {
                         volume: 140,
                         muted: false,
                     },

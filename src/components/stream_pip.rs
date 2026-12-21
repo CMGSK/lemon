@@ -144,7 +144,7 @@ impl StreamPip {
         self.active && self.watching_streamer(cx).is_some()
     }
 
-    fn watching_streamer(&self, cx: &App) -> Option<crate::voice::ParticipantIdentity> {
+    fn watching_streamer(&self, cx: &App) -> Option<lemon_voice::ParticipantIdentity> {
         match self.call.read(cx).state() {
             CallState::Live(live) => live.watching().map(|watching| watching.streamer.clone()),
             _ => None,

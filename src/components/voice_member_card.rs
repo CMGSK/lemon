@@ -10,13 +10,14 @@ use crate::components::chat::Author;
 use crate::components::context_menu::{CurrentUser, UserMenu};
 use crate::components::voice_members::VoiceMember;
 use crate::settings::AppSettings;
-use crate::voice::{ParticipantIdentity, SelfView, SpeakingState, StreamPreviews, VoiceCall};
+use crate::voice::{SelfView, SpeakingState, StreamPreviews, VoiceCall};
 use lemon_components::avatar_tint::avatar_tint;
 use lemon_components::emoji_text::EmojiText;
 use lemon_components::user_avatar::{UserAvatar, corner};
 use lemon_components::window_focus::WindowFocus;
 use lemon_theme::tokens::{Radius, Tokens};
 use lemon_theme::{button, motion};
+use lemon_voice::ParticipantIdentity;
 
 /// Width over height.
 pub const ASPECT_RATIO: f32 = 16. / 9.;

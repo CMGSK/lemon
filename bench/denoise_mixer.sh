@@ -13,12 +13,12 @@ if [[ -s $out ]]; then
   exit 1
 fi
 mkdir -p "$(dirname "$out")"
-binary=$(cargo test --release --locked --bin lemon --no-run --message-format=json-render-diagnostics |
-  jq -er 'select(.reason == "compiler-artifact" and .target.name == "lemon" and .profile.test and .executable != null) | .executable')
+binary=$(cargo test --release --locked -p lemon-voice --lib --no-run --message-format=json-render-diagnostics |
+  jq -er 'select(.reason == "compiler-artifact" and .target.name == "lemon_voice" and .profile.test and .executable != null) | .executable')
 digest=$(sha256sum "$binary" | cut -d' ' -f1)
 
 for ((i = 1; i <= repeats; i++)); do
-  line=$("$binary" --ignored --nocapture voice::denoise::bench | grep '^BENCH ' | cut -c7-)
+  line=$("$binary" --ignored --nocapture denoise::bench | grep '^BENCH ' | cut -c7-)
   if [[ -z $line ]]; then
     echo "run $i: failed" >&2
     exit 1

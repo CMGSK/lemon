@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::voice::ParticipantIdentity;
+use lemon_voice::ParticipantIdentity;
 use tokio::sync::{Notify, watch};
 
 use super::renderer::{Renderer, Target};
 use crate::runtime::RUNTIME;
-use crate::voice::Frame;
+use lemon_voice::Frame;
 
 pub struct Presenter {
     control: Arc<Control>,

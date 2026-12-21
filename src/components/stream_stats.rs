@@ -8,11 +8,11 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::voice::stats::{StreamStats, VideoStats};
-use crate::voice::types::TrackSid;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::surface::{Tip as _, plain_button, raised};
 use lemon_theme::tokens::{Radius, Tokens};
+use lemon_voice::stats::{StreamStats, VideoStats};
+use lemon_voice::types::TrackSid;
 
 mod frame_pipeline;
 
@@ -761,10 +761,10 @@ fn counter_chip(
 
 #[cfg(test)]
 mod tests {
-    use crate::voice::types::TrackSid;
+    use lemon_voice::types::TrackSid;
 
     use super::{HISTORY_LEN, StatsHistory};
-    use crate::voice::stats::{StreamStats, VideoStats};
+    use lemon_voice::stats::{StreamStats, VideoStats};
 
     fn video() -> VideoStats {
         VideoStats {

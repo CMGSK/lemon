@@ -3,7 +3,8 @@ use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _};
 use gpui_kit::{App, Context, Div, Entity, Stateful};
 
 use super::style::{card, row};
-use crate::voice::{CallState, ParticipantIdentity, VoiceCall};
+use crate::voice::{CallState, VoiceCall};
+use lemon_voice::ParticipantIdentity;
 
 pub(in crate::components) fn stream_menu(
     element: Stateful<Div>,

@@ -1,0 +1,48 @@
+[package]
+name = "lemon-voice"
+description = "Voice calls: LiveKit signaling, WebRTC, audio capture, denoising, playback and screen shares."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+arc-swap.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+dirs.workspace = true
+fastrand.workspace = true
+fluxer-client.workspace = true
+fluxer-model.workspace = true
+futures.workspace = true
+lemon-video.workspace = true
+livekit-protocol.workspace = true
+ort = { workspace = true, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
+prost.workspace = true
+realfft.workspace = true
+reqwest = { workspace = true, features = ["rustls-tls"] }
+ring.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+str0m = { workspace = true, features = ["openssl"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+tokio-util = { workspace = true, features = ["rt"] }
+turn.workspace = true
+webpki-roots.workspace = true
+webrtc-util = { workspace = true, features = ["conn"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gstreamer.workspace = true
+libc.workspace = true
+pipewire.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+tempfile.workspace = true

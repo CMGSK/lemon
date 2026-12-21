@@ -16,6 +16,7 @@ lemon-storage = { path = "crates/lemon-storage" }
 lemon-components = { path = "crates/lemon-components" }
 lemon-theme = { path = "crates/lemon-theme" }
 lemon-video = { path = "crates/lemon-video" }
+lemon-voice = { path = "crates/lemon-voice" }
 
 # gpui-fast: retained rendering, and native window composition for stream video.
 gpui-kit = { version = "1.0.0", default-features = false }
@@ -43,7 +44,7 @@ tokio-tungstenite = "0.30.0"
 sqlx = { version = "0.9.1", default-features = false }
 dirs = "7.0.0"
 sha2 = "0.10"
-# Suppresses noise on the microphone with DPDFNet; see src/voice/denoise.
+# Suppresses noise on the microphone with DPDFNet; see crates/lemon-voice/src/denoise.
 ort = { version = "2.0.0-rc.15", default-features = false }
 realfft = "3.5.1"
 # WebRTC transport (str0m over OpenSSL) and LiveKit protobuf signaling.
@@ -106,6 +107,7 @@ lemon-storage.workspace = true
 lemon-components.workspace = true
 lemon-theme.workspace = true
 lemon-video.workspace = true
+lemon-voice.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler"] }
 reqwest = { workspace = true, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess.workspace = true
@@ -115,7 +117,6 @@ tokio-util = { workspace = true, features = ["rt"] }
 hashlink = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
-thiserror.workspace = true
 altcha.workspace = true
 base64.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
@@ -123,22 +124,8 @@ anyhow.workspace = true
 futures.workspace = true
 fastrand.workspace = true
 jiff = { workspace = true, features = ["serde"] }
-tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 dirs.workspace = true
-sha2.workspace = true
-ort = { workspace = true, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
-realfft.workspace = true
-str0m = { workspace = true, features = ["openssl"] }
-turn.workspace = true
-async-trait.workspace = true
-arc-swap.workspace = true
 crossbeam-queue.workspace = true
-tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
-webpki-roots.workspace = true
-webrtc-util = { workspace = true, features = ["conn"] }
-livekit-protocol.workspace = true
-prost.workspace = true
-ring.workspace = true
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 emojis.workspace = true
 unicode-segmentation.workspace = true
@@ -149,7 +136,6 @@ resvg.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
 clipboard-rs = { workspace = true, features = ["wayland"] }
-pipewire.workspace = true
 ashpd = { workspace = true, features = ["async-io", "file_chooser"] }
 wgpu = { workspace = true, features = ["std", "vulkan", "gles", "wgsl"] }
 raw-window-handle.workspace = true

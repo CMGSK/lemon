@@ -3,19 +3,20 @@
 Run the default suite first. The room tests use loopback WebSockets, generated SDP and synthetic track IDs. They do not open a microphone.
 
 ```sh
-nix develop -c cargo test --locked --all-targets
+nix develop -c cargo nextest run --workspace
 ```
 
 The following checks need the local LiveKit server, OpenSSL, VA-API and EGL. The TURN test creates a short-lived certificate, trusts it only inside the test client and sends datagrams both ways through an authenticated TLS allocation.
 
 ```sh
-nix develop -c cargo test --locked --bin lemon -- --ignored --skip live_tests::bench --test-threads=1 voice::live_tests:: voice::screen_capture::gpu:: authenticated_turn_over_tls
+nix develop -c cargo test --locked -p lemon-voice --lib -- --ignored --skip live_tests::bench --test-threads=1 live_tests:: authenticated_turn_over_tls
+nix develop -c cargo test --locked -p lemon-video --lib -- --ignored --test-threads=1 screen_capture::gpu::
 ```
 
 The restart test uses a temporary runtime directory and a private PipeWire server. It verifies input and output availability through an outage without connecting to the desktop's audio devices.
 
 ```sh
-nix develop -c cargo test --locked --bin lemon devices_recover_after_pipewire_restart -- --ignored
+nix develop -c cargo test --locked -p lemon-voice --lib devices_recover_after_pipewire_restart -- --ignored
 ```
 
 ## Audio failure checks
@@ -27,9 +28,9 @@ nix develop -c cargo test --locked --bin lemon devices_recover_after_pipewire_re
 
 ## Where to make changes
 
-The public entry point is `src/voice/connection.rs`. Keep UI requests there. The session owns network effects and audio and video workers own their respective media paths.
+The public entry point is `crates/lemon-voice/src/connection.rs`. Keep UI requests there; `src/voice/call.rs` turns them into GPUI state. The session owns network effects and audio and video workers own their respective media paths.
 
-| Responsibility | Owner under `src/voice` | Invariant to preserve |
+| Responsibility | Owner under `crates/lemon-voice/src` | Invariant to preserve |
 | --- | --- | --- |
 | Join, recover and leave | `connection/session.rs` | Closing is terminal. Mute and stop revoke transmission before queued commands run. Each failed restoration invalidates temporary routes again. |
 | Microphone and remote audio | `connection/audio.rs`, `audio_io/` | The session owns devices. Decoder callbacks can write only to registered mixer tracks. Retire the old callback before reusing a SID. |
@@ -38,7 +39,7 @@ The public entry point is `src/voice/connection.rs`. Keep UI requests there. The
 | Network input | `rtc/ice.rs`, `rtc/peer.rs` | The transport owns sockets, discovery and the disconnect deadline. Feed each input to str0m and drain its outputs before the next input. |
 | Rate control | `rate_controller.rs` | Combine the configured ceiling with the uplink estimate and audio reserve. Use the applied rate when reopening an encoder. |
 | Screen publishing | `share.rs`, `share/` | The publisher owns track changes. Retune bitrate in place. Stop and join the previous video worker before replacing its track. Desktop audio has a separate lifetime. |
-| Codec and memory layout | `video/` | Use the same backend selection for VA capture planning and encoder startup. Validate the entire plane span before handing a DMA-BUF descriptor to the renderer. |
+| Codec and memory layout | `crates/lemon-video/src/video/` | Use the same backend selection for VA capture planning and encoder startup. Validate the entire plane span before handing a DMA-BUF descriptor to the renderer. |
 | Watching | `screenshare.rs`, `screenshare/subscription.rs`, `forward/` | Keep viewing intent across peer changes. Wait for a confirmed video MID before starting a decoder. Each forwarder owns its recovery state, frame gate and stats. Reject late frames after the gate closes. |
 
 ### Trace a failed reconnect

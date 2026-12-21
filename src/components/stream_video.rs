@@ -9,12 +9,11 @@ use tokio::sync::watch;
 use crate::components::stream_surface::stream_surface;
 #[cfg(target_os = "linux")]
 use crate::video_surface::StreamSurface;
-use crate::voice::{
-    CallState, Frame, ParticipantIdentity, StreamFrameChanged, StreamViewer, VoiceCall,
-};
+use crate::voice::{CallState, StreamFrameChanged, VoiceCall};
 #[cfg(target_os = "linux")]
 use lemon_components::page_cover::PageCovered;
 use lemon_video::Nv12Frame;
+use lemon_voice::{Frame, ParticipantIdentity, StreamViewer};
 
 /// Renders the watched screen share via a native composition surface on Linux
 /// (falling back to a GPUI dynamic texture / image). Shared between `VoiceView`

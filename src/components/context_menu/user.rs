@@ -10,10 +10,10 @@ use crate::components::chat::Author;
 use crate::components::friends::Friends;
 use crate::components::main_view::MainView;
 use crate::settings::AppSettings;
-use crate::voice::UserAudio;
 use fluxer_model::{RelationshipKind, UserId};
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::Tokens;
+use lemon_voice::UserAudio;
 
 /// The signed-in user's ID, so user menus know not to show per-user volume
 /// controls on yourself.

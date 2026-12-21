@@ -13,11 +13,12 @@ use crate::components::stream_video::StreamVideo;
 use crate::components::stream_volume::StreamVolume;
 use crate::components::voice_member_card::{self, CardStream, LiveVoiceMemberCard};
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
-use crate::voice::{CallState, LiveStream, StreamStatsState, VoiceCall, Watching};
+use crate::voice::{CallState, StreamStatsState, VoiceCall, Watching};
 use lemon_components::pane_header::{PaneHeader, tool_button};
 use lemon_components::window_focus::WindowFocus;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::Tokens;
+use lemon_voice::LiveStream;
 
 const TILE_GAP: f32 = 12.;
 

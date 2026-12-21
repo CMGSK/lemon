@@ -1,62 +1,31 @@
-//! How loudly you talk while muted, so the mute button can tell you. The
-//! level is measured on frames that are never sent and stays on this device.
+//! The muted-voice level as UI state, so the mute buttons can show it.
 
-mod detector;
-
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use gpui_kit::*;
-use tokio::sync::Notify;
-
-pub(super) use detector::MutedVoiceDetector;
+use lemon_voice::MutedVoice;
 
 /// About a display frame, so the cue moves smoothly while it shows.
 const SAMPLE_EVERY: Duration = Duration::from_millis(16);
 
-/// Written by mic capture, read by the UI. Rising from zero wakes the UI,
-/// which then samples it until it falls back to zero.
-#[derive(Clone, Default)]
-pub(super) struct MutedVoice(Arc<Shared>);
-
-#[derive(Default)]
-struct Shared {
-    level_bits: AtomicU32,
-    rose: Notify,
-}
-
-impl MutedVoice {
-    pub(super) fn set(&self, level: f32) {
-        let before = f32::from_bits(self.0.level_bits.swap(level.to_bits(), Ordering::Relaxed));
-        if before == 0. && level > 0. {
-            self.0.rose.notify_one();
-        }
-    }
-
-    pub(super) fn level(&self) -> f32 {
-        f32::from_bits(self.0.level_bits.load(Ordering::Relaxed))
-    }
-
-    /// Copies the level into `into` at display rate while it is above zero,
-    /// and parks while it is zero.
-    pub(super) fn follow(self, into: WeakEntity<MutedVoiceLevel>, cx: &App) -> Task<()> {
-        cx.spawn(async move |cx| {
+/// Copies the level into `into` at display rate while it is above zero,
+/// and parks while it is zero.
+pub(super) fn follow(signal: MutedVoice, into: WeakEntity<MutedVoiceLevel>, cx: &App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        loop {
+            signal.rose().await;
             loop {
-                self.0.rose.notified().await;
-                loop {
-                    let level = self.level();
-                    if into.update(cx, |state, cx| state.set(level, cx)).is_err() {
-                        return;
-                    }
-                    if level == 0. {
-                        break;
-                    }
-                    cx.background_executor().timer(SAMPLE_EVERY).await;
+                let level = signal.level();
+                if into.update(cx, |state, cx| state.set(level, cx)).is_err() {
+                    return;
                 }
+                if level == 0. {
+                    break;
+                }
+                cx.background_executor().timer(SAMPLE_EVERY).await;
             }
-        })
-    }
+        }
+    })
 }
 
 /// How loudly you are talking while muted, 0 when you are not.
@@ -80,14 +49,15 @@ impl MutedVoiceLevel {
 
 #[cfg(test)]
 mod tests {
-    use super::{MutedVoice, MutedVoiceLevel, SAMPLE_EVERY};
+    use super::{MutedVoiceLevel, SAMPLE_EVERY, follow};
     use gpui_kit::{AppContext as _, TestAppContext};
+    use lemon_voice::MutedVoice;
 
     #[gpui_kit::test]
     fn the_buttons_follow_your_voice_and_settle_when_you_stop(cx: &mut TestAppContext) {
         let signal = MutedVoice::default();
         let level = cx.new(|_| MutedVoiceLevel::default());
-        let _follow = cx.update(|cx| signal.clone().follow(level.downgrade(), cx));
+        let _follow = cx.update(|cx| follow(signal.clone(), level.downgrade(), cx));
         let shown = |cx: &mut TestAppContext| level.read_with(cx, |level, _| level.get());
 
         signal.set(0.6);

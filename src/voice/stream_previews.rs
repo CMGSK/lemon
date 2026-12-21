@@ -8,10 +8,10 @@ use std::time::Duration;
 use gpui_kit::{Context, RenderImage, Task};
 use image::ImageFormat;
 
-use super::preview_schedule::Schedule;
 use crate::runtime::{RUNTIME, spawn_cancellable};
 use fluxer_client::{self as api, Session};
 use fluxer_model::{ChannelId, GuildId, StreamKey};
+use lemon_voice::PreviewSchedule;
 
 const REFRESH: Duration = Duration::from_secs(60);
 
@@ -81,7 +81,7 @@ impl StreamPreviews {
     fn poll(&self, connection_id: String, stream: StreamKey, cx: &mut Context<Self>) -> Task<()> {
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
-            let mut schedule = Schedule::new(REFRESH, Duration::ZERO);
+            let mut schedule = PreviewSchedule::new(REFRESH, Duration::ZERO);
             loop {
                 let fetched = spawn_cancellable(fetch(session.clone(), stream.clone()))
                     .await

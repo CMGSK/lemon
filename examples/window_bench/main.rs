@@ -17,11 +17,11 @@
 //!     env -u DISPLAY target/release/examples/window_bench
 //! ```
 
-#[path = "../../src/voice/live_tests/content.rs"]
+#[path = "../../crates/lemon-voice/src/live_tests/content.rs"]
 mod content;
 mod feed;
 mod images;
-#[path = "../../src/voice/live_tests/metrics.rs"]
+#[path = "../../crates/lemon-voice/src/live_tests/metrics.rs"]
 mod metrics;
 mod pacing;
 mod runtime;

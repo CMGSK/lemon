@@ -15,8 +15,8 @@ if [[ -s $out ]]; then
   exit 1
 fi
 mkdir -p "$(dirname "$out")"
-binary=$(cargo test --release --locked --offline --bin lemon --no-run --message-format=json-render-diagnostics |
-  jq -er 'select(.reason == "compiler-artifact" and .target.name == "lemon" and .profile.test and .executable != null) | .executable')
+binary=$(cargo test --release --locked --offline -p lemon-voice --lib --no-run --message-format=json-render-diagnostics |
+  jq -er 'select(.reason == "compiler-artifact" and .target.name == "lemon_voice" and .profile.test and .executable != null) | .executable')
 digest=$(sha256sum "$binary" | cut -d' ' -f1)
 
 run() {

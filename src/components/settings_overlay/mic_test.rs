@@ -7,9 +7,10 @@ use gpui_kit::*;
 use super::layout::row;
 use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
-use crate::voice::{DeafenHold, MicTest, MicTrace, VoiceSwitches};
+use crate::voice::{DeafenHold, VoiceSwitches};
 use lemon_theme::button;
 use lemon_theme::tokens::{Radius, Tokens};
+use lemon_voice::{MicTest, MicTrace};
 
 const DEVICE_GRACE: Duration = Duration::from_millis(900);
 // Trail the newest frame a little so bursty delivery never starves the scroll.
@@ -526,7 +527,7 @@ mod tests {
         AppSettings, BarColors, MicTestControl, MicTrace, REMOVED_OPACITY, ScrollClock,
         TRAIL_FRAMES, bar_height, recent_level,
     };
-    use crate::voice::MicMeterFrame;
+    use lemon_voice::MicMeterFrame;
     use std::time::{Duration, Instant};
 
     fn trace_with_peak(captured_at: Instant, peak: f32) -> MicTrace {
