@@ -53,6 +53,7 @@ pub struct ChannelList {
     closing_dms: HashMap<ChannelId, Task<()>>,
     media: Media,
     selected_dm: Option<ChannelId>,
+    restore_dm: Option<ChannelId>,
     voice: Entity<VoiceMembers>,
     call: Option<(Entity<VoiceCall>, Subscription)>,
     live_rows: HashMap<SharedString, Entity<LiveVoiceMemberRow>>,
@@ -247,6 +248,7 @@ impl ChannelList {
             closing_dms: HashMap::new(),
             media,
             selected_dm: None,
+            restore_dm: None,
             _voice_subscribed: voice_subscribed,
             emoji_settings: false,
             voice,
@@ -290,6 +292,7 @@ impl ChannelList {
     ) {
         self.live_rows.clear();
         self.home = false;
+        self.restore_dm = None;
         self.guild = Some(GuildView {
             id: guild.id,
             name: guild.name.clone(),
@@ -330,9 +333,17 @@ impl ChannelList {
         cx.notify();
     }
 
+    pub(crate) fn restore_dm(&mut self, dm: Option<ChannelId>) {
+        self.restore_dm = dm.filter(|_| self.direct_messages.is_empty());
+    }
+
     pub(crate) fn sync_dms(&mut self, snapshot: Vec<Channel>, cx: &mut Context<Self>) {
         self.direct_messages.replace(snapshot);
         if self.home {
+            let last = self.restore_dm.take();
+            if let Some(dm) = last.and_then(|dm| self.direct_message(&dm)) {
+                self.select(dm, cx);
+            }
             cx.notify();
         }
     }
@@ -521,6 +532,7 @@ impl ChannelList {
     }
 
     pub fn set_selected(&mut self, channel: Option<ChannelId>, cx: &mut Context<Self>) {
+        self.restore_dm = None;
         let Some(guild) = &mut self.guild else {
             if self.home && self.selected_dm != channel {
                 self.selected_dm = channel;

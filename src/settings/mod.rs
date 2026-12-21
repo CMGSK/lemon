@@ -50,6 +50,7 @@ pub(crate) struct Settings {
     pub(crate) stream: StreamQuality,
     pub(crate) links: LinkSettings,
     pub(crate) last_chat: Option<LastChat>,
+    pub(crate) last_dm: Option<LastDm>,
     pub(crate) recent_emoji: Vec<String>,
     pub(crate) emoji_skin_tone: u8,
 }
@@ -59,6 +60,13 @@ pub(crate) struct LastChat {
     pub(crate) instance: String,
     pub(crate) user_id: UserId,
     pub(crate) guild_id: GuildId,
+    pub(crate) channel_id: ChannelId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct LastDm {
+    pub(crate) instance: String,
+    pub(crate) user_id: UserId,
     pub(crate) channel_id: ChannelId,
 }
 
@@ -168,6 +176,7 @@ impl Default for Settings {
             stream: StreamQuality::default(),
             links: LinkSettings::default(),
             last_chat: None,
+            last_dm: None,
             recent_emoji: Vec::new(),
             emoji_skin_tone: 0,
         }
@@ -329,7 +338,7 @@ mod tests {
 
     #[test]
     fn every_setting_survives_the_database_and_a_sign_out() {
-        use super::LastChat;
+        use super::{LastChat, LastDm};
         use crate::chat::link_rewrite::{LinkSettings, Replacement};
         use lemon_theme::tokens::{AvatarShape, CustomPalette, CustomTheme, DarkTheme, LightTheme};
         use lemon_video::{Encoder, FrameRate, Resolution, StreamQuality};
@@ -403,6 +412,11 @@ mod tests {
                 user_id: fluxer_model::UserId::new(1),
                 guild_id: fluxer_model::GuildId::new(1),
                 channel_id: fluxer_model::ChannelId::new(1),
+            }),
+            last_dm: Some(LastDm {
+                instance: "https://chat.example".into(),
+                user_id: fluxer_model::UserId::new(1),
+                channel_id: fluxer_model::ChannelId::new(2),
             }),
             recent_emoji: vec!["🍋".into(), "👍".into()],
             emoji_skin_tone: 3,

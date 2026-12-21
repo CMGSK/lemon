@@ -1,11 +1,12 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 use futures::{FutureExt as _, channel::oneshot, future::Either};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, WindowOptions, WindowingRequest,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Task, WindowOptions, WindowingRequest,
     application, assets, init, open_window,
 };
 use serde_json::{Value, json};
@@ -18,7 +19,7 @@ use crate::auth::sign_out_button::SignOutButton;
 use crate::channel_list::ChannelSelected;
 use crate::runtime::RUNTIME;
 use crate::shell::main_view::MainView;
-use fluxer_client::Client;
+use fluxer_client::{Authenticated, Client};
 use fluxer_model::ChannelKind;
 use lemon_components::emoji;
 
@@ -29,6 +30,7 @@ pub(super) struct Fixture {
     pub(super) reactions: mpsc::UnboundedReceiver<Reacting>,
     pub(super) history: History,
     pub(super) guilds: Guilds,
+    auth: Rc<Authenticated>,
 }
 
 pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Result<()> + 'static) {
@@ -58,10 +60,8 @@ pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Res
             init(cx);
             emoji::init(cx);
             crate::settings::AppSettings::init(cx);
-            let window_task = open_window(WindowOptions::default(), cx, move |window, cx| {
-                let sign_out = cx.new(|_| SignOutButton::default());
-                cx.new(|cx| MainView::new(&auth, sign_out, window, cx))
-            });
+            let auth = Rc::new(auth);
+            let window_task = open_main(auth.clone(), cx);
             cx.spawn(async move |cx| {
                 let (window, main) = window_task.await.unwrap();
                 let timeout = cx.background_executor().timer(Duration::from_secs(10));
@@ -72,6 +72,7 @@ pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Res
                     reactions,
                     history,
                     guilds,
+                    auth,
                 };
                 let scenario = scenario(&mut fixture, cx);
                 let outcome = match futures::future::select(
@@ -92,6 +93,28 @@ pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Res
     match result.recv().unwrap() {
         Ok(outcome) => outcome.unwrap(),
         Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+fn open_main(
+    auth: Rc<Authenticated>,
+    cx: &mut App,
+) -> Task<Result<(AnyWindowHandle, Entity<MainView>)>> {
+    open_window(WindowOptions::default(), cx, move |window, cx| {
+        let sign_out = cx.new(|_| SignOutButton::default());
+        cx.new(|cx| MainView::new(&auth, sign_out, window, cx))
+    })
+}
+
+impl Fixture {
+    pub(super) fn instance(&self) -> &str {
+        self.auth.session.instance()
+    }
+
+    pub(super) async fn restart(&mut self, cx: &mut AsyncApp) -> Result<()> {
+        let auth = self.auth.clone();
+        (self.window, self.main) = cx.update(|cx| open_main(auth, cx)).await?;
+        Ok(())
     }
 }
 

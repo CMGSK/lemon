@@ -42,7 +42,7 @@ use crate::prefetch::remembered::Remembered;
 use crate::prefetch::{Intent, Pointing};
 use crate::runtime::{RUNTIME, spawn_cancellable, spawn_request};
 use crate::settings::overlay::{Page, ProfileSource, SettingsDoor, SettingsOverlay};
-use crate::settings::{AppSettings, LastChat};
+use crate::settings::{AppSettings, LastChat, LastDm};
 use crate::shell::dock::{Dock, SettingsRequested};
 use crate::shell::guild_rail::{GuildChanged, GuildRail, GuildSelected, HomeSelected};
 use crate::shell::sidebar_resize::{self, SidebarDrag};
@@ -111,7 +111,6 @@ pub struct MainView {
     lookahead: Lookahead,
     aim: Intent<Aim>,
     last_channels: HashMap<GuildId, ChannelId>,
-    last_dm: Option<ChannelId>,
     _live: Task<()>,
     _subscriptions: [Subscription; 19],
     emoji_permissions_changed: Option<Subscription>,
@@ -232,7 +231,10 @@ impl MainView {
             cx.subscribe_in(
                 &channels,
                 window,
-                |this, _, _: &FriendsSelected, window, cx| this.show_friends(window, cx),
+                |this, _, _: &FriendsSelected, window, cx| {
+                    this.remember_dm(None, cx);
+                    this.show_friends(window, cx);
+                },
             ),
             cx.subscribe_in(
                 &channels,
@@ -327,7 +329,6 @@ impl MainView {
             lookahead,
             aim: Intent::default(),
             last_channels: last_chat.into_iter().collect(),
-            last_dm: None,
             _live: live,
             _subscriptions: subscriptions,
             emoji_permissions_changed: None,
@@ -425,16 +426,35 @@ impl MainView {
     }
 
     fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self
-            .last_dm
-            .and_then(|dm| self.channels.read(cx).direct_message(&dm));
-        match last {
-            Some(dm) => self.open(&dm, window, cx),
-            None => {
-                self.enter_home(None, cx);
-                self.show_friends(window, cx);
-            }
+        let last = self.last_dm(cx);
+        if let Some(dm) = last.and_then(|dm| self.channels.read(cx).direct_message(&dm)) {
+            self.open(&dm, window, cx);
+            return;
         }
+        self.enter_home(None, cx);
+        self.show_friends(window, cx);
+        self.channels
+            .update(cx, |channels, _| channels.restore_dm(last));
+    }
+
+    fn last_dm(&self, cx: &App) -> Option<ChannelId> {
+        AppSettings::get(cx)
+            .last_dm
+            .as_ref()
+            .filter(|last| last.instance == self.session.instance() && last.user_id == self.me.id)
+            .map(|last| last.channel_id)
+    }
+
+    fn remember_dm(&self, dm: Option<ChannelId>, cx: &mut App) {
+        if self.last_dm(cx) == dm {
+            return;
+        }
+        let last = dm.map(|channel_id| LastDm {
+            instance: self.session.instance().to_owned(),
+            user_id: self.me.id,
+            channel_id,
+        });
+        AppSettings::update(cx, |settings| settings.last_dm = last);
     }
 
     fn enter_home(&mut self, dm: Option<ChannelId>, cx: &mut Context<Self>) {
@@ -458,7 +478,6 @@ impl MainView {
 
     fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.opening_dm = None;
-        self.last_dm = None;
         self.channels
             .update(cx, |channels, cx| channels.set_selected(None, cx));
         self.friends
@@ -510,6 +529,8 @@ impl MainView {
         {
             return;
         }
+        self.channels
+            .update(cx, |channels, _| channels.restore_dm(None));
         let (session, recipient) = (self.session.clone(), *user);
         let task = spawn_request(
             window,
@@ -692,7 +713,7 @@ impl MainView {
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
         self.opening_dm = None;
         if channel.kind == ChannelKind::DirectMessage {
-            self.last_dm = Some(channel.id);
+            self.remember_dm(Some(channel.id), cx);
             self.enter_home(Some(channel.id), cx);
         }
         if channel.kind != ChannelKind::Voice {
