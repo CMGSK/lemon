@@ -9,7 +9,7 @@ use serde_json::{Value, json, value::RawValue};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::watch;
-use tokio::time::{Instant, interval_at};
+use tokio::time::{Instant, interval_at, timeout};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
@@ -27,6 +27,9 @@ use super::{VoiceFlags, VoiceJoin};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// How long a server may take to accept a connection and say hello. Until
+/// then no heartbeat runs that would notice a dead one.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
 /// Close codes after which reconnecting would fail the same way: bad token,
 /// bad shard, sharding required, unsupported API version.
 const FATAL_CLOSES: [u16; 4] = [4004, 4010, 4011, 4012];
@@ -208,13 +211,15 @@ impl Connection {
         backoff: &mut Duration,
     ) -> Disconnect {
         self.ready = false;
-        let mut socket = match self.endpoint.open().await {
-            Ok(socket) => socket,
-            Err(disconnect) => return disconnect,
+        let greeting = async {
+            let mut socket = self.endpoint.open().await?;
+            let hello = next_text(&mut socket).await?;
+            Ok((socket, hello))
         };
-        let hello_text = match next_text(&mut socket).await {
-            Ok(text) => text,
-            Err(disconnect) => return disconnect,
+        let (mut socket, hello_text) = match timeout(HELLO_TIMEOUT, greeting).await {
+            Ok(Ok(greeted)) => greeted,
+            Ok(Err(disconnect)) => return disconnect,
+            Err(_) => return Disconnect::Retry("no hello from the server".into()),
         };
         let hello = match serde_json::from_str::<Payload<'_>>(&hello_text) {
             Ok(payload) if payload.op == 10 => payload,

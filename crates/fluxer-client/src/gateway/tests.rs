@@ -251,6 +251,19 @@ async fn reconnects_back_off_exponentially_until_a_session_starts() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_server_that_never_says_hello_is_tried_again() {
+    bounded(async {
+        let (mut server, _gateway, _events) = Server::start().await;
+        // One connection never becomes a WebSocket, the next stays silent.
+        let _unanswered = server.0.next().await.expect("the gateway stopped");
+        let _silent = server.accept().await;
+        let (_peer, identify) = server.greet(QUIET).await;
+        assert_eq!(identify["op"], 2);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_fatal_close_stops_the_gateway() {
     bounded(async {
         let (mut server, _gateway, mut events) = Server::start().await;
