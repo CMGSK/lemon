@@ -1,6 +1,7 @@
 mod app;
 mod author_color_test;
 mod channel_change_test;
+mod delete_test;
 mod guild_change_test;
 mod home_test;
 mod popup_test;

@@ -20,6 +20,7 @@ use super::mention_completion::{MentionCompletion, MentionContext};
 use super::mention_query::MAX_MEMBERS;
 use super::message_row::MessageRow;
 use super::reaction_toggles::{ReactionToggles, settle};
+use super::row_gap::{Gone, RowGaps, Side};
 use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Row, Timeline, day_label};
@@ -71,6 +72,7 @@ pub struct ChannelView {
     live_during_fetch: bool,
     animated_rows: RefCell<HashMap<RowKey, Entity<AnimatedMessageRow>>>,
     row_motions: RowMotions<RowKey>,
+    row_gaps: RowGaps<RowKey, Gone>,
     reaction_toggles: ReactionToggles,
     jumped: Option<(fluxer_model::MessageId, Task<()>)>,
     _fetching_jump: Option<Task<()>>,
@@ -383,6 +385,7 @@ impl ChannelView {
             live_during_fetch: false,
             animated_rows: RefCell::new(HashMap::new()),
             row_motions: RowMotions::default(),
+            row_gaps: RowGaps::default(),
             reaction_toggles: ReactionToggles::default(),
             jumped: None,
             _fetching_jump: None,
@@ -797,6 +800,7 @@ impl ChannelView {
                 {
                     let sent = RowKey::of(&entry.delivery);
                     self.row_motions.rekey(&pending, sent.clone());
+                    self.row_gaps.rekey(&pending, sent.clone());
                     self.row_motions.start(sent, Motion::Settle);
                 }
                 change
@@ -815,6 +819,9 @@ impl ChannelView {
     pub fn apply_live(&mut self, event: MessageEvent, cx: &mut Context<Self>) {
         if *event.channel_id() != self.channel {
             return;
+        }
+        if let MessageEvent::Deleted { id, .. } = &event {
+            self.open_gap(id, cx);
         }
         let media = self.session.media();
         let mut replies = Vec::new();
@@ -889,6 +896,48 @@ impl ChannelView {
             self.apply_change(change, cx);
             self.trim_history(cx);
         }
+    }
+
+    fn open_gap(&mut self, id: &MessageId, cx: &App) {
+        let Some(index) = self.timeline.index_of(id) else {
+            return;
+        };
+        let height = |index| Some(self.scroller.bounds_for_item(index)?.size.height);
+        let neighbour = |index: Option<usize>, side| {
+            let index = index?;
+            let key = RowKey::of(&self.timeline.get(index)?.delivery);
+            Some(((key, side), height(index)?))
+        };
+        let beside = neighbour(index.checked_add(1), Side::Above)
+            .or_else(|| neighbour(index.checked_sub(1), Side::Below));
+        if let Some((beside, beside_height)) = beside
+            && let Some(gone_height) = height(index)
+            && let Some(row) = self.timeline.get(index)
+        {
+            let gone = Gone {
+                row: row.clone(),
+                continues_group: self.timeline.continues_group(index),
+            };
+            self.row_gaps
+                .open(beside, gone, (beside_height, gone_height), cx);
+        }
+    }
+
+    fn close_gaps(&mut self, cx: &App) {
+        let (timeline, scroller) = (&self.timeline, &self.scroller);
+        self.row_gaps.advance(cx, |beside| {
+            let index = match beside {
+                RowKey::Sent(id) => timeline.index_of(id),
+                RowKey::Pending(_) => (0..timeline.len()).rev().find(|index| {
+                    timeline
+                        .get(*index)
+                        .is_some_and(|row| RowKey::of(&row.delivery) == *beside)
+                }),
+            };
+            if let Some(index) = index.filter(|index| *index < scroller.item_count()) {
+                scroller.remeasure_items(index..index + 1);
+            }
+        });
     }
 
     fn start_reply(
@@ -1230,10 +1279,11 @@ impl ChannelView {
         if self.timeline.is_empty() {
             return self.render_empty(cx);
         }
+        self.close_gaps(cx);
         let view = cx.entity();
         let item_count = self.timeline.len();
         let message_list = list(self.scroller.clone(), move |index, window, cx| {
-            let (welcome, divider, row, pose) = {
+            let (welcome, divider, row, pose, gap) = {
                 let this = view.read(cx);
                 let Some(entry) = this.timeline.get(index) else {
                     return div().into_any_element();
@@ -1275,7 +1325,11 @@ impl ChannelView {
                     );
                     Ok(scope.into_any_element())
                 };
-                (welcome, divider, row, pose)
+                let gap = this
+                    .row_gaps
+                    .beside(&RowKey::of(&entry.delivery), window, cx)
+                    .map(|(gone, gap)| (still_row(this, &gone.row, gone.continues_group, cx), gap));
+                (welcome, divider, row, pose, gap)
             };
             let row = match row {
                 Ok(element) => element,
@@ -1305,22 +1359,23 @@ impl ChannelView {
                     entity.into_any_element()
                 }
             };
-            v_flex()
-                .w_full()
-                .when(index + 1 == item_count, |this| this.pb_4())
-                .children(welcome)
-                .children(divider)
-                .child(if pose.arrive < 1. {
-                    div()
-                        .relative()
-                        .top(px(8. * (1. - pose.arrive)))
-                        .opacity(pose.arrive)
-                        .child(row)
-                        .into_any_element()
-                } else {
-                    row
-                })
-                .into_any_element()
+            let row = if pose.arrive < 1. {
+                div()
+                    .relative()
+                    .top(px(8. * (1. - pose.arrive)))
+                    .opacity(pose.arrive)
+                    .child(row)
+                    .into_any_element()
+            } else {
+                row
+            };
+            let head = v_flex().w_full().children(welcome).children(divider);
+            match gap {
+                Some((ghost, gap)) => gap.around(head, row, ghost),
+                None => head.child(row),
+            }
+            .when(index + 1 == item_count, |this| this.pb_4())
+            .into_any_element()
         })
         .size_full()
         .min_h_0();
@@ -1482,6 +1537,13 @@ fn settle_by(view: Bounds<Pixels>, row: Bounds<Pixels>) -> Pixels {
     row.top() - view.top() - at
 }
 
+fn still_row(this: &ChannelView, row: &Row, continues_group: bool, cx: &App) -> MessageRow {
+    MessageRow::new(row, continues_group)
+        .custom_emoji(this.session.media().clone(), this.emotes.clone())
+        .mentioned(row.item.mentions(&this.me.id))
+        .author_color(this.author_color(&row.item, cx))
+}
+
 fn build_message_row(
     this: &ChannelView,
     view: &Entity<ChannelView>,
@@ -1496,14 +1558,11 @@ fn build_message_row(
     let replying_to = this.composer.read(cx).replying_to();
     let jumped = this.jumped.as_ref().map(|(id, _)| id);
     let targeted = sent.is_some_and(|id| replying_to == Some(id) || jumped == Some(id));
-    let mut message = MessageRow::new(row, continues_group)
-        .custom_emoji(this.session.media().clone(), this.emotes.clone())
-        .mentioned(entry.mentions(&this.me.id))
+    let mut message = still_row(this, row, continues_group, cx)
         .targeted(targeted)
         .on_image_preview(move |preview, cx| {
             image_view.update(cx, |_, cx| cx.emit(preview)).ok();
-        })
-        .author_color(this.author_color(entry, cx));
+        });
     if !entry.by_webhook {
         message = message.on_profile(emit_from(view.downgrade()));
     }
@@ -1616,6 +1675,12 @@ mod tests {
 
         pub(crate) fn composer_focus_for_test(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
             self.composer.read(cx).focus_for_test(cx)
+        }
+
+        pub(in crate::chat) fn row_heights_for_test(&self) -> Vec<gpui_kit::Pixels> {
+            (0..self.timeline.len())
+                .filter_map(|index| Some(self.scroller.bounds_for_item(index)?.size.height))
+                .collect()
         }
 
         pub(in crate::chat) fn deliveries_for_test(&self) -> Vec<&'static str> {
