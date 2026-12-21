@@ -1183,13 +1183,22 @@ mod bench {
     use crate::voice::FrameCryptor;
     use crate::voice::types::TrackSid;
 
+    /// A snowflake-shaped id unique per (kind, a, b), so every fixture id parses.
+    fn id(kind: u64, a: usize, b: usize) -> String {
+        (100_000_000_000_000_000 * kind + 1_000_000 * a as u64 + b as u64).to_string()
+    }
+
+    const READY_GUILDS: usize = 30;
+    const READY_EMOJIS: usize = 40;
+    const READY_VOICE_STATES: usize = 2;
+
     fn make_ready_json() -> String {
         let mut guilds = Vec::new();
-        for g in 0..30usize {
+        for g in 0..READY_GUILDS {
             let channels: Vec<_> = (0..50usize)
                 .map(|c| {
                     json!({
-                        "id": format!("ch_{g}_{c}"),
+                        "id": id(1, g, c),
                         "type": 0,
                         "name": format!("channel-{c}"),
                         "topic": "A realistic channel topic with metadata that READY always includes",
@@ -1201,32 +1210,32 @@ mod bench {
                     })
                 })
                 .collect();
-            let emojis: Vec<_> = (0..40usize)
+            let emojis: Vec<_> = (0..READY_EMOJIS)
                 .map(|e| {
                     json!({
-                        "id": format!("em_{g}_{e}"),
+                        "id": id(2, g, e),
                         "name": format!("custom_emoji_{e}"),
                         "animated": e.is_multiple_of(5),
                         "available": true
                     })
                 })
                 .collect();
-            let voice_states: Vec<_> = (0..2usize)
+            let voice_states: Vec<_> = (0..READY_VOICE_STATES)
                 .map(|v| {
                     json!({
-                        "guild_id": format!("g_{g}"),
-                        "channel_id": format!("vc_{g}_{v}"),
+                        "guild_id": id(3, g, 0),
+                        "channel_id": id(4, g, v),
                         "connection_id": format!("conn_{g}_{v}"),
                         "self_mute": false,
                         "self_deaf": false,
                         "mute": false,
                         "deaf": false,
-                        "member": { "user": { "id": format!("u_{g}_{v}"), "username": format!("user_{v}") } }
+                        "member": { "user": { "id": id(5, g, v), "username": format!("user_{v}") } }
                     })
                 })
                 .collect();
             guilds.push(json!({
-                "id": format!("g_{g}"),
+                "id": id(3, g, 0),
                 "properties": { "name": format!("Guild {g}"), "features": ["ANIMATED_ICON"] },
                 "channels": channels,
                 "emojis": emojis,
@@ -1236,7 +1245,7 @@ mod bench {
         let presences: Vec<_> = (0..200usize)
             .map(|p| {
                 json!({
-                    "user": { "id": format!("pu_{p}") },
+                    "user": { "id": id(6, p, 0) },
                     "status": "online",
                     "activities": [{ "name": "Playing Game", "type": 0, "state": "In match" }]
                 })
@@ -1248,7 +1257,7 @@ mod bench {
             "t": "READY",
             "d": {
                 "session_id": "sess_bench_1234567890",
-                "user": { "id": "u_me", "username": "bench", "traits": ["nitro"] },
+                "user": { "id": id(7, 0, 0), "username": "bench", "traits": ["nitro"] },
                 "guilds": guilds,
                 "presences": presences,
             }
@@ -1297,6 +1306,33 @@ mod bench {
             }
         })
         .to_string()
+    }
+
+    fn parse_ready(text: &str) -> ReadyPayload {
+        let payload: Payload<'_> = serde_json::from_str(text).unwrap();
+        serde_json::from_str(payload.d.map(RawValue::get).unwrap_or("null")).unwrap()
+    }
+
+    fn parse_message(text: &str) -> Message {
+        let payload: Payload<'_> = serde_json::from_str(text).unwrap();
+        serde_json::from_str(payload.d.map(RawValue::get).unwrap_or("null")).unwrap()
+    }
+
+    /// Runs in the normal suite so a model change cannot silently turn the
+    /// benchmark into a measurement of a parse error.
+    #[test]
+    fn benchmark_fixtures_parse_completely() {
+        let ready = parse_ready(&make_ready_json());
+        assert_eq!(ready.guilds.len(), READY_GUILDS);
+        for guild in &ready.guilds {
+            assert_eq!(guild.emojis.as_ref().map_or(0, Vec::len), READY_EMOJIS);
+            assert_eq!(guild.voice_states.len(), READY_VOICE_STATES);
+        }
+        assert!(ready.user.is_some());
+        assert_eq!(parse_message(&make_message_json()).mentions.len(), 1);
+        let presence_text = make_presence_json();
+        let presence: Payload<'_> = serde_json::from_str(&presence_text).unwrap();
+        assert_eq!(presence.t, Some("PRESENCE_UPDATE"));
     }
 
     #[test]
