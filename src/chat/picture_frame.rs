@@ -73,7 +73,7 @@ impl RenderOnce for PictureFrame {
         let badge = self
             .gif_badge
             .unwrap_or(self.picture.animated)
-            .then(|| gif_badge(cx));
+            .then(gif_badge);
         let frame = div()
             .id(self.id.clone())
             .w(self.picture.size.width)

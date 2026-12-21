@@ -10,8 +10,9 @@ use crate::call::members::{VoiceMembers, VoiceMembersChanged};
 use crate::call::{CallState, StreamFrameChanged, VoiceCall};
 use crate::context_menu::stream_menu;
 use crate::stream::video::StreamVideo;
-use lemon_theme::surface::{Tip as _, icon_button, raised};
-use lemon_theme::tokens::Tokens;
+use lemon_components::button::IconButton;
+use lemon_theme::surface::raised;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 const PIP_WIDTH: f32 = 320.;
 const PIP_HEADER: f32 = 30.;
@@ -342,30 +343,28 @@ impl Render for StreamPip {
                 IconName::Volume2
             };
             let call = self.call.clone();
-            icon_button("pip-mute", icon, cx)
-                .size(px(22.))
-                .tip(if muted {
+            IconButton::new(
+                "pip-mute",
+                icon,
+                if muted {
                     "Unmute stream"
                 } else {
                     "Mute stream"
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    call.update(cx, |call, cx| call.toggle_stream_mute(cx));
-                })
+                },
+            )
+            .small()
+            .on_click(move |_, _, cx| {
+                call.update(cx, |call, cx| call.toggle_stream_mute(cx));
+            })
         });
 
-        let expand_button = icon_button("pip-expand", IconName::Maximize, cx)
-            .size(px(22.))
-            .tip("Return to call")
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let expand_button = IconButton::new("pip-expand", IconName::Maximize, "Return to call")
+            .small()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ExpandPip)));
 
         let stop_call = self.call.clone();
-        let close_button = icon_button("pip-close", IconName::Close, cx)
-            .size(px(22.))
-            .tip("Stop watching")
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let close_button = IconButton::new("pip-close", IconName::Close, "Stop watching")
+            .small()
             .on_click(move |_, _, cx| {
                 stop_call.update(cx, |call, cx| call.watch(None, cx));
             });
@@ -374,7 +373,8 @@ impl Render for StreamPip {
             .id("pip-header")
             .h(px(PIP_HEADER))
             .w_full()
-            .px(px(10.))
+            .pl(px(10.))
+            .pr(px(4.))
             .gap(px(6.))
             .items_center()
             .justify_between()
@@ -397,7 +397,7 @@ impl Render for StreamPip {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(TextSize::Caption)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.ink)
                             .child(name),

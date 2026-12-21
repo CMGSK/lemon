@@ -1,10 +1,6 @@
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
-
 use crate::settings::AppSettings;
-use crate::stream::share_caps::Caps;
-use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::{Radius, Tokens};
+use crate::stream::share_caps::{Block, Caps};
+use lemon_components::choice::Segmented;
 use lemon_video::{FrameRate, Resolution, StreamQuality};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,54 +57,18 @@ impl Preset {
     }
 }
 
-pub fn pills(shown: StreamQuality, caps: Caps, cx: &App) -> Div {
-    let current = Preset::of(shown);
-    let t = Tokens::get(cx);
-    let (hover, accent, ink, muted, well) = (t.hover, t.accent, t.ink, t.ink_muted, t.well);
-    let r = t.radius(Radius::Control);
-    div()
-        .flex()
-        .gap(px(4.))
-        .p(px(3.))
-        .rounded(t.radius_around(Radius::Control, 3.))
-        .bg(well)
-        .shadow(vec![t.edge()])
-        .children(Preset::ALL.map(|preset| {
-            let block = caps.block(preset.apply(shown));
-            div()
-                .id(("stream-preset", preset as usize))
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(px(26.))
-                .rounded(r)
-                .border_1()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .child(preset.name())
-                .map(|pill| match (current == Some(preset), block) {
-                    (true, _) => pill
-                        .bg(accent.opacity(0.18))
-                        .border_color(accent.opacity(0.6))
-                        .text_color(ink)
-                        .tip(preset.detail()),
-                    (false, None) => pill
-                        .border_color(transparent_black())
-                        .text_color(muted)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover).text_color(ink))
-                        .tip(preset.detail())
-                        .on_click(move |_, _, cx| {
-                            AppSettings::update(cx, |s| s.stream = preset.apply(s.stream));
-                        }),
-                    (false, Some(block)) => pill
-                        .border_color(transparent_black())
-                        .text_color(muted)
-                        .opacity(0.45)
-                        .tip(block.reason()),
-                })
-        }))
+pub fn picker(shown: StreamQuality, caps: Caps) -> Segmented<Preset> {
+    Segmented::new(
+        "stream-preset",
+        Preset::ALL.map(|preset| (preset, preset.name())),
+        Preset::of(shown),
+    )
+    .blocked(move |preset| caps.block(preset.apply(shown)).map(Block::reason))
+    .tips(|preset| Some(preset.detail()))
+    .full_width()
+    .on_select(|preset, _, cx| {
+        AppSettings::update(cx, |s| s.stream = preset.apply(s.stream));
+    })
 }
 
 #[cfg(test)]

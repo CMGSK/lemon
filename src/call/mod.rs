@@ -10,6 +10,7 @@ pub(crate) mod session;
 mod stream_previews;
 mod switches;
 pub(crate) mod view;
+pub(crate) mod voice_buttons;
 
 pub use muted_voice::MutedVoiceLevel;
 pub use self_view::SelfView;

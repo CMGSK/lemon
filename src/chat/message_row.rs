@@ -24,8 +24,9 @@ use crate::members::profile_trigger::{ProfileHandler, opens_profile};
 use crate::widgets::{ClickHandler, HoverHandler};
 use fluxer_client::Media;
 use lemon_components::avatar::{self, UserAvatar};
+use lemon_components::button::Button;
+use lemon_components::feedback::Note;
 use lemon_components::text::EmojiText;
-use lemon_theme::controls::button;
 use lemon_theme::motion;
 use lemon_theme::tokens::{Radius, Tokens};
 
@@ -211,7 +212,7 @@ impl RenderOnce for MessageRow {
             cx,
         );
         let t = Tokens::get(cx);
-        let (ink, faint, muted, danger) = (t.ink, t.ink_faint, t.ink_muted, t.danger);
+        let (ink, faint, muted) = (t.ink, t.ink_faint, t.ink_muted);
         let hover = t.hover;
         let (accent, link, wash) = (t.accent, t.link, t.accent_wash.a);
         let highlighted = self.highlighted;
@@ -317,23 +318,18 @@ impl RenderOnce for MessageRow {
         });
 
         let failure = match self.status {
-            Status::Failed(error) => Some(
-                h_flex()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(danger)
-                    .opacity(self.pose.fail)
-                    .child(format!("Couldn't send. {error}"))
-                    .when_some(self.on_retry, |this, on_retry| {
-                        this.child(
-                            button::raised(self.id.clone(), "Retry", cx)
-                                .h(px(22.))
-                                .px(px(8.))
-                                .text_size(px(11.5))
-                                .on_click(on_retry),
-                        )
-                    }),
-            ),
+            Status::Failed(error) => {
+                let note = Note::error(format!("Couldn't send. {error}"));
+                let note = match self.on_retry {
+                    Some(on_retry) => note.action(
+                        Button::new(self.id.clone(), "Retry")
+                            .small()
+                            .on_click(on_retry),
+                    ),
+                    None => note,
+                };
+                Some(div().opacity(self.pose.fail).child(note))
+            }
             Status::Sent | Status::Sending => None,
         };
 

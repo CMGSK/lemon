@@ -8,13 +8,12 @@ use gpui_kit::*;
 use crate::call::{CallState, VoiceCall};
 use crate::settings::AppSettings;
 use crate::stream::share_split::{Place, share_split};
-use lemon_theme::controls::Waveform;
-use lemon_theme::controls::button;
-use lemon_theme::surface::{Tip as _, plain_button, toggled};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_components::button::IconButton;
+use lemon_components::control::Tone;
+use lemon_components::waveform::Waveform;
+use lemon_theme::surface::Tip as _;
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use lemon_voice::{NoiseSuppression, denoise};
-
-const ACTION_HEIGHT: f32 = 30.;
 
 pub struct VoicePanel {
     call: Entity<VoiceCall>,
@@ -66,7 +65,7 @@ impl Render for CallClock {
         }
         div()
             .font_family("IBM Plex Mono")
-            .text_size(px(10.5))
+            .text_size(TextSize::Micro)
             .text_color(Tokens::get(cx).ink_faint)
             .child(clock(self.joined.elapsed()))
             .into_any_element()
@@ -123,7 +122,7 @@ impl VoicePanel {
 }
 
 impl Render for VoicePanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
         let state = self.call.read(cx);
         let (title, color, icon) = match state.state() {
@@ -141,8 +140,7 @@ impl Render for VoicePanel {
             _ => None,
         };
         let suppress_mode = self.suppress;
-        let suppress = suppress_mode.is_on();
-        let (danger, hover) = (t.danger, t.hover);
+        let hover = t.hover;
         let leave = self.call.clone();
 
         let badge = div()
@@ -189,7 +187,7 @@ impl Render for VoicePanel {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(TextSize::Body)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(color)
                                     .child(title),
@@ -198,7 +196,7 @@ impl Render for VoicePanel {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(TextSize::Caption)
                             .text_color(t.ink_faint)
                             .truncate()
                             .child(detail),
@@ -206,9 +204,8 @@ impl Render for VoicePanel {
             );
 
         let header = div().flex().items_center().gap(px(4.)).child(place).child(
-            plain_button("hang-up", IconName::PhoneOff, cx)
-                .hover(move |s| s.bg(danger.opacity(0.16)).text_color(danger))
-                .tip("Disconnect")
+            IconButton::new("hang-up", IconName::PhoneOff, "Disconnect")
+                .tone(Tone::Danger)
                 .on_click(move |_, _, cx| leave.update(cx, |call, cx| call.leave(cx))),
         );
 
@@ -216,18 +213,19 @@ impl Render for VoicePanel {
             .flex()
             .gap(px(6.))
             .child(
-                action(
+                IconButton::new(
                     "noise-suppression",
                     IconName::AudioWaveform,
-                    suppress,
-                    window,
-                    cx,
+                    match suppress_mode {
+                        NoiseSuppression::Off => "Noise suppression off",
+                        NoiseSuppression::Natural => "Noise suppression: Natural",
+                        NoiseSuppression::Strong => "Noise suppression: Strong",
+                    },
                 )
-                .tip(match suppress_mode {
-                    NoiseSuppression::Off => "Noise suppression off",
-                    NoiseSuppression::Natural => "Noise suppression: Natural",
-                    NoiseSuppression::Strong => "Noise suppression: Strong",
-                })
+                .tile()
+                .fill()
+                .tone(Tone::Online)
+                .toggled(suppress_mode.is_on())
                 .on_click(cx.listener(move |_, _, _, cx| {
                     let next = denoise::toggled_mode(suppress_mode);
                     AppSettings::update(cx, |settings| {
@@ -235,7 +233,7 @@ impl Render for VoicePanel {
                     });
                 })),
             )
-            .child(share_split(&self.call, sharing, Place::Dock, window, cx));
+            .child(share_split(&self.call, sharing, Place::Dock, cx));
 
         div()
             .flex()
@@ -246,21 +244,6 @@ impl Render for VoicePanel {
             .child(header)
             .child(div().px(px(4.)).child(actions))
     }
-}
-
-fn action(
-    id: &'static str,
-    icon: IconName,
-    on: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Stateful<Div> {
-    let t = Tokens::get(cx);
-    let (online, rest) = (t.online, t.capsule);
-    let tile = button::plain_tile(id, icon, cx)
-        .flex_1()
-        .h(px(ACTION_HEIGHT));
-    toggled(tile, id, on, online, rest, window, cx)
 }
 
 fn clock(elapsed: Duration) -> String {

@@ -4,11 +4,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::layout::row;
 use crate::call::{DeafenHold, VoiceSwitches};
 use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
-use lemon_theme::controls::button;
+use lemon_components::button::Button;
+use lemon_components::card::SettingRow;
+use lemon_components::feedback::Note;
 use lemon_theme::tokens::{Radius, Tokens};
 use lemon_voice::{MicTest, MicTrace};
 
@@ -129,22 +130,22 @@ impl Render for MicTestControl {
                     _ => "Output device unavailable",
                 });
             }
-            button::raised("mic-test", "Stop test", cx)
+            Button::new("mic-test", "Stop test").icon(IconName::Square)
         } else {
-            button::primary_with_icon("mic-test", IconName::Mic, "Test mic", cx)
+            Button::new("mic-test", "Test mic")
+                .icon(IconName::Mic)
+                .primary()
         };
 
+        let action = div().w(px(112.)).child(
+            action
+                .full_width()
+                .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
+        );
         v_flex()
             .debug_selector(|| "mic-test-card".to_owned())
-            .child(row(
-                "Microphone test",
-                Some(
-                    "Use headphones to hear your mic with the current noise suppression settings.",
-                ),
-                action
-                    .w(px(102.))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
-                cx,
+            .child(SettingRow::new("Microphone test", action).description(
+                "Use headphones to hear your mic with the current noise suppression settings.",
             ))
             .child(level_panel(live, notice, now, cx))
     }
@@ -227,14 +228,11 @@ fn level_panel(
                 .items_center()
                 .child(legend(t))
                 .children(notice.map(|notice| {
-                    div()
+                    h_flex()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_right()
-                        .text_size(px(12.))
-                        .text_color(t.danger)
-                        .child(notice)
+                        .justify_end()
+                        .child(Note::error(notice))
                 })),
         )
 }

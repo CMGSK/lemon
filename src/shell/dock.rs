@@ -6,7 +6,7 @@ use crate::call::panel::{ShowCall, VoicePanel};
 use crate::call::{VoiceCall, VoiceSwitches};
 use crate::chat::Author;
 use crate::members::profile_trigger::{ProfileRequested, emit_from};
-use crate::shell::user_dock::{self, UserDock};
+use crate::shell::user_dock::UserDock;
 use lemon_theme::motion;
 use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
@@ -36,7 +36,7 @@ impl Dock {
         Self {
             me,
             call: None,
-            mute: cx.new(|cx| MuteButton::new(user_dock::mute_look, None, cx)),
+            mute: cx.new(|cx| MuteButton::new(|button| button, None, cx)),
             _switches: cx.observe_global::<VoiceSwitches>(|_, cx| cx.notify()),
         }
     }

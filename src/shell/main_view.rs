@@ -52,14 +52,15 @@ use fluxer_model::{
     AccountLimits, Channel, ChannelChange, ChannelId, ChannelKind, GuildId, GuildRole, Permissions,
     ReactionEmoji, RelationshipKind, RoleChange, UserId,
 };
+use lemon_components::button::IconButton;
 use lemon_components::emoji;
 use lemon_components::overlay::OverlayCloseRequested;
 use lemon_components::overlay::{PageCover, PageCovered};
-use lemon_components::pane::{PaneHeader, tool_button};
+use lemon_components::pane::PaneHeader;
 use lemon_components::window::pressed_unhandled;
 use lemon_state::Presence;
 use lemon_theme::motion;
-use lemon_theme::surface::{Tip as _, sheet};
+use lemon_theme::surface::sheet;
 use lemon_theme::tokens::GUTTER;
 use lemon_theme::window_chrome::drag_region;
 
@@ -1238,8 +1239,8 @@ impl MainView {
         } else {
             "Show member list"
         };
-        let members = tool_button("toggle-members", IconName::Users, self.members_open, cx)
-            .tip(tooltip)
+        let members = IconButton::new("toggle-members", IconName::Users, tooltip)
+            .active(self.members_open)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_members(cx)));
         PaneHeader::new(IconName::Hash, name).tool(members)
     }

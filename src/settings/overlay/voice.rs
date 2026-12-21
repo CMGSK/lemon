@@ -1,19 +1,15 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
 use gpui_kit::*;
 
-use super::layout::{
-    dropdown, field, field_button, field_slot, matches_query, reset_button, row, section,
-};
+use super::layout::{field_slot, matches_query};
 use super::mic_test::MicTestControl;
-use super::slider_field::{SliderSpec, slider_field};
 use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
-use lemon_theme::controls::segmented;
-use lemon_theme::surface::Tip as _;
+use lemon_components::button::IconButton;
+use lemon_components::card::{Card, SettingRow};
+use lemon_components::choice::Segmented;
+use lemon_components::field::Select;
+use lemon_components::slider::PercentSlider;
 use lemon_voice::DeviceSettings;
 use lemon_voice::{AudioDevices, NoiseSuppression};
 
@@ -70,13 +66,12 @@ pub(super) fn sections(
         ],
         &devices,
         query,
-        window,
         cx,
     ) {
         out.push(input);
     }
     if matches_mic_test(query) {
-        out.push(section(None, vec![mic_test.clone().into_any_element()], cx));
+        out.push(Card::new().row(mic_test.clone()).into_any_element());
     }
     if let Some(output) = side_section(
         Side::Output,
@@ -95,7 +90,6 @@ pub(super) fn sections(
         ],
         &devices,
         query,
-        window,
         cx,
     ) {
         out.push(output);
@@ -129,126 +123,91 @@ fn side_section(
     keywords: &[&str],
     devices: &Entity<AudioDevices>,
     query: &str,
-    window: &mut Window,
-    cx: &mut App,
+    cx: &App,
 ) -> Option<AnyElement> {
-    let mut rows = Vec::new();
+    if !matches_query(query, keywords) {
+        return None;
+    }
+    let settings = side.settings(cx);
+    let default = DeviceSettings::default().volume;
     let device_label = SharedString::from(format!("{title} device"));
     let volume_label = SharedString::from(format!("{title} volume"));
-
-    if matches_query(query, keywords) {
-        rows.push(
-            row(
+    let set_volume =
+        move |volume, cx: &mut App| side.update(cx, |settings| settings.volume = volume);
+    let volume = PercentSlider::new(
+        side.slider_key(),
+        volume_label.clone(),
+        settings.volume,
+        set_volume,
+    )
+    .max(DeviceSettings::MAX_VOLUME);
+    let card = Card::new()
+        .title(title)
+        .row(
+            SettingRow::new(
                 device_label.clone(),
-                Some(device_desc),
-                device_field(side, &device_label, devices, cx),
-                cx,
+                field_slot(device_select(side, device_label, devices, cx)),
             )
-            .into_any_element(),
-        );
-        rows.push(
-            row(
-                volume_label.clone(),
-                Some(volume_desc),
-                slider_field(
-                    SliderSpec {
-                        key: side.slider_key(),
-                        label: volume_label,
-                        max: DeviceSettings::MAX_VOLUME,
-                        default: DeviceSettings::default().volume,
-                    },
-                    move |cx| side.settings(cx).volume,
-                    move |volume, cx| side.update(cx, |settings| settings.volume = volume),
-                    window,
-                    cx,
+            .description(device_desc)
+            .reset(
+                SharedString::from(format!("{}-device-reset", side.key())),
+                settings.device.is_some(),
+                move |_, cx| side.update(cx, |settings| settings.device = None),
+            ),
+        )
+        .row(
+            SettingRow::new(volume_label, field_slot(volume))
+                .description(volume_desc)
+                .reset(
+                    SharedString::from(format!("{}-reset", side.slider_key())),
+                    settings.volume != default,
+                    move |_, cx| set_volume(default, cx),
                 ),
-                cx,
-            )
-            .into_any_element(),
         );
-        if matches!(side, Side::Input) {
-            let current = AppSettings::get(cx).audio.noise_suppression;
-            let picker = segmented(
-                "settings-noise-suppression",
-                NoiseSuppression::ALL.map(|mode| (mode, mode.label())),
-                current,
-            )
-            .build(cx, |mode, _, cx| {
-                AppSettings::update(cx, |settings| settings.audio.noise_suppression = mode);
-            });
-            rows.push(
-                row(
-                    "Noise suppression",
-                    Some(
-                        "Natural preserves laughs and expressive sounds; Strong suppresses aggressively for noisy rooms.",
-                    ),
-                    picker,
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-    }
-
-    (!rows.is_empty()).then(|| section(Some(title), rows, cx))
+    let card = match side {
+        Side::Output => card,
+        Side::Input => card.row(noise_suppression(cx)),
+    };
+    Some(card.into_any_element())
 }
 
-fn device_field(
+fn noise_suppression(cx: &App) -> SettingRow {
+    let picker = Segmented::new(
+        "settings-noise-suppression",
+        NoiseSuppression::ALL.map(|mode| (mode, mode.label())),
+        AppSettings::get(cx).audio.noise_suppression,
+    )
+    .on_select(|mode, _, cx| {
+        AppSettings::update(cx, |settings| settings.audio.noise_suppression = mode);
+    });
+    SettingRow::new("Noise suppression", picker).description(
+        "Natural preserves laughs and expressive sounds; Strong suppresses aggressively for noisy rooms.",
+    )
+}
+
+fn device_select(
     side: Side,
-    label: &SharedString,
+    label: SharedString,
     devices: &Entity<AudioDevices>,
     cx: &App,
-) -> impl IntoElement + use<> {
-    let connected = side.connected(devices.read(cx));
+) -> Select<Option<String>> {
     let chosen = side.settings(cx).device.clone();
-    let reset = reset_button(
-        SharedString::from(format!("{}-device-reset", side.key())),
-        chosen.is_some(),
-        cx,
-        move |_, cx| side.update(cx, |settings| settings.device = None),
-    );
-    let dropdown = device_dropdown(side, label, connected, chosen);
+    let options = choices(side.connected(devices.read(cx)), chosen.as_deref());
     let devices = devices.clone();
-    let refresh_btn = field_button(
+    let refresh = IconButton::new(
         SharedString::from(format!("{}-refresh", side.key())),
         IconName::RefreshCw,
-        cx,
+        "Refresh devices",
     )
-    .tip("Refresh devices")
     .on_click(move |_, _, cx| devices.update(cx, |_, cx| refresh(cx)));
-
-    h_flex().items_center().gap(px(8.)).children(reset).child(
-        field(cx)
-            .child(field_slot().child(dropdown))
-            .child(refresh_btn),
+    Select::new(
+        SharedString::from(format!("{}-device", side.key())),
+        label,
+        options,
+        chosen,
     )
-}
-
-fn device_dropdown(
-    side: Side,
-    label: &SharedString,
-    connected: &[String],
-    chosen: Option<String>,
-) -> impl IntoElement + use<> {
-    let choices = choices(connected, chosen.as_deref());
-    let current = choices
-        .iter()
-        .find(|(device, _)| *device == chosen)
-        .map(|(_, name)| name.clone())
-        .unwrap_or_default();
-    let id = SharedString::from(format!("{}-device", side.key()));
-    dropdown(id, current.clone())
-        .accessibility_label(format!("{label}: {current}"))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let menu = choices.iter().fold(menu, |menu, (device, name)| {
-                let item = PopupMenuItem::new(name.clone()).checked(*device == chosen);
-                let device = device.clone();
-                menu.item(item.on_click(move |_, _, cx| {
-                    side.update(cx, |settings| settings.device = device.clone());
-                }))
-            });
-            menu.scrollable(true)
-        })
+    .trailing(refresh)
+    .on_select(move |device, _, cx| side.update(cx, |settings| settings.device = device))
 }
 
 fn choices(connected: &[String], chosen: Option<&str>) -> Vec<(Option<String>, SharedString)> {

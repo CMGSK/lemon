@@ -13,10 +13,12 @@ use crate::settings::AppSettings;
 use crate::widgets::ClickHandler;
 use lemon_components::avatar::avatar_tint;
 use lemon_components::avatar::{UserAvatar, corner};
+use lemon_components::badge::Badge;
+use lemon_components::button::Button;
 use lemon_components::text::EmojiText;
 use lemon_components::window::WindowFocus;
+use lemon_theme::motion;
 use lemon_theme::tokens::{Radius, Tokens};
-use lemon_theme::{controls::button, motion};
 use lemon_voice::ParticipantIdentity;
 
 pub const ASPECT_RATIO: f32 = 16. / 9.;
@@ -333,8 +335,8 @@ impl RenderOnce for VoiceMemberCard {
                 card.when_some(self.preview, |card, preview| {
                     card.children(backdrop(preview, stream.scrim(), card_r))
                 })
-                .child(live_badge(cx))
-                .child(stream.action(ink, cx))
+                .child(div().absolute().top_2().right_2().child(Badge::live()))
+                .child(stream.action(ink))
             }
             None => card.child(avatar(&author, self.speaking, ring, cx)),
         };
@@ -351,16 +353,13 @@ impl Stream {
         }
     }
 
-    fn action(self, ink: Hsla, cx: &App) -> AnyElement {
+    fn action(self, ink: Hsla) -> AnyElement {
         match self {
-            Stream::Theirs(on_watch) => {
-                button::primary_with_icon("watch-stream", IconName::ScreenShare, "Watch stream", cx)
-                    .h(px(32.))
-                    .px(px(12.))
-                    .text_size(px(13.))
-                    .on_click(on_watch)
-                    .into_any_element()
-            }
+            Stream::Theirs(on_watch) => Button::new("watch-stream", "Watch stream")
+                .icon(IconName::ScreenShare)
+                .primary()
+                .on_click(on_watch)
+                .into_any_element(),
             Stream::Ours { paused: false } => Empty.into_any_element(),
             Stream::Ours { paused: true } => paused_notice(ink).into_any_element(),
         }
@@ -383,27 +382,6 @@ fn backdrop(preview: Arc<RenderImage>, scrim: f32, radius: Pixels) -> [AnyElemen
             .bg(black().opacity(scrim))
             .into_any_element(),
     ]
-}
-
-fn live_badge(cx: &App) -> Div {
-    let t = Tokens::get(cx);
-    div()
-        .absolute()
-        .top_2()
-        .right_2()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(18.))
-        .px(px(7.))
-        .rounded_full()
-        .bg(t.danger)
-        .text_color(white())
-        .text_size(px(10.5))
-        .line_height(px(12.))
-        .font_weight(FontWeight::BOLD)
-        .whitespace_nowrap()
-        .child("LIVE")
 }
 
 fn paused_notice(ink: Hsla) -> Div {

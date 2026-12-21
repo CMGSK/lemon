@@ -20,12 +20,13 @@ use crate::widgets::presence_avatar::presence_dot;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, GuildRole, Profile, ProfileMember};
 use lemon_components::avatar::{AvatarSource, UserAvatar, corner};
+use lemon_components::button::IconButton;
 use lemon_components::markup::inline;
 use lemon_components::overlay::{OverlayCloseRequested, close_on_escape};
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_components::text::EmojiText;
 use lemon_state::Presence;
-use lemon_theme::surface::{Tip as _, icon_button, raised};
+use lemon_theme::surface::raised;
 use lemon_theme::tokens::{Radius, Tokens};
 
 const WIDTH: f32 = 300.;
@@ -406,12 +407,18 @@ impl Render for ProfileCard {
                 MainView::message_action(&self.user.id, cx),
                 |card, message| {
                     card.child(
-                        icon_button("profile-message", IconName::MessageCircle, cx)
+                        div()
                             .absolute()
                             .top(px(BANNER_HEIGHT + 8.))
                             .right(px(12.))
-                            .tip("Message")
-                            .on_click(message),
+                            .child(
+                                IconButton::new(
+                                    "profile-message",
+                                    IconName::MessageCircle,
+                                    "Message",
+                                )
+                                .on_click(message),
+                            ),
                     )
                 },
             )

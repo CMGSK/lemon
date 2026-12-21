@@ -1,13 +1,11 @@
-use gpui_kit::component::{
-    Sizable as _, h_flex,
-    input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
-use super::layout::{dropdown, field, field_slot, matches_query, reset_button, row, section};
+use super::layout::{field_slot, matches_query};
 use crate::chat::link_rewrite::{Replacement, Site};
 use crate::settings::AppSettings;
+use lemon_components::card::{Card, SettingRow};
+use lemon_components::field::{Select, TextField};
 
 const OFF: &str = "off";
 const RANDOM: &str = "random";
@@ -25,105 +23,63 @@ fn site_section(site: Site, query: &str, window: &mut Window, cx: &mut App) -> O
         return None;
     }
     let current = replacement(site, cx).clone();
-    let mut rows = vec![
-        row(
+    let mut card = Card::new().title(site.name()).row(
+        SettingRow::new(
             "Replace links with",
-            Some("Send matching links through an embed-friendly host."),
-            choice_control(site, &current, cx),
-            cx,
+            field_slot(site_select(site, &current)),
         )
-        .into_any_element(),
-    ];
-
+        .description("Send matching links through an embed-friendly host.")
+        .reset(
+            SharedString::from(format!("links-{}-reset", site.name())),
+            current != Replacement::Off,
+            move |_, cx| set(site, Replacement::Off, cx),
+        ),
+    );
     if let Replacement::Custom(host) = &current {
-        rows.push(
-            row(
+        card = card.row(
+            SettingRow::new(
                 "Custom domain",
-                Some("The host that takes the place of the site's own."),
-                custom_input(site, host, window, cx),
-                cx,
+                field_slot(custom_field(site, host, window, cx)),
             )
-            .into_any_element(),
+            .description("The host that takes the place of the site's own."),
         );
     }
-
-    Some(section(Some(site.name()), rows, cx))
+    Some(card.into_any_element())
 }
 
-fn choice_control(site: Site, current: &Replacement, cx: &App) -> impl IntoElement + use<> {
-    let current_key: SharedString = match current {
+fn site_select(site: Site, current: &Replacement) -> Select<SharedString> {
+    let selected: SharedString = match current {
         Replacement::Off => OFF.into(),
         Replacement::Preset(host) => host.clone().into(),
         Replacement::Random => RANDOM.into(),
         Replacement::Custom(_) => CUSTOM.into(),
     };
-    let options: Vec<(SharedString, SharedString)> =
-        std::iter::once((SharedString::from(OFF), SharedString::from("Don't replace")))
-            .chain(
-                site.presets()
-                    .iter()
-                    .map(|&host| (SharedString::from(host), SharedString::from(host))),
-            )
-            .chain([
-                (SharedString::from(RANDOM), SharedString::from("Random")),
-                (
-                    SharedString::from(CUSTOM),
-                    SharedString::from("Custom domain"),
-                ),
-            ])
-            .collect();
-
-    let current_label = options
-        .iter()
-        .find(|(key, _)| *key == current_key)
-        .map(|(_, label)| label.clone())
-        .unwrap_or_else(|| "Don't replace".into());
-
-    let reset = reset_button(
-        SharedString::from(format!("links-{}-reset", site.name())),
-        *current != Replacement::Off,
-        cx,
-        move |_, cx| set(site, Replacement::Off, cx),
-    );
-
-    let id = SharedString::from(format!("links-{}", site.name()));
-    let menu = dropdown(id, current_label).dropdown_menu_with_anchor(
-        Anchor::TopRight,
-        move |menu, _, _| {
-            options.iter().fold(menu, |menu, (key, label)| {
-                let checked = *key == current_key;
-                let key = key.clone();
-                menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
-                    move |_, _, cx| {
-                        let chosen = match key.as_ref() {
-                            OFF => Replacement::Off,
-                            RANDOM => Replacement::Random,
-                            CUSTOM => match replacement(site, cx) {
-                                custom @ Replacement::Custom(_) => custom.clone(),
-                                _ => Replacement::Custom(String::new()),
-                            },
-                            host => Replacement::Preset(host.to_owned()),
-                        };
-                        set(site, chosen, cx);
-                    },
-                ))
-            })
-        },
-    );
-
-    h_flex()
-        .items_center()
-        .gap(px(8.))
-        .children(reset)
-        .child(field(cx).child(field_slot().child(menu)))
+    let presets = site.presets().iter().map(|&host| (host, host));
+    let options = std::iter::once((OFF, "Don't replace"))
+        .chain(presets)
+        .chain([(RANDOM, "Random"), (CUSTOM, "Custom domain")])
+        .map(|(key, label)| (SharedString::from(key), label));
+    Select::new(
+        SharedString::from(format!("links-{}", site.name())),
+        format!("Replace {} links with", site.name()),
+        options,
+        selected,
+    )
+    .on_select(move |key, _, cx| {
+        let chosen = match key.as_ref() {
+            OFF => Replacement::Off,
+            RANDOM => Replacement::Random,
+            CUSTOM => match replacement(site, cx) {
+                custom @ Replacement::Custom(_) => custom.clone(),
+                _ => Replacement::Custom(String::new()),
+            },
+            host => Replacement::Preset(host.to_owned()),
+        };
+        set(site, chosen, cx);
+    })
 }
 
-fn custom_input(
-    site: Site,
-    host: &str,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
+fn custom_field(site: Site, host: &str, window: &mut Window, cx: &mut App) -> TextField {
     let key = SharedString::from(format!("links-custom-{}", site.name()));
     let initial = host.to_owned();
     let state = window.use_keyed_state(key, cx, |window, cx| {
@@ -149,7 +105,7 @@ fn custom_input(
         let value = host.to_owned();
         input.update(cx, |input, cx| input.set_value(value, window, cx));
     }
-    field(cx).child(field_slot().child(Input::new(&input).appearance(false).small()))
+    TextField::new(&input).label("Custom domain")
 }
 
 fn replacement(site: Site, cx: &App) -> &Replacement {

@@ -17,10 +17,11 @@ use crate::widgets::presence_avatar::PresenceAvatar;
 use fluxer_client::Session;
 use fluxer_model::{ChannelId, GuildId, MemberListUpdate, MemberRange, UserId};
 use lemon_components::avatar::corner;
+use lemon_components::button::Button;
+use lemon_components::feedback::Note;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_components::text::EmojiText;
 use lemon_state::Presence;
-use lemon_theme::controls::button;
 use lemon_theme::tokens::{Radius, Tokens};
 
 const ROW_HEIGHT: f32 = 44.;
@@ -342,20 +343,13 @@ impl Render for MemberListView {
         v_flex()
             .size_full()
             .children(timed_out.then(|| {
-                h_flex()
-                    .flex_none()
-                    .px(px(16.))
-                    .gap_2()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Member list unavailable")
-                    .child(
-                        button::raised("retry-members", "Retry", cx)
-                            .h(px(24.))
-                            .px(px(9.))
-                            .text_size(px(11.5))
+                div().flex_none().px(px(16.)).child(
+                    Note::new("Member list unavailable").action(
+                        Button::new("retry-members", "Retry")
+                            .small()
                             .on_click(cx.listener(|this, _, _, cx| this.request_ranges(true, cx))),
-                    )
+                    ),
+                )
             }))
             .child(body)
     }

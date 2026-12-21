@@ -1,19 +1,20 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{EmojiPage, RowEdit};
-use crate::settings::overlay::layout::{field, section};
 use fluxer_model::GuildEmoji;
 use lemon_components::avatar::UserAvatar;
-use lemon_theme::controls::button;
-use lemon_theme::surface::{Tip as _, icon_button};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_components::badge::Badge;
+use lemon_components::button::{Button, IconButton};
+use lemon_components::card::{Card, SettingRow, card_row};
+use lemon_components::control::Tone;
+use lemon_components::feedback::{EmptyState, Loading, Note, Notice};
+use lemon_components::field::TextField;
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 pub(super) fn card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyElement {
-    let t = Tokens::get(cx);
     let query = page.filter.read(cx).value().trim().to_ascii_lowercase();
     let guild = page.guild.read(cx);
     let total = guild.emojis.len();
@@ -25,82 +26,43 @@ pub(super) fn card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyElement 
         .collect();
     let (error, loading) = (guild.error.clone(), guild.is_loading());
 
-    let head = h_flex()
-        .px(px(18.))
-        .py(px(12.))
-        .gap(px(12.))
-        .items_center()
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(14.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.ink)
-                .child(format!("{total} emoji")),
+    let head = SettingRow::new(
+        format!("{total} emoji"),
+        div()
+            .w(px(240.))
+            .child(TextField::search(&page.filter).label("Filter emoji")),
+    );
+    let state = if let Some(error) = error {
+        let retry = Button::new("emoji-reload", "Retry")
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| {
+                let session = this.session.clone();
+                this.guild
+                    .update(cx, |guild, cx| guild.reload(session, window, cx));
+            }));
+        Some(
+            card_row()
+                .child(Notice::error(error).action(retry))
+                .into_any_element(),
         )
-        .child(
-            field(cx)
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(13.))
-                        .text_color(t.ink_faint)
-                        .ml(px(6.))
-                        .flex_none(),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&page.filter).appearance(false).small()),
-                ),
-        );
-
-    let mut rows = vec![head.into_any_element()];
-    if let Some(error) = error {
-        rows.push(
-            h_flex()
-                .px(px(18.))
-                .py(px(14.))
-                .gap(px(12.))
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(13.))
-                        .text_color(t.danger)
-                        .child(error),
-                )
-                .child(
-                    button::raised("emoji-reload", "Retry", cx).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            let session = this.session.clone();
-                            this.guild
-                                .update(cx, |guild, cx| guild.reload(session, window, cx));
-                        },
-                    )),
-                )
+    } else if !shown.is_empty() {
+        None
+    } else if loading && total == 0 {
+        Some(Loading::new().label("Loading emoji…").into_any_element())
+    } else if total == 0 {
+        Some(
+            EmptyState::new("No emoji yet. Upload some or import them from 7TV.")
                 .into_any_element(),
-        );
-    } else if shown.is_empty() {
-        let status = if loading && total == 0 {
-            "Loading emoji…"
-        } else if total == 0 {
-            "No emoji yet. Upload some or import them from 7TV."
-        } else {
-            "No emoji match your search."
-        };
-        rows.push(
-            div()
-                .px(px(18.))
-                .py(px(22.))
-                .text_size(px(13.))
-                .text_color(t.ink_muted)
-                .child(status)
-                .into_any_element(),
-        );
-    }
-    rows.extend(shown.iter().map(|emoji| row(page, emoji, cx)));
-    section(Some("Community emoji"), rows, cx)
+        )
+    } else {
+        Some(EmptyState::new("No emoji match your search.").into_any_element())
+    };
+    Card::new()
+        .title("Community emoji")
+        .row(head)
+        .rows(state)
+        .rows(shown.iter().map(|emoji| row(page, emoji, cx)))
+        .into_any_element()
 }
 
 fn row(page: &EmojiPage, emoji: &GuildEmoji, cx: &mut Context<EmojiPage>) -> AnyElement {
@@ -108,7 +70,6 @@ fn row(page: &EmojiPage, emoji: &GuildEmoji, cx: &mut Context<EmojiPage>) -> Any
     let media = page.session.media();
     let editing = page.row_edit.as_ref().filter(|edit| edit.id() == emoji.id);
     let busy = page.row_request.is_some();
-    let danger = t.danger;
     let group = SharedString::from(format!("emoji-row-{}", emoji.id));
     let image = div()
         .size(px(40.))
@@ -124,14 +85,14 @@ fn row(page: &EmojiPage, emoji: &GuildEmoji, cx: &mut Context<EmojiPage>) -> Any
                 .object_fit(ObjectFit::Contain),
         );
 
-    let editor = |what: AnyElement, act: Stateful<Div>, cx: &Context<EmojiPage>| {
+    let editor = |what: AnyElement, act: Button, cx: &Context<EmojiPage>| {
         h_flex()
             .flex_1()
             .min_w_0()
             .gap(px(8.))
-            .child(what)
+            .child(div().flex_1().min_w_0().child(what))
             .child(
-                button::raised("emoji-row-cancel", "Cancel", cx)
+                Button::new("emoji-row-cancel", "Cancel")
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_row(cx))),
             )
             .child(act)
@@ -139,40 +100,24 @@ fn row(page: &EmojiPage, emoji: &GuildEmoji, cx: &mut Context<EmojiPage>) -> Any
     };
     let body = match editing {
         Some(RowEdit::Rename { name, .. }) => {
-            let input = field(cx).flex_1().child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .px(px(4.))
-                    .child(Input::new(name).appearance(false).small()),
-            );
-            let save = if busy {
-                button::primary_busy("emoji-rename-save", "Saving", cx)
-            } else {
-                button::primary("emoji-rename-save", "Save", cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.save_rename(window, cx)))
-            };
+            let save = Button::new("emoji-rename-save", "Save")
+                .primary()
+                .busy(busy)
+                .on_click(cx.listener(|this, _, window, cx| this.save_rename(window, cx)));
+            let input = TextField::new(name).label("Emoji name");
             editor(input.into_any_element(), save, cx)
         }
         Some(RowEdit::Remove { .. }) => {
             let question = div()
-                .flex_1()
-                .min_w_0()
                 .truncate()
-                .text_size(px(13.5))
+                .text_size(TextSize::Label)
                 .text_color(t.ink)
                 .child(format!("Remove :{}: for everyone?", emoji.name));
-            let label = if busy { "Removing…" } else { "Remove" };
-            let remove = button::tinted_with_icon(
-                "emoji-remove-confirm",
-                IconName::Trash,
-                label,
-                danger,
-                cx,
-            )
-            .when(!busy, |button| {
-                button.on_click(cx.listener(|this, _, window, cx| this.confirm_remove(window, cx)))
-            });
+            let remove = Button::new("emoji-remove-confirm", "Remove")
+                .icon(IconName::Trash)
+                .danger()
+                .busy(busy)
+                .on_click(cx.listener(|this, _, window, cx| this.confirm_remove(window, cx)));
             editor(question.into_any_element(), remove, cx)
         }
         None => idle(page, emoji, &group, cx),
@@ -191,13 +136,11 @@ fn row(page: &EmojiPage, emoji: &GuildEmoji, cx: &mut Context<EmojiPage>) -> Any
                 .child(image)
                 .child(body),
         )
-        .children(editing.and(page.row_error.clone()).map(|error| {
-            div()
-                .pl(px(54.))
-                .text_size(px(12.))
-                .text_color(danger)
-                .child(error)
-        }))
+        .children(
+            editing
+                .and(page.row_error.clone())
+                .map(|error| div().pl(px(54.)).child(Note::error(error))),
+        )
         .into_any_element()
 }
 
@@ -230,26 +173,25 @@ fn idle(
         h_flex()
             .flex_none()
             .gap(px(2.))
-            .opacity(0.)
-            .group_hover(group.clone(), |actions| actions.opacity(1.))
             .child(
-                icon_button(
+                IconButton::new(
                     SharedString::from(format!("emoji-rename-{}", emoji.id)),
                     IconName::Pencil,
-                    cx,
+                    "Rename",
                 )
-                .tip("Rename")
+                .reveal_with(group.clone())
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.start_rename(&rename, window, cx)),
                 ),
             )
             .child(
-                icon_button(
+                IconButton::new(
                     SharedString::from(format!("emoji-remove-{}", emoji.id)),
                     IconName::Trash,
-                    cx,
+                    "Remove",
                 )
-                .tip("Remove")
+                .tone(Tone::Danger)
+                .reveal_with(group.clone())
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_remove(&remove, cx))),
             )
     });
@@ -270,27 +212,18 @@ fn idle(
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(14.))
+                                .text_size(TextSize::Label)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(t.ink)
                                 .child(format!(":{}:", emoji.name)),
                         )
-                        .when(emoji.animated, |name| {
-                            name.child(
-                                div()
-                                    .px(px(5.))
-                                    .rounded(t.radius(Radius::Chip))
-                                    .bg(t.hover)
-                                    .text_size(px(10.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.ink_faint)
-                                    .child("GIF"),
-                            )
-                        }),
+                        .when(emoji.animated, |name| name.child(Badge::new("GIF"))),
                 )
-                .children(
-                    uploader.map(|uploader| uploader.text_size(px(12.)).text_color(t.ink_muted)),
-                ),
+                .children(uploader.map(|uploader| {
+                    uploader
+                        .text_size(TextSize::Caption)
+                        .text_color(t.ink_muted)
+                })),
         )
         .children(actions)
         .into_any_element()

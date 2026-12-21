@@ -8,7 +8,6 @@ mod open_vsx;
 mod profile;
 mod profile_preview;
 mod screen_share;
-mod slider_field;
 mod theme_families;
 mod theme_importer;
 mod theme_picker;
@@ -18,8 +17,8 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, Sizable as _, h_flex,
-    input::{Input, InputEvent, InputState},
+    Icon, h_flex,
+    input::{InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -31,6 +30,9 @@ use crate::prefetch;
 use crate::settings::AppSettings;
 pub(crate) use door::SettingsDoor;
 use lemon_components::avatar::UserAvatar;
+use lemon_components::feedback::EmptyState;
+use lemon_components::field::TextField;
+use lemon_components::nav::NavItem;
 use lemon_components::overlay::{Entrance, OverlayCloseRequested};
 use lemon_theme::motion;
 use lemon_theme::motion::Glide;
@@ -227,7 +229,7 @@ impl SettingsOverlay {
     ) -> Vec<AnyElement> {
         match page {
             Page::Profile => profile::sections(&self.user, &self.own, query, cx),
-            Page::Appearance => appearance::sections(query, &self.theme_picker, window, cx),
+            Page::Appearance => appearance::sections(query, &self.theme_picker, cx),
             Page::Voice => voice::sections(query, &self.mic_test, window, cx),
             Page::ScreenShare => screen_share::sections(query, window, cx),
             Page::Links => links::sections(query, window, cx),
@@ -284,52 +286,22 @@ impl SettingsOverlay {
 
     fn render_sidebar(&self, query: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let faint = t.ink_faint;
         let hairline = t.hairline;
         let ctrl_r = t.radius(Radius::Control);
         let back = layout::back_to_chats(cx);
 
-        let search_box = h_flex()
-            .h(px(32.))
-            .px(px(10.))
-            .gap(px(6.))
-            .rounded(ctrl_r)
-            .bg(if t.is_dark() {
-                t.ink.opacity(0.04)
-            } else {
-                t.raised
-            })
-            .shadow(vec![t.edge()])
-            .child(
-                Icon::new(IconName::Search)
-                    .size(px(13.))
-                    .text_color(faint)
-                    .flex_none(),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.search).appearance(false).small()),
-            );
-
         let glide = Glide::new();
         let nav_item = |page: Page, cx: &mut Context<Self>| {
-            layout::nav_item(
-                ("settings-nav", page as usize),
-                page.icon(),
-                page.title(),
-                query.is_empty() && self.page == page,
-                &glide,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.select(page, window, cx)))
-            .into_any_element()
+            let active = query.is_empty() && self.page == page;
+            NavItem::new(("settings-nav", page as usize), page.icon(), page.title())
+                .active(active.then(|| glide.clone()))
+                .on_click(cx.listener(move |this, _, window, cx| this.select(page, window, cx)))
+                .into_any_element()
         };
 
         let items = vec![
             self.profile_item(query, &glide, cx),
-            layout::nav_heading("App Settings", cx).into_any_element(),
+            layout::nav_heading("App settings", cx).into_any_element(),
             nav_item(Page::Appearance, cx),
             nav_item(Page::Voice, cx),
             nav_item(Page::ScreenShare, cx),
@@ -348,7 +320,7 @@ impl SettingsOverlay {
 
         layout::sidebar()
             .child(back)
-            .child(search_box)
+            .child(TextField::search(&self.search))
             .child(div().flex_1().min_h_0().child(nav))
             .child(div().h(px(1.)).mx(px(10.)).bg(hairline))
             .child(self.sign_out.clone())
@@ -366,8 +338,7 @@ impl SettingsOverlay {
             ElementId::from("settings-search")
         };
         let shown = motion::presence(key, true, motion::STANDARD, window, cx).unwrap_or(1.);
-        let t = Tokens::get(cx);
-        let (ink, muted) = (t.ink, t.ink_muted);
+        let ink = Tokens::get(cx).ink;
 
         let body: Vec<AnyElement> = if query.is_empty() {
             let header = layout::page_header(self.page.title(), self.page.subtitle(), cx);
@@ -396,14 +367,7 @@ impl SettingsOverlay {
                 }
             }
             if !found {
-                items.push(
-                    div()
-                        .py(px(24.))
-                        .text_size(px(13.5))
-                        .text_color(muted)
-                        .child("No settings match your search.")
-                        .into_any_element(),
-                );
+                items.push(EmptyState::new("No settings match your search.").into_any_element());
             }
             items
         };

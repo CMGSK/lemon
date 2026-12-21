@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 pub mod hue;
 mod import;
 mod lemon;
+mod scale;
 
 pub use import::{extract_themes_from_vsix, import_theme_file, parse_json_themes};
+pub use scale::{ControlSize, TextSize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

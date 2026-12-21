@@ -1,113 +1,44 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, spinner::Spinner, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{EmojiPage, Source};
 use crate::emoji::seven_tv::{Emote, Sort};
-use crate::settings::overlay::layout::section;
+use lemon_components::button::Button;
+use lemon_components::card::{Card, card_row};
+use lemon_components::choice::Segmented;
+use lemon_components::control::focusable;
+use lemon_components::dropzone::Dropzone;
+use lemon_components::feedback::Note;
+use lemon_components::field::TextField;
+use lemon_components::meter::Meter;
 use lemon_components::picture;
-use lemon_theme::controls::button;
-use lemon_theme::controls::segmented;
 use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 const TILE: Pixels = px(76.);
 
 pub(super) fn upload_card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyElement {
-    let t = Tokens::get(cx);
-    let (accent, hairline, ink, muted) = (t.accent, t.hairline, t.ink, t.ink_muted);
     let kb = page.limits.max_bytes / 1024;
-    let dropzone = v_flex()
-        .id("emoji-dropzone")
-        .m(px(14.))
-        .py(px(22.))
-        .px(px(18.))
-        .gap(px(10.))
-        .items_center()
-        .rounded(t.radius(Radius::Control))
-        .border_1()
-        .border_dashed()
-        .border_color(hairline)
-        .bg(t.well.opacity(0.5))
-        .drag_over::<ExternalPaths>(move |style, _, _, _| {
-            style.border_color(accent).bg(accent.opacity(0.08))
-        })
-        .child(
-            div()
-                .size(px(40.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(t.radius(Radius::Control))
-                .bg(t.accent_wash)
-                .child(
-                    Icon::new(IconName::Upload)
-                        .size(px(18.))
-                        .text_color(t.accent_text),
-                ),
-        )
-        .child(
-            v_flex()
-                .items_center()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(ink)
-                        .child("Drop images here"),
-                )
-                .child(div().text_size(px(12.5)).text_color(muted).child(format!(
-                    "PNG, JPEG, GIF or WebP under {kb} KB. Stills are scaled to 128 × 128."
-                ))),
-        )
-        .child(if page.picking.is_some() {
-            button::primary_busy("emoji-choose", "Choose files", cx)
-        } else {
-            button::primary_with_icon("emoji-choose", IconName::Image, "Choose files", cx)
-                .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)))
-        });
-
+    let dropzone = Dropzone::new(
+        "emoji-dropzone",
+        "Drop images here",
+        format!("PNG, JPEG, GIF or WebP under {kb} KB. Stills are scaled to 128 × 128."),
+        Button::new("emoji-choose", "Choose files")
+            .icon(IconName::Image)
+            .primary()
+            .busy(page.picking.is_some())
+            .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx))),
+    );
     let used = page.guild.read(cx).emojis.len();
-    let slots = page.limits.slots.max(1);
-    let fill = (used as f32 / slots as f32).clamp(0., 1.);
-    let meter = v_flex()
-        .px(px(18.))
-        .py(px(14.))
-        .gap(px(8.))
-        .child(
-            h_flex()
-                .justify_between()
-                .text_size(px(13.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(ink)
-                        .child("Emoji slots"),
-                )
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child(format!("{used} of {} used", page.limits.slots)),
-                ),
-        )
-        .child(
-            div().w_full().h(px(5.)).rounded_full().bg(t.well).child(
-                div()
-                    .h_full()
-                    .w(relative(fill))
-                    .rounded_full()
-                    .bg(if fill >= 1. { t.danger } else { accent }),
-            ),
-        );
-
-    let mut rows = vec![dropzone.into_any_element(), meter.into_any_element()];
-    if let Some(notice) = &page.upload_notice {
-        rows.push(notice_line(notice.clone(), muted).into_any_element());
-    }
-    section(Some("Upload"), rows, cx)
+    let notice = page.upload_notice.clone().map(notice_row);
+    Card::new()
+        .title("Upload")
+        .row(card_row().child(dropzone))
+        .row(card_row().child(Meter::new("Emoji slots", used, page.limits.slots)))
+        .rows(notice)
+        .into_any_element()
 }
 
 pub(super) fn seven_tv_card(
@@ -122,61 +53,38 @@ pub(super) fn seven_tv_card(
         .map(|(index, emote)| emote_image(emote, ("seven-tv-emote", index).into(), window, cx))
         .collect();
     let t = Tokens::get(cx);
-    let searching = page.searching.is_some();
-    let bar = h_flex()
-        .px(px(14.))
-        .py(px(12.))
-        .gap(px(8.))
-        .items_center()
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .h(px(32.))
-                .px(px(10.))
-                .gap(px(6.))
-                .items_center()
-                .rounded(t.radius(Radius::Control))
-                .bg(t.well)
-                .shadow(vec![t.edge()])
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(13.))
-                        .text_color(t.ink_faint)
-                        .flex_none(),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&page.search).appearance(false).small()),
-                )
-                .when(searching, |bar| {
-                    bar.child(Spinner::new().small().color(t.ink_faint))
-                }),
-        )
-        .child({
-            let handle = cx.entity().downgrade();
-            segmented(
-                "seven-tv-sort",
-                [(Sort::Top, "Top"), (Sort::Trending, "Trending")],
-                page.sort,
+    let handle = cx.entity().downgrade();
+    let sort = Segmented::new(
+        "seven-tv-sort",
+        [(Sort::Top, "Top"), (Sort::Trending, "Trending")],
+        page.sort,
+    )
+    .on_select(move |sort, window, cx| {
+        handle
+            .update(cx, |page, cx| page.set_sort(sort, window, cx))
+            .ok();
+    });
+    let bar = card_row().child(
+        h_flex()
+            .w_full()
+            .gap(px(8.))
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(TextField::search(&page.search).label("Search 7TV")),
             )
-            .build(cx, move |sort, window, cx| {
-                handle
-                    .update(cx, |page, cx| page.set_sort(sort, window, cx))
-                    .ok();
-            })
-        })
-        .child(
-            button::raised("seven-tv-search", "Search", cx)
-                .on_click(cx.listener(|this, _, window, cx| this.search_seven_tv(window, cx))),
-        );
+            .child(sort)
+            .child(
+                Button::new("seven-tv-search", "Search")
+                    .busy(page.searching.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| this.search_seven_tv(window, cx))),
+            ),
+    );
 
     let mut rows = vec![bar.into_any_element()];
-    if let Some(notice) = &page.search_notice {
-        rows.push(notice_line(notice.clone(), t.ink_muted).into_any_element());
-    }
+    rows.extend(page.search_notice.clone().map(notice_row));
     if !page.found.is_empty() {
         let tiles = page
             .found
@@ -186,8 +94,10 @@ pub(super) fn seven_tv_card(
             .map(|(index, (emote, image))| {
                 let drafted = page.drafted(&Source::SevenTv(emote.clone()));
                 let choice = emote.clone();
-                v_flex()
+                let tile = v_flex()
                     .id(("seven-tv-emote", index))
+                    .role(Role::Button)
+                    .aria_label(emote.name.clone())
                     .w(TILE)
                     .p(px(6.))
                     .gap(px(5.))
@@ -217,7 +127,7 @@ pub(super) fn seven_tv_card(
                             .w_full()
                             .truncate()
                             .text_center()
-                            .text_size(px(11.5))
+                            .text_size(TextSize::Caption)
                             .text_color(t.ink_muted)
                             .child(emote.name.clone()),
                     )
@@ -225,42 +135,32 @@ pub(super) fn seven_tv_card(
                         h_flex()
                             .gap(px(3.))
                             .items_center()
-                            .text_size(px(10.5))
+                            .text_size(TextSize::Micro)
                             .text_color(t.ink_faint)
                             .child(Icon::new(IconName::Users).size(px(10.)))
                             .child(short_count(emote.channels())),
-                    )
-                    .into_any_element()
+                    );
+                focusable(tile, Vec::new(), t.accent_text).into_any_element()
             });
         let count = page.found.len();
         rows.push(
-            v_flex()
-                .px(px(14.))
-                .py(px(12.))
+            card_row()
                 .gap(px(10.))
                 .child(
                     h_flex()
                         .justify_between()
                         .items_center()
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(t.ink_muted)
-                                .child(format!("{count} found. Click an emote to add it.")),
-                        )
+                        .child(Note::new(format!(
+                            "{count} found. Click an emote to add it."
+                        )))
                         .when(count > 1, |head| {
                             head.child(
-                                button::raised_with_icon(
-                                    "seven-tv-add-all",
-                                    IconName::Plus,
-                                    format!("Add all {count}"),
-                                    cx,
-                                )
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| {
+                                Button::new("seven-tv-add-all", format!("Add all {count}"))
+                                    .icon(IconName::Plus)
+                                    .small()
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.add_all_found(window, cx)
-                                    }),
-                                ),
+                                    })),
                             )
                         }),
                 )
@@ -268,16 +168,14 @@ pub(super) fn seven_tv_card(
                 .into_any_element(),
         );
     }
-    section(Some("Import from 7TV"), rows, cx)
+    Card::new()
+        .title("Import from 7TV")
+        .rows(rows)
+        .into_any_element()
 }
 
-pub(super) fn notice_line(text: String, color: Hsla) -> Div {
-    div()
-        .px(px(18.))
-        .py(px(10.))
-        .text_size(px(12.5))
-        .text_color(color)
-        .child(text)
+pub(super) fn notice_row(text: String) -> AnyElement {
+    card_row().child(Note::new(text)).into_any_element()
 }
 
 pub(super) fn emote_image(

@@ -1,6 +1,6 @@
 [package]
 name = "lemon-theme"
-description = "Lemon's look: design tokens, the glass surfaces and controls drawn on them, fonts, and theme import."
+description = "Lemon's look: design tokens, the glass surfaces drawn with them, fonts, and theme import."
 version.workspace = true
 edition.workspace = true
 publish = false

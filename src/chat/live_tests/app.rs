@@ -59,7 +59,7 @@ pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Res
             emoji::init(cx);
             crate::settings::AppSettings::init(cx);
             let window_task = open_window(WindowOptions::default(), cx, move |window, cx| {
-                let sign_out = cx.new(|cx| SignOutButton::new(cx));
+                let sign_out = cx.new(|_| SignOutButton::default());
                 cx.new(|cx| MainView::new(&auth, sign_out, window, cx))
             });
             cx.spawn(async move |cx| {

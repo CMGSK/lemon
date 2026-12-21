@@ -2,18 +2,17 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
-use crate::call::VoiceSwitches;
 use crate::call::mute_button::MuteButton;
+use crate::call::{VoiceSwitches, voice_buttons};
 use crate::chat::Author;
 use crate::context_menu::UserMenu;
 use crate::members::profile_trigger::{ProfileHandler, opens_profile_above};
 use crate::widgets::ClickHandler;
 use crate::widgets::presence_avatar::PresenceAvatar;
+use lemon_components::button::IconButton;
 use lemon_state::Presence;
-use lemon_theme::surface::{Tip as _, icon_button_sized, plain_button_sized, press_guard, toggled};
-use lemon_theme::tokens::{BAR_HEIGHT, Radius, Tokens};
-
-const CONTROL_ICON_SIZE: f32 = 18.;
+use lemon_theme::surface::press_guard;
+use lemon_theme::tokens::{BAR_HEIGHT, Radius, TextSize, Tokens};
 
 #[derive(IntoElement)]
 pub struct UserDock {
@@ -43,19 +42,8 @@ impl UserDock {
 }
 
 impl RenderOnce for UserDock {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let switches = VoiceSwitches::get(cx);
-        let deafened = switches.deafened();
-        let deafen = switch(
-            "deafen",
-            deafened,
-            IconName::HeadphoneOff,
-            IconName::Headphones,
-            window,
-            cx,
-        )
-        .tip(if deafened { "Undeafen" } else { "Deafen" })
-        .on_click(|_, _, cx| VoiceSwitches::toggle_deafen(cx));
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let deafened = VoiceSwitches::get(cx).deafened();
         let t = Tokens::get(cx);
         let status = match self.in_voice {
             true => div()
@@ -97,7 +85,7 @@ impl RenderOnce for UserDock {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(14.5))
+                                .text_size(TextSize::Label)
                                 .line_height(px(21.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.ink)
@@ -106,7 +94,7 @@ impl RenderOnce for UserDock {
                         .child(
                             status
                                 .debug_selector(|| "dock-status".to_owned())
-                                .text_size(px(12.5))
+                                .text_size(TextSize::Body)
                                 .line_height(px(18.)),
                         ),
                 ),
@@ -122,35 +110,12 @@ impl RenderOnce for UserDock {
             .pr(px(6.))
             .child(UserMenu::attach(who, &self.me))
             .child(self.mute)
-            .child(deafen)
+            .child(voice_buttons::deafen(deafened))
             .child(
-                icon_button_sized("open-settings", IconName::Settings, CONTROL_ICON_SIZE, cx)
-                    .tip("Settings")
+                IconButton::new("open-settings", IconName::Settings, "Settings")
                     .on_click(self.on_settings),
             )
     }
-}
-
-pub(crate) fn mute_look(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-    switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx)
-}
-
-fn switch(
-    id: &'static str,
-    off: bool,
-    off_icon: IconName,
-    on_icon: IconName,
-    window: &mut Window,
-    cx: &mut App,
-) -> Stateful<Div> {
-    let danger = Tokens::get(cx).danger;
-    let button = plain_button_sized(
-        id,
-        if off { off_icon } else { on_icon },
-        CONTROL_ICON_SIZE,
-        cx,
-    );
-    toggled(button, id, off, danger, transparent_black(), window, cx)
 }
 
 #[cfg(test)]
@@ -200,7 +165,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| Narrow {
                 in_voice,
-                mute: cx.new(|cx| MuteButton::new(super::mute_look, None, cx)),
+                mute: cx.new(|cx| MuteButton::new(|button| button, None, cx)),
             });
             Root::new(view, window, cx)
         });

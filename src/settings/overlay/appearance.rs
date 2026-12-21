@@ -1,20 +1,15 @@
 use gpui_kit::*;
 
-use super::layout::{matches_query, row, section};
-use super::slider_field::{SliderSpec, slider_field};
+use super::layout::{field_slot, matches_query};
 use super::theme_families::families;
 use super::theme_picker::ThemePicker;
 use crate::settings::{AppSettings, ThemeChoice};
-use lemon_theme::controls::segmented;
-use lemon_theme::controls::toggle_switch;
+use lemon_components::card::{Card, SettingRow};
+use lemon_components::choice::{Segmented, Switch};
+use lemon_components::slider::PercentSlider;
 use lemon_theme::tokens::{AvatarShape, Radius};
 
-pub(super) fn sections(
-    query: &str,
-    picker: &Entity<ThemePicker>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<AnyElement> {
+pub(super) fn sections(query: &str, picker: &Entity<ThemePicker>, cx: &mut App) -> Vec<AnyElement> {
     let corners = matches_query(
         query,
         &[
@@ -33,7 +28,7 @@ pub(super) fn sections(
             "media",
         ],
     )
-    .then(|| corner_radius(window, cx));
+    .then(|| corner_radius(cx));
     let settings = AppSettings::get(cx);
     let mut out = Vec::new();
 
@@ -50,7 +45,7 @@ pub(super) fn sections(
             "auto",
         ],
     ) {
-        let mode = segmented(
+        let mode = Segmented::new(
             "settings-theme-mode",
             [
                 (ThemeChoice::System, "System"),
@@ -59,20 +54,16 @@ pub(super) fn sections(
             ],
             settings.theme,
         )
-        .build(cx, |mode, _, cx| {
+        .on_select(|mode, _, cx| {
             AppSettings::update(cx, |s| {
                 s.theme = mode;
                 s.lemon = false;
             })
         });
         look_rows.push(
-            row(
-                "Mode",
-                Some("Follow your desktop, or keep to light or dark."),
-                mode,
-                cx,
-            )
-            .into_any_element(),
+            SettingRow::new("Mode", mode)
+                .description("Follow your desktop, or keep to light or dark.")
+                .into_any_element(),
         );
     }
 
@@ -87,17 +78,15 @@ pub(super) fn sections(
             "transparency",
         ],
     ) {
-        let glass = toggle_switch("settings-glass", settings.glass, cx, |enabled, _, cx| {
-            AppSettings::update(cx, |s| s.glass = enabled);
-        });
+        let glass = Switch::new("settings-glass", "Frosted glass", settings.glass).on_toggle(
+            |enabled, _, cx| {
+                AppSettings::update(cx, |s| s.glass = enabled);
+            },
+        );
         look_rows.push(
-            row(
-                "Frosted glass",
-                Some("The desktop blurs through the window. Off, surfaces are solid."),
-                glass,
-                cx,
-            )
-            .into_any_element(),
+            SettingRow::new("Frosted glass", glass)
+                .description("The desktop blurs through the window. Off, surfaces are solid.")
+                .into_any_element(),
         );
     }
 
@@ -119,7 +108,7 @@ pub(super) fn sections(
             "icon",
         ],
     ) {
-        let shape = segmented(
+        let shape = Segmented::new(
             "settings-avatar-shape",
             [
                 (AvatarShape::Square, "Square"),
@@ -128,17 +117,13 @@ pub(super) fn sections(
             ],
             settings.avatar_shape,
         )
-        .build(cx, |shape, _, cx| {
+        .on_select(|shape, _, cx| {
             AppSettings::update(cx, |s| s.avatar_shape = shape);
         });
         look_rows.push(
-            row(
-                "Avatar shape",
-                Some("Choose how user avatars are framed, independent of corner radius."),
-                shape,
-                cx,
-            )
-            .into_any_element(),
+            SettingRow::new("Avatar shape", shape)
+                .description("Choose how user avatars are framed, independent of corner radius.")
+                .into_any_element(),
         );
     }
 
@@ -154,22 +139,20 @@ pub(super) fn sections(
             "animation",
         ],
     ) {
-        let smooth = toggle_switch(
+        let smooth = Switch::new(
             "settings-smooth-scroll",
+            "Smooth scrolling",
             settings.smooth_scroll,
-            cx,
-            |enabled, _, cx| {
-                AppSettings::update(cx, |s| s.smooth_scroll = enabled);
-            },
-        );
+        )
+        .on_toggle(|enabled, _, cx| {
+            AppSettings::update(cx, |s| s.smooth_scroll = enabled);
+        });
         look_rows.push(
-            row(
-                "Smooth scrolling",
-                Some("Glide smoothly on mouse-wheel ticks. Off, scrolling jumps immediately."),
-                smooth,
-                cx,
-            )
-            .into_any_element(),
+            SettingRow::new("Smooth scrolling", smooth)
+                .description(
+                    "Glide smoothly on mouse-wheel ticks. Off, scrolling jumps immediately.",
+                )
+                .into_any_element(),
         );
     }
 
@@ -186,27 +169,18 @@ pub(super) fn sections(
             "spring",
         ],
     ) {
-        let animations = toggle_switch(
-            "settings-animations",
-            settings.animations,
-            cx,
-            |enabled, _, cx| {
+        let animations = Switch::new("settings-animations", "Animations", settings.animations)
+            .on_toggle(|enabled, _, cx| {
                 AppSettings::update(cx, |s| s.animations = enabled);
-            },
-        );
+            });
         look_rows.push(
-            row(
-                "Animations",
-                Some("Play UI transitions and spring animations. Off, panels and cards snap immediately."),
-                animations,
-                cx,
-            )
+            SettingRow::new("Animations", animations).description("Play UI transitions and spring animations. Off, panels and cards snap immediately.")
             .into_any_element(),
         );
     }
 
     if !look_rows.is_empty() {
-        out.push(section(None, look_rows, cx));
+        out.push(Card::new().rows(look_rows).into_any_element());
     }
 
     let named = matches_query(
@@ -243,25 +217,17 @@ pub(super) fn sections(
     out
 }
 
-fn corner_radius(window: &mut Window, cx: &mut App) -> AnyElement {
-    let label = "Corner radius";
-    let control = slider_field(
-        SliderSpec {
-            key: "settings-corner-radius",
-            label: label.into(),
-            max: Radius::MAX_SCALE,
-            default: Radius::DEFAULT_SCALE,
-        },
-        |cx| AppSettings::get(cx).corner_radius,
-        |percent, cx| AppSettings::update(cx, |s| s.corner_radius = percent),
-        window,
-        cx,
-    );
-    row(
-        label,
-        Some("How round panels, cards, buttons, and chat media are. 0% is square. Switches, sliders, and avatars keep their shape."),
-        control,
-        cx,
-    )
-    .into_any_element()
+fn corner_radius(cx: &App) -> AnyElement {
+    let percent = AppSettings::get(cx).corner_radius;
+    let set = |percent, cx: &mut App| AppSettings::update(cx, |s| s.corner_radius = percent);
+    let slider = PercentSlider::new("settings-corner-radius", "Corner radius", percent, set)
+        .max(Radius::MAX_SCALE);
+    SettingRow::new("Corner radius", field_slot(slider))
+        .description("How round panels, cards, buttons, and chat media are. 0% is square. Switches, sliders, and avatars keep their shape.")
+        .reset(
+            "settings-corner-radius-reset",
+            percent != Radius::DEFAULT_SCALE,
+            move |_, cx| set(Radius::DEFAULT_SCALE, cx),
+        )
+        .into_any_element()
 }

@@ -35,10 +35,10 @@ use fluxer_model::{
     AttachmentLimits, ChannelId, ChannelKind, Message, MessageId, Permissions, ReactionChange,
     ReactionEmoji,
 };
+use lemon_components::button::{Button, IconButton};
+use lemon_components::feedback::Note;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_state::Nonce;
-use lemon_theme::controls::button;
-use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::Tokens;
 
 pub const PAGE_SIZE: usize = 50;
@@ -127,8 +127,6 @@ impl Render for JumpButton {
         if jump_visibility <= 0. {
             return Empty.into_any_element();
         }
-        let t = Tokens::get(cx);
-        let (jump_bg, jump_ink, jump_shadow) = (t.raised, t.ink, t.float_shadow());
         let channel = self.channel.clone();
         div()
             .absolute()
@@ -140,17 +138,12 @@ impl Render for JumpButton {
             .opacity(jump_visibility)
             .child(
                 div().occlude().child(
-                    button::icon_tile(
+                    IconButton::new(
                         (ElementId::from(self.channel_key.clone()), "jump-to-latest"),
                         IconName::ArrowDown,
-                        cx,
+                        "Jump to latest",
                     )
-                    .size(px(34.))
-                    .rounded_full()
-                    .bg(jump_bg)
-                    .text_color(jump_ink)
-                    .shadow(jump_shadow)
-                    .tip("Jump to latest")
+                    .floating()
                     .on_click(move |_, _, cx| {
                         let _ = channel.update(cx, |this, cx| this.scroll_to_end(cx));
                     }),
@@ -1404,16 +1397,10 @@ impl ChannelView {
     }
 
     fn render_history_error(&self, error: SharedString, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
-            .gap_2()
-            .text_sm()
-            .text_color(Tokens::get(cx).danger)
-            .child(error)
-            .child(
-                button::raised("retry-history", "Retry", cx)
-                    .h(px(24.))
-                    .px(px(9.))
-                    .text_size(px(11.5))
+        Note::error(error)
+            .action(
+                Button::new("retry-history", "Retry")
+                    .small()
                     .on_click(cx.listener(|this, _, _, cx| this.retry_history(cx))),
             )
             .into_any_element()
@@ -1587,7 +1574,7 @@ mod tests {
     };
 
     use super::{ChannelView, Delivery, Reveal, reveal_step};
-    use lemon_theme::controls::button;
+    use lemon_components::button::IconButton;
 
     impl ChannelView {
         pub(in crate::chat) fn submit_for_test(
@@ -1660,7 +1647,7 @@ mod tests {
     }
 
     impl Render for JumpButtonOverlay {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let underneath = self.underneath_clicks.clone();
             let jump = self.jump_clicks.clone();
             div()
@@ -1683,8 +1670,12 @@ mod tests {
                         .justify_center()
                         .child(
                             div().occlude().child(
-                                button::icon_tile("jump-to-latest", IconName::ArrowDown, cx)
-                                    .on_click(move |_, _, _| jump.set(jump.get() + 1)),
+                                IconButton::new(
+                                    "jump-to-latest",
+                                    IconName::ArrowDown,
+                                    "Jump to latest",
+                                )
+                                .on_click(move |_, _, _| jump.set(jump.get() + 1)),
                             ),
                         ),
                 )

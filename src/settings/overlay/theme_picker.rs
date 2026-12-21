@@ -1,21 +1,23 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::layout::section;
 use super::theme_families::{ThemeRef, families};
 use crate::settings::{AppSettings, Settings};
+use lemon_components::button::{Button, IconButton};
+use lemon_components::card::{Card, card_row};
+use lemon_components::choice::Segmented;
+use lemon_components::control::{Tone, focusable};
+use lemon_components::feedback::EmptyState;
+use lemon_components::field::TextField;
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::controls::button;
-use lemon_theme::controls::segmented;
-use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::{DarkTheme, LightTheme, Mode, Radius, Tokens};
+use lemon_theme::tokens::{DarkTheme, LightTheme, Mode, Radius, TextSize, Tokens};
 
 const FILTER_THRESHOLD: usize = 6;
 const SCROLL_THRESHOLD: usize = 9;
@@ -145,12 +147,11 @@ impl ThemePicker {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let t = Tokens::get(cx);
-        let (ink, muted, faint, accent, danger, hover, hairline) = (
+        let (ink, muted, faint, accent, hover, hairline) = (
             t.ink,
             t.ink_muted,
             t.ink_faint,
             t.accent,
-            t.danger,
             t.hover,
             t.hairline,
         );
@@ -260,32 +261,20 @@ impl ThemePicker {
             );
 
         let remove_button = card.removable_id.map(|id| {
-            div()
-                .id(("remove-theme", index))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(20.))
-                .rounded(t.radius(Radius::Chip))
-                .text_color(faint)
-                .invisible()
-                .group_hover(group.clone(), |s| s.visible())
-                .hover(move |s| s.bg(danger.opacity(0.14)).text_color(danger))
-                .tip("Remove theme")
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            IconButton::new(("remove-theme", index), IconName::Trash, "Remove theme")
+                .small()
+                .tone(Tone::Danger)
+                .reveal_with(group.clone())
                 .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let id = id.clone();
                     AppSettings::update(cx, |s| s.remove_custom_theme(&id));
                 })
-                .child(Icon::new(IconName::Trash).size(px(11.)))
         });
 
         let footer = h_flex()
             .w_full()
-            .px(px(9.))
-            .py(px(7.))
+            .h(px(34.))
+            .pl(px(9.))
+            .pr(px(4.))
             .gap(px(6.))
             .items_center()
             .justify_between()
@@ -294,14 +283,14 @@ impl ThemePicker {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.5))
+                    .text_size(TextSize::Body)
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
                         FontWeight::MEDIUM
                     })
                     .text_color(if active { ink } else { muted })
-                    .child(label),
+                    .child(label.clone()),
             )
             .child(
                 h_flex()
@@ -310,12 +299,20 @@ impl ThemePicker {
                     .gap(px(4.))
                     .children(remove_button)
                     .when(active, |el| {
-                        el.child(Icon::new(IconName::Check).size(px(13.)).text_color(accent))
+                        el.child(
+                            Icon::new(IconName::Check)
+                                .size(px(14.))
+                                .mr(px(5.))
+                                .text_color(accent),
+                        )
                     }),
             );
 
         let card_el = v_flex()
             .id(("theme-card", index))
+            .role(Role::RadioButton)
+            .aria_label(label.clone())
+            .aria_selected(active)
             .debug_selector(move || format!("theme-card-{debug_name}"))
             .group(group)
             .min_w_0()
@@ -332,12 +329,12 @@ impl ThemePicker {
 
         if active {
             let tint = accent.opacity(if t.is_dark() { 0.10 } else { 0.08 });
-            card_el
+            focusable(card_el, t.capsule_shadow(), t.accent_text)
                 .bg(tint)
                 .border_color(accent)
                 .shadow(t.capsule_shadow())
         } else {
-            card_el
+            focusable(card_el, Vec::new(), t.accent_text)
                 .bg(t.well)
                 .border_color(hairline)
                 .hover(move |s| s.bg(hover).border_color(faint.opacity(0.45)))
@@ -346,8 +343,7 @@ impl ThemePicker {
 }
 
 impl Render for ThemePicker {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Tokens::get(cx);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = AppSettings::get(cx);
         let active = ThemeRef::active(settings, self.mode);
         let all_cards = self.cards(cx);
@@ -367,79 +363,52 @@ impl Render for ThemePicker {
         };
 
         let picker = cx.entity().downgrade();
-        let mode_picker = segmented(
+        let mode_picker = Segmented::new(
             "theme-picker-mode",
             [(Mode::Light, "Light"), (Mode::Dark, "Dark")],
             self.mode,
         )
-        .build(cx, move |mode, window, cx| {
+        .on_select(move |mode, window, cx| {
             picker
                 .update(cx, |this, cx| this.set_mode(mode, window, cx))
                 .ok();
         });
 
-        let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         let filter_input = show_filter.then(|| {
-            h_flex()
-                .w(px(164.))
-                .h(px(30.))
-                .px(px(8.))
-                .gap(px(6.))
-                .items_center()
-                .rounded(t.radius(Radius::Control))
-                .bg(t.well)
-                .shadow(vec![t.edge()])
-                .when(search_focused, |el| el.border_1().border_color(t.accent))
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(13.))
-                        .flex_none()
-                        .text_color(t.ink_muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&self.search).appearance(false)),
-                )
+            div()
+                .w(px(172.))
+                .child(TextField::search(&self.search).label("Filter themes"))
         });
 
-        let add_btn =
-            button::raised_with_icon("appearance-add-theme", IconName::Plus, "Add theme", cx)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenThemeImporter)));
+        let add_btn = Button::new("appearance-add-theme", "Add theme")
+            .icon(IconName::Plus)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenThemeImporter)));
 
-        let header = h_flex()
-            .w_full()
-            .min_h(px(54.))
-            .px(px(18.))
-            .py(px(10.))
-            .gap(px(12.))
-            .items_center()
-            .justify_between()
-            .child(mode_picker)
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .children(filter_input)
-                    .child(add_btn),
-            )
-            .into_any_element();
+        let header = card_row().child(
+            h_flex()
+                .w_full()
+                .gap(px(12.))
+                .items_center()
+                .justify_between()
+                .child(mode_picker)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(filter_input)
+                        .child(add_btn),
+                ),
+        );
 
         let body = if cards.is_empty() {
-            div()
-                .px(px(18.))
-                .py(px(20.))
-                .text_size(px(12.5))
-                .text_color(t.ink_muted)
-                .child(format!(
-                    "No matching {} themes.",
-                    match self.mode {
-                        Mode::Dark => "dark",
-                        Mode::Light => "light",
-                    }
-                ))
-                .into_any_element()
+            EmptyState::new(format!(
+                "No matching {} themes.",
+                match self.mode {
+                    Mode::Dark => "dark",
+                    Mode::Light => "light",
+                }
+            ))
+            .into_any_element()
         } else {
             let needs_scroll = cards.len() > SCROLL_THRESHOLD;
             let grid = div().w_full().grid().grid_cols(3).gap(px(10.)).children(
@@ -475,7 +444,7 @@ impl Render for ThemePicker {
             }
         };
 
-        section(Some("Themes"), vec![header, body], cx)
+        Card::new().title("Themes").row(header).row(body)
     }
 }
 

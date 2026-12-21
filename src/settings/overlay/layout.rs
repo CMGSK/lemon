@@ -1,162 +1,18 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    FocusTrapElement as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{FocusTrapElement as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::{CONTENT_MAX_WIDTH, FIELD_WIDTH, SIDEBAR_WIDTH};
+use lemon_components::badge::Badge;
+use lemon_components::card::section_label;
+use lemon_components::nav::NavItem;
 use lemon_components::overlay::{self, OverlayCloseRequested};
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::motion::Glide;
-use lemon_theme::surface::{Tip as _, icon_button, sheet};
-use lemon_theme::tokens::{GUTTER, Radius, Tokens};
+use lemon_theme::surface::sheet;
+use lemon_theme::tokens::{GUTTER, TextSize, Tokens};
 
-const SEGMENT: Pixels = px(26.);
-
-pub(crate) fn field(cx: &App) -> Div {
-    let t = Tokens::get(cx);
-    h_flex()
-        .w(FIELD_WIDTH)
-        .max_w_full()
-        .p(px(3.))
-        .gap(px(2.))
-        .items_center()
-        .rounded(t.radius_around(Radius::Control, 3.))
-        .bg(t.well)
-        .shadow(vec![t.edge()])
-}
-
-pub(crate) fn dropdown(id: impl Into<ElementId>, label: SharedString) -> Button {
-    Button::new(id)
-        .w_full()
-        .h(SEGMENT)
-        .px(px(10.))
-        .ghost()
-        .small()
-        .label(label)
-        .dropdown_caret(true)
-}
-
-pub(crate) fn field_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
-    icon_button(id, icon, cx)
-        .size(SEGMENT)
-        .rounded(Tokens::get(cx).radius(Radius::Control))
-}
-
-pub(crate) fn field_slot() -> Div {
-    div().flex_1().min_w_0()
-}
-
-pub(crate) fn section(title: Option<&'static str>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let t = Tokens::get(cx);
-    let card_bg = if t.is_dark() {
-        t.ink.opacity(0.035)
-    } else {
-        t.ink.opacity(0.03)
-    };
-    let hairline = t.hairline;
-    let mut card = v_flex()
-        .w_full()
-        .rounded(t.radius(Radius::Card))
-        .bg(card_bg)
-        .shadow(vec![t.edge()]);
-    for (index, item) in rows.into_iter().enumerate() {
-        if index > 0 {
-            card = card.child(div().h(px(1.)).mx(px(18.)).bg(hairline));
-        }
-        card = card.child(item);
-    }
-    v_flex()
-        .w_full()
-        .gap(px(8.))
-        .children(title.map(|label| {
-            div()
-                .px(px(4.))
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.ink_faint)
-                .child(label)
-        }))
-        .child(card)
-        .into_any_element()
-}
-
-pub(crate) fn row(
-    label: impl Into<SharedString>,
-    description: Option<&'static str>,
-    control: impl IntoElement,
-    cx: &App,
-) -> Div {
-    let t = Tokens::get(cx);
-    let label = label.into();
-    h_flex()
-        .w_full()
-        .min_h(px(56.))
-        .px(px(18.))
-        .py(px(12.))
-        .gap(px(20.))
-        .items_center()
-        .justify_between()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.ink)
-                        .child(label),
-                )
-                .children(description.map(|text| {
-                    div()
-                        .text_size(px(12.5))
-                        .line_height(px(17.))
-                        .text_color(t.ink_muted)
-                        .child(text)
-                })),
-        )
-        .child(
-            h_flex()
-                .flex_none()
-                .items_center()
-                .gap(px(8.))
-                .child(control),
-        )
-}
-
-pub(crate) fn reset_button(
-    id: impl Into<ElementId>,
-    visible: bool,
-    cx: &App,
-    on_reset: impl Fn(&mut Window, &mut App) + 'static,
-) -> Option<AnyElement> {
-    if !visible {
-        return None;
-    }
-    let t = Tokens::get(cx);
-    let (hover, ink) = (t.hover, t.ink);
-    Some(
-        div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(26.))
-            .rounded(t.radius(Radius::Control))
-            .text_color(t.ink_faint)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover).text_color(ink))
-            .active(|s| s.opacity(0.75))
-            .tip("Reset to default")
-            .on_click(move |_, window, cx| on_reset(window, cx))
-            .child(Icon::new(IconName::RotateCcw).size(px(13.)))
-            .into_any_element(),
-    )
+pub(crate) fn field_slot(control: impl IntoElement) -> Div {
+    div().w(FIELD_WIDTH).max_w_full().child(control)
 }
 
 pub(crate) fn matches_query(query: &str, terms: &[&str]) -> bool {
@@ -168,45 +24,15 @@ pub(crate) fn matches_query(query: &str, terms: &[&str]) -> bool {
         .any(|term| term.to_ascii_lowercase().contains(query))
 }
 
-pub(crate) fn back_to_chats<V: EventEmitter<OverlayCloseRequested>>(
-    cx: &Context<V>,
-) -> Stateful<Div> {
-    let t = Tokens::get(cx);
-    let (hover, ink) = (t.hover, t.ink);
-    h_flex()
-        .id("settings-back")
-        .h(px(34.))
-        .px(px(10.))
-        .gap(px(10.))
-        .rounded(t.radius(Radius::Control))
-        .text_size(px(13.5))
-        .text_color(t.ink_muted)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover).text_color(ink))
+pub(crate) fn back_to_chats<V: EventEmitter<OverlayCloseRequested>>(cx: &Context<V>) -> NavItem {
+    NavItem::new("settings-back", IconName::ArrowLeft, "Back to chats")
+        .quiet()
+        .trailing(Badge::key("Esc"))
         .on_click(overlay::dismiss_listener(cx))
-        .child(Icon::new(IconName::ArrowLeft).size(px(15.)).flex_none())
-        .child(div().flex_1().child("Back to chats"))
-        .child(
-            div()
-                .px(px(6.))
-                .py(px(2.))
-                .rounded(t.radius(Radius::Chip))
-                .bg(t.hover)
-                .text_size(px(10.5))
-                .text_color(t.ink_faint)
-                .child("Esc"),
-        )
 }
 
 pub(crate) fn nav_heading(label: &'static str, cx: &App) -> Div {
-    div()
-        .px(px(10.))
-        .pt(px(14.))
-        .pb(px(4.))
-        .text_size(px(11.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(Tokens::get(cx).ink_faint)
-        .child(label)
+    section_label(label, cx).px(px(10.)).pt(px(14.)).pb(px(4.))
 }
 
 pub(crate) fn window_page<V: EventEmitter<OverlayCloseRequested>>(
@@ -251,41 +77,6 @@ pub(crate) fn sidebar() -> Div {
         .gap(px(10.))
 }
 
-pub(crate) fn nav_item(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    title: &'static str,
-    active: bool,
-    glide: &Glide,
-    cx: &App,
-) -> Stateful<Div> {
-    let t = Tokens::get(cx);
-    let (hover, ink, faint) = (t.hover, t.ink, t.ink_faint);
-    let row = h_flex()
-        .id(id)
-        .h(px(34.))
-        .px(px(10.))
-        .gap(px(10.))
-        .rounded(t.radius(Radius::Control))
-        .text_size(px(13.5))
-        .text_color(ink)
-        .cursor_pointer()
-        .child(
-            Icon::new(icon)
-                .size(px(15.))
-                .flex_none()
-                .text_color(if active { ink } else { faint }),
-        )
-        .child(title);
-    if active {
-        row.relative()
-            .font_weight(FontWeight::MEDIUM)
-            .child(glide.mark())
-    } else {
-        row.hover(move |s| s.bg(hover))
-    }
-}
-
 pub(crate) fn page_header(
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
@@ -297,14 +88,14 @@ pub(crate) fn page_header(
         .mb(px(8.))
         .child(
             div()
-                .text_size(px(22.))
+                .text_size(TextSize::Display)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink)
                 .child(title.into()),
         )
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(TextSize::Body)
                 .text_color(t.ink_muted)
                 .child(subtitle.into()),
         )

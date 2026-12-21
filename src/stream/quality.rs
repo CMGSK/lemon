@@ -1,11 +1,10 @@
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::settings::AppSettings;
 use crate::stream::share_caps::{Block, Caps};
-use lemon_theme::controls::segmented;
-use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_components::card::section_label;
+use lemon_components::choice::{Blocked, RadioGroup, Segmented};
 use lemon_video::{Encoder, FrameRate, Resolution, StreamQuality};
 
 #[derive(Clone, Copy)]
@@ -46,47 +45,32 @@ impl Knob {
         }
     }
 
-    pub fn picker(self, shown: StreamQuality, caps: Caps, stretch: bool, cx: &App) -> Div {
+    pub fn picker(self, shown: StreamQuality, caps: Caps, stretch: bool) -> AnyElement {
         match self {
-            Self::Resolution => pick(self.id(), RESOLUTIONS, shown, caps, stretch, cx, |q| {
+            Self::Resolution => pick(self.id(), RESOLUTIONS, shown, caps, stretch, |q| {
                 &mut q.resolution
             }),
-            Self::FrameRate => pick(self.id(), FRAME_RATES, shown, caps, stretch, cx, |q| {
+            Self::FrameRate => pick(self.id(), FRAME_RATES, shown, caps, stretch, |q| {
                 &mut q.frame_rate
             }),
-            Self::Encoder => pick(self.id(), ENCODERS, shown, caps, stretch, cx, |q| {
+            Self::Encoder => pick(self.id(), ENCODERS, shown, caps, stretch, |q| {
                 &mut q.encoder
             }),
         }
     }
 
     pub fn radios(self, shown: StreamQuality, caps: Caps, cx: &App) -> Div {
-        let rows = match self {
-            Self::Resolution => radios(self.id(), RESOLUTIONS, shown, caps, cx, |q| {
-                &mut q.resolution
-            }),
-            Self::FrameRate => radios(self.id(), FRAME_RATES, shown, caps, cx, |q| {
-                &mut q.frame_rate
-            }),
-            Self::Encoder => radios(self.id(), ENCODERS, shown, caps, cx, |q| &mut q.encoder),
+        let group = match self {
+            Self::Resolution => radios(self.id(), RESOLUTIONS, shown, caps, |q| &mut q.resolution),
+            Self::FrameRate => radios(self.id(), FRAME_RATES, shown, caps, |q| &mut q.frame_rate),
+            Self::Encoder => radios(self.id(), ENCODERS, shown, caps, |q| &mut q.encoder),
         };
-        let t = Tokens::get(cx);
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .flex_1()
             .min_w_0()
-            .gap(px(2.))
-            .child(
-                div()
-                    .px(px(8.))
-                    .pb(px(4.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.ink_faint)
-                    .child(self.label().to_uppercase()),
-            )
-            .children(rows)
+            .gap(px(4.))
+            .child(section_label(self.label(), cx).px(px(8.)))
+            .child(group)
     }
 
     pub fn value(self, quality: StreamQuality) -> &'static str {
@@ -126,25 +110,36 @@ const ENCODERS: &[(Encoder, &str)] = &[
     (Encoder::Av1, "AV1"),
 ];
 
+fn block<T: 'static>(
+    shown: StreamQuality,
+    caps: Caps,
+    field: fn(&mut StreamQuality) -> &mut T,
+) -> impl Fn(T) -> Option<Block> {
+    move |value| {
+        let mut candidate = shown;
+        *field(&mut candidate) = value;
+        caps.block(candidate)
+    }
+}
+
 fn pick<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: &'static [(T, &'static str)],
     shown: StreamQuality,
     caps: Caps,
     stretch: bool,
-    cx: &App,
     field: fn(&mut StreamQuality) -> &mut T,
-) -> Div {
-    let picker =
-        segmented(id, options.iter().copied(), *field(&mut { shown })).blocked(move |value| {
-            let mut candidate = shown;
-            *field(&mut candidate) = value;
-            caps.block(candidate).map(Block::reason)
+) -> AnyElement {
+    let block = block(shown, caps, field);
+    let picker = Segmented::new(id, options.iter().copied(), *field(&mut { shown }))
+        .blocked(move |value| block(value).map(Block::reason))
+        .on_select(move |value, _, cx| {
+            AppSettings::update(cx, |settings| *field(&mut settings.stream) = value);
         });
-    let picker = if stretch { picker.stretch() } else { picker };
-    picker.build(cx, move |value, _, cx| {
-        AppSettings::update(cx, |settings| *field(&mut settings.stream) = value);
-    })
+    match stretch {
+        true => picker.full_width().into_any_element(),
+        false => picker.into_any_element(),
+    }
 }
 
 fn radios<T: Copy + PartialEq + 'static>(
@@ -152,65 +147,18 @@ fn radios<T: Copy + PartialEq + 'static>(
     options: &'static [(T, &'static str)],
     shown: StreamQuality,
     caps: Caps,
-    cx: &App,
     field: fn(&mut StreamQuality) -> &mut T,
-) -> Vec<Stateful<Div>> {
-    let t = Tokens::get(cx);
-    let (hover, accent, ring, ink, muted, well) =
-        (t.hover, t.accent, t.ink_faint, t.ink, t.ink_muted, t.well);
-    let (control, chip) = (t.radius(Radius::Control), t.radius(Radius::Chip));
-    let picked = *field(&mut { shown });
-    options
-        .iter()
-        .enumerate()
-        .map(move |(index, &(value, label))| {
-            let mut candidate = shown;
-            *field(&mut candidate) = value;
-            let block = caps.block(candidate);
-            let selected = value == picked;
-            let dot = div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(14.))
-                .rounded_full()
-                .border_1()
-                .border_color(if selected { accent } else { ring })
-                .when(selected, |dot| {
-                    dot.child(div().size(px(6.)).rounded_full().bg(accent))
-                });
-            div()
-                .id((id, index))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(28.))
-                .px(px(8.))
-                .rounded(control)
-                .text_size(px(13.))
-                .text_color(if selected { ink } else { muted })
-                .child(dot)
-                .child(div().flex_1().min_w_0().truncate().child(label))
-                .map(|row| match block {
-                    Some(block) => row.opacity(0.5).tip(block.reason()).child(
-                        div()
-                            .px(px(5.))
-                            .rounded(chip)
-                            .bg(well)
-                            .text_size(px(10.5))
-                            .text_color(muted)
-                            .child(block.tag()),
-                    ),
-                    None => row
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover).text_color(ink))
-                        .on_click(move |_, _, cx| {
-                            AppSettings::update(cx, |settings| {
-                                *field(&mut settings.stream) = value
-                            });
-                        }),
-                })
+) -> AnyElement {
+    let block = block(shown, caps, field);
+    RadioGroup::new(id, options.iter().copied(), *field(&mut { shown }))
+        .blocked(move |value| {
+            block(value).map(|block| Blocked {
+                tag: block.tag(),
+                reason: block.reason(),
+            })
         })
-        .collect()
+        .on_select(move |value, _, cx| {
+            AppSettings::update(cx, |settings| *field(&mut settings.stream) = value);
+        })
+        .into_any_element()
 }

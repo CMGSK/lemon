@@ -1,11 +1,8 @@
-use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::text::EmojiText;
-use lemon_theme::surface::press_guard;
-use lemon_theme::tokens::{HEADER_HEIGHT, Radius, Tokens};
+use lemon_theme::tokens::{HEADER_HEIGHT, TextSize, Tokens};
 use lemon_theme::window_chrome::drag_region;
 
 mod aurora;
@@ -34,27 +31,6 @@ impl PaneHeader {
     }
 }
 
-pub fn tool_button(id: impl Into<ElementId>, icon: IconName, on: bool, cx: &App) -> Stateful<Div> {
-    let t = Tokens::get(cx);
-    let (hover, ink) = (t.hover, t.ink);
-    press_guard(
-        div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(34.))
-            .rounded(t.radius(Radius::Control))
-            .text_color(t.ink_muted)
-            .cursor_pointer()
-            .active(|s| s.opacity(0.75))
-            .child(Icon::new(icon).size(px(18.))),
-    )
-    .when(on, |button| button.text_color(ink))
-    .hover(move |s| s.bg(hover).text_color(ink))
-}
-
 impl RenderOnce for PaneHeader {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
@@ -74,7 +50,7 @@ impl RenderOnce for PaneHeader {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(16.))
+                    .text_size(TextSize::Title)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.ink)
                     .child(EmojiText::new(self.title)),

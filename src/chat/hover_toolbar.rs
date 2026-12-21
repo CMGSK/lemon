@@ -12,12 +12,13 @@ use crate::context_menu::DeleteHandler;
 use crate::emoji::picker::recents;
 use crate::widgets::HoverHandler;
 use fluxer_model::ReactionEmoji;
+use lemon_components::button::IconButton;
+use lemon_components::control::Tone;
 use lemon_components::emoji::EmojiGlyph;
-use lemon_theme::surface::{Tip as _, icon_button_sized, plain_button_sized, press_guard, raised};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::surface::{press_guard, raised};
+use lemon_theme::tokens::{ControlSize, Radius, Tokens};
 
 const QUICK: usize = 3;
-const BUTTON: Pixels = px(30.);
 const GLYPH: Pixels = px(20.);
 const PAD: f32 = 3.;
 const RISE: Pixels = px(16.);
@@ -73,7 +74,7 @@ impl HoverToolbar {
 impl RenderOnce for HoverToolbar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let (hover, button_radius, danger) = (t.hover, t.radius(Radius::Control), t.danger);
+        let (hover, button_radius) = (t.hover, t.radius(Radius::Control));
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let measured = bounds.clone();
         let picker = self.actions.clone();
@@ -99,7 +100,7 @@ impl RenderOnce for HoverToolbar {
                         press_guard(
                             div()
                                 .id(("quick-react", index))
-                                .size(BUTTON)
+                                .size(ControlSize::Medium.height())
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -115,23 +116,21 @@ impl RenderOnce for HoverToolbar {
                 ))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(3.)).bg(t.hairline))
                 .child(
-                    icon_button_sized(
-                        "toolbar-add-reaction",
-                        IconName::FaceSlightlySmilingPlus,
-                        18.,
-                        cx,
-                    )
-                    .size(BUTTON)
-                    .tip("Add reaction")
-                    .on_prepaint(move |bounds, _, _| measured.set(bounds))
-                    .on_click(move |_, window, cx| picker.pick(bounds.get(), window, cx)),
+                    div()
+                        .on_prepaint(move |bounds, _, _| measured.set(bounds))
+                        .child(
+                            IconButton::new(
+                                "toolbar-add-reaction",
+                                IconName::FaceSlightlySmilingPlus,
+                                "Add reaction",
+                            )
+                            .on_click(move |_, window, cx| picker.pick(bounds.get(), window, cx)),
+                        ),
                 )
                 .when_some(self.on_delete, |bar, on_delete| {
                     bar.child(
-                        plain_button_sized("toolbar-delete", IconName::Trash, 18., cx)
-                            .size(BUTTON)
-                            .hover(move |s| s.bg(hover).text_color(danger))
-                            .tip("Delete")
+                        IconButton::new("toolbar-delete", IconName::Trash, "Delete")
+                            .tone(Tone::Danger)
                             .on_click(move |event, window, cx| {
                                 on_delete(event.modifiers().shift, window, cx)
                             }),

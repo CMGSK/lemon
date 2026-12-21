@@ -1,21 +1,22 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::name;
 use super::row::FriendRow;
-use super::store::{Friends, Notice, SentByName};
+use super::store::{self, Friends, SentByName};
 use super::tab::Tab;
 use crate::chat::Author;
 use crate::members::profile_trigger::{ProfileRequested, emit_from};
 use crate::widgets::loadable::Loadable;
+use lemon_components::button::Button;
+use lemon_components::card::section_label;
+use lemon_components::choice::Segmented;
+use lemon_components::control::Tone;
+use lemon_components::feedback::{EmptyState, Loading, Note, Notice};
+use lemon_components::field::TextField;
 use lemon_components::pane::PaneHeader;
-use lemon_theme::controls::button;
-use lemon_theme::controls::segmented;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{TextSize, Tokens};
 
 const BODY_PADDING: f32 = 16.;
 
@@ -84,17 +85,17 @@ impl FriendsPane {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> PaneHeader {
-        let tabs = segmented("friends-tab", Tab::LISTS, self.tab).build(cx, {
+        let tabs = Segmented::new("friends-tab", Tab::LISTS, self.tab).on_select({
             let view = cx.weak_entity();
             move |tab, window, cx| {
                 view.update(cx, |this, cx| this.select(tab, window, cx))
                     .ok();
             }
         });
-        let add = if self.tab == Tab::Add {
-            button::primary_with_icon("add-friend", IconName::UserPlus, "Add friend", cx)
-        } else {
-            button::raised_with_icon("add-friend", IconName::UserPlus, "Add friend", cx)
+        let add = Button::new("add-friend", "Add friend").icon(IconName::UserPlus);
+        let add = match self.tab {
+            Tab::Add => add.primary(),
+            _ => add,
         }
         .on_click(cx.listener(|this, _, window, cx| this.select(Tab::Add, window, cx)));
         PaneHeader::new(IconName::Users, "Friends".into())
@@ -104,36 +105,20 @@ impl FriendsPane {
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
         let friends = self.friends.read(cx);
-        let t = Tokens::get(cx);
-        let notice = friends.notice().map(|notice| notice_line(notice, t));
+        let notice = friends.notice().map(notice_line);
         if self.tab == Tab::Add {
             return self.add_form(notice, cx).into_any_element();
         }
         let list = match friends.status() {
-            Loadable::Loading => div()
-                .flex()
-                .justify_center()
-                .py_4()
-                .child(Spinner::new())
-                .into_any_element(),
-            Loadable::Failed(error) => div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(t.danger)
-                        .child(error.clone()),
-                )
-                .child(
-                    button::raised("retry-friends", "Try again", cx).on_click(cx.listener(
-                        |this, _, window, cx| {
+            Loadable::Loading => Loading::new().into_any_element(),
+            Loadable::Failed(error) => Notice::error(error.clone())
+                .action(
+                    Button::new("retry-friends", "Retry")
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| {
                             this.friends
                                 .update(cx, |friends, cx| friends.load(window, cx))
-                        },
-                    )),
+                        })),
                 )
                 .into_any_element(),
             Loadable::Loaded(()) => self.list(cx),
@@ -144,7 +129,7 @@ impl FriendsPane {
             .size_full()
             .p(px(BODY_PADDING))
             .gap(px(12.))
-            .child(search_field(&self.search, cx))
+            .child(TextField::search(&self.search).label("Search friends"))
             .children(notice)
             .child(
                 div()
@@ -159,7 +144,6 @@ impl FriendsPane {
 
     fn list(&self, cx: &Context<Self>) -> AnyElement {
         let friends = self.friends.read(cx);
-        let t = Tokens::get(cx);
         let query = self.search.read(cx).value();
         let people = self.tab.list(friends.people(), &query);
         if people.is_empty() {
@@ -168,21 +152,11 @@ impl FriendsPane {
             } else {
                 "No one matches that."
             };
-            return div()
-                .px(px(10.))
-                .py_2()
-                .text_size(px(13.))
-                .text_color(t.ink_muted)
-                .child(text)
-                .into_any_element();
+            return EmptyState::new(text).into_any_element();
         }
-        let label = div()
+        let label = section_label(format!("{} — {}", self.tab_label(), people.len()), cx)
             .px(px(10.))
-            .pb(px(6.))
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(t.ink_faint)
-            .child(format!("{} — {}", self.tab_label(), people.len()));
+            .pb(px(6.));
         let busy = friends.busy();
         let media = friends.media().clone();
         let on_profile = emit_from(cx.weak_entity());
@@ -222,19 +196,15 @@ impl FriendsPane {
             .map_or("", |(_, label)| label)
     }
 
-    fn add_form(&self, notice: Option<Div>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn add_form(&self, notice: Option<Note>, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
         let busy = self.friends.read(cx).busy();
         let empty = self.name.read(cx).value().trim().is_empty();
-        let send = if busy {
-            button::primary_busy("send-request", "Sending", cx)
-        } else {
-            button::primary("send-request", "Send request", cx)
-                .when(empty, |button| button.opacity(0.5).cursor_default())
-                .when(!empty, |button| {
-                    button.on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                })
-        };
+        let send = Button::new("send-request", "Send request")
+            .primary()
+            .busy(busy)
+            .disabled(empty)
+            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         div()
             .flex()
             .flex_col()
@@ -243,14 +213,14 @@ impl FriendsPane {
             .gap(px(10.))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(TextSize::Title)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.ink)
                     .child("Add a friend"),
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(TextSize::Body)
                     .text_color(t.ink_muted)
                     .child("Type their username, or their full tag."),
             )
@@ -259,11 +229,12 @@ impl FriendsPane {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(well(
-                        Input::new(&self.name).appearance(false).disabled(busy),
-                        None,
-                        cx,
-                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(TextField::new(&self.name).label("Username").disabled(busy)),
+                    )
                     .child(send),
             )
             .children(notice)
@@ -281,38 +252,9 @@ impl Render for FriendsPane {
     }
 }
 
-fn search_field(search: &Entity<InputState>, cx: &App) -> Div {
-    well(
-        Input::new(search).appearance(false).small(),
-        Some(IconName::Search),
-        cx,
-    )
-}
-
-fn well(input: Input, icon: Option<IconName>, cx: &App) -> Div {
-    let t = Tokens::get(cx);
-    div()
-        .flex()
-        .items_center()
-        .h(px(34.))
-        .px(px(10.))
-        .gap(px(6.))
-        .rounded(t.radius(Radius::Control))
-        .bg(t.well)
-        .shadow(vec![t.edge()])
-        .children(icon.map(|icon| {
-            Icon::new(icon)
-                .size(px(13.))
-                .flex_none()
-                .text_color(t.ink_faint)
-        }))
-        .child(div().flex_1().min_w_0().child(input))
-}
-
-fn notice_line(notice: &Notice, t: &Tokens) -> Div {
-    div()
-        .px(px(2.))
-        .text_size(px(13.))
-        .text_color(if notice.failed { t.danger } else { t.online })
-        .child(notice.text.clone())
+fn notice_line(notice: &store::Notice) -> Note {
+    Note::new(notice.text.clone()).tone(match notice.failed {
+        true => Tone::Danger,
+        false => Tone::Online,
+    })
 }

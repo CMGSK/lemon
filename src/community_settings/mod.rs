@@ -9,6 +9,7 @@ use gpui_kit::*;
 use crate::settings::overlay::layout;
 pub(crate) use emoji::{Access, EmojiPage};
 use lemon_components::avatar::{AvatarSource, UserAvatar};
+use lemon_components::nav::NavItem;
 use lemon_components::overlay::{Entrance, OverlayCloseRequested};
 use lemon_theme::motion;
 use lemon_theme::motion::Glide;
@@ -76,14 +77,12 @@ impl CommunitySettings {
         let glide = Glide::new();
         let items = vec![
             layout::nav_heading("Expressions", cx).into_any_element(),
-            layout::nav_item(
+            NavItem::new(
                 "community-nav-emoji",
                 IconName::FaceSlightlySmiling,
                 "Emoji",
-                true,
-                &glide,
-                cx,
             )
+            .active(Some(glide.clone()))
             .into_any_element(),
         ];
         let nav = glide.track(v_flex().gap(px(2.)), "community-nav", 0, ctrl_r, cx, items);

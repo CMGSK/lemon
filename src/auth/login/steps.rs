@@ -4,11 +4,12 @@ use gpui_kit::component::input::Input;
 use gpui_kit::*;
 
 use super::field::{group, row};
-use super::{LoginView, action, code, notice, server};
-use lemon_theme::controls::button;
-use lemon_theme::controls::toggle_switch;
-use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::Tokens;
+use super::{LoginView, action, code, server};
+use lemon_components::button::{Button, IconButton};
+use lemon_components::choice::Switch;
+use lemon_components::control::Tone;
+use lemon_components::feedback::Note;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 pub(super) struct Body {
     pub sheet: Vec<AnyElement>,
@@ -53,8 +54,12 @@ impl LoginView {
             .into_any_element(),
         ];
         if caps {
-            sheet
-                .push(notice::hint(IconName::ArrowBigUp, "Caps Lock is on", cx).into_any_element());
+            sheet.push(
+                Note::new("Caps Lock is on")
+                    .tone(Tone::Idle)
+                    .icon(IconName::ArrowBigUp)
+                    .into_any_element(),
+            );
         }
         sheet.extend([
             div()
@@ -62,39 +67,32 @@ impl LoginView {
                 .items_center()
                 .justify_between()
                 .px(px(2.))
-                .text_sm()
+                .text_size(TextSize::Label)
                 .text_color(t.ink_muted)
                 .child("Keep me signed in")
-                .child(toggle_switch(
-                    "login-remember",
-                    self.remember_session,
-                    cx,
-                    move |on, _, cx| {
-                        view.update(cx, |this, cx| {
-                            this.remember_session = on;
-                            cx.notify();
-                        })
-                        .ok();
-                    },
-                ))
+                .child(
+                    Switch::new("login-remember", "Keep me signed in", self.remember_session)
+                        .on_toggle(move |on, _, cx| {
+                            view.update(cx, |this, cx| {
+                                this.remember_session = on;
+                                cx.notify();
+                            })
+                            .ok();
+                        }),
+                )
                 .into_any_element(),
-            action::primary(
-                "login-submit",
-                if busy { "Signing in…" } else { "Sign in" },
-                busy,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
-            .into_any_element(),
+            action::submit("login-submit", "Sign in", busy)
+                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+                .into_any_element(),
         ]);
         let instance = self.instance.read(cx).value();
         Body {
             sheet,
-            below: action::link("login-forgot", "Forgot your password?", cx)
-                .on_click(move |_, _, cx| {
+            below: action::below(
+                Button::new("login-forgot", "Forgot your password?").on_click(move |_, _, cx| {
                     cx.open_url(&format!("{}/login", instance.trim().trim_end_matches('/')));
-                })
-                .into_any_element(),
+                }),
+            ),
         }
     }
 
@@ -114,11 +112,21 @@ impl LoginView {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(div().text_lg().font_semibold().child("Two-factor code"))
-                    .child(div().text_sm().text_color(t.ink_muted).child(format!(
-                        "From your authenticator app for {}. It sends on the last digit.",
-                        username.trim()
-                    )))
+                    .child(
+                        div()
+                            .text_size(TextSize::Heading)
+                            .font_semibold()
+                            .child("Two-factor code"),
+                    )
+                    .child(
+                        div()
+                            .text_size(TextSize::Label)
+                            .text_color(t.ink_muted)
+                            .child(format!(
+                                "From your authenticator app for {}. It sends on the last digit.",
+                                username.trim()
+                            )),
+                    )
                     .into_any_element(),
                 code::boxes(
                     &self.totp_code,
@@ -127,18 +135,14 @@ impl LoginView {
                     cx,
                 )
                 .into_any_element(),
-                action::primary(
-                    "login-verify",
-                    if busy { "Verifying…" } else { "Verify" },
-                    busy,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
-                .into_any_element(),
+                action::submit("login-verify", "Verify", busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+                    .into_any_element(),
             ],
-            below: action::link("login-switch", "Use a different account", cx)
-                .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
-                .into_any_element(),
+            below: action::below(
+                Button::new("login-switch", "Use a different account")
+                    .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
+            ),
         }
     }
 
@@ -156,7 +160,7 @@ impl LoginView {
                     &self.instance,
                     Input::new(&self.instance).disabled(busy),
                     Some(
-                        action::segment("login-connect", "Connect", cx)
+                        Button::new("login-connect", "Connect")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.commit_instance(window, cx)),
                             )
@@ -170,8 +174,7 @@ impl LoginView {
             .into_any_element();
         }
         let change = changeable.then(|| {
-            button::icon_tile("login-change-server", IconName::Pencil, cx)
-                .tip("Change server")
+            IconButton::new("login-change-server", IconName::Pencil, "Change server")
                 .on_click(cx.listener(|this, _, window, cx| this.edit_instance(window, cx)))
         });
         server::header(&self.host(cx), &self.probe, change, cx).into_any_element()

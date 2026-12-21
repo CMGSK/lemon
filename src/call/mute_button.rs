@@ -1,13 +1,13 @@
 use gpui_kit::*;
 
-use crate::call::{MutedVoiceLevel, VoiceSwitches};
+use crate::call::{MutedVoiceLevel, VoiceSwitches, voice_buttons};
+use lemon_components::button::IconButton;
 use lemon_components::muted_voice_cue::muted_voice_cue;
-use lemon_theme::surface::Tip as _;
 
-pub type SwitchLook = fn(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div>;
+pub type ButtonStyle = fn(IconButton) -> IconButton;
 
 pub struct MuteButton {
-    look: SwitchLook,
+    style: ButtonStyle,
     level: Option<Entity<MutedVoiceLevel>>,
     _level: Option<Subscription>,
     _switches: Subscription,
@@ -15,12 +15,12 @@ pub struct MuteButton {
 
 impl MuteButton {
     pub fn new(
-        look: SwitchLook,
+        style: ButtonStyle,
         level: Option<Entity<MutedVoiceLevel>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut button = Self {
-            look,
+            style,
             level: None,
             _level: None,
             _switches: cx.observe_global::<VoiceSwitches>(|_, cx| cx.notify()),
@@ -45,10 +45,8 @@ impl Render for MuteButton {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = VoiceSwitches::get(cx).muted();
         let talking = self.level.as_ref().map_or(0., |level| level.read(cx).get());
-        let button = (self.look)(muted, window, cx);
+        let button = (self.style)(voice_buttons::mute(muted));
         muted_voice_cue(button, muted, talking, window, cx)
-            .tip(if muted { "Unmute" } else { "Mute" })
-            .on_click(|_, _, cx| VoiceSwitches::toggle_mute(cx))
     }
 }
 
@@ -59,8 +57,8 @@ mod tests {
 
     use gpui_kit::base::Root;
     use gpui_kit::{
-        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-        Render, Styled as _, TestAppContext, Window, div,
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, div,
     };
 
     use super::MuteButton;
@@ -87,8 +85,7 @@ mod tests {
             VoiceSwitches::toggle_mute(cx);
         });
         let level = cx.new(|_| MutedVoiceLevel::default());
-        let button =
-            cx.new(|cx| MuteButton::new(|_, _, _| div().id("mute"), Some(level.clone()), cx));
+        let button = cx.new(|cx| MuteButton::new(|button| button, Some(level.clone()), cx));
         let host_renders = Rc::new(Cell::new(0));
         let button_redraws = Rc::new(Cell::new(0));
         let _count = cx.update(|cx| {

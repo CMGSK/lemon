@@ -1,6 +1,5 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -11,8 +10,9 @@ use crate::friends::Friends;
 use crate::settings::AppSettings;
 use crate::shell::main_view::MainView;
 use fluxer_model::{RelationshipKind, UserId};
-use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::Tokens;
+use lemon_components::button::IconButton;
+use lemon_components::slider::PercentSlider;
+use lemon_theme::tokens::{ControlSize, TextSize, Tokens};
 use lemon_voice::UserAudio;
 
 pub(crate) struct CurrentUser(pub UserId);
@@ -58,8 +58,8 @@ impl UserMenu {
                 .on_click(move |_, _, cx| {
                     AppSettings::update(cx, |s| s.audio.toggle_user_mute(mute_user));
                 });
-                menu.item(PopupMenuItem::element(move |window, cx| {
-                    user_volume_control(&slider_user, window, cx)
+                menu.item(PopupMenuItem::element(move |_, cx| {
+                    user_volume_control(&slider_user, cx)
                 }))
                 .item(mute_item)
                 .separator()
@@ -110,82 +110,44 @@ fn friend_item(user: &UserId, cx: &App) -> Option<PopupMenuItem> {
     }))
 }
 
-fn user_volume_control(user: &UserId, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-    let key = SharedString::from(format!("user-volume-slider-{}", user));
-    let slider_user = *user;
-    let current = AppSettings::get(cx).audio.user_audio(*user);
-    let state = window.use_keyed_state(key, cx, |_, cx| {
-        let slider = cx.new(|_| {
-            SliderState::new()
-                .min(0.)
-                .max(f32::from(UserAudio::MAX_VOLUME))
-                .step(1.)
-                .default_value(f32::from(current.volume))
-        });
-        let changes = cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
-            let (SliderEvent::Change(range) | SliderEvent::Release(range)) = event;
-            let next = range
-                .end()
-                .round()
-                .clamp(0., f32::from(UserAudio::MAX_VOLUME)) as u8;
-            if AppSettings::get(cx).audio.user_audio(slider_user).volume != next {
-                AppSettings::update(cx, |s| s.audio.set_user_volume(slider_user, next));
-                cx.notify();
-            }
-        });
-        (slider, changes)
-    });
-
-    let slider = state.read(cx).0.clone();
-    slider.update(cx, |slider, cx| {
-        if slider.value().end().round() != f32::from(current.volume) {
-            slider.set_value(f32::from(current.volume), window, cx);
-        }
-    });
-
-    let t = Tokens::get(cx);
-    let (ink, muted_ink) = (t.ink, t.ink_muted);
-    let reset_user = *user;
+fn user_volume_control(user: &UserId, cx: &App) -> Stateful<Div> {
+    let user = *user;
+    let volume = AppSettings::get(cx).audio.user_audio(user).volume;
     let default = UserAudio::default().volume;
-    let readout = div()
-        .id("user-volume-reset")
-        .debug_selector(|| "user-volume-reset".to_owned())
-        .text_size(px(11.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(muted_ink)
-        .child(format!("{}%", current.volume))
-        .when(current.volume != default, |el| {
-            el.cursor_pointer()
-                .hover(move |s| s.text_color(ink))
-                .tip("Reset to 100%")
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    AppSettings::update(cx, |s| s.audio.set_user_volume(reset_user, default));
-                    state.update(cx, |_, cx| cx.notify());
-                })
-        });
-
+    let set = move |volume, cx: &mut App| {
+        AppSettings::update(cx, |s| s.audio.set_user_volume(user, volume));
+    };
+    let reset = (volume != default).then(|| {
+        IconButton::new("user-volume-reset", IconName::RotateCcw, "Reset to 100%")
+            .small()
+            .on_click(move |_, window, cx| {
+                set(default, cx);
+                window.refresh();
+            })
+    });
     v_flex()
         .id("user-volume-row")
         .w(px(196.))
         .px(px(4.))
-        .py(px(4.))
-        .gap(px(6.))
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             h_flex()
+                .h(ControlSize::Small.height())
                 .items_center()
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(TextSize::Caption)
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(ink)
+                        .text_color(Tokens::get(cx).ink)
                         .child("User volume"),
                 )
-                .child(readout),
+                .children(reset),
         )
-        .child(Slider::new(&slider).accessibility_label("User volume"))
+        .child(
+            PercentSlider::new(format!("user-volume-{user}"), "User volume", volume, set)
+                .max(UserAudio::MAX_VOLUME),
+        )
 }
 
 #[cfg(all(test, debug_assertions))]

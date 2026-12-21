@@ -3,7 +3,6 @@ mod code;
 mod dither;
 mod field;
 mod light;
-mod notice;
 mod probe;
 mod reveal;
 mod server;
@@ -28,6 +27,7 @@ pub use stage::release_stage;
 
 use crate::runtime::spawn_request;
 use fluxer_client::{self as api, Authenticated, Client, LoginOutcome, TotpChallenge};
+use lemon_components::feedback::Notice;
 use lemon_components::overlay::Entrance;
 use lemon_theme::brand;
 use lemon_theme::surface::sheet;
@@ -432,7 +432,7 @@ impl Render for LoginView {
             .max_w(px(FORM_WIDTH))
             .children(intro)
             .when_some(self.error.clone(), |form, error| {
-                form.child(notice::notice(error, cx))
+                form.child(Notice::error(error))
             })
             .children(rows)
             .child(div().mt(px(2.)).flex().justify_center().child(below));

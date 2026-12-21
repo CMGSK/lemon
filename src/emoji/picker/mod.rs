@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, Placement, Positioner};
 use gpui_kit::component::{
     Icon, h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,6 +20,7 @@ use fluxer_client::Media;
 use fluxer_model::ReactionEmoji;
 use lemon_components::avatar::{AvatarSource, UserAvatar};
 use lemon_components::emoji::EmojiGlyph;
+use lemon_components::field::TextField;
 use lemon_components::overlay::{Entrance, OverlayCloseRequested, close_on_escape};
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::motion;
@@ -204,27 +205,10 @@ impl EmojiPicker {
             .border_b_1()
             .border_color(t.hairline)
             .child(
-                h_flex()
+                div()
                     .flex_1()
-                    .h(px(32.))
-                    .px(px(8.))
-                    .gap(px(6.))
-                    .items_center()
-                    .rounded(t.radius(Radius::Control))
-                    .bg(t.well)
-                    .shadow(vec![t.edge()])
-                    .child(
-                        Icon::new(IconName::Search)
-                            .size(px(14.))
-                            .flex_none()
-                            .text_color(t.ink_muted),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.search).appearance(false)),
-                    ),
+                    .min_w_0()
+                    .child(TextField::search(&self.search).label("Search emoji")),
             )
             .child(
                 div()

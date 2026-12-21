@@ -1,15 +1,12 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{
-    Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack,
-    slider::{SliderEvent, SliderState},
-};
-use gpui_kit::component::{ActiveTheme as _, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::base::slider::{SliderEvent, SliderState};
+use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use crate::call::VoiceCall;
-use lemon_theme::surface::{Tip as _, plain_button};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_components::button::IconButton;
+use lemon_components::control::Tone;
+use lemon_components::slider::{readout, slider};
 
 const WHEEL_STEP: i16 = 5;
 
@@ -91,89 +88,28 @@ impl Render for StreamVolume {
         let Some(audio) = self.call.read(cx).stream_audio() else {
             return div().into_any_element();
         };
-        let t = Tokens::get(cx);
-        let mono = cx.theme().mono_font_family.clone();
-        let (hover, ink, muted_ink, faint, well, danger) =
-            (t.hover, t.ink, t.ink_muted, t.ink_faint, t.well, t.danger);
         let silent = audio.muted || audio.volume == 0;
-        let display_percent = if audio.muted { 0 } else { audio.volume };
-        let fraction = f32::from(display_percent) / 100.0;
-        let fill = if audio.muted { faint } else { t.accent };
-        let thumb_bg = if t.is_dark() { white() } else { t.ink };
-        let pill_r = px(999.);
-
-        let mute_btn = plain_button(
+        let percent = if audio.muted { 0 } else { audio.volume };
+        let mute = IconButton::new(
             "stream-mute",
             if silent {
                 IconName::VolumeX
             } else {
                 IconName::Volume2
             },
-            cx,
-        )
-        .size(px(36.))
-        .rounded(t.radius(Radius::Control))
-        .map(|btn| {
             if audio.muted {
-                btn.bg(danger.opacity(0.16))
-                    .text_color(danger)
-                    .hover(move |s| s.bg(danger.opacity(0.24)))
+                "Unmute stream"
             } else {
-                btn.bg(well).hover(move |s| s.bg(hover).text_color(ink))
-            }
-        })
-        .tip(if audio.muted {
-            "Unmute stream"
-        } else {
-            "Mute stream"
-        })
+                "Mute stream"
+            },
+        )
+        .tile()
+        .large()
+        .tone(Tone::Danger)
+        .toggled(audio.muted)
         .on_click(cx.listener(|this, _, _, cx| {
             this.call.update(cx, |call, cx| call.toggle_stream_mute(cx));
         }));
-
-        let slider = BaseSlider::new(&self.slider)
-            .accessibility_label("Stream volume")
-            .flex()
-            .items_center()
-            .w(px(124.))
-            .px(px(6.))
-            .child(
-                SliderTrack::new(&self.slider)
-                    .flex()
-                    .items_center()
-                    .h(px(28.))
-                    .w_full()
-                    .cursor_pointer()
-                    .child(
-                        SliderIndicator::new(&self.slider)
-                            .relative()
-                            .w_full()
-                            .h(px(4.))
-                            .rounded(pill_r)
-                            .bg(ink.opacity(0.14))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .left_0()
-                                    .w(relative(fraction))
-                                    .rounded(pill_r)
-                                    .bg(fill),
-                            )
-                            .child(
-                                SliderThumb::new(&self.slider)
-                                    .absolute()
-                                    .top(px(-4.))
-                                    .left(relative(fraction))
-                                    .ml(px(-6.))
-                                    .size(px(12.))
-                                    .rounded(pill_r)
-                                    .bg(thumb_bg)
-                                    .shadow(t.capsule_shadow()),
-                            ),
-                    ),
-            );
 
         h_flex()
             .id("stream-volume")
@@ -200,17 +136,14 @@ impl Render for StreamVolume {
                 this.adjust_by(delta, window, cx);
                 cx.stop_propagation();
             }))
-            .child(mute_btn)
-            .child(slider)
+            .child(mute)
             .child(
                 div()
-                    .w(px(34.))
-                    .text_right()
-                    .text_size(px(11.5))
-                    .font_family(mono)
-                    .text_color(if audio.muted { faint } else { muted_ink })
-                    .child(format!("{display_percent}%")),
+                    .w(px(124.))
+                    .px(px(6.))
+                    .child(slider(&self.slider, "Stream volume")),
             )
+            .child(readout(format!("{percent}%"), cx))
             .into_any_element()
     }
 }

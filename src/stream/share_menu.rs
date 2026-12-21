@@ -1,7 +1,6 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::{Icon, Selectable, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::call::{Sharing, VoiceCall};
@@ -9,8 +8,9 @@ use crate::settings::overlay::SettingsDoor;
 use crate::stream::presets;
 use crate::stream::quality::Knob;
 use crate::stream::share_caps::{Caps, DisplayCaps};
-use lemon_theme::controls::button;
-use lemon_theme::surface::{Tip as _, raised};
+use lemon_components::button::Button;
+use lemon_components::card::section_label;
+use lemon_theme::surface::raised;
 use lemon_theme::tokens::{Radius, Tokens};
 use lemon_video::StreamQuality;
 
@@ -113,13 +113,15 @@ fn content(
         .child(head)
         .child(
             v_flex()
-                .child(section_label("ENCODER", cx))
-                .child(Knob::Encoder.picker(shown, caps, true, cx)),
+                .gap(px(4.))
+                .child(section_label(Knob::Encoder.label(), cx).px(px(8.)))
+                .child(Knob::Encoder.picker(shown, caps, true)),
         )
         .child(
             v_flex()
-                .child(section_label("PRESET", cx))
-                .child(presets::pills(shown, caps, cx)),
+                .gap(px(4.))
+                .child(section_label("Preset", cx).px(px(8.)))
+                .child(presets::picker(shown, caps)),
         )
         .child(
             div()
@@ -138,16 +140,6 @@ fn content(
         )
 }
 
-fn section_label(text: &'static str, cx: &App) -> Div {
-    div()
-        .px(px(8.))
-        .pb(px(4.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(Tokens::get(cx).ink_faint)
-        .child(text)
-}
-
 fn header(
     call: &Entity<VoiceCall>,
     sharing: Option<Sharing>,
@@ -156,8 +148,7 @@ fn header(
     cx: &App,
 ) -> Div {
     let t = Tokens::get(cx);
-    let (online, idle, danger, ink, faint, hairline) =
-        (t.online, t.idle, t.danger, t.ink, t.ink_faint, t.hairline);
+    let (online, idle, ink, faint, hairline) = (t.online, t.idle, t.ink, t.ink_faint, t.hairline);
 
     let on = matches!(sharing, Some(Sharing::Live | Sharing::Starting));
     let status = match sharing {
@@ -201,36 +192,22 @@ fn header(
 
     let call = call.clone();
     let action = match sharing {
-        Some(Sharing::Live) => button::tinted_with_icon(
-            "share-menu-toggle",
-            IconName::ScreenShareOff,
-            "Stop",
-            danger,
-            cx,
-        )
-        .px(px(9.)),
-        Some(Sharing::Starting) => button::tinted_with_icon(
-            "share-menu-toggle",
-            IconName::ScreenShareOff,
-            "Cancel",
-            danger,
-            cx,
-        )
-        .px(px(9.)),
-        _ => button::primary_with_icon("share-menu-toggle", IconName::ScreenShare, "Share", cx)
-            .px(px(10.)),
+        Some(Sharing::Live) => Button::new("share-menu-toggle", "Stop")
+            .icon(IconName::ScreenShareOff)
+            .danger(),
+        Some(Sharing::Starting) => Button::new("share-menu-toggle", "Cancel")
+            .icon(IconName::ScreenShareOff)
+            .danger(),
+        _ => Button::new("share-menu-toggle", "Share")
+            .icon(IconName::ScreenShare)
+            .primary(),
     }
-    .h(px(26.))
-    .gap(px(5.))
-    .text_size(px(12.))
-    .map(|button| match sharing {
-        None => button
-            .opacity(0.45)
-            .cursor_default()
-            .hover(|s| s)
-            .active(|s| s)
+    .small();
+    let action = match sharing {
+        None => action
+            .disabled(true)
             .tip("Available once the call connects"),
-        Some(_) => button.on_click(move |_, window, cx| {
+        Some(_) => action.on_click(move |_, window, cx| {
             call.update(cx, |call, cx| {
                 if on {
                     call.stop_sharing(cx);
@@ -240,7 +217,7 @@ fn header(
             });
             menu.update(cx, |menu, cx| menu.dismiss(window, cx));
         }),
-    });
+    };
 
     h_flex()
         .items_center()

@@ -8,10 +8,9 @@ use gpui_kit::*;
 use crate::call::members::{VoiceMembers, VoiceMembersChanged};
 use fluxer_model::ChannelId;
 use lemon_components::avatar::UserAvatar;
-use lemon_components::pane::Aurora;
-use lemon_components::pane::PaneHeader;
-use lemon_theme::controls::button;
-use lemon_theme::tokens::Tokens;
+use lemon_components::button::Button;
+use lemon_components::pane::{Aurora, PaneHeader};
+use lemon_theme::tokens::{TextSize, Tokens};
 use lemon_theme::window_chrome::drag_region;
 
 const FACES: usize = 6;
@@ -89,12 +88,13 @@ impl Render for VoiceLobby {
                     .rounded_full()
                     .bg(t.well)
                     .text_color(t.ink_muted)
-                    .text_sm()
+                    .text_size(TextSize::Label)
                     .font_weight(FontWeight::MEDIUM)
                     .child(format!("+{more}")),
             )
         });
-        let join = button::primary("join-voice", "Join Voice", cx)
+        let join = Button::new("join-voice", "Join Voice")
+            .primary()
             .on_click(cx.listener(|this, _, window, cx| (this.on_join)(&this.channel, window, cx)));
         let body = drag_region(div().id("voice-lobby"))
             .flex_1()
@@ -113,12 +113,17 @@ impl Render for VoiceLobby {
                     .gap_1()
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(TextSize::Display)
                             .font_weight(FontWeight::BOLD)
                             .text_color(t.ink)
                             .child(self.channel.name.clone()),
                     )
-                    .child(div().text_sm().text_color(t.ink_muted).child(status)),
+                    .child(
+                        div()
+                            .text_size(TextSize::Label)
+                            .text_color(t.ink_muted)
+                            .child(status),
+                    ),
             )
             .child(div().mt_2().child(join));
         v_flex()

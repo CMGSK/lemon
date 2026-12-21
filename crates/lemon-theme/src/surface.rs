@@ -1,8 +1,6 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, tooltip::Tooltip};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 
-use crate::motion;
 use crate::tokens::{Radius, Tokens};
 
 pub fn sheet(cx: &App) -> Div {
@@ -29,100 +27,6 @@ pub fn capsule<E: Styled>(el: E, cx: &App) -> E {
 
 pub fn press_guard<E: InteractiveElement>(el: E) -> E {
     el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-}
-
-pub fn icon_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
-    icon_button_sized(id, icon, ICON_SIZE, cx)
-}
-
-pub fn icon_button_sized(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    icon_size: f32,
-    cx: &App,
-) -> Stateful<Div> {
-    let t = Tokens::get(cx);
-    let (hover, ink) = (t.hover, t.ink);
-    plain_button_sized(id, icon, icon_size, cx).hover(move |s| s.bg(hover).text_color(ink))
-}
-
-pub fn plain_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
-    plain_button_sized(id, icon, ICON_SIZE, cx)
-}
-
-const ICON_SIZE: f32 = 16.;
-
-pub fn plain_button_sized(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    icon_size: f32,
-    cx: &App,
-) -> Stateful<Div> {
-    let t = Tokens::get(cx);
-    press_guard(
-        div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(icon_size + 14.))
-            .rounded(t.radius(Radius::Control))
-            .text_color(t.ink_muted)
-            .cursor_pointer()
-            .active(move |s| s.opacity(0.75))
-            .child(Icon::new(icon).size(px(icon_size))),
-    )
-}
-
-pub fn toggled(
-    button: Stateful<Div>,
-    key: impl Into<ElementId>,
-    on: bool,
-    color: Hsla,
-    rest: Hsla,
-    window: &mut Window,
-    cx: &mut App,
-) -> Stateful<Div> {
-    let Lit {
-        fill,
-        hover_fill,
-        text,
-        hover_text,
-    } = lit(key, on, color, rest, window, cx);
-    button
-        .bg(fill)
-        .text_color(text)
-        .hover(move |s| s.bg(hover_fill).text_color(hover_text))
-}
-
-pub struct Lit {
-    pub fill: Hsla,
-    pub hover_fill: Hsla,
-    pub text: Hsla,
-    pub hover_text: Hsla,
-}
-
-pub fn lit(
-    key: impl Into<ElementId>,
-    on: bool,
-    color: Hsla,
-    rest: Hsla,
-    window: &mut Window,
-    cx: &mut App,
-) -> Lit {
-    let lit = motion::fade(key, on, motion::STANDARD, window, cx);
-    let t = Tokens::get(cx);
-    let deep = Hsla {
-        l: color.l * 0.82,
-        ..color
-    };
-    Lit {
-        fill: motion::mix(rest, color.opacity(0.16), lit),
-        hover_fill: motion::mix(motion::mix(rest, t.hover, 1.), color.opacity(0.26), lit),
-        text: motion::mix(t.ink_muted, color, lit),
-        hover_text: motion::mix(t.ink, deep, lit),
-    }
 }
 
 pub trait Tip: StatefulInteractiveElement + Sized {

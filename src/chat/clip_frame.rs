@@ -284,7 +284,7 @@ fn gif(
         .flex_none()
         .relative()
         .child(clip)
-        .child(gif_badge(cx));
+        .child(gif_badge());
     let key = ElementId::NamedChild(Arc::new(id), url);
     previewable(frame, key, still, radius, on_preview, window, cx)
 }

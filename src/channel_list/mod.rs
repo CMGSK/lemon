@@ -37,11 +37,12 @@ use fluxer_model::{
 use fold::Fold;
 use guild_header::GuildHeader;
 use home::HomeSidebar;
+use lemon_components::button::IconButton;
+use lemon_components::control::Tone;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_state::{DirectMessages, Presence};
 use lemon_theme::motion;
 use lemon_theme::motion::Glide;
-use lemon_theme::surface::{Tip as _, plain_button_sized};
 use lemon_theme::tokens::{Radius, Tokens};
 use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 
@@ -433,20 +434,12 @@ impl ChannelList {
                     px(28.),
                     ring,
                 );
-                let t = Tokens::get(cx);
-                let button = plain_button_sized("close-dm", IconName::X, 14., cx)
-                    .invisible()
-                    .group_hover(ROW_HOVER_GROUP, |button| button.visible())
-                    .hover(move |button| button.bg(t.hover).text_color(t.danger))
-                    .tip("Close direct message")
-                    .when(closing, |button| button.opacity(0.4).cursor_default())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        if !closing {
-                            cx.emit(CloseDmRequested(close));
-                        }
-                    }));
+                let button = IconButton::new("close-dm", IconName::X, "Close direct message")
+                    .small()
+                    .tone(Tone::Danger)
+                    .reveal_with(ROW_HOVER_GROUP)
+                    .disabled(closing)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(CloseDmRequested(close))));
                 Some(
                     ChannelRow::new(id, selection.kind, selection.name.clone())
                         .leading(avatar)

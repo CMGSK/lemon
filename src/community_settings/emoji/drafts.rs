@@ -1,21 +1,19 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::{Draft, EmojiPage, Source, import, preview};
-use crate::settings::overlay::layout::{field, section};
-use lemon_theme::controls::button;
-use lemon_theme::surface::{Tip as _, icon_button};
-use lemon_theme::tokens::Tokens;
+use lemon_components::button::{Button, IconButton};
+use lemon_components::card::{Card, card_row};
+use lemon_components::feedback::Note;
+use lemon_components::field::TextField;
 
 pub(super) fn card(
     page: &EmojiPage,
     window: &mut Window,
     cx: &mut Context<EmojiPage>,
 ) -> AnyElement {
-    let mut rows: Vec<AnyElement> = page
+    let rows: Vec<AnyElement> = page
         .drafts
         .iter()
         .map(|draft| row(draft, page.uploading.is_some(), window, cx))
@@ -25,30 +23,26 @@ pub(super) fn card(
         1 => "Add emoji".to_owned(),
         n => format!("Add {n} emoji"),
     };
-    let t = Tokens::get(cx);
-    rows.push(
-        h_flex()
-            .px(px(18.))
-            .py(px(12.))
-            .gap(px(10.))
-            .items_center()
-            .justify_end()
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.5))
-                    .text_color(t.ink_muted)
-                    .child("Names can use letters, numbers and underscores."),
-            )
-            .child(if page.uploading.is_some() {
-                button::primary_busy("emoji-add-drafts", "Adding…", cx)
-            } else {
-                button::primary_with_icon("emoji-add-drafts", IconName::Upload, label, cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.upload(window, cx)))
-            })
-            .into_any_element(),
-    );
-    section(Some("Ready to add"), rows, cx)
+    let add = Button::new("emoji-add-drafts", label)
+        .icon(IconName::Upload)
+        .primary()
+        .busy(page.uploading.is_some())
+        .on_click(cx.listener(|this, _, window, cx| this.upload(window, cx)));
+    Card::new()
+        .title("Ready to add")
+        .rows(rows)
+        .row(
+            card_row().child(
+                h_flex()
+                    .w_full()
+                    .gap(px(12.))
+                    .items_center()
+                    .justify_between()
+                    .child(Note::new("Names can use letters, numbers and underscores."))
+                    .child(add),
+            ),
+        )
+        .into_any_element()
 }
 
 fn row(draft: &Draft, busy: bool, window: &mut Window, cx: &mut Context<EmojiPage>) -> AnyElement {
@@ -69,47 +63,27 @@ fn row(draft: &Draft, busy: bool, window: &mut Window, cx: &mut Context<EmojiPag
         }
     };
     let key = draft.key;
-    let t = Tokens::get(cx);
+    let note = match draft.error.clone() {
+        Some(error) => Note::error(error),
+        None => Note::new(origin),
+    };
     let top = h_flex()
-        .gap(px(10.))
-        .items_center()
+        .gap(px(8.))
+        .items_start()
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(3.))
-                .child(
-                    field(cx).w_full().child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .px(px(4.))
-                            .child(Input::new(&draft.name).appearance(false).small()),
-                    ),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(if draft.error.is_some() {
-                            t.danger
-                        } else {
-                            t.ink_faint
-                        })
-                        .child(draft.error.clone().unwrap_or(origin)),
-                ),
+                .gap(px(4.))
+                .child(TextField::new(&draft.name).label("Emoji name"))
+                .child(note),
         )
         .child(
-            icon_button(("emoji-draft-remove", key), IconName::Close, cx)
-                .flex_none()
-                .tip("Don’t add")
-                .when(!busy, |button| {
-                    button.on_click(cx.listener(move |this, _, _, cx| this.remove_draft(key, cx)))
-                }),
+            IconButton::new(("emoji-draft-remove", key), IconName::Close, "Don’t add")
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| this.remove_draft(key, cx))),
         );
-    v_flex()
-        .px(px(18.))
-        .py(px(12.))
+    card_row()
         .gap(px(10.))
         .child(top)
         .child(preview::strip(image, window, cx))

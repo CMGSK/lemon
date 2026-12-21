@@ -5,8 +5,11 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use lemon_components::badge::Badge;
+use lemon_components::button::IconButton;
+use lemon_components::control::Tone;
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::surface::{Tip as _, plain_button, raised};
+use lemon_theme::surface::{Tip as _, raised};
 use lemon_theme::tokens::{Radius, Tokens};
 use lemon_voice::TrackSid;
 use lemon_voice::{StreamStats, VideoStats};
@@ -268,12 +271,11 @@ pub fn panel(
     cx: &App,
 ) -> impl IntoElement {
     let t = Tokens::get(cx);
-    let (ink, muted, faint, hairline, well, online, idle, danger, accent_text) = (
+    let (ink, muted, faint, hairline, online, idle, danger, accent_text) = (
         t.ink,
         t.ink_muted,
         t.ink_faint,
         t.hairline,
-        t.well,
         t.online,
         t.idle,
         t.danger,
@@ -284,32 +286,25 @@ pub fn panel(
     let audio = stats.and_then(|s| s.audio.as_ref());
     let connection = stats.and_then(|s| s.connection.as_ref());
 
-    let chip_r = t.radius(Radius::Chip);
     let hw_pill = video.and_then(|v| v.hardware).map(|hw| {
-        let (label, color) = if hw { ("GPU", online) } else { ("CPU", idle) };
-        status_pill(label, color, chip_r)
+        let (label, tone) = if hw {
+            ("GPU", Tone::Online)
+        } else {
+            ("CPU", Tone::Idle)
+        };
+        Badge::new(label).tone(tone)
     });
     let mem_pill = video.and_then(|v| v.dmabuf).map(|dmabuf| {
-        let (label, color) = if dmabuf {
-            ("DMA-BUF", online)
+        let (label, tone) = if dmabuf {
+            ("DMA-BUF", Tone::Online)
         } else {
-            ("SYS MEM", idle)
+            ("SYS MEM", Tone::Idle)
         };
-        status_pill(label, color, chip_r)
+        Badge::new(label).tone(tone)
     });
-    let codec_pill = video.and_then(|v| v.codec.as_deref()).map(|_| {
-        div()
-            .px(px(6.))
-            .py(px(2.))
-            .rounded(t.radius(Radius::Chip))
-            .bg(well)
-            .shadow(vec![t.edge()])
-            .text_size(px(10.))
-            .font_family(mono.clone())
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(ink)
-            .child(short_codec(video).to_owned())
-    });
+    let codec_pill = video
+        .and_then(|v| v.codec.as_deref())
+        .map(|_| Badge::key(short_codec(video).to_owned()));
 
     let shown_fps = video.and_then(|v| v.shown_fps.or(v.decoded_fps));
     let recv_fps = video.and_then(|v| v.received_fps);
@@ -516,16 +511,11 @@ pub fn panel(
                         .children(hw_pill)
                         .children(mem_pill)
                         .children(codec_pill)
-                        .child({
-                            let hover = t.hover;
-                            plain_button("stats-close", IconName::Close, cx)
-                                .ml(px(2.))
-                                .size(px(22.))
-                                .rounded(t.radius(Radius::Chip))
-                                .hover(move |s| s.bg(hover).text_color(ink))
-                                .tip("Close")
-                                .on_click(on_close)
-                        }),
+                        .child(
+                            IconButton::new("stats-close", IconName::Close, "Close")
+                                .small()
+                                .on_click(on_close),
+                        ),
                 ),
         )
         .child(
@@ -581,18 +571,6 @@ pub fn panel(
         .bg(t.raised.opacity(0.92))
         .text_color(ink)
         .child(SmoothScroll::new("stats-for-nerds-smooth", scroll, body))
-}
-
-fn status_pill(label: &'static str, color: Hsla, radius: Pixels) -> Div {
-    div()
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(radius)
-        .bg(color.opacity(0.16))
-        .text_size(px(10.))
-        .font_weight(FontWeight::BOLD)
-        .text_color(color)
-        .child(label)
 }
 
 fn fps_bar_color(t: &Tokens, fps: f64) -> Hsla {

@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, FocusTrapElement as _, Icon, Sizable as _, h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    Icon, Sizable as _, h_flex,
+    input::{InputEvent, InputState, TextareaState},
     spinner::Spinner,
     v_flex,
 };
@@ -15,14 +15,21 @@ use gpui_kit::*;
 use super::open_vsx::{OpenVsxExtension, fetch_vsix_themes, search_open_vsx};
 use crate::runtime::{RUNTIME, spawn_cancellable};
 use crate::settings::AppSettings;
+use lemon_components::badge::Badge;
+use lemon_components::button::Button;
+use lemon_components::card::section_label;
+use lemon_components::control::Tone;
+use lemon_components::dialog::Dialog;
+use lemon_components::dropzone::Dropzone;
+use lemon_components::feedback::{EmptyState, Loading, Note, Notice};
+use lemon_components::field::{TextArea, TextField};
 use lemon_components::overlay::Entrance;
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::controls::button;
-use lemon_theme::surface::{Tip as _, icon_button, raised as raised_surface};
 use lemon_theme::tokens::{CustomTheme, Mode, Radius, Tokens};
 use lemon_theme::tokens::{import_theme_file, parse_json_themes};
 
 const POPULAR: [&str; 4] = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
+const JSON_HEIGHT: Pixels = px(132.);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
 const JSON_PLACEHOLDER: &str = "{\n  \"version\": 1,\n  \"name\": \"Rosewood\",\n  \"appearance\": \"light\",\n  \"colors\": { ... }\n}";
 
@@ -352,14 +359,12 @@ impl ThemeImporter {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let t = Tokens::get(cx);
-        let (ink, muted, faint, hover, well, online, danger, edge, hairline) = (
+        let (ink, muted, faint, hover, well, edge, hairline) = (
             t.ink,
             t.ink_muted,
             t.ink_faint,
             t.hover,
             t.well,
-            t.online,
-            t.danger,
             t.edge(),
             t.hairline,
         );
@@ -367,33 +372,17 @@ impl ThemeImporter {
 
         let body: AnyElement = match &self.search_state {
             SearchState::Idle => return None,
-            SearchState::Loading(query) => h_flex()
-                .w_full()
-                .py(px(18.))
-                .justify_center()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.5))
-                .text_color(muted)
-                .child(Spinner::new().xsmall())
-                .child(format!("Searching Open VSX for “{query}”…"))
+            SearchState::Loading(query) => Loading::new()
+                .label(format!("Searching Open VSX for “{query}”…"))
                 .into_any_element(),
             SearchState::Failed(err) => div()
-                .w_full()
-                .px(px(12.))
-                .py(px(12.))
-                .text_size(px(12.5))
-                .text_color(danger)
-                .child(err.clone())
+                .p(px(8.))
+                .child(Notice::error(err.clone()))
                 .into_any_element(),
-            SearchState::Loaded { query, results } if results.is_empty() => div()
-                .w_full()
-                .px(px(12.))
-                .py(px(16.))
-                .text_size(px(12.5))
-                .text_color(muted)
-                .child(format!("No Open VSX themes found for “{query}”."))
-                .into_any_element(),
+            SearchState::Loaded { query, results } if results.is_empty() => {
+                EmptyState::new(format!("No Open VSX themes found for “{query}”."))
+                    .into_any_element()
+            }
             SearchState::Loaded { results, .. } => {
                 let mut rows = Vec::with_capacity(results.len());
                 for (index, ext) in results.iter().enumerate() {
@@ -496,22 +485,13 @@ impl ThemeImporter {
 
                     if expanded {
                         let detail: AnyElement = match variant_state {
-                            Some(VariantState::Loading) | None => h_flex()
-                                .px(px(12.))
-                                .pb(px(10.))
-                                .gap(px(8.))
-                                .items_center()
-                                .text_size(px(12.))
-                                .text_color(muted)
-                                .child(Spinner::new().xsmall())
-                                .child("Unpacking theme variants…")
+                            Some(VariantState::Loading) | None => Loading::new()
+                                .label("Unpacking theme variants…")
                                 .into_any_element(),
                             Some(VariantState::Failed(err)) => div()
                                 .px(px(12.))
                                 .pb(px(10.))
-                                .text_size(px(12.))
-                                .text_color(danger)
-                                .child(err.clone())
+                                .child(Note::error(err.clone()))
                                 .into_any_element(),
                             Some(VariantState::Loaded(themes)) => {
                                 let all_themes = themes.clone();
@@ -535,20 +515,16 @@ impl ThemeImporter {
                                                         .child(format!("{count} variants")),
                                                 )
                                                 .child(
-                                                    button::raised(
-                                                        ("vsx-add-all", index),
-                                                        "Add all",
-                                                        cx,
-                                                    )
-                                                    .h(px(24.))
-                                                    .px(px(9.))
-                                                    .text_size(px(11.5))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.add_all_variants(
-                                                            all_themes.clone(),
-                                                            cx,
-                                                        );
-                                                    })),
+                                                    Button::new(("vsx-add-all", index), "Add all")
+                                                        .small()
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.add_all_variants(
+                                                                    all_themes.clone(),
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        )),
                                                 ),
                                         )
                                     })
@@ -618,38 +594,22 @@ impl ThemeImporter {
                                                     .text_color(ink)
                                                     .child(theme.name.clone()),
                                             )
+                                            .child(Badge::new(mode_label))
                                             .child(
-                                                div()
-                                                    .flex_none()
-                                                    .px(px(6.))
-                                                    .py(px(2.))
-                                                    .rounded_full()
-                                                    .bg(hover)
-                                                    .text_size(px(10.5))
-                                                    .text_color(muted)
-                                                    .child(mode_label),
-                                            )
-                                            .child(
-                                                if installed {
-                                                    button::tinted_with_icon(
+                                                match installed {
+                                                    true => Button::new(
                                                         ("vsx-add", index * 100 + v_idx),
-                                                        IconName::Check,
                                                         "Use",
-                                                        online,
-                                                        cx,
                                                     )
-                                                } else {
-                                                    button::primary_with_icon(
+                                                    .icon(IconName::Check),
+                                                    false => Button::new(
                                                         ("vsx-add", index * 100 + v_idx),
-                                                        IconName::Plus,
                                                         "Add",
-                                                        cx,
                                                     )
+                                                    .icon(IconName::Plus)
+                                                    .primary(),
                                                 }
-                                                .h(px(24.))
-                                                .px(px(9.))
-                                                .gap(px(4.))
-                                                .text_size(px(11.5))
+                                                .small()
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.add_variant(theme_pick.clone(), cx);
                                                 })),
@@ -702,21 +662,7 @@ impl Render for ThemeImporter {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.entrance.progress(window, cx);
         let t = Tokens::get(cx);
-        let is_dark = t.is_dark();
-        let (ink, muted, faint, hover, well, hairline, accent, online, danger) = (
-            t.ink,
-            t.ink_muted,
-            t.ink_faint,
-            t.hover,
-            t.well,
-            t.hairline,
-            t.accent,
-            t.online,
-            t.danger,
-        );
-        let ctrl_r = t.radius(Radius::Control);
-        let edge = t.edge();
-        let mono = cx.theme().mono_font_family.clone();
+        let hairline = t.hairline;
         let has_json = !self.json_input.read(cx).value().trim().is_empty();
         let installed_ids: HashSet<String> = AppSettings::get(cx)
             .custom_themes
@@ -724,55 +670,19 @@ impl Render for ThemeImporter {
             .map(|theme| theme.id.clone())
             .collect();
 
-        let viewport = window.viewport_size();
-        let max_height = (viewport.height - px(96.)).max(px(360.));
-        let scrim = black().opacity((if is_dark { 0.56 } else { 0.30 }) * p);
-
-        let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
-        let search_box = h_flex()
-            .h(px(38.))
-            .w_full()
-            .px(px(12.))
-            .gap(px(8.))
-            .items_center()
-            .rounded(ctrl_r)
-            .bg(well)
-            .shadow(vec![edge.clone()])
-            .when(search_focused, |el| el.border_1().border_color(accent))
-            .child(
-                Icon::new(IconName::Search)
-                    .size(px(15.))
-                    .text_color(if search_focused { accent } else { faint })
-                    .flex_none(),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.search).appearance(false)),
-            );
-
-        let popular_row = h_flex()
+        let popular = h_flex()
             .w_full()
             .flex_wrap()
             .items_center()
-            .gap(px(10.))
-            .text_size(px(12.5))
-            .child(div().text_color(faint).child("Popular"))
+            .gap(px(4.))
+            .child(section_label("Popular", cx).pr(px(4.)))
             .children(POPULAR.into_iter().enumerate().map(|(i, name)| {
-                div()
-                    .id(("popular-theme", i))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(t.radius(Radius::Chip))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(ink)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                Button::new(("popular-theme", i), name)
+                    .ghost()
+                    .small()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run_popular_query(name, window, cx);
                     }))
-                    .child(name)
             }));
 
         let results_panel = self.render_search_results(&installed_ids, cx);
@@ -783,233 +693,64 @@ impl Render for ThemeImporter {
             .gap(px(12.))
             .py(px(2.))
             .child(div().flex_1().h(px(1.)).bg(hairline))
-            .child(
-                div()
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(faint)
-                    .child("OR IMPORT A FILE"),
-            )
+            .child(section_label("Or import a file", cx))
             .child(div().flex_1().h(px(1.)).bg(hairline));
 
-        let dropzone = h_flex()
-            .id("theme-file-dropzone")
-            .w_full()
-            .px(px(14.))
-            .py(px(12.))
-            .gap(px(12.))
-            .items_center()
-            .justify_between()
-            .rounded(ctrl_r)
-            .border_1()
-            .border_dashed()
-            .border_color(hairline)
-            .bg(if is_dark {
-                ink.opacity(0.02)
-            } else {
-                well.opacity(0.6)
-            })
-            .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                style.border_color(accent).bg(accent.opacity(0.08))
-            })
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(ink)
-                            .child("Theme file"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(muted)
-                            .child("Drop Lemon or VS Code .json / .vsix files"),
-                    ),
-            )
-            .child(
-                button::raised_with_icon(
-                    "theme-choose-files",
-                    IconName::Upload,
-                    if self.picking_files {
-                        "Opening…"
-                    } else {
-                        "Choose files"
-                    },
-                    cx,
-                )
+        let dropzone = Dropzone::new(
+            "theme-file-dropzone",
+            "Theme file",
+            "Drop Lemon or VS Code .json / .vsix files",
+            Button::new("theme-choose-files", "Choose files")
+                .busy(self.picking_files)
                 .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx))),
-            );
+        );
 
-        let json_focused = self.json_input.read(cx).focus_handle(cx).is_focused(window);
-        let json_section = v_flex()
-            .w_full()
-            .gap(px(6.))
-            .child(
-                div()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(ink)
-                    .child("Theme JSON"),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .p(px(10.))
-                    .rounded(ctrl_r)
-                    .bg(well)
-                    .shadow(vec![edge])
-                    .when(json_focused, |el| el.border_1().border_color(accent))
-                    .font_family(mono)
-                    .text_size(px(12.))
-                    .child(Textarea::new(&self.json_input).appearance(false)),
-            );
-
-        let feedback = self.feedback.as_ref().map(|fb| {
-            let (color, msg) = match fb {
-                Feedback::Error(m) => (danger, m.clone()),
-                Feedback::Success(m) => (online, m.clone()),
-            };
-            div()
-                .w_full()
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(ctrl_r)
-                .bg(color.opacity(0.14))
-                .text_size(px(12.))
-                .text_color(color)
-                .child(msg)
+        let feedback = self.feedback.as_ref().map(|feedback| match feedback {
+            Feedback::Error(message) => Notice::error(message.clone()),
+            Feedback::Success(message) => Notice::new(Tone::Online, message.clone()),
         });
 
-        let footer = h_flex()
-            .w_full()
-            .pt(px(4.))
-            .justify_end()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                button::raised("theme-importer-cancel", "Cancel", cx)
-                    .h(px(34.))
-                    .px(px(14.))
-                    .text_size(px(13.))
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-            )
-            .child(
-                button::primary_with_icon("theme-importer-submit", IconName::Plus, "Add theme", cx)
-                    .h(px(34.))
-                    .text_size(px(13.))
-                    .when(!has_json, |btn| btn.opacity(0.55))
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_json(cx))),
-            );
-
-        let header = h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(18.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(ink)
-                    .child("Add a theme"),
-            )
-            .child(
-                icon_button("close-theme-importer", IconName::Close, cx)
-                    .tip("Close (Esc)")
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-            );
-
-        let body = v_flex()
-            .w_full()
-            .p(px(22.))
-            .gap(px(14.))
-            .child(header)
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(px(8.))
-                    .child(
-                        v_flex()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(px(13.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(ink)
-                                    .child("Search community themes"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(muted)
-                                    .child("Find open-source themes from Open VSX."),
-                            ),
-                    )
-                    .child(search_box)
-                    .child(popular_row)
-                    .children(results_panel),
-            )
-            .child(divider)
-            .child(dropzone)
-            .child(json_section)
-            .children(feedback)
-            .child(footer);
-
-        let dialog = raised_surface(cx)
-            .id("theme-importer-dialog")
-            .flex_none()
-            .w(px(580.))
-            .max_w(viewport.width - px(48.))
-            .max_h(max_height)
-            .mt(px((1. - p) * 12.))
-            .opacity(p)
-            .overflow_hidden()
-            .text_color(ink)
-            .occlude()
-            .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
-                this.import_paths(dropped.paths().to_vec(), cx);
-            }))
-            .child(SmoothScroll::new(
-                "theme-importer-smooth",
-                &self.modal_scroll,
-                div()
-                    .id("theme-importer-scroll")
-                    .w_full()
-                    .max_h(max_height)
-                    .overflow_y_scroll()
-                    .track_scroll(&self.modal_scroll)
-                    .child(body),
-            ))
-            .focus_trap("theme-importer", &self.focus);
-
-        div()
-            .id("theme-importer-overlay")
-            .track_focus(&self.focus)
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.close(cx);
-                }
-            }))
-            .child(
-                div()
-                    .id("theme-importer-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(scrim)
-                    .occlude()
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-            )
-            .child(dialog)
+        let dismiss = cx.listener(|this, _: &(), _, cx| this.close(cx));
+        Dialog::new(
+            "theme-importer",
+            "Add a theme",
+            &self.focus,
+            p,
+            move |window, cx| dismiss(&(), window, cx),
+        )
+        .description("Find open-source themes from Open VSX, or bring your own.")
+        .width(px(580.))
+        .scroll(&self.modal_scroll)
+        .on_files({
+            let import = cx.listener(|this, paths: &Vec<PathBuf>, _, cx| {
+                this.import_paths(paths.clone(), cx);
+            });
+            move |paths, window, cx| import(&paths, window, cx)
+        })
+        .child(TextField::search(&self.search).label("Search community themes"))
+        .child(popular)
+        .children(results_panel)
+        .child(divider)
+        .child(dropzone)
+        .child(
+            v_flex()
+                .w_full()
+                .gap(px(6.))
+                .child(section_label("Theme JSON", cx).px(px(4.)))
+                .child(TextArea::new(&self.json_input, "Theme JSON", JSON_HEIGHT)),
+        )
+        .children(feedback)
+        .action(
+            Button::new("theme-importer-cancel", "Cancel")
+                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+        )
+        .action(
+            Button::new("theme-importer-submit", "Add theme")
+                .icon(IconName::Plus)
+                .primary()
+                .disabled(!has_json)
+                .on_click(cx.listener(|this, _, _, cx| this.submit_json(cx))),
+        )
     }
 }
 

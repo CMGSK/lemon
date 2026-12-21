@@ -1,18 +1,16 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::chat::{ChannelView, DeleteRequested};
 use fluxer_model::MessageId;
-use lemon_components::overlay::{self, Entrance, OverlayCloseRequested};
-use lemon_theme::controls::button;
-use lemon_theme::surface::raised;
+use lemon_components::button::Button;
+use lemon_components::dialog::Dialog;
+use lemon_components::feedback::{Note, Notice};
+use lemon_components::overlay::{Entrance, OverlayCloseRequested};
 use lemon_theme::tokens::{Radius, Tokens};
 
-const WIDTH: Pixels = px(440.);
 const PREVIEW_HEIGHT: Pixels = px(320.);
 
 pub(crate) struct DeleteConfirm {
@@ -78,82 +76,48 @@ impl Render for DeleteConfirm {
             cx.defer_in(window, |_, _, cx| cx.emit(OverlayCloseRequested));
         }
         let t = Tokens::get(cx);
-        let deleting = self.deleting.is_some();
-        let delete =
-            button::tinted_with_icon("delete-confirm", IconName::Trash, "Delete", t.danger, cx)
-                .when(deleting, |button| button.opacity(0.6))
-                .when(!deleting, |button| {
-                    button.on_click(cx.listener(|this, _, _, cx| this.delete(cx)))
-                });
-        let card = raised(cx)
-            .id("delete-message")
-            .w(WIDTH)
-            .p(px(20.))
-            .mt(px((1. - p) * 10.))
-            .opacity(p)
-            .occlude()
-            .child(
-                v_flex()
-                    .gap(px(12.))
-                    .text_color(t.ink)
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Delete Message"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(t.ink_muted)
-                            .child("Delete this message? Can't be undone."),
-                    )
-                    .children(preview.map(|preview| {
-                        div()
-                            .w_full()
-                            .max_h(PREVIEW_HEIGHT)
-                            .overflow_hidden()
-                            .pb(px(8.))
-                            .rounded(t.radius(Radius::Control))
-                            .bg(t.well)
-                            .shadow(vec![t.edge()])
-                            .child(preview)
-                    }))
-                    .when_some(self.error.clone(), |this, error| {
-                        this.child(
-                            div()
-                                .text_xs()
-                                .text_color(t.danger)
-                                .child(format!("Couldn't delete it. {error}")),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.ink_faint)
-                            .child("Tip: hold Shift when you delete to skip this."),
-                    )
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                button::raised("delete-cancel", "Cancel", cx)
-                                    .on_click(overlay::dismiss_listener(cx)),
-                            )
-                            .child(delete),
-                    ),
-            );
-        let frame = div()
-            .id("delete-overlay")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "enter" {
-                    cx.stop_propagation();
-                    this.delete(cx);
-                }
-            }));
-        let backdrop = overlay::backdrop("delete-backdrop", cx);
-        overlay::render(frame, backdrop, card, cx)
+        let (this, confirm) = (cx.weak_entity(), cx.weak_entity());
+        let dialog = Dialog::new(
+            "delete-message",
+            "Delete Message",
+            &self.focus,
+            p,
+            move |_, cx| {
+                this.update(cx, |_, cx| cx.emit(OverlayCloseRequested)).ok();
+            },
+        )
+        .description("Delete this message? Can't be undone.")
+        .children(preview.map(|preview| {
+            div()
+                .w_full()
+                .max_h(PREVIEW_HEIGHT)
+                .overflow_hidden()
+                .pb(px(8.))
+                .rounded(t.radius(Radius::Control))
+                .bg(t.well)
+                .shadow(vec![t.edge()])
+                .child(preview)
+        }))
+        .children(
+            self.error
+                .clone()
+                .map(|error| Notice::error(format!("Couldn't delete it. {error}"))),
+        )
+        .child(Note::new("Tip: hold Shift when you delete to skip this."))
+        .action(
+            Button::new("delete-cancel", "Cancel")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OverlayCloseRequested))),
+        )
+        .action(
+            Button::new("delete-confirm", "Delete")
+                .icon(IconName::Trash)
+                .danger()
+                .busy(self.deleting.is_some())
+                .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
+        )
+        .on_confirm(move |_, cx| {
+            confirm.update(cx, |this, cx| this.delete(cx)).ok();
+        });
+        deferred(dialog).with_priority(1)
     }
 }

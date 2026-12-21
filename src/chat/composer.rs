@@ -9,7 +9,7 @@ use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
     MoveDown, MoveUp, Paste, TextDecoration, Textarea, TextareaState,
 };
-use gpui_kit::component::{FocusableExt as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{FocusableExt as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -30,10 +30,10 @@ use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
 use fluxer_client::AttachmentUpload;
 use fluxer_model::{AttachmentLimits, MessageId, PermissionOverwrite, ReplyTo};
+use lemon_components::button::{Button, IconButton};
+use lemon_components::feedback::Note;
 use lemon_components::text::EmojiText;
-use lemon_theme::controls::button;
-use lemon_theme::surface::{Lit, Tip as _, icon_button_sized, lit};
-use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
+use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Radius, TextSize, Tokens};
 
 pub struct Composer {
     input: Entity<TextareaState>,
@@ -168,23 +168,19 @@ impl Render for AttachmentTray {
                     let id = file.id;
                     let label = format!("Remove {}", file.upload.filename);
                     let composer_weak = composer_weak.clone();
-                    let btn = button::icon_tile(
+                    IconButton::new(
                         ("remove-attachment", id),
-                        gpui_kit::assets::IconName::Close,
-                        cx,
+                        IconName::Close,
+                        file.error.clone().unwrap_or_else(|| label.into()),
                     )
-                    .size(px(22.))
-                    .rounded(Tokens::get(cx).radius(Radius::Chip))
-                    .tip(file.error.clone().unwrap_or_else(|| label.into()));
-                    if disabled {
-                        btn.opacity(0.5).into_any_element()
-                    } else {
-                        btn.on_click(move |_, window, cx| {
-                            let _ = composer_weak
-                                .update(cx, |this, cx| this.remove_attachment(id, window, cx));
-                        })
-                        .into_any_element()
-                    }
+                    .tile()
+                    .small()
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        let _ = composer_weak
+                            .update(cx, |this, cx| this.remove_attachment(id, window, cx));
+                    })
+                    .into_any_element()
                 });
                 Some(Tile {
                     pose,
@@ -260,8 +256,6 @@ pub struct LemonWish {
 impl EventEmitter<LemonWish> for Composer {}
 
 const MAX_ROWS: usize = 10;
-const ATTACH_ICON: f32 = 22.;
-const ACTION_ICON: f32 = 19.;
 
 const LEMON_WORDS: HighlightStyle = HighlightStyle {
     color: Some(Hsla {
@@ -671,22 +665,15 @@ impl Composer {
         self.focus(window, cx);
     }
 
-    fn picker_button(&self, picker: AttachmentPicker, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn picker_button(&self, picker: AttachmentPicker, cx: &mut Context<Self>) -> IconButton {
         let icon = match picker {
-            AttachmentPicker::Media => gpui_kit::assets::IconName::Image,
-            AttachmentPicker::Files => gpui_kit::assets::IconName::Plus,
+            AttachmentPicker::Media => IconName::Image,
+            AttachmentPicker::Files => IconName::Plus,
         };
-        let size = match picker {
-            AttachmentPicker::Media => ACTION_ICON,
-            AttachmentPicker::Files => ATTACH_ICON,
-        };
-        icon_button_sized(picker.id(), icon, size, cx)
-            .tip(picker.label())
-            .when(self.attachment_task_pending(), |button| button.opacity(0.4))
+        IconButton::new(picker.id(), icon, picker.label())
+            .disabled(self.attachment_task_pending())
             .on_click(cx.listener(move |this, _, window, cx| {
-                if !this.attachment_task_pending() {
-                    this.add_attachments(AttachmentSelection::Picker(picker), window, cx);
-                }
+                this.add_attachments(AttachmentSelection::Picker(picker), window, cx);
             }))
     }
 
@@ -822,19 +809,10 @@ impl Composer {
         }
     }
 
-    fn render_reply(
-        &self,
-        reply: &Replying,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_reply(&self, reply: &Replying, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tokens::get(cx);
-        let (ink, ink_muted, accent, hairline, bar) =
-            (t.ink, t.ink_muted, t.accent_text, t.hairline, t.bar());
-        let (card_r, control_r) = (
-            t.radius_within(Radius::Sheet, GUTTER),
-            t.radius(Radius::Control),
-        );
+        let (ink, ink_muted, hairline, bar) = (t.ink, t.ink_muted, t.hairline, t.bar());
+        let card_r = t.radius_within(Radius::Sheet, GUTTER);
         let id = reply.id;
         let target = h_flex()
             .id("reply-target")
@@ -853,12 +831,6 @@ impl Composer {
             )
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ReplyEvent::Jump(id))));
         let mention = reply.mention.map(|on| {
-            let Lit {
-                fill,
-                hover_fill,
-                text,
-                hover_text,
-            } = lit("reply-mention", on, accent, transparent_black(), window, cx);
             let (label, tip) = match on {
                 true => (
                     "ON",
@@ -869,24 +841,10 @@ impl Composer {
                     "Click to enable pinging the user you're replying to.",
                 ),
             };
-            h_flex()
-                .id("reply-mention")
-                .flex_none()
-                .gap_1()
-                .h(px(24.))
-                .px(px(8.))
-                .rounded(control_r)
-                .cursor_pointer()
-                .bg(fill)
-                .text_color(text)
-                .hover(move |s| s.bg(hover_fill).text_color(hover_text))
-                .child(Icon::new(IconName::AtSign).size(px(14.)))
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(label),
-                )
+            Button::new("reply-mention", label)
+                .icon(IconName::AtSign)
+                .small()
+                .toggled(on)
                 .tip(tip)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_reply_mention(cx)))
         });
@@ -895,7 +853,7 @@ impl Composer {
             .pl(px(14.))
             .pr(px(6.))
             .py(px(4.))
-            .text_size(px(13.))
+            .text_size(TextSize::Body)
             .text_color(ink_muted)
             .rounded_t(card_r)
             .bg(bar)
@@ -904,8 +862,8 @@ impl Composer {
             .child(target)
             .children(mention)
             .child(
-                icon_button_sized("cancel-reply", IconName::Close, 14., cx)
-                    .tip("Cancel reply")
+                IconButton::new("cancel-reply", IconName::Close, "Cancel reply")
+                    .small()
                     .on_click(cx.listener(|this, _, _, cx| this.set_reply(None, cx))),
             )
     }
@@ -918,7 +876,7 @@ impl Composer {
 }
 
 impl Render for Composer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
             self.files_dragged = false;
         }
@@ -966,31 +924,29 @@ impl Render for Composer {
                     .align(InputGroupAddonAlignment::InlineEnd)
                     .child(self.picker_button(AttachmentPicker::Media, cx))
                     .child(
-                        icon_button_sized(
-                            "pick-message-emoji",
-                            IconName::FaceSlightlySmiling,
-                            ACTION_ICON,
-                            cx,
-                        )
-                        .tip("Insert emoji")
-                        .on_prepaint(move |bounds, _, _| measure_emoji.set(bounds))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(EmojiPickRequested(emoji_bounds.get()))
-                        })),
+                        div()
+                            .on_prepaint(move |bounds, _, _| measure_emoji.set(bounds))
+                            .child(
+                                IconButton::new(
+                                    "pick-message-emoji",
+                                    IconName::FaceSlightlySmiling,
+                                    "Insert emoji",
+                                )
+                                .on_click(cx.listener(
+                                    move |_, _, _, cx| {
+                                        cx.emit(EmojiPickRequested(emoji_bounds.get()))
+                                    },
+                                )),
+                            ),
                     )
                     .child(
-                        icon_button_sized(
-                            "mention",
-                            gpui_kit::assets::IconName::AtSign,
-                            ACTION_ICON,
-                            cx,
-                        )
-                        .tip("Mention someone")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.input
-                                .update(cx, |input, cx| input.insert("@", window, cx));
-                            this.focus(window, cx);
-                        })),
+                        IconButton::new("mention", IconName::AtSign, "Mention someone").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.input
+                                    .update(cx, |input, cx| input.insert("@", window, cx));
+                                this.focus(window, cx);
+                            }),
+                        ),
                     ),
             )
             .when(show_tray, |input| input.addon(self.render_attachments()));
@@ -1053,17 +1009,12 @@ impl Render for Composer {
                     .children(
                         self.reply
                             .as_ref()
-                            .map(|reply| self.render_reply(reply, window, cx)),
+                            .map(|reply| self.render_reply(reply, cx)),
                     )
                     .child(input),
             )
             .when_some(self.attachment_error.clone(), |this, error| {
-                this.child(
-                    div()
-                        .text_xs()
-                        .text_color(Tokens::get(cx).danger)
-                        .child(error),
-                )
+                this.child(Note::error(error))
             })
     }
 }

@@ -122,7 +122,7 @@ impl Lemon {
     }
 
     fn show_main(&mut self, auth: &Authenticated, window: &mut Window, cx: &mut Context<Self>) {
-        let button = cx.new(|cx| SignOutButton::new(cx));
+        let button = cx.new(|_| SignOutButton::default());
         let session = auth.session.clone();
         let sign_out = cx.subscribe_in(
             &button,

@@ -1,8 +1,9 @@
 use gpui_kit::*;
 
-use super::layout::{matches_query, row, section};
+use super::layout::matches_query;
 use crate::settings::AppSettings;
-use lemon_theme::controls::toggle_switch;
+use lemon_components::card::{Card, SettingRow};
+use lemon_components::choice::Switch;
 
 pub(super) fn sections(query: &str, cx: &App) -> Vec<AnyElement> {
     let terms = [
@@ -19,20 +20,15 @@ pub(super) fn sections(query: &str, cx: &App) -> Vec<AnyElement> {
     if !matches_query(query, &terms) {
         return Vec::new();
     }
-    let metrics = toggle_switch(
+    let metrics = Switch::new(
         "settings-metrics",
+        "Frame metrics",
         AppSettings::get(cx).metrics,
-        cx,
-        |enabled, _, cx| AppSettings::update(cx, |s| s.metrics = enabled),
+    )
+    .on_toggle(|enabled, _, cx| AppSettings::update(cx, |s| s.metrics = enabled));
+    let card = Card::new().title("Diagnostics").row(
+        SettingRow::new("Frame metrics", metrics)
+            .description("Show a floating FPS and frame-time overlay."),
     );
-    let rows = vec![
-        row(
-            "Frame metrics",
-            Some("Show a floating FPS and frame-time overlay."),
-            metrics,
-            cx,
-        )
-        .into_any_element(),
-    ];
-    vec![section(Some("Diagnostics"), rows, cx)]
+    vec![card.into_any_element()]
 }

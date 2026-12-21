@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, spinner::Spinner, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -15,10 +15,10 @@ use crate::context_menu::stream_menu;
 use crate::stream::stats;
 use crate::stream::video::StreamVideo;
 use crate::stream::volume::StreamVolume;
-use lemon_components::pane::{PaneHeader, tool_button};
+use lemon_components::button::IconButton;
+use lemon_components::feedback::{Loading, Note};
+use lemon_components::pane::PaneHeader;
 use lemon_components::window::WindowFocus;
-use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::Tokens;
 use lemon_voice::LiveStream;
 
 const TILE_GAP: f32 = 12.;
@@ -93,7 +93,7 @@ impl VoiceView {
         ];
         let talking = call.read(cx).muted_voice().clone();
         let mut this = Self {
-            mute: cx.new(|cx| MuteButton::new(controls::mute_look, Some(talking), cx)),
+            mute: cx.new(|cx| MuteButton::new(|button| button.tile().large(), Some(talking), cx)),
             stream_volume: cx.new(|cx| StreamVolume::new(call.clone(), window, cx)),
             call,
             voice,
@@ -375,21 +375,18 @@ impl Render for VoiceView {
                 cx.new(|cx| StreamVideo::new(self.call.clone(), streamer, window, cx))
             });
         }
-        let t = Tokens::get(cx);
         let watching = self.is_watching(cx);
         let call = self.call.read(cx);
-        let muted = t.ink_muted;
-        let stats_toggle = tool_button(
+        let stats_toggle = IconButton::new(
             "stats-for-nerds-toggle",
             IconName::ChartColumn,
-            self.show_stats,
-            cx,
+            if self.show_stats {
+                "Hide stats for nerds"
+            } else {
+                "Stats for nerds"
+            },
         )
-        .tip(if self.show_stats {
-            "Hide stats for nerds"
-        } else {
-            "Stats for nerds"
-        })
+        .active(self.show_stats)
         .on_click(cx.listener(|this, _, _, cx| this.toggle_stats(cx)));
         let header = PaneHeader::new(IconName::Volume2, call.name().clone())
             .when(watching, |header| header.tool(stats_toggle));
@@ -404,21 +401,8 @@ impl Render for VoiceView {
                 .into_any_element()
         };
         let body = match call.state() {
-            CallState::Joining => centered(
-                h_flex()
-                    .gap_2()
-                    .text_color(muted)
-                    .child(Spinner::new())
-                    .child("Joining…")
-                    .into_any_element(),
-            ),
-            CallState::Failed(error) => centered(
-                div()
-                    .text_sm()
-                    .text_color(t.danger)
-                    .child(error.clone())
-                    .into_any_element(),
-            ),
+            CallState::Joining => centered(Loading::new().label("Joining…").into_any_element()),
+            CallState::Failed(error) => centered(Note::error(error.clone()).into_any_element()),
             CallState::Live(live) => match (live.watching(), &self.video) {
                 (Some(watching), Some(video)) => self.render_watching(watching, video, cx),
                 _ => self.render_members(live.streams(), cx),
@@ -434,7 +418,6 @@ impl Render for VoiceView {
                 &self.call,
                 &self.mute,
                 &self.stream_volume,
-                window,
                 cx,
             ))
     }

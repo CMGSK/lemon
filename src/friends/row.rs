@@ -9,11 +9,12 @@ use crate::shell::main_view::MainView;
 use crate::widgets::ClickHandler;
 use crate::widgets::presence_avatar::PresenceAvatar;
 use fluxer_model::RelationshipKind;
+use lemon_components::button::IconButton;
+use lemon_components::control::Tone;
 use lemon_components::text::EmojiText;
 use lemon_state::Presence;
 use lemon_theme::motion::HoverFade;
-use lemon_theme::surface::{Tip as _, icon_button};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 const ROW_HEIGHT: f32 = 56.;
 const AVATAR: f32 = 36.;
@@ -106,7 +107,7 @@ impl RenderOnce for FriendRow {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.5))
+                            .text_size(TextSize::Label)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.ink)
                             .child(EmojiText::new(self.author.name.clone())),
@@ -114,17 +115,12 @@ impl RenderOnce for FriendRow {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.5))
+                            .text_size(TextSize::Body)
                             .text_color(t.ink_muted)
                             .child(status),
                     ),
             );
         let who = opens_profile(who, self.author.clone(), self.on_profile);
-        let action = |id: &'static str, icon: IconName, tip: &'static str, enabled: bool| {
-            icon_button(id, icon, cx)
-                .tip(tip)
-                .when(!enabled, |button| button.opacity(0.4).cursor_default())
-        };
         let busy = self.busy;
         let (on_accept, on_remove) = (self.on_accept, self.on_remove);
         let actions = div()
@@ -137,14 +133,15 @@ impl RenderOnce for FriendRow {
                     MainView::message_action(&self.author.id, cx),
                     |actions, message| {
                         actions.child(
-                            action("message", IconName::MessageCircle, "Message", true)
+                            IconButton::new("message", IconName::MessageCircle, "Message")
                                 .on_click(message),
                         )
                     },
                 ),
                 RelationshipKind::Incoming => actions.child(
-                    action("accept", IconName::Check, "Accept", !busy)
-                        .when(!busy, |button| button.on_click(on_accept)),
+                    IconButton::new("accept", IconName::Check, "Accept")
+                        .disabled(busy)
+                        .on_click(on_accept),
                 ),
                 _ => actions,
             })
@@ -155,8 +152,10 @@ impl RenderOnce for FriendRow {
                     _ => (IconName::UserMinus, "Remove friend"),
                 };
                 actions.child(
-                    action("remove", icon, tip, !busy)
-                        .when(!busy, |button| button.on_click(on_remove)),
+                    IconButton::new("remove", icon, tip)
+                        .tone(Tone::Danger)
+                        .disabled(busy)
+                        .on_click(on_remove),
                 )
             });
         let row = div()

@@ -5,7 +5,8 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::profiler::FrameDurationSnapshot;
 use gpui_kit::*;
 
-use lemon_theme::surface::{Tip as _, icon_button, raised};
+use lemon_components::button::IconButton;
+use lemon_theme::surface::raised;
 use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
@@ -231,9 +232,8 @@ impl Render for PerfHud {
                 .size_full(),
             );
 
-        let reset = icon_button("perf-hud-reset", IconName::RotateCcw, cx)
-            .size(px(22.))
-            .tip("Reset frame metrics")
+        let reset = IconButton::new("perf-hud-reset", IconName::RotateCcw, "Reset frame metrics")
+            .small()
             .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx)));
 
         let card = raised(cx)
