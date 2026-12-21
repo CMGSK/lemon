@@ -46,6 +46,7 @@ pub struct MessageRow {
     id: ElementId,
     order: u64,
     author: Author,
+    author_color: Option<u32>,
     time: SharedString,
     body: Option<Body>,
     reply: Option<Reply>,
@@ -88,6 +89,7 @@ impl MessageRow {
             id: entry.group.clone().into(),
             order: entry.order,
             author: entry.author.clone(),
+            author_color: None,
             time: if continues_group {
                 entry.clock.clone()
             } else {
@@ -160,6 +162,11 @@ impl MessageRow {
 
     pub fn mentioned(mut self, mentioned: bool) -> Self {
         self.mentioned = mentioned;
+        self
+    }
+
+    pub fn author_color(mut self, color: Option<u32>) -> Self {
+        self.author_color = color;
         self
     }
 
@@ -250,7 +257,9 @@ impl RenderOnce for MessageRow {
             })
         });
 
-        let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile.clone());
+        let header = AuthorLine::new(self.author, self.time)
+            .color(self.author_color)
+            .on_profile(self.on_profile.clone());
 
         let body_text = || div().text_size(BODY_TEXT).line_height(relative(1.4));
         let body = self.body.map(|body| match body {

@@ -313,7 +313,7 @@ mod tests {
         let batch: PresenceBatch = serde_json::from_value(json!({
             "guild_id": "1",
             "presences": [
-                {"user": {"id": "10"}, "guild_id": "1", "status": "online"},
+                {"user": {"id": "10"}, "guild_id": "1", "status": "online", "mobile": true},
                 {"user": {"id": "11"}, "status": "offline"},
                 {"user": {"id": "12"}, "custom_status": null}
             ]
@@ -326,7 +326,10 @@ mod tests {
             .collect();
         assert_eq!(
             statuses,
-            [(UserId::new(10), "online"), (UserId::new(11), "offline")]
+            [
+                (UserId::new(10), "online", true),
+                (UserId::new(11), "offline", false)
+            ]
         );
     }
 
@@ -339,7 +342,7 @@ mod tests {
                 {"user": {"id": "8", "username": "kit"}},
             ],
             "presences": [{
-                "user": {"id": "7"}, "status": "idle", "mobile": false, "afk": false,
+                "user": {"id": "7"}, "status": "online", "mobile": true, "afk": false,
                 "custom_status": null,
             }],
         }))
@@ -348,8 +351,10 @@ mod tests {
             .into_members()
             .into_iter()
             .map(|member| {
-                let status = member.presence.and_then(|presence| presence.status);
-                (member.user.id, member.nick, status)
+                let presence = member
+                    .presence
+                    .map(|presence| (presence.status, presence.mobile));
+                (member.user.id, member.nick, presence)
             })
             .collect();
         assert_eq!(
@@ -358,7 +363,7 @@ mod tests {
                 (
                     UserId::new(7),
                     Some("Ame".to_owned()),
-                    Some("idle".to_owned())
+                    Some((Some("online".to_owned()), true))
                 ),
                 (UserId::new(8), None, None),
             ]

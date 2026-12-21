@@ -136,7 +136,8 @@ impl Friends {
         if self
             .list
             .update_presences(members.into_iter().filter_map(|member| {
-                Some((member.user.id, member.presence.as_ref()?.status.as_deref()?))
+                let presence = member.presence.as_ref()?;
+                Some((member.user.id, presence.status.as_deref()?, presence.mobile))
             }))
         {
             cx.notify();

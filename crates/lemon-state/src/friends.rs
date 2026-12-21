@@ -5,6 +5,7 @@ use fluxer_model::{GuildMember, Relationship, RelationshipKind, User, UserId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presence {
     Online,
+    Mobile,
     Idle,
     Busy,
     Offline,
@@ -12,15 +13,16 @@ pub enum Presence {
 
 impl Presence {
     pub fn of(member: &GuildMember) -> Self {
-        let status = member
-            .presence
-            .as_ref()
-            .and_then(|presence| presence.status.as_deref());
-        Self::from_status(status)
+        let presence = member.presence.as_ref();
+        Self::from_status(
+            presence.and_then(|presence| presence.status.as_deref()),
+            presence.is_some_and(|presence| presence.mobile),
+        )
     }
 
-    pub fn from_status(status: Option<&str>) -> Self {
+    pub fn from_status(status: Option<&str>, mobile: bool) -> Self {
         match status {
+            Some("online") if mobile => Self::Mobile,
             Some("online") => Self::Online,
             Some("idle") => Self::Idle,
             Some("dnd") => Self::Busy,
@@ -31,6 +33,7 @@ impl Presence {
     pub fn label(self) -> &'static str {
         match self {
             Self::Online => "Online",
+            Self::Mobile => "Online on Mobile",
             Self::Idle => "Idle",
             Self::Busy => "Do Not Disturb",
             Self::Offline => "Offline",
@@ -109,18 +112,21 @@ impl Friends {
         self.acting.is_some()
     }
 
-    pub fn replace_presences<'a>(&mut self, statuses: impl IntoIterator<Item = (UserId, &'a str)>) {
+    pub fn replace_presences<'a>(
+        &mut self,
+        statuses: impl IntoIterator<Item = (UserId, &'a str, bool)>,
+    ) {
         self.presences.clear();
         self.update_presences(statuses);
     }
 
     pub fn update_presences<'a>(
         &mut self,
-        statuses: impl IntoIterator<Item = (UserId, &'a str)>,
+        statuses: impl IntoIterator<Item = (UserId, &'a str, bool)>,
     ) -> bool {
         let mut changed = false;
-        for (user, status) in statuses {
-            let presence = Presence::from_status(Some(status));
+        for (user, status, mobile) in statuses {
+            let presence = Presence::from_status(Some(status), mobile);
             changed |= if presence == Presence::Offline {
                 self.presences.remove(&user).is_some()
             } else {

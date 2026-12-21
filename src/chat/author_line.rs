@@ -24,6 +24,7 @@ impl Global for BaselineShiftCache {}
 #[derive(IntoElement)]
 pub struct AuthorLine {
     author: Author,
+    color: Option<u32>,
     time: SharedString,
     on_profile: Option<ProfileHandler>,
 }
@@ -32,6 +33,7 @@ impl AuthorLine {
     pub fn new(author: Author, time: SharedString) -> Self {
         Self {
             author,
+            color: None,
             time,
             on_profile: None,
         }
@@ -39,6 +41,11 @@ impl AuthorLine {
 
     pub fn on_profile(mut self, handler: Option<ProfileHandler>) -> Self {
         self.on_profile = handler;
+        self
+    }
+
+    pub fn color(mut self, color: Option<u32>) -> Self {
+        self.color = color;
         self
     }
 }
@@ -53,7 +60,7 @@ impl RenderOnce for AuthorLine {
             .id("author-name")
             .text_size(NAME_SIZE)
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(ink)
+            .text_color(self.color.map_or(ink, |c| rgb(c).into()))
             .child(EmojiText::new(self.author.name.clone()));
         let name = match self.on_profile {
             Some(on_profile) => UserMenu::attach(

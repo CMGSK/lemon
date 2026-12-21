@@ -47,22 +47,47 @@ impl RenderOnce for PresenceAvatar {
 
 fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> Div {
     let t = Tokens::get(cx);
+    let ring = Hsla { a: 1., ..ring };
+    let gap = (size * 0.16).round();
     let color = match presence {
+        Presence::Mobile => {
+            return div()
+                .absolute()
+                .p(gap)
+                .rounded(size * 0.35)
+                .bg(ring)
+                .child(phone(size, t.online, ring));
+        }
         Presence::Online => t.online,
         Presence::Idle => t.idle,
         Presence::Busy => t.danger,
         Presence::Offline => t.offline(),
     };
-    let size = size.round();
     div()
         .absolute()
-        .bottom_0()
-        .right_0()
-        .size(size)
-        .p((size * 0.16).round())
+        .size(size.round())
+        .p(gap)
         .rounded_full()
-        .bg(Hsla { a: 1., ..ring })
+        .bg(ring)
         .child(div().size_full().rounded_full().bg(color))
+}
+
+fn phone(size: Pixels, body: Hsla, cutout: Hsla) -> Div {
+    let part = |share: f32| (size * share).round().max(px(1.));
+    div()
+        .w(part(0.65))
+        .h(part(0.95))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(part(0.08))
+        .pt(part(0.12))
+        .pb(part(0.08))
+        .px(part(0.1))
+        .rounded(size * 0.16)
+        .bg(body)
+        .child(div().w_full().flex_1().rounded(px(1.)).bg(cutout))
+        .child(div().flex_none().size(part(0.14)).rounded_full().bg(cutout))
 }
 
 pub fn profile_presence_dot(presence: Presence, avatar_ring: f32, ring: Hsla, cx: &App) -> Div {

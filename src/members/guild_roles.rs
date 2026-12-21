@@ -214,6 +214,15 @@ impl Roles {
 
         perms.intersects(permission)
     }
+
+    pub fn member_color(&self, member_roles: &[RoleId]) -> Option<u32> {
+        member_roles
+            .iter()
+            .filter_map(|&id| self.get(id))
+            .filter(|role| role.color != 0)
+            .max_by(|a, b| a.position.cmp(&b.position).then_with(|| b.id.cmp(&a.id)))
+            .map(|role| role.color)
+    }
 }
 
 #[cfg(test)]
@@ -375,5 +384,36 @@ mod tests {
             None,
             std::slice::from_ref(&deny),
         ));
+    }
+
+    #[test]
+    fn picks_highest_non_zero_role_color() {
+        let colored = |id: &str, position: i32, color: u32| -> GuildRole {
+            serde_json::from_value(json!({
+                "id": id, "name": id, "color": color, "position": position,
+            }))
+            .expect("role")
+        };
+        let guild = GuildId::new(1);
+        let roles = Roles::new(
+            &guild,
+            vec![
+                colored("2", 1, 0x112233),
+                colored("9", 3, 0xaa00ff),
+                colored("10", 3, 0xff0000),
+                colored("11", 5, 0),
+            ],
+        );
+
+        let color = |ids: &[u64]| {
+            let ids: Vec<_> = ids.iter().map(|&id| RoleId::new(id)).collect();
+            roles.member_color(&ids)
+        };
+
+        assert_eq!(color(&[2, 11]), Some(0x112233));
+        assert_eq!(color(&[2, 10]), Some(0xff0000));
+        assert_eq!(color(&[10, 9]), Some(0xaa00ff));
+        assert_eq!(color(&[11, 999]), None);
+        assert_eq!(color(&[]), None);
     }
 }

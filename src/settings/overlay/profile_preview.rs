@@ -249,6 +249,7 @@ fn status(presence: Presence, cx: &App) -> impl IntoElement {
     let t = Tokens::get(cx);
     let (color, label) = match presence {
         Presence::Online => (t.online, "Online"),
+        Presence::Mobile => (t.online, "Online on Mobile"),
         Presence::Idle => (t.idle, "Idle"),
         Presence::Busy => (t.danger, "Do not disturb"),
         Presence::Offline => (t.ink_faint, "Offline"),

@@ -139,23 +139,48 @@ fn a_nickname_names_a_person_unless_it_is_empty() {
 fn friends_fluxer_says_nothing_about_are_offline_and_strangers_unknown() {
     let mut friends = Friends::default();
     friends.replace(vec![with(2, FRIEND)], Vec::new());
-    friends.replace_presences([(id(9), "online")]);
+    friends.replace_presences([(id(9), "online", false)]);
 
     assert_eq!(friends.presence(&id(2)), Some(Presence::Offline));
     assert_eq!(friends.presence(&id(9)), Some(Presence::Online));
     assert_eq!(friends.presence(&id(8)), None);
 
-    assert!(friends.update_presences([(id(2), "dnd")]));
-    assert!(!friends.update_presences([(id(2), "dnd")]));
+    assert!(friends.update_presences([(id(2), "dnd", false)]));
+    assert!(!friends.update_presences([(id(2), "dnd", false)]));
     assert_eq!(
         friends.people().next().map(|person| person.presence),
         Some(Presence::Busy)
     );
 
-    assert!(friends.update_presences([(id(9), "offline")]));
+    assert!(friends.update_presences([(id(9), "offline", false)]));
     assert_eq!(friends.presence(&id(9)), None);
-    assert!(!friends.update_presences([(id(9), "invisible")]));
+    assert!(!friends.update_presences([(id(9), "invisible", false)]));
 
     friends.replace_presences([]);
     assert_eq!(friends.presence(&id(2)), Some(Presence::Offline));
+}
+
+#[test]
+fn only_someone_online_shows_as_on_mobile() {
+    let on_mobile = |status| Presence::from_status(status, true);
+    assert_eq!(on_mobile(Some("online")), Presence::Mobile);
+    assert_eq!(on_mobile(Some("idle")), Presence::Idle);
+    assert_eq!(on_mobile(Some("dnd")), Presence::Busy);
+    assert_eq!(on_mobile(Some("offline")), Presence::Offline);
+    assert_eq!(on_mobile(Some("invisible")), Presence::Offline);
+    assert_eq!(on_mobile(None), Presence::Offline);
+    assert_eq!(
+        Presence::from_status(Some("online"), false),
+        Presence::Online
+    );
+}
+
+#[test]
+fn switching_to_the_phone_is_a_change() {
+    let mut friends = Friends::default();
+    friends.replace_presences([(id(2), "online", false)]);
+
+    assert!(friends.update_presences([(id(2), "online", true)]));
+    assert_eq!(friends.presence(&id(2)), Some(Presence::Mobile));
+    assert!(!friends.update_presences([(id(2), "online", true)]));
 }

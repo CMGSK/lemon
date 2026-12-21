@@ -13,8 +13,9 @@ pub(super) const GROUP: Group = Group {
     examples,
 };
 
-const PEOPLE: [(&str, Presence); 4] = [
+const PEOPLE: [(&str, Presence); 5] = [
     ("Ada", Presence::Online),
+    ("Radia", Presence::Mobile),
     ("Grace", Presence::Idle),
     ("Linus", Presence::Busy),
     ("Margaret", Presence::Offline),
@@ -31,7 +32,7 @@ fn examples(_: &mut Window, cx: &mut App) -> Vec<AnyElement> {
             )
             .into_any_element(),
         Example::new("Presence")
-            .note("Online, idle, do not disturb and offline.")
+            .note("Online, on mobile, idle, do not disturb and offline.")
             .children(PEOPLE.map(|(name, presence)| {
                 PresenceAvatar::new(name.into(), None, presence, px(40.), sheet)
             }))

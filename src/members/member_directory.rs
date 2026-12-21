@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ops::BitOrAssign;
 
 use gpui_kit::{Context, EventEmitter};
 
@@ -15,6 +16,21 @@ const SCORE_CONTAINS: u8 = 5;
 const SCORE_FUZZY: u8 = 1;
 
 pub struct GuildDirectoryUpdated(pub GuildId);
+
+pub struct MemberRolesUpdated(pub GuildId);
+
+#[derive(Clone, Copy, Default)]
+struct Changes {
+    any: bool,
+    roles: bool,
+}
+
+impl BitOrAssign for Changes {
+    fn bitor_assign(&mut self, other: Self) {
+        self.any |= other.any;
+        self.roles |= other.roles;
+    }
+}
 
 pub struct MemberDirectory {
     media: Media,
@@ -85,6 +101,7 @@ impl SearchForm {
 }
 
 impl EventEmitter<GuildDirectoryUpdated> for MemberDirectory {}
+impl EventEmitter<MemberRolesUpdated> for MemberDirectory {}
 
 impl MemberDirectory {
     pub fn new(media: Media) -> Self {
@@ -105,33 +122,32 @@ impl MemberDirectory {
     ) {
         attach_presences(&mut members, presences);
         let entry = self.guilds.entry(*guild_id).or_default();
-        let mut changed = false;
+        let mut changes = Changes::default();
         if owner_id.is_some() && entry.owner_id != owner_id {
             entry.owner_id = owner_id;
-            changed = true;
+            changes = Changes {
+                any: true,
+                roles: true,
+            };
         }
         for member in &members {
-            changed |= upsert_member(entry, member, false);
+            changes |= upsert_member(entry, member, false);
         }
         for state in voice_states {
             if let Some(member) = &state.member {
-                changed |= upsert_member(entry, member, true);
+                changes |= upsert_member(entry, member, true);
             }
         }
-        if changed {
-            cx.emit(GuildDirectoryUpdated(*guild_id));
-        }
+        announce(*guild_id, changes, cx);
     }
 
     pub fn ingest_member_list(&mut self, update: &MemberListUpdate, cx: &mut Context<Self>) {
         let entry = self.guilds.entry(update.guild_id).or_default();
-        let mut changed = false;
+        let mut changes = Changes::default();
         for member in update.members() {
-            changed |= upsert_member(entry, member, false);
+            changes |= upsert_member(entry, member, false);
         }
-        if changed {
-            cx.emit(GuildDirectoryUpdated(update.guild_id));
-        }
+        announce(update.guild_id, changes, cx);
     }
 
     pub fn ingest_members(
@@ -144,13 +160,11 @@ impl MemberDirectory {
             return;
         }
         let entry = self.guilds.entry(*guild_id).or_default();
-        let mut changed = false;
+        let mut changes = Changes::default();
         for member in members {
-            changed |= upsert_member(entry, member, false);
+            changes |= upsert_member(entry, member, false);
         }
-        if changed {
-            cx.emit(GuildDirectoryUpdated(*guild_id));
-        }
+        announce(*guild_id, changes, cx);
     }
 
     pub fn ingest_voice_state(&mut self, state: &VoiceState, cx: &mut Context<Self>) {
@@ -166,9 +180,8 @@ impl MemberDirectory {
         cx: &mut Context<Self>,
     ) {
         let entry = self.guilds.entry(*guild_id).or_default();
-        if upsert_member(entry, member, true) {
-            cx.emit(GuildDirectoryUpdated(*guild_id));
-        }
+        let changes = upsert_member(entry, member, true);
+        announce(*guild_id, changes, cx);
     }
 
     pub fn owner_id(&self, guild_id: &GuildId) -> Option<&UserId> {
@@ -267,6 +280,15 @@ impl MemberDirectory {
     }
 }
 
+fn announce(guild: GuildId, changes: Changes, cx: &mut Context<MemberDirectory>) {
+    if changes.any {
+        cx.emit(GuildDirectoryUpdated(guild));
+    }
+    if changes.roles {
+        cx.emit(MemberRolesUpdated(guild));
+    }
+}
+
 fn keep_hit(
     hits: &mut Vec<(u8, String, MentionTarget)>,
     limit: usize,
@@ -343,7 +365,7 @@ fn upsert_member(
     guild: &mut GuildDirectory,
     member: &GuildMember,
     preserve_presence_if_missing: bool,
-) -> bool {
+) -> Changes {
     let nick = member.nick.as_deref().filter(|s| !s.is_empty());
     let global_name = member.user.global_name.as_deref();
     let username = member.user.username.as_str();
@@ -362,7 +384,7 @@ fn upsert_member(
         let presence_same = existing.presence == presence;
         let roles_same = existing.roles == member.roles;
         if names_same && avatar_same && presence_same && roles_same {
-            return false;
+            return Changes::default();
         }
         if !names_same {
             existing.nick = nick.map(Into::into);
@@ -379,7 +401,10 @@ fn upsert_member(
         if !roles_same {
             existing.roles.clone_from(&member.roles);
         }
-        return true;
+        return Changes {
+            any: true,
+            roles: !roles_same,
+        };
     }
 
     let presence = if preserve_presence_if_missing && member.presence.is_none() {
@@ -397,7 +422,10 @@ fn upsert_member(
         forms: build_search_forms(nick, global_name, username),
     };
     guild.members.insert(member.user.id, cached);
-    true
+    Changes {
+        any: true,
+        roles: !member.roles.is_empty(),
+    }
 }
 
 pub(crate) fn fuzzy_match(needle: &str, haystack: &str) -> bool {
@@ -542,9 +570,9 @@ mod tests {
             &member("2", "bob", Some("BóB"), None),
             &member("3", "bobby", None, None),
         ] {
-            assert!(upsert_member(entry, m, false));
+            assert!(upsert_member(entry, m, false).any);
         }
-        assert!(!upsert_member(entry, &alice, false));
+        assert!(!upsert_member(entry, &alice, false).any);
         assert_eq!(dir.fallback_members(&guild, 1)[0].name(), "BóB");
         assert_eq!(dir.search(&guild, "b", &[], 1)[0].name(), "BóB");
         let extra = MentionTarget::member(&member("4", "barry", None, None), &dir.media);
@@ -553,11 +581,7 @@ mod tests {
 
         alice.nick = None;
         alice.user.avatar = None;
-        assert!(upsert_member(
-            dir.guilds.get_mut(&guild).unwrap(),
-            &alice,
-            false
-        ));
+        assert!(upsert_member(dir.guilds.get_mut(&guild).unwrap(), &alice, false).any);
         assert_eq!(dir.fallback_members(&guild, 1)[0].name(), "Alice");
         assert!(
             dir.resolve(&guild, &alice.user.id).unwrap()

@@ -27,6 +27,7 @@ use crate::channel_list::ChannelSelected;
 use crate::chat::react_actions::ReactActions;
 use crate::emoji::picker::recents;
 use crate::members::guild_roles::{ChannelPermissions, GuildRoles};
+use crate::members::member_directory::MemberRolesUpdated;
 use crate::members::profile_trigger::{ProfileRequested, emit_from};
 use crate::prefetch;
 use crate::runtime::{RUNTIME, spawn_mutation, spawn_request};
@@ -77,6 +78,7 @@ pub struct ChannelView {
     _catching_up: Option<Task<()>>,
     _subscriptions: [Subscription; 6],
     _roles_loaded: Option<Subscription>,
+    _member_roles_updated: Option<Subscription>,
 }
 
 fn composer_placeholder(channel: &ChannelSelected) -> String {
@@ -388,6 +390,7 @@ impl ChannelView {
             _catching_up: None,
             _subscriptions: subscriptions,
             _roles_loaded: None,
+            _member_roles_updated: None,
         };
         this.load(newest, cx);
         this
@@ -396,6 +399,8 @@ impl ChannelView {
     pub fn in_guild(mut self, mentions: MentionContext, cx: &mut Context<Self>) -> Self {
         self.permissions = Some(mentions.permissions.clone());
         let roles = mentions.permissions.roles.clone();
+        let guild = mentions.permissions.guild;
+        let directory = mentions.permissions.directory.clone();
         roles.update(cx, |roles, cx| roles.load(cx));
         let completion = cx.new(|cx| MentionCompletion::new(mentions, cx));
         self.composer
@@ -403,6 +408,14 @@ impl ChannelView {
         self.sync_recent_speakers(cx);
         self.relabel(&roles, cx);
         self._roles_loaded = Some(cx.observe(&roles, |this, roles, cx| this.relabel(&roles, cx)));
+        self._member_roles_updated = Some(cx.subscribe(
+            &directory,
+            move |this, _, event: &MemberRolesUpdated, cx| {
+                if event.0 == guild {
+                    this.refresh_rows(cx);
+                }
+            },
+        ));
         self
     }
 
@@ -1205,14 +1218,13 @@ impl ChannelView {
     fn relabel(&mut self, roles: &Entity<GuildRoles>, cx: &mut Context<Self>) {
         let roles = roles.read(cx).roles().clone();
         let changed = self.timeline.set_roles(roles);
-        if changed.is_empty() {
-            return;
+        if !changed.is_empty() {
+            self.sync_animated_rows(cx);
+            for index in changed {
+                self.remeasure_scroller(index..index + 1);
+            }
         }
-        self.sync_animated_rows(cx);
-        for index in changed {
-            self.remeasure_scroller(index..index + 1);
-        }
-        cx.notify();
+        self.refresh_rows(cx);
     }
 
     fn render_messages(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1436,6 +1448,19 @@ impl ChannelView {
                 .into_any_element(),
         )
     }
+
+    fn author_color(&self, entry: &Entry, cx: &App) -> Option<u32> {
+        let permissions = self.permissions.as_ref().filter(|_| !entry.by_webhook)?;
+        let member_roles = permissions
+            .directory
+            .read(cx)
+            .member_roles(&permissions.guild, &entry.author.id)?;
+        permissions
+            .roles
+            .read(cx)
+            .roles()
+            .member_color(member_roles)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -1478,7 +1503,8 @@ fn build_message_row(
         .targeted(targeted)
         .on_image_preview(move |preview, cx| {
             image_view.update(cx, |_, cx| cx.emit(preview)).ok();
-        });
+        })
+        .author_color(this.author_color(entry, cx));
     if !entry.by_webhook {
         message = message.on_profile(emit_from(view.downgrade()));
     }
@@ -1597,6 +1623,16 @@ mod tests {
                     Delivery::Sending(_) => "sending",
                     Delivery::Failed { .. } => "failed",
                 })
+                .collect()
+        }
+
+        pub(in crate::chat) fn author_colors_for_test(
+            &self,
+            cx: &gpui_kit::App,
+        ) -> Vec<Option<u32>> {
+            (0..)
+                .map_while(|index| self.timeline.get(index))
+                .map(|row| self.author_color(&row.item, cx))
                 .collect()
         }
 
