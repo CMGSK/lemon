@@ -45,7 +45,7 @@ fn stays_folded(rows: &[FlatRow], at: usize) -> bool {
         .find_map(|row| match row {
             FlatRow::Channel { selected, .. } => Some(*selected),
             FlatRow::Category { .. } => Some(false),
-            FlatRow::LiveVoiceMember(_) | FlatRow::VoiceMember(_) => None,
+            FlatRow::Voice(_) => None,
         })
         .unwrap_or(false)
 }

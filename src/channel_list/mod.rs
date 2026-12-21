@@ -6,6 +6,7 @@ mod guild_header;
 mod home;
 mod live;
 mod voice_member_row;
+mod voice_row;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -39,12 +40,14 @@ use guild_header::GuildHeader;
 use home::HomeSidebar;
 use lemon_components::button::IconButton;
 use lemon_components::control::Tone;
+use lemon_components::overlay::shield;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_state::{DirectMessages, Presence};
 use lemon_theme::motion;
 use lemon_theme::motion::Glide;
 use lemon_theme::tokens::{Radius, Tokens};
 use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
+use voice_row::{Face, Moving, VoiceRow};
 
 pub struct ChannelList {
     guild: Option<GuildView>,
@@ -81,6 +84,28 @@ struct GuildView {
 }
 
 impl GuildView {
+    fn new(
+        guild: &GuildSelected,
+        channels: Loadable<Arc<ChannelTree>>,
+        restore: Option<ChannelId>,
+    ) -> Self {
+        Self {
+            id: guild.id,
+            name: guild.name.clone(),
+            banner: guild.banner.clone(),
+            channels,
+            selected: None,
+            restore,
+            changed_meanwhile: None,
+            collapsed: HashSet::new(),
+            rows: Vec::new(),
+            list_state: ListState::new(0, ListAlignment::Top, px(200.)),
+            banner_folded: false,
+            fold: None,
+            _load: None,
+        }
+    }
+
     fn category_rows(&self, category: &ChannelId) -> Range<usize> {
         let is_header = |row: &FlatRow, at: Option<&ChannelId>| matches!(row, FlatRow::Category { id, .. } if at.is_none_or(|at| id == at));
         let Some(header) = self
@@ -114,8 +139,7 @@ enum FlatRow {
         overwrites: Arc<[PermissionOverwrite]>,
         selected: bool,
     },
-    LiveVoiceMember(Entity<LiveVoiceMemberRow>),
-    VoiceMember(VoiceMember),
+    Voice(VoiceRow),
 }
 
 impl FlatRow {
@@ -123,9 +147,7 @@ impl FlatRow {
         ROW_GAP
             + match self {
                 FlatRow::Category { .. } | FlatRow::Channel { .. } => channel_row::ROW_HEIGHT,
-                FlatRow::LiveVoiceMember(_) | FlatRow::VoiceMember(_) => {
-                    voice_member_row::ROW_HEIGHT
-                }
+                FlatRow::Voice(_) => voice_member_row::ROW_HEIGHT,
             }
     }
 
@@ -170,15 +192,7 @@ impl FlatRow {
                     && a_over == b_over
                     && a_sel == b_sel
             }
-            (Self::LiveVoiceMember(a), Self::LiveVoiceMember(b)) => a.entity_id() == b.entity_id(),
-            (Self::VoiceMember(a), Self::VoiceMember(b)) => {
-                a.connection_id == b.connection_id
-                    && a.muted == b.muted
-                    && a.deafened == b.deafened
-                    && a.streaming == b.streaming
-                    && a.author.name == b.author.name
-                    && a.author.avatar == b.author.avatar
-            }
+            (Self::Voice(a), Self::Voice(b)) => a.same(b),
             _ => false,
         }
     }
@@ -293,21 +307,8 @@ impl ChannelList {
         self.live_rows.clear();
         self.home = false;
         self.restore_dm = None;
-        self.guild = Some(GuildView {
-            id: guild.id,
-            name: guild.name.clone(),
-            banner: guild.banner.clone(),
-            channels: stale.map_or(Loadable::Loading, Loadable::Loaded),
-            selected: None,
-            restore,
-            changed_meanwhile: None,
-            collapsed: HashSet::new(),
-            rows: Vec::new(),
-            list_state: ListState::new(0, ListAlignment::Top, px(200.)),
-            banner_folded: false,
-            fold: None,
-            _load: None,
-        });
+        let channels = stale.map_or(Loadable::Loading, Loadable::Loaded);
+        self.guild = Some(GuildView::new(guild, channels, restore));
         if let Some(guild) = &mut self.guild {
             let weak = cx.weak_entity();
             guild.list_state.set_scroll_handler(move |_, _, cx| {
@@ -646,6 +647,21 @@ impl ChannelList {
         }
     }
 
+    fn drive_voices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(guild) = &mut self.guild else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        match voice_row::drive(&mut guild.rows, &guild.list_state, now) {
+            Moving::Done => {}
+            Moving::Running => window.request_animation_frame(),
+            Moving::Left => {
+                self.rebuild_rows(cx);
+                window.request_animation_frame();
+            }
+        }
+    }
+
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(guild) = &mut self.guild else {
             self.live_rows.clear();
@@ -726,7 +742,9 @@ impl ChannelList {
             });
             let Some((current_conn, speaking_state, live_streams)) = call_info else {
                 for member in members {
-                    rows.push(FlatRow::VoiceMember(member));
+                    let connection = member.connection_id.clone();
+                    let face = Face::Plain(member);
+                    rows.push(FlatRow::Voice(VoiceRow::new(channel.id, connection, face)));
                 }
                 return;
             };
@@ -735,7 +753,8 @@ impl ChannelList {
                 let streaming =
                     member.streaming || live_streams.contains(member.connection_id.as_ref());
                 let show_watch_stream = !current;
-                active_live_ids.insert(member.connection_id.clone());
+                let connection = member.connection_id.clone();
+                active_live_ids.insert(connection.clone());
                 let entity = if let Some(existing) = live_rows.get(&member.connection_id) {
                     let entity = existing.clone();
                     entity.update(cx, |row, cx| {
@@ -743,7 +762,6 @@ impl ChannelList {
                     });
                     entity
                 } else {
-                    let id = member.connection_id.clone();
                     let on_profile = on_profile.clone();
                     let entity = cx.new(|cx| {
                         LiveVoiceMemberRow::new(
@@ -755,10 +773,11 @@ impl ChannelList {
                             cx,
                         )
                     });
-                    live_rows.insert(id, entity.clone());
+                    live_rows.insert(connection.clone(), entity.clone());
                     entity
                 };
-                rows.push(FlatRow::LiveVoiceMember(entity));
+                let face = Face::Live(entity);
+                rows.push(FlatRow::Voice(VoiceRow::new(channel.id, connection, face)));
             }
         };
 
@@ -781,6 +800,10 @@ impl ChannelList {
 
         live_rows.retain(|id, _| active_live_ids.contains(id));
         self.live_rows = live_rows;
+
+        if !cx.reduce_motion() {
+            voice_row::weave(&guild.rows, &mut rows, cx.background_executor().now());
+        }
 
         let old_len = guild.rows.len();
         let new_len = rows.len();
@@ -882,19 +905,22 @@ impl ChannelList {
                 })
                 .into_any_element()
             }
-            FlatRow::LiveVoiceMember(row) => div()
-                .pt(px(2.))
-                .px(px(6.))
-                .child(row.clone())
-                .into_any_element(),
-            FlatRow::VoiceMember(member) => div()
-                .pt(px(2.))
-                .px(px(6.))
-                .child(VoiceMemberRow::from_member(
-                    member.clone(),
-                    on_profile.clone(),
-                ))
-                .into_any_element(),
+            FlatRow::Voice(row) => {
+                let person = match &row.face {
+                    Face::Live(row) => row.clone().into_any_element(),
+                    Face::Plain(member) => {
+                        VoiceMemberRow::from_member(member.clone(), on_profile.clone())
+                            .into_any_element()
+                    }
+                };
+                div()
+                    .when(row.gone, |row| row.relative())
+                    .pt(px(2.))
+                    .px(px(6.))
+                    .child(person)
+                    .children(row.gone.then(shield))
+                    .into_any_element()
+            }
         }
     }
 
@@ -923,11 +949,15 @@ impl ChannelList {
                     let Some(guild) = &this.guild else {
                         return row;
                     };
-                    let Some(shown) = guild
+                    let folding = guild
                         .fold
                         .as_ref()
-                        .and_then(|fold| fold.shown(&guild.rows, index, window, cx))
-                    else {
+                        .and_then(|fold| fold.shown(&guild.rows, index, window, cx));
+                    let moving = match guild.rows.get(index) {
+                        Some(FlatRow::Voice(row)) => row.shown(window, cx),
+                        _ => None,
+                    };
+                    let Some(shown) = folding.into_iter().chain(moving).reduce(f32::min) else {
                         return row;
                     };
                     div()
@@ -957,6 +987,7 @@ impl Render for ChannelList {
             counter.fetch_add(1, Ordering::Relaxed);
         }
         self.drive_fold(window, cx);
+        self.drive_voices(window, cx);
         let Some(guild) = &self.guild else {
             return div()
                 .size_full()
@@ -1000,6 +1031,9 @@ impl Render for ChannelList {
 }
 
 #[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 mod bench {
     use std::collections::HashSet;
     use std::hint::black_box;
@@ -1007,12 +1041,13 @@ mod bench {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
-    use gpui_kit::{AppContext as _, HeadlessAppContext, ListAlignment, ListState, px, size};
+    use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
     use serde_json::json;
 
     use super::{ChannelList, GuildView};
     use crate::call::SpeakingState;
     use crate::call::members::VoiceMembers;
+    use crate::shell::guild_rail::GuildSelected;
     use crate::widgets::loadable::Loadable;
     use fluxer_client::Media;
     use fluxer_model::{Channel, ChannelId, ChannelTree, GuildId, VoiceState};
@@ -1025,7 +1060,22 @@ mod bench {
         ChannelId::new(n)
     }
 
-    fn make_tree(num_categories: usize, channels_per_cat: usize) -> (ChannelTree, Vec<ChannelId>) {
+    pub(super) fn big_guild() -> GuildSelected {
+        GuildSelected {
+            id: guild_id(1),
+            name: "Big Guild".into(),
+            features: Vec::new().into(),
+            icon: None,
+            banner: None,
+            owner_id: None,
+            permissions: None,
+        }
+    }
+
+    pub(super) fn make_tree(
+        num_categories: usize,
+        channels_per_cat: usize,
+    ) -> (ChannelTree, Vec<ChannelId>) {
         let mut raw = Vec::with_capacity(num_categories * (channels_per_cat + 1));
         let mut voice_ids = Vec::new();
         let mut ch_idx = 0usize;
@@ -1068,7 +1118,7 @@ mod bench {
         (ChannelTree::new(raw), voice_ids)
     }
 
-    fn make_voice_state(
+    pub(super) fn make_voice_state(
         guild: u64,
         channel: Option<u64>,
         conn: &str,
@@ -1166,21 +1216,10 @@ mod bench {
                     let mut list =
                         ChannelList::new(voice_clone, Media::new("https://media.example.test"), cx);
                     list.render_count = Some(renders_view);
-                    list.guild = Some(GuildView {
-                        id: guild_id(1),
-                        name: "Big Guild".into(),
-                        banner: None,
-                        channels: Loadable::Loaded(Arc::new(tree)),
-                        selected: Some(channel_id(2000)),
-                        restore: None,
-                        changed_meanwhile: None,
-                        collapsed: HashSet::new(),
-                        rows: Vec::new(),
-                        list_state: ListState::new(0, ListAlignment::Top, px(200.)),
-                        banner_folded: false,
-                        fold: None,
-                        _load: None,
-                    });
+                    let tree = Loadable::Loaded(Arc::new(tree));
+                    let mut guild = GuildView::new(&big_guild(), tree, None);
+                    guild.selected = Some(channel_id(2000));
+                    list.guild = Some(guild);
                     list.rebuild_rows(cx);
                     let on_profile = super::emit_from(cx.weak_entity());
                     let row = cx.new(|cx| {
@@ -1194,7 +1233,12 @@ mod bench {
                         )
                     });
                     if let Some(guild) = &mut list.guild {
-                        guild.rows.insert(1, super::FlatRow::LiveVoiceMember(row));
+                        let row = super::VoiceRow::new(
+                            channel_id(2000),
+                            "bench".into(),
+                            super::Face::Live(row),
+                        );
+                        guild.rows.insert(1, super::FlatRow::Voice(row));
                         let old_len = guild.list_state.item_count();
                         guild.list_state.splice(0..old_len, guild.rows.len());
                     }
