@@ -125,7 +125,7 @@ The first run of `markup_adv_ms` read 4.9 ms. That run was cold, so the median i
 
 In the image runs most of the CPU is on `tokio-rt-worker` threads: 42.7 % of the 50.8 % at 1080p. The cause is not yet investigated.
 
-### Image client memory hits: `runtime::bench`
+### Image client memory hits: `image_client::bench` (`runtime::bench` before D3)
 
 | Field | D0 |
 | --- | ---: |
@@ -133,9 +133,9 @@ In the image runs most of the CPU is on `tokio-rt-worker` threads: 42.7 % of the
 
 This benchmark never fills the 4 MiB memory budget, so it never measures eviction. D3 adds an eviction-heavy case before it touches the LRU.
 
-### Image memory cache eviction: `runtime::bench::mem_cache_benchmark` (D3)
+### Image memory cache eviction: `image_client::bench::mem_cache_benchmark` (D3)
 
-Puts 16 384 distinct 1 KiB items into the 4 MiB cache, so 4 096 stay resident and 12 288 puts evict, then reads the newest half 200 000 times. Run with `cargo test --release --bin lemon runtime::bench::mem_cache -- --ignored --nocapture`. Raw runs: [`benchmarks/d3/`](benchmarks/d3/).
+Puts 16 384 distinct 1 KiB items into the 4 MiB cache, so 4 096 stay resident and 12 288 puts evict, then reads the newest half 200 000 times. Run with `cargo test --release --bin lemon image_client::bench::mem_cache -- --ignored --nocapture`. Raw runs: [`benchmarks/d3/`](benchmarks/d3/).
 
 | Field | Before (scan) | After (`hashlink::LinkedHashMap`) | Change |
 | --- | ---: | ---: | ---: |

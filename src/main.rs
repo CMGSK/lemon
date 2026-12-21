@@ -7,6 +7,7 @@ mod disk_cache;
 mod emoji;
 mod fonts;
 mod guild_roles;
+mod image_client;
 mod image_lru;
 mod link_rewrite;
 mod lookahead;
@@ -41,7 +42,7 @@ fn main() {
 
     application()
         .with_assets(assets::AllAssets)
-        .with_http_client(runtime::ImageClient::new())
+        .with_http_client(image_client::ImageClient::new())
         .run(|cx| {
             init(cx);
             settings::AppSettings::init(cx);
