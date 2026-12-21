@@ -4806,20 +4806,15 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 name = "lemon"
 version = "0.1.0"
 dependencies = [
- "altcha",
  "anyhow",
  "ashpd 0.13.13",
- "base64 0.22.1",
  "bytes",
  "clipboard-rs",
- "crossbeam-queue",
  "dirs 7.0.0",
  "emojis",
  "fastrand",
- "flate2",
  "fluxer-client",
  "fluxer-model",
- "fontdb 0.23.0",
  "futures",
  "gpui-kit",
  "gstreamer",
@@ -4841,11 +4836,9 @@ dependencies = [
  "resvg",
  "serde",
  "serde_json",
- "swash",
  "tempfile",
  "tokio",
  "tokio-util",
- "unicode-segmentation",
  "wgpu",
 ]
 
@@ -4885,7 +4878,6 @@ version = "0.1.0"
 dependencies = [
  "dirs 7.0.0",
  "serde",
- "serde_json",
  "sha2 0.10.9",
  "sqlx",
  "tempfile",

@@ -52,7 +52,6 @@ str0m = { version = "0.26.0", default-features = false }
 turn = "0.17.3"
 async-trait = "0.1"
 arc-swap = "1"
-crossbeam-queue = "0.3"
 tokio-rustls = { version = "0.26", default-features = false }
 webpki-roots = "1"
 webrtc-util = { version = "0.17", default-features = false }
@@ -113,25 +112,18 @@ gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "
 reqwest = { workspace = true, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess.workspace = true
 bytes.workspace = true
-flate2.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 hashlink = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
-altcha.workspace = true
-base64.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 anyhow.workspace = true
 futures.workspace = true
 fastrand.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 dirs.workspace = true
-crossbeam-queue.workspace = true
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 emojis.workspace = true
-unicode-segmentation.workspace = true
-swash.workspace = true
-fontdb.workspace = true
 resvg.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
