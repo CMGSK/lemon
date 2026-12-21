@@ -2,14 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::call::controls;
-use crate::call::member_card::{self, CardStream, LiveVoiceMemberCard};
+use crate::call::member_card::{CardStream, LiveVoiceMemberCard};
 use crate::call::members::{VoiceMembers, VoiceMembersChanged};
 use crate::call::mute_button::MuteButton;
+use crate::call::tile_grid::TileGrid;
 use crate::call::{CallState, StreamStatsState, VoiceCall, Watching};
 use crate::context_menu::stream_menu;
 use crate::stream::stats;
@@ -19,25 +20,6 @@ use lemon_components::button::IconButton;
 use lemon_components::feedback::{Loading, Note};
 use lemon_components::pane::PaneHeader;
 use lemon_components::window::WindowFocus;
-use lemon_voice::LiveStream;
-
-const TILE_GAP: f32 = 12.;
-
-fn tile_layout(count: usize, area: Size<Pixels>) -> (usize, f32) {
-    let (width, height) = (f32::from(area.width), f32::from(area.height));
-    let mut best = (1, 0.);
-    for columns in 1..=count {
-        let rows = count.div_ceil(columns);
-        let by_width = (width - TILE_GAP * (columns - 1) as f32) / columns as f32;
-        let by_height =
-            (height - TILE_GAP * (rows - 1) as f32) / rows as f32 * member_card::ASPECT_RATIO;
-        let tile = by_width.min(by_height).max(0.);
-        if tile > best.1 {
-            best = (columns, tile);
-        }
-    }
-    best
-}
 
 pub struct VoiceView {
     call: Entity<VoiceCall>,
@@ -48,6 +30,7 @@ pub struct VoiceView {
     video: Option<Entity<StreamVideo>>,
     focus: Entity<WindowFocus>,
     cards: HashMap<SharedString, Entity<LiveVoiceMemberCard>>,
+    grid: TileGrid<Entity<LiveVoiceMemberCard>>,
     mute: Entity<MuteButton>,
     _subscriptions: [Subscription; 2],
 }
@@ -102,6 +85,7 @@ impl VoiceView {
             video: None,
             focus,
             cards: HashMap::new(),
+            grid: TileGrid::default(),
             _subscriptions: subscriptions,
         };
         this.sync_cards(cx);
@@ -127,6 +111,7 @@ impl VoiceView {
             )
         };
         let mut active = HashSet::with_capacity(members.len());
+        let mut tiles = Vec::with_capacity(members.len());
         let mut structure_changed = false;
         for member in members {
             let connection_id = member.connection_id.clone();
@@ -142,10 +127,11 @@ impl VoiceView {
                 CardStream::None
             };
             active.insert(connection_id.clone());
-            if let Some(card) = self.cards.get(&connection_id) {
+            let card = if let Some(card) = self.cards.get(&connection_id) {
                 card.update(cx, |card, cx| {
                     card.sync(member, !current, stream, &previews, cx)
                 });
+                card.clone()
             } else {
                 let card = cx.new(|cx| {
                     LiveVoiceMemberCard::new(
@@ -160,12 +146,15 @@ impl VoiceView {
                         cx,
                     )
                 });
-                self.cards.insert(connection_id, card);
+                self.cards.insert(connection_id.clone(), card.clone());
                 structure_changed = true;
-            }
+                card
+            };
+            tiles.push((connection_id, card));
         }
         let before = self.cards.len();
         self.cards.retain(|id, _| active.contains(id));
+        self.grid.set(tiles, cx);
         structure_changed || self.cards.len() != before
     }
 
@@ -223,29 +212,8 @@ impl VoiceView {
             .update(cx, |overlay, cx| overlay.set_streamer(streamer, cx));
     }
 
-    fn render_members(&self, _streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
-        let call = self.call.read(cx);
-        let members = self.voice.read(cx).in_call(call);
-        let cards: Vec<_> = members
-            .iter()
-            .filter_map(|member| self.cards.get(&member.connection_id).cloned())
-            .collect();
-        let grid = container_query(move |area, _, _| {
-            let (columns, width) = tile_layout(cards.len(), area);
-            let mut cards = cards
-                .into_iter()
-                .map(|card| div().flex_none().w(px(width)).child(card));
-            let rows = std::iter::from_fn(|| {
-                let row: Vec<_> = cards.by_ref().take(columns).collect();
-                (!row.is_empty()).then(|| h_flex().gap(px(TILE_GAP)).children(row))
-            });
-            v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap(px(TILE_GAP))
-                .children(rows)
-        });
+    fn render_members(&mut self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let grid = self.grid.render(window, cx);
         div().size_full().p_4().child(grid).into_any_element()
     }
 
@@ -405,7 +373,7 @@ impl Render for VoiceView {
             CallState::Failed(error) => centered(Note::error(error.clone()).into_any_element()),
             CallState::Live(live) => match (live.watching(), &self.video) {
                 (Some(watching), Some(video)) => self.render_watching(watching, video, cx),
-                _ => self.render_members(live.streams(), cx),
+                _ => self.render_members(window, cx),
             },
         };
 
@@ -420,42 +388,5 @@ impl Render for VoiceView {
                 &self.stream_volume,
                 cx,
             ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::{Size, px};
-
-    use super::{TILE_GAP, tile_layout};
-    use crate::call::member_card::ASPECT_RATIO;
-
-    fn columns(count: usize, width: f32, height: f32) -> usize {
-        tile_layout(count, Size::new(px(width), px(height))).0
-    }
-
-    #[test]
-    fn tall_panes_stack_tiles() {
-        assert_eq!(columns(3, 330., 600.), 1);
-    }
-
-    #[test]
-    fn wide_panes_line_tiles_up() {
-        assert_eq!(columns(3, 1040., 200.), 3);
-    }
-
-    #[test]
-    fn square_panes_wrap_tiles() {
-        assert_eq!(columns(3, 640., 380.), 2);
-        assert_eq!(columns(4, 1000., 600.), 2);
-    }
-
-    #[test]
-    fn tiles_never_overflow() {
-        let (columns, width) = tile_layout(5, Size::new(px(800.), px(300.)));
-        let rows = 5usize.div_ceil(columns) as f32;
-        let columns = columns as f32;
-        assert!(width * columns + TILE_GAP * (columns - 1.) <= 800.);
-        assert!(width / ASPECT_RATIO * rows + TILE_GAP * (rows - 1.) <= 300.);
     }
 }

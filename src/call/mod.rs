@@ -9,6 +9,7 @@ mod self_view;
 pub(crate) mod session;
 mod stream_previews;
 mod switches;
+mod tile_grid;
 pub(crate) mod view;
 pub(crate) mod voice_buttons;
 
