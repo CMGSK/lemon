@@ -10,17 +10,17 @@ use gpui_kit::*;
 
 use self::member_list::{MemberList, MemberRow, Row, viewport_ranges};
 use crate::components::context_menu::UserMenu;
-use crate::components::emoji_text::EmojiText;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{
     ProfileHandler, ProfileRequested, emit_from, opens_profile,
 };
-use crate::components::smooth_scroll::SmoothScroll;
-use crate::components::user_avatar::corner;
 use crate::guild_roles::GuildRoles;
 use crate::remembered::Remembered;
 use fluxer_client::Session;
 use fluxer_model::{ChannelId, GuildId, MemberListUpdate, MemberRange, UserId};
+use lemon_components::emoji_text::EmojiText;
+use lemon_components::smooth_scroll::SmoothScroll;
+use lemon_components::user_avatar::corner;
 use lemon_state::Presence;
 use lemon_theme::button;
 use lemon_theme::tokens::{Radius, Tokens};

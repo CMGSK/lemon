@@ -20,7 +20,6 @@ use gpui_kit::{
     ScrollEvent, Window, px,
 };
 
-use crate::settings::AppSettings;
 use cadence::Cadence;
 use curve::Curve;
 
@@ -312,8 +311,18 @@ impl SmoothState {
     }
 }
 
+/// Whether wheel notches glide. They do until this says otherwise.
+struct Enabled(bool);
+
+impl Global for Enabled {}
+
+/// Turns gliding on or off. Off, or with reduced motion, each notch jumps.
+pub fn set_enabled(enabled: bool, cx: &mut App) {
+    cx.set_global(Enabled(enabled));
+}
+
 fn instant_scroll(cx: &App) -> bool {
-    cx.reduce_motion() || AppSettings::try_get(cx).is_some_and(|s| !s.smooth_scroll)
+    cx.reduce_motion() || cx.try_global::<Enabled>().is_some_and(|on| !on.0)
 }
 
 /// Drives smooth scrolling from `window.on_next_frame` instead of calling
@@ -513,7 +522,7 @@ impl Element for SmoothScroll {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{LINE_HEIGHT, SmoothState, WheelDelta, WheelOutcome};
+    use super::{LINE_HEIGHT, SmoothState, WheelDelta, WheelOutcome, instant_scroll, set_enabled};
 
     const FRAME: Duration = Duration::from_micros(6944);
 
@@ -699,5 +708,20 @@ mod tests {
             (offset - (max - LINE_HEIGHT)).abs() < 0.5,
             "settled at {offset}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn wheel_notches_jump_when_gliding_is_off_or_motion_is_reduced(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            assert!(!instant_scroll(cx), "glides by default");
+            set_enabled(false, cx);
+            assert!(instant_scroll(cx));
+            set_enabled(true, cx);
+            assert!(!instant_scroll(cx));
+            cx.set_reduce_motion(true);
+            assert!(instant_scroll(cx));
+        });
     }
 }

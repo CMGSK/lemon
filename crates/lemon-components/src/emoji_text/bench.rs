@@ -26,6 +26,7 @@ use super::highlights::{Styles, highlights};
 use crate::emoji;
 use crate::markup::{Rich, Span, SpanKind};
 use lemon_theme::fonts;
+use lemon_theme::tokens::{AvatarShape, DarkTheme, Look, Palette, Radius};
 
 /// Realistic multi-path emoji SVG (comparable to Twemoji CDN SVGs) served from
 /// an in-memory `HttpClient` so CDN `resvg::render` is benchmarked deterministically
@@ -412,7 +413,15 @@ fn emoji_text_render_benchmark() {
     cx.update(|cx| {
         cx.set_http_client(Arc::new(MemoryEmojiCdn));
         init(cx);
-        crate::settings::AppSettings::default().install(cx);
+        lemon_theme::install(
+            Look {
+                palette: Palette::Dark(DarkTheme::default()),
+                glass: true,
+                corner_radius: Radius::DEFAULT_SCALE,
+                avatar_shape: AvatarShape::default(),
+            },
+            cx,
+        );
         emoji::init(cx);
         emoji::set_cdn(Some("https://bench.local"), cx);
         fonts::init(cx);

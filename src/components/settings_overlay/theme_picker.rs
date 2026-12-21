@@ -10,8 +10,8 @@ use gpui_kit::*;
 
 use super::layout::section;
 use super::theme_families::{ThemeRef, families};
-use crate::components::smooth_scroll::SmoothScroll;
 use crate::settings::{AppSettings, Settings};
+use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::button;
 use lemon_theme::segmented::segmented;
 use lemon_theme::surface::Tip as _;

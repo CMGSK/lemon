@@ -26,12 +26,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::chat::Author;
-use crate::components::modal_overlay::{Entrance, OverlayCloseRequested};
 use crate::components::sign_out_button::SignOutButton;
-use crate::components::user_avatar::UserAvatar;
 use crate::prefetch;
 use crate::settings::AppSettings;
 pub(super) use door::SettingsDoor;
+use lemon_components::modal_overlay::{Entrance, OverlayCloseRequested};
+use lemon_components::user_avatar::UserAvatar;
 use lemon_theme::glide::Glide;
 use lemon_theme::motion;
 use lemon_theme::tokens::{Radius, Tokens};

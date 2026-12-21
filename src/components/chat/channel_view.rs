@@ -26,7 +26,6 @@ use crate::components::channel_list::ChannelSelected;
 use crate::components::emoji_picker::recents;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::react_actions::ReactActions;
-use crate::components::smooth_scroll::SmoothScroll;
 use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::prefetch;
 use crate::runtime::{RUNTIME, spawn_mutation, spawn_request};
@@ -34,6 +33,7 @@ use fluxer_client::{self as api, MessageEvent, MessagePage, Session};
 use fluxer_model::{
     AttachmentLimits, ChannelId, ChannelKind, Message, MessageId, Permissions, ReactionEmoji,
 };
+use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_state::Nonce;
 use lemon_theme::button;
 use lemon_theme::surface::Tip as _;

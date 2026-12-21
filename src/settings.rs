@@ -10,6 +10,7 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 use crate::voice::{NoiseSuppression, StreamQuality, UserAudio, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME};
 use fluxer_model::{ChannelId, GuildId, UserId};
+use lemon_components::smooth_scroll;
 use lemon_storage::Store;
 use lemon_theme::tokens::{
     AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius,
@@ -321,6 +322,7 @@ impl AppSettings {
     pub(crate) fn install(mut self, cx: &mut App) {
         self.current.system = mode_of(cx.window_appearance());
         cx.set_reduce_motion(!self.current.animations);
+        smooth_scroll::set_enabled(self.current.smooth_scroll, cx);
         denoise::set_mode(self.current.audio.noise_suppression);
         lemon_theme::install(self.current.look(), cx);
         cx.set_global(self);
@@ -339,10 +341,12 @@ impl AppSettings {
         let settings = cx.global_mut::<Self>();
         let old_look = settings.current.look();
         let old_animations = settings.current.animations;
+        let old_smooth = settings.current.smooth_scroll;
         let old_denoise = settings.current.audio.noise_suppression;
         change(&mut settings.current);
         let look = settings.current.look();
         let animations = settings.current.animations;
+        let smooth = settings.current.smooth_scroll;
         let denoise_mode = settings.current.audio.noise_suppression;
         if let Some((pending, _)) = &settings.writer {
             pending.send_replace(settings.current.clone());
@@ -352,6 +356,9 @@ impl AppSettings {
         }
         if animations != old_animations {
             cx.set_reduce_motion(!animations);
+        }
+        if smooth != old_smooth {
+            smooth_scroll::set_enabled(smooth, cx);
         }
         if look != old_look {
             lemon_theme::install(look, cx);

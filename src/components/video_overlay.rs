@@ -3,8 +3,8 @@ use std::time::Duration;
 use gpui_kit::*;
 
 use crate::components::chat::{Stage, Theater, WatchedClip};
-use crate::components::modal_overlay::{self, OverlayCloseRequested};
 use crate::media_player::FrameCanvas;
+use lemon_components::modal_overlay::{self, OverlayCloseRequested};
 
 /// Debounce window before re-negotiating GStreamer scaling caps during an
 /// interactive window resize drag. GPUI scales the live frame on the GPU in

@@ -11,8 +11,8 @@ use super::hover_link::HoverLink;
 use super::image_preview::ImagePreviewHandler;
 use super::picture_frame::PictureFrame;
 use crate::components::context_menu::MessageActions;
-use crate::components::emoji_text::EmojiText;
 use crate::components::markdown::Markdown;
+use lemon_components::emoji_text::EmojiText;
 use lemon_theme::tokens::{Radius, Tokens};
 
 const MAX_WIDTH: Pixels = px(432.);

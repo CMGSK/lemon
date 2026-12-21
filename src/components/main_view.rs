@@ -26,9 +26,6 @@ use crate::components::lemon_flood::{Drained, LemonFlood};
 use crate::components::lemon_juice::LemonJuice;
 use crate::components::member_drawer::MemberDrawer;
 use crate::components::member_list::{MemberListView, MemberRangesChanged};
-use crate::components::modal_overlay::OverlayCloseRequested;
-use crate::components::page_cover::{PageCover, PageCovered};
-use crate::components::pane_header::{PaneHeader, tool_button};
 use crate::components::profile_card::ProfileCard;
 use crate::components::profile_trigger::{Gesture, ProfileRequested};
 use crate::components::server_emotes::GuildEmotes;
@@ -36,13 +33,11 @@ use crate::components::settings_overlay::{Page, ProfileSource, SettingsDoor, Set
 use crate::components::sidebar_resize::{self, SidebarDrag};
 use crate::components::sign_out_button::SignOutButton;
 use crate::components::stream_pip::{ExpandPip, StreamPip};
-use crate::components::unhandled_shortcut::pressed_unhandled;
 use crate::components::video_overlay::VideoOverlay;
 use crate::components::voice_lobby::{LobbyChannel, VoiceLobby};
 use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_panel::ShowCall;
 use crate::components::voice_view::VoiceView;
-use crate::emoji;
 use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::image_lru::ImageLru;
 use crate::lookahead::Lookahead;
@@ -57,6 +52,11 @@ use fluxer_model::{
     AccountLimits, ChannelId, ChannelKind, GuildId, GuildRole, Permissions, ReactionEmoji,
     RelationshipKind, UserId,
 };
+use lemon_components::emoji;
+use lemon_components::modal_overlay::OverlayCloseRequested;
+use lemon_components::page_cover::{PageCover, PageCovered};
+use lemon_components::pane_header::{PaneHeader, tool_button};
+use lemon_components::unhandled_shortcut::pressed_unhandled;
 use lemon_state::Presence;
 use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, sheet};

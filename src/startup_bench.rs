@@ -63,7 +63,7 @@ fn cold_startup_benchmark() {
 
     // 4. `EmojiFont::find()` latency
     let t_emoji_font = Instant::now();
-    let found = crate::emoji::EmojiFont::find().is_some();
+    let found = lemon_components::emoji::EmojiFont::find().is_some();
     let emoji_font_ms = t_emoji_font.elapsed().as_secs_f64() * 1e3;
 
     let report = json!({

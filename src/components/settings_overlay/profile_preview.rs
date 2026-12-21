@@ -10,15 +10,15 @@ use gpui_kit::*;
 use jiff::Timestamp;
 
 use crate::components::chat::Author;
-use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
 use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_card::date_label;
-use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
-use crate::markup::inline;
 use crate::prefetch;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, Profile};
+use lemon_components::emoji_text::EmojiText;
+use lemon_components::markup::inline;
+use lemon_components::user_avatar::{AvatarSource, UserAvatar, corner};
 use lemon_state::Presence;
 use lemon_theme::tokens::{Radius, Tokens};
 
@@ -67,7 +67,9 @@ impl OwnProfile {
         guild: &GuildId,
     ) {
         if let Ok(profile) = &result {
-            self.banner = media.profile_banner(profile, Some(guild)).map(Into::into);
+            self.banner = media
+                .profile_banner(profile, Some(guild))
+                .map(crate::components::avatar_source);
         }
         self.profile = Some(result.into());
     }

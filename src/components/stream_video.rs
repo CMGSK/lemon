@@ -6,14 +6,14 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 use tokio::sync::watch;
 
-#[cfg(target_os = "linux")]
-use crate::components::page_cover::PageCovered;
 use crate::components::stream_surface::stream_surface;
 #[cfg(target_os = "linux")]
 use crate::video_surface::StreamSurface;
 use crate::voice::{
     CallState, Frame, Nv12Frame, ParticipantIdentity, StreamFrameChanged, StreamViewer, VoiceCall,
 };
+#[cfg(target_os = "linux")]
+use lemon_components::page_cover::PageCovered;
 
 /// Renders the watched screen share via a native composition surface on Linux
 /// (falling back to a GPUI dynamic texture / image). Shared between `VoiceView`

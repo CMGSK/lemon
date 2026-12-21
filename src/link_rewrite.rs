@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::markup::link;
+use lemon_components::markup::link;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Site {

@@ -9,8 +9,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::chat::{ChannelView, DeleteRequested};
-use crate::components::modal_overlay::{self, Entrance, OverlayCloseRequested};
 use fluxer_model::MessageId;
+use lemon_components::modal_overlay::{self, Entrance, OverlayCloseRequested};
 use lemon_theme::button;
 use lemon_theme::surface::raised;
 use lemon_theme::tokens::{Radius, Tokens};

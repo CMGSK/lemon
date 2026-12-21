@@ -4831,6 +4831,7 @@ dependencies = [
  "hashlink",
  "image",
  "jiff 1.0.3",
+ "lemon-components",
  "lemon-state",
  "lemon-storage",
  "lemon-theme",
@@ -4861,6 +4862,26 @@ dependencies = [
  "webpki-roots 1.0.12",
  "webrtc-util",
  "wgpu",
+]
+
+[[package]]
+name = "lemon-components"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs 7.0.0",
+ "emojis",
+ "fontdb 0.23.0",
+ "futures",
+ "gpui-kit",
+ "image",
+ "jiff 1.0.3",
+ "lemon-theme",
+ "resvg",
+ "serde_json",
+ "swash",
+ "tokio",
+ "unicode-segmentation",
 ]
 
 [[package]]

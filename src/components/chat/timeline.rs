@@ -16,11 +16,11 @@ use super::mention_target::MentionTarget;
 use super::picture::{Frame, Picture, Source};
 use super::reactions::Reactions;
 use super::send_queue::Pending;
-use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
-use crate::markup::{Document, Rich, SpanKind};
 use fluxer_client::Media;
 use fluxer_model::{Message, MessageId, MessageKind, ReplyTo, User, UserId};
+use lemon_components::markup::{Document, Rich, SpanKind};
+use lemon_components::user_avatar::AvatarSource;
 use lemon_state::Presence;
 pub use lemon_state::{Change, Delivery, Nonce};
 use lemon_state::{MessageLog, Slot};
@@ -130,7 +130,7 @@ impl Author {
         Self {
             id: user.id,
             name: user.display_name().to_owned().into(),
-            avatar: media.avatar(user).map(Into::into),
+            avatar: media.avatar(user).map(crate::components::avatar_source),
         }
     }
 }
@@ -795,8 +795,8 @@ mod tests {
     use super::super::composer::Submit;
     use super::super::mention::Named;
     use super::super::mention::tests::unpadded;
-    use crate::markup::{Rich, SpanKind};
     use gpui_kit::{px, size};
+    use lemon_components::markup::{Rich, SpanKind};
     use serde_json::json;
 
     use super::*;

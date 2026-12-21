@@ -3,10 +3,10 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::muted_voice_cue::muted_voice_cue;
 use crate::components::share_split::{Place, share_split};
 use crate::components::stream_volume::StreamVolume;
 use crate::voice::{CallState, VoiceCall, VoiceSwitches};
+use lemon_components::muted_voice_cue::muted_voice_cue;
 use lemon_theme::surface::{Tip as _, plain_button, raised, toggled};
 use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 

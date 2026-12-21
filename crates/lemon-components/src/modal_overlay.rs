@@ -3,18 +3,18 @@ use std::time::{Duration, Instant};
 use gpui_kit::*;
 
 /// Generic event for closing an overlayed window
-pub(super) struct OverlayCloseRequested;
+pub struct OverlayCloseRequested;
 
 /// Lightweight one-shot cubic ease-out entrance clock for floating overlays.
 /// Requests animation frames only while settling and costs zero frames at rest.
-pub(super) struct Entrance {
+pub struct Entrance {
     started: Instant,
     duration: Duration,
     done: bool,
 }
 
 impl Entrance {
-    pub(super) fn new(duration: Duration) -> Self {
+    pub fn new(duration: Duration) -> Self {
         Self {
             started: Instant::now(),
             duration,
@@ -24,7 +24,7 @@ impl Entrance {
 
     /// Returns eased progress in `0.0..=1.0`, advancing until settled.
     /// Snaps straight to `1.0` when reduced motion is enabled.
-    pub(super) fn progress(&mut self, window: &mut Window, cx: &App) -> f32 {
+    pub fn progress(&mut self, window: &mut Window, cx: &App) -> f32 {
         if self.done || cx.reduce_motion() {
             self.done = true;
             return 1.;
@@ -41,13 +41,13 @@ impl Entrance {
     }
 }
 
-pub(super) fn dismiss_listener<E: ?Sized, T: EventEmitter<OverlayCloseRequested>>(
+pub fn dismiss_listener<E: ?Sized, T: EventEmitter<OverlayCloseRequested>>(
     cx: &Context<T>,
 ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
     cx.listener(|_, _, _, cx| cx.emit(OverlayCloseRequested))
 }
 
-pub(super) fn close_on_escape<T: EventEmitter<OverlayCloseRequested>>(
+pub fn close_on_escape<T: EventEmitter<OverlayCloseRequested>>(
     cx: &Context<T>,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
     cx.listener(|_, event: &KeyDownEvent, _, cx| {
@@ -58,7 +58,7 @@ pub(super) fn close_on_escape<T: EventEmitter<OverlayCloseRequested>>(
     })
 }
 
-pub(super) fn backdrop<T: EventEmitter<OverlayCloseRequested>>(
+pub fn backdrop<T: EventEmitter<OverlayCloseRequested>>(
     id: &'static str,
     cx: &Context<T>,
 ) -> Stateful<Div> {
@@ -71,7 +71,7 @@ pub(super) fn backdrop<T: EventEmitter<OverlayCloseRequested>>(
         .on_click(dismiss_listener(cx))
 }
 
-pub(super) fn render<T: EventEmitter<OverlayCloseRequested>>(
+pub fn render<T: EventEmitter<OverlayCloseRequested>>(
     frame: Stateful<Div>,
     backdrop: Stateful<Div>,
     content: impl IntoElement,

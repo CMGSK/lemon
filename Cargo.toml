@@ -13,6 +13,7 @@ fluxer-model = { path = "crates/fluxer-model" }
 fluxer-client = { path = "crates/fluxer-client" }
 lemon-state = { path = "crates/lemon-state" }
 lemon-storage = { path = "crates/lemon-storage" }
+lemon-components = { path = "crates/lemon-components" }
 lemon-theme = { path = "crates/lemon-theme" }
 
 # gpui-fast: retained rendering, and native window composition for stream video.
@@ -101,8 +102,9 @@ fluxer-model.workspace = true
 fluxer-client.workspace = true
 lemon-state.workspace = true
 lemon-storage.workspace = true
+lemon-components.workspace = true
 lemon-theme.workspace = true
-gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "tree-sitter-rust", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-python", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-go", "tree-sitter-toml", "tree-sitter-yaml"] }
+gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler"] }
 reqwest = { workspace = true, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess.workspace = true
 bytes.workspace = true
@@ -155,7 +157,7 @@ gstreamer-app = { workspace = true, features = ["v1_20"] }
 gstreamer-video.workspace = true
 
 [dev-dependencies]
-gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "test-support", "tree-sitter-rust", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-python", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-go", "tree-sitter-toml", "tree-sitter-yaml"] }
+gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "test-support"] }
 tempfile.workspace = true
 
 # Dependencies do the per-frame work (layout, text shaping, rendering), so

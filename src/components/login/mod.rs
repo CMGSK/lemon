@@ -32,9 +32,9 @@ pub use reveal::{Reveal, Revealed};
 pub use splash::splash;
 pub use stage::release_stage;
 
-use super::modal_overlay::Entrance;
 use crate::runtime::spawn_request;
 use fluxer_client::{self as api, Authenticated, Client, LoginOutcome, TotpChallenge};
+use lemon_components::modal_overlay::Entrance;
 use lemon_theme::brand;
 use lemon_theme::surface::sheet;
 use lemon_theme::tokens::{GUTTER, Tokens};

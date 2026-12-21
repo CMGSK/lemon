@@ -6,7 +6,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::emoji_text::EmojiText;
+use crate::emoji_text::EmojiText;
 use lemon_theme::surface::press_guard;
 use lemon_theme::tokens::{HEADER_HEIGHT, Radius, Tokens};
 use lemon_theme::window_chrome::drag_region;

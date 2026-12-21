@@ -8,8 +8,8 @@ use gpui_kit::*;
 
 use super::{EmojiPage, RowEdit};
 use crate::components::settings_overlay::layout::{field, section};
-use crate::components::user_avatar::{AvatarSource, UserAvatar};
 use fluxer_model::GuildEmoji;
+use lemon_components::user_avatar::UserAvatar;
 use lemon_theme::button;
 use lemon_theme::surface::{Tip as _, icon_button};
 use lemon_theme::tokens::{Radius, Tokens};
@@ -216,7 +216,11 @@ fn idle(
             .global_name
             .clone()
             .unwrap_or_else(|| user.username.clone());
-        let avatar = page.session.media().avatar(user).map(AvatarSource::from);
+        let avatar = page
+            .session
+            .media()
+            .avatar(user)
+            .map(crate::components::avatar_source);
         h_flex()
             .gap(px(6.))
             .items_center()

@@ -12,8 +12,8 @@ use gpui_kit::{
     transparent_black,
 };
 
-use crate::markup::link;
-use crate::markup::markdown::{self, Block, Format, Inline, Style};
+use lemon_components::markup::link;
+use lemon_components::markup::markdown::{self, Block, Format, Inline, Style};
 use lemon_theme::tokens::Tokens;
 
 /// What each part of the draft looks like.

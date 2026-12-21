@@ -325,7 +325,7 @@ impl CachedMember {
             avatar: self
                 .avatar_hash
                 .as_deref()
-                .map(|hash| media.avatar_for(id, hash).into()),
+                .map(|hash| crate::components::avatar_source(media.avatar_for(id, hash))),
             presence: self.presence,
         }
     }

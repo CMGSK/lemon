@@ -1,7 +1,7 @@
 use super::mention::{Names, mention};
 use crate::guild_roles::Roles;
-use crate::markup::document::Mentioned;
-use crate::markup::{Document, Reader, Rich, inline_with};
+use lemon_components::markup::document::Mentioned;
+use lemon_components::markup::{Document, Reader, Rich, inline_with};
 
 /// A message's text as it reads: its markdown rendered, mentions as labels,
 /// links clickable.
@@ -38,7 +38,7 @@ fn named(tag: &str, names: &Names, roles: &Roles) -> Option<Mentioned> {
 /// Serializes approved shortcodes to native emoji tags while keeping
 /// code, escaped punctuation and link targets as entered.
 pub(super) fn expand_emotes(source: &str, emojis: &[fluxer_model::GuildEmoji]) -> String {
-    use crate::markup::markdown::{Block, Inline, parse};
+    use lemon_components::markup::markdown::{Block, Inline, parse};
 
     fn visits_inlines(nodes: &[Inline], visitor: &mut impl FnMut(&std::ops::Range<usize>)) {
         for node in nodes {
@@ -96,7 +96,7 @@ pub(super) fn expand_emotes(source: &str, emojis: &[fluxer_model::GuildEmoji]) -
 mod tests {
     use super::super::mention::tests::{message, unpadded};
     use super::*;
-    use crate::markup::{Rich, Span, SpanKind};
+    use lemon_components::markup::{Rich, Span, SpanKind};
 
     fn spans(rich: &Rich) -> Vec<(String, SpanKind)> {
         rich.spans

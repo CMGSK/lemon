@@ -1,6 +1,5 @@
 use gpui_kit::*;
 
-use fluxer_client::ImageUrls;
 use lemon_theme::{hue, tokens::Tokens};
 
 /// The corner radius of an avatar `size` across, driven by [`AvatarShape`]
@@ -14,15 +13,6 @@ pub fn corner(size: Pixels, cx: &App) -> Pixels {
 pub struct AvatarSource {
     pub still: SharedString,
     pub animated: Option<SharedString>,
-}
-
-impl From<ImageUrls> for AvatarSource {
-    fn from(urls: ImageUrls) -> Self {
-        Self {
-            still: urls.still.into(),
-            animated: urls.animated.map(Into::into),
-        }
-    }
 }
 
 #[derive(IntoElement)]

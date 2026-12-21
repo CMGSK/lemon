@@ -1,6 +1,3 @@
-mod animated_image;
-mod aurora;
-mod avatar_tint;
 mod call_controls;
 pub mod channel_list;
 pub mod chat;
@@ -8,26 +5,18 @@ mod community_settings;
 mod context_menu;
 mod delete_confirm;
 mod dock;
-mod emoji_glyph;
 mod emoji_picker;
-pub mod emoji_text;
 mod friends;
 pub mod guild_rail;
-mod image_fit;
 mod image_preview_overlay;
 pub mod lemon_flood;
 pub mod lemon_juice;
-pub mod link_color;
 mod loadable;
 pub mod login;
 pub mod main_view;
 pub mod markdown;
 mod member_drawer;
 mod member_list;
-mod modal_overlay;
-mod muted_voice_cue;
-mod page_cover;
-mod pane_header;
 pub(crate) mod perf_hud;
 mod presence_avatar;
 mod profile_card;
@@ -41,7 +30,6 @@ mod share_menu;
 mod share_split;
 pub mod sidebar_resize;
 pub(crate) mod sign_out_button;
-pub(crate) mod smooth_scroll;
 mod stream_pip;
 mod stream_presets;
 mod stream_quality;
@@ -50,8 +38,6 @@ mod stream_stats;
 mod stream_surface;
 mod stream_video;
 mod stream_volume;
-mod unhandled_shortcut;
-pub mod user_avatar;
 mod user_dock;
 mod video_overlay;
 mod voice_lobby;
@@ -59,9 +45,18 @@ mod voice_member_card;
 mod voice_members;
 mod voice_panel;
 pub mod voice_view;
-mod window_focus;
 
 use gpui_kit::{App, ClickEvent, Window};
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 pub type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+
+/// What an avatar or banner widget draws for an image Fluxer serves.
+pub(crate) fn avatar_source(
+    urls: fluxer_client::ImageUrls,
+) -> lemon_components::user_avatar::AvatarSource {
+    lemon_components::user_avatar::AvatarSource {
+        still: urls.still.into(),
+        animated: urls.animated.map(Into::into),
+    }
+}

@@ -7,7 +7,7 @@ use gpui_kit::*;
 use super::mention_query::heading;
 use super::mention_target::MentionTarget;
 use crate::components::presence_avatar::PresenceAvatar;
-use crate::components::smooth_scroll::SmoothScroll;
+use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::motion;
 use lemon_theme::surface::{capsule, raised};
 use lemon_theme::tokens::{Radius, Tokens};

@@ -6,15 +6,15 @@ use std::sync::Arc;
 use gpui_kit::*;
 
 use crate::components::ClickHandler;
-use crate::components::avatar_tint::avatar_tint;
 use crate::components::chat::Author;
 use crate::components::context_menu::{CurrentUser, UserMenu};
-use crate::components::emoji_text::EmojiText;
-use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
-use crate::components::window_focus::WindowFocus;
 use crate::settings::AppSettings;
 use crate::voice::{ParticipantIdentity, SelfView, SpeakingState, StreamPreviews, VoiceCall};
+use lemon_components::avatar_tint::avatar_tint;
+use lemon_components::emoji_text::EmojiText;
+use lemon_components::user_avatar::{UserAvatar, corner};
+use lemon_components::window_focus::WindowFocus;
 use lemon_theme::tokens::{Radius, Tokens};
 use lemon_theme::{button, motion};
 

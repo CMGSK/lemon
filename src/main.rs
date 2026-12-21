@@ -1,13 +1,13 @@
 mod app;
 mod auth;
 mod components;
-mod emoji;
 mod guild_roles;
 mod image_client;
 mod image_lru;
 mod link_rewrite;
 mod lookahead;
-mod markup;
+#[cfg(test)]
+mod markup_bench;
 mod media_player;
 mod member_directory;
 mod prefetch;

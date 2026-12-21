@@ -131,7 +131,9 @@ impl MemberRow {
     fn new(member: GuildMember, media: &Media, roles: &Roles) -> Self {
         let element_id: SharedString = member.user.id.to_string().into();
         let name: SharedString = member.display_name().to_owned().into();
-        let avatar = media.avatar(&member.user).map(Into::into);
+        let avatar = media
+            .avatar(&member.user)
+            .map(crate::components::avatar_source);
         let presence = Presence::of(&member);
         let color = highest_role_color(&member.roles, roles);
         Self {

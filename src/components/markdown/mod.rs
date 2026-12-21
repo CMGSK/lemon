@@ -12,12 +12,12 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::emoji_text::{EmojiText, RevealHandler};
 use crate::components::server_emotes::GuildEmotes;
-use crate::markup::document::{AlertKind, Align, Block, Item};
-use crate::markup::{Document, Rich, highlight};
 use code_box::CodeBox;
 use fluxer_client::Media;
+use lemon_components::emoji_text::{EmojiText, EmojiUrl, RevealHandler};
+use lemon_components::markup::document::{AlertKind, Align, Block, Item};
+use lemon_components::markup::{Document, Rich, highlight};
 use lemon_theme::tokens::{Radius, Tokens};
 use spoilers::Spoilers;
 
@@ -340,12 +340,13 @@ impl Draw {
             && rich.spans.iter().any(|span| {
                 matches!(
                     span.kind,
-                    crate::markup::SpanKind::CustomEmoji { id: None, .. }
+                    lemon_components::markup::SpanKind::CustomEmoji { id: None, .. }
                 )
             })
         {
             for span in Arc::make_mut(&mut rich.spans) {
-                if let crate::markup::SpanKind::CustomEmoji { id, animated } = &mut span.kind
+                if let lemon_components::markup::SpanKind::CustomEmoji { id, animated } =
+                    &mut span.kind
                     && id.is_none()
                     && let Some(emoji) = emotes.read(cx).emojis.iter().find(|emoji| {
                         emoji.name == rich.text[span.range.start + 1..span.range.end - 1]
@@ -360,7 +361,11 @@ impl Draw {
             true => EmojiText::message(("text", index), rich),
             false => EmojiText::rich(("text", index), rich),
         };
-        text = text.custom_media(self.media.clone());
+        text = text.custom_emoji(self.media.clone().map(|media| -> EmojiUrl {
+            Rc::new(move |id, animated, pixels| {
+                media.emoji_image(&id.to_string(), animated, pixels).into()
+            })
+        }));
         if let Some(order) = self.order {
             text = text.selectable(order.saturating_add(index as u64));
         }

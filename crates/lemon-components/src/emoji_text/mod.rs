@@ -15,8 +15,8 @@ use std::sync::Arc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::link_color::link_color;
 use crate::emoji::{self, Segment};
+use crate::link_color::link_color;
 use crate::markup::{Rich, Span, SpanKind};
 use highlights::{Styles, highlights};
 use layout::{EmojiLayout, SPACE_STRS, SPACES, Sizing, TextMetrics, push_placeholder};
@@ -39,7 +39,7 @@ const PREPARED_GENERATION_LIMIT: usize = 512;
 pub struct EmojiText {
     id: Option<ElementId>,
     rich: Rich,
-    media: Option<fluxer_client::Media>,
+    emoji_url: Option<EmojiUrl>,
     kind: Kind,
     /// Where the text sits among the window's selectable text, if it can be selected.
     order: Option<u64>,
@@ -48,6 +48,10 @@ pub struct EmojiText {
 
 /// Shows the spoiler of the given index when its hidden text is clicked.
 pub type RevealHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// The address of a custom emoji image: its id, whether it plays, and how many
+/// pixels across.
+pub type EmojiUrl = Rc<dyn Fn(u64, bool, u32) -> SharedString>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -207,7 +211,7 @@ impl EmojiText {
         Self {
             id: None,
             rich: Rich::plain(text),
-            media: None,
+            emoji_url: None,
             kind: Kind::Name,
             order: None,
             on_reveal: None,
@@ -219,7 +223,7 @@ impl EmojiText {
         Self {
             id: Some(id.into()),
             rich,
-            media: None,
+            emoji_url: None,
             kind: Kind::Message,
             order: None,
             on_reveal: None,
@@ -231,15 +235,16 @@ impl EmojiText {
         Self {
             id: Some(id.into()),
             rich,
-            media: None,
+            emoji_url: None,
             kind: Kind::Prose,
             order: None,
             on_reveal: None,
         }
     }
 
-    pub(super) fn custom_media(mut self, media: Option<fluxer_client::Media>) -> Self {
-        self.media = media;
+    /// Draws custom emoji from the images `url` names. Without it they stay text.
+    pub fn custom_emoji(mut self, url: Option<EmojiUrl>) -> Self {
+        self.emoji_url = url;
         self
     }
 
@@ -267,7 +272,7 @@ impl RenderOnce for EmojiText {
 
         // Zero-allocation fast path for ASCII, mention padding, Latin, Cyrillic,
         // Arabic, and CJK text without emoji trigger characters.
-        let custom = self.media.is_some()
+        let custom = self.emoji_url.is_some()
             && spans
                 .iter()
                 .any(|span| matches!(span.kind, SpanKind::CustomEmoji { id: Some(_), .. }));
@@ -363,7 +368,7 @@ impl RenderOnce for EmojiText {
             &prepared.meta,
             selection,
             self.on_reveal,
-            self.media.as_ref(),
+            self.emoji_url.as_ref(),
             font_size,
             window,
             cx,
@@ -654,7 +659,7 @@ fn render_prepared(
     meta: &SpanMetadata,
     selection: Option<(ElementId, u64)>,
     on_reveal: Option<RevealHandler>,
-    media: Option<&fluxer_client::Media>,
+    emoji_url: Option<&EmojiUrl>,
     font_size: Pixels,
     window: &mut Window,
     cx: &mut App,
@@ -775,8 +780,8 @@ fn render_prepared(
             .cloned()
             .collect(),
     };
-    let custom_images = media
-        .map(|media| {
+    let custom_images = emoji_url
+        .map(|emoji_url| {
             placed
                 .iter()
                 .filter_map(|emoji| {
@@ -784,13 +789,8 @@ fn render_prepared(
                         return None;
                     };
                     let animated = animated && !cx.reduce_motion();
-                    let url: SharedString = media
-                        .emoji_image(
-                            &id.to_string(),
-                            animated,
-                            if sizing == Sizing::Jumbo { 128 } else { 64 },
-                        )
-                        .into();
+                    let url =
+                        emoji_url(id, animated, if sizing == Sizing::Jumbo { 128 } else { 64 });
                     let image = if animated {
                         let key = ElementId::NamedChild(
                             Arc::new(image_id.clone().unwrap_or_else(|| "emoji".into())),

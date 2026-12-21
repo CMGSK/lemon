@@ -13,10 +13,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::open_vsx::{OpenVsxExtension, fetch_vsix_themes, search_open_vsx};
-use crate::components::modal_overlay::Entrance;
-use crate::components::smooth_scroll::SmoothScroll;
 use crate::runtime::{RUNTIME, spawn_cancellable};
 use crate::settings::AppSettings;
+use lemon_components::modal_overlay::Entrance;
+use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::button;
 use lemon_theme::surface::{Tip as _, icon_button, raised as raised_surface};
 use lemon_theme::theme_import::{import_theme_file, parse_json_themes};

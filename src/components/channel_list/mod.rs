@@ -23,7 +23,6 @@ use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, ProfileRequested, emit_from};
-use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::voice_members::{VoiceMember, VoiceMembers, VoiceMembersChanged};
 use crate::prefetch::{self, Pointing};
 use crate::runtime::spawn_mutation;
@@ -37,6 +36,7 @@ use fluxer_model::{
 use fold::Fold;
 use guild_header::GuildHeader;
 use home::HomeSidebar;
+use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_state::Presence;
 use lemon_theme::glide::Glide;
 use lemon_theme::motion;
@@ -481,7 +481,9 @@ impl ChannelList {
                 .unwrap_or(Presence::Offline);
             let avatar = PresenceAvatar::new(
                 selection.name.clone(),
-                self.media.avatar(recipient).map(Into::into),
+                self.media
+                    .avatar(recipient)
+                    .map(crate::components::avatar_source),
                 presence,
                 px(28.),
                 ring,
@@ -1169,7 +1171,7 @@ mod bench {
             gpui_kit::component::init(cx);
             crate::settings::AppSettings::init(cx);
             lemon_theme::fonts::init(cx);
-            crate::emoji::init(cx);
+            lemon_components::emoji::init(cx);
         });
 
         let (tree, voice_ids) = make_tree(10, 30); // 300 channels, 30 voice channels

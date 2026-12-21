@@ -10,8 +10,8 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::{CONTENT_MAX_WIDTH, FIELD_WIDTH, SIDEBAR_WIDTH};
-use crate::components::modal_overlay::{self, OverlayCloseRequested};
-use crate::components::smooth_scroll::SmoothScroll;
+use lemon_components::modal_overlay::{self, OverlayCloseRequested};
+use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::glide::Glide;
 use lemon_theme::surface::{Tip as _, icon_button, sheet};
 use lemon_theme::tokens::{GUTTER, Radius, Tokens};

@@ -4,8 +4,8 @@ use gpui_kit::*;
 use super::gif_badge::gif_badge;
 use super::image_preview::{ImagePreviewHandler, previewable};
 use super::picture::Picture;
-use crate::components::animated_image;
 use crate::components::context_menu::{MessageActions, image_menu};
+use lemon_components::animated_image;
 use lemon_theme::tokens::{Radius, Tokens};
 
 /// A picture in the box it was sized for, animating while `playing`.

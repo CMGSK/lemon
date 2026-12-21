@@ -12,8 +12,6 @@ use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
 use image::{AnimationDecoder, Frame, ImageDecoder, ImageFormat};
 use tokio::sync::mpsc;
 
-use crate::runtime::RUNTIME;
-
 type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
 
 struct Playback {
@@ -21,7 +19,7 @@ struct Playback {
     _task: Task<()>,
 }
 
-pub(super) fn frame(
+pub fn frame(
     key: ElementId,
     url: &SharedString,
     window: &mut Window,
@@ -33,7 +31,7 @@ pub(super) fn frame(
 }
 
 /// A direct GIF has no proxy to supply a static thumbnail.
-pub(super) fn still(
+pub fn still(
     key: ElementId,
     url: &SharedString,
     window: &mut Window,
@@ -64,7 +62,12 @@ impl Playback {
                 && let Inner::Bytes(bytes) = response.into_body().0
                 && bytes.get_ref().len() <= 32 * 1024 * 1024
             {
-                RUNTIME.spawn_blocking(move || decode(bytes.get_ref(), play, tx));
+                // The decoder blocks on the queue for as long as the animation
+                // plays, so it gets a thread of its own. If none can start, the
+                // queue closes with the closure and the element shows an error.
+                let _ = std::thread::Builder::new()
+                    .name("animation-decode".into())
+                    .spawn(move || decode(bytes.get_ref(), play, tx));
             } else {
                 drop(tx);
             }

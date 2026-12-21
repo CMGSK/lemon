@@ -12,7 +12,7 @@ use gpui_kit::base::{
 };
 use gpui_kit::*;
 
-use crate::components::unhandled_shortcut::pressed_unhandled;
+use crate::unhandled_shortcut::pressed_unhandled;
 
 /// Copies the window's text selection on the Copy shortcut while nothing in
 /// the window holds focus. `gpui_kit::base::Root` binds Copy under its own

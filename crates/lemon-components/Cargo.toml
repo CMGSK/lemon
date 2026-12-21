@@ -1,0 +1,28 @@
+[package]
+name = "lemon-components"
+description = "Lemon's reusable widgets: rich text with emoji, avatars, smooth scrolling and overlays, with the markup and emoji they draw. No chat state, no client."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dirs.workspace = true
+fontdb.workspace = true
+futures.workspace = true
+gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "tree-sitter-rust", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-python", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-go", "tree-sitter-toml", "tree-sitter-yaml"] }
+image = { workspace = true, features = ["gif", "png", "webp"] }
+emojis.workspace = true
+jiff.workspace = true
+lemon-theme.workspace = true
+resvg.workspace = true
+swash.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true

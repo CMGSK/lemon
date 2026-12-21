@@ -29,8 +29,8 @@ use super::player::Player;
 use super::sound::Sound;
 use super::state::{Event, Playback, PlayerState};
 use crate::components::chat::{Clip, ClipFrame, Picture};
-use crate::components::emoji_text::EmojiText;
-use crate::markup::{Rich, Span, SpanKind};
+use lemon_components::emoji_text::EmojiText;
+use lemon_components::markup::{Rich, Span, SpanKind};
 use lemon_theme::fonts;
 
 fn process_cpu_ms() -> f64 {

@@ -11,19 +11,19 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::components::chat::Author;
-use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
 use crate::components::main_view::MainView;
-use crate::components::modal_overlay::{OverlayCloseRequested, close_on_escape};
 use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_trigger::ProfileRequested;
-use crate::components::smooth_scroll::SmoothScroll;
-use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
 use crate::guild_roles::GuildRoles;
-use crate::markup::inline;
 use crate::prefetch;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, GuildRole, Profile, ProfileMember};
+use lemon_components::emoji_text::EmojiText;
+use lemon_components::markup::inline;
+use lemon_components::modal_overlay::{OverlayCloseRequested, close_on_escape};
+use lemon_components::smooth_scroll::SmoothScroll;
+use lemon_components::user_avatar::{AvatarSource, UserAvatar, corner};
 use lemon_state::Presence;
 use lemon_theme::surface::{Tip as _, icon_button, raised};
 use lemon_theme::tokens::{Radius, Tokens};
@@ -113,7 +113,7 @@ impl ProfileCard {
             if let Ok(profile) = &result {
                 this.banner = media
                     .profile_banner(profile, guild.as_ref())
-                    .map(Into::into);
+                    .map(crate::components::avatar_source);
             }
             this.profile = result.into();
             cx.notify();
@@ -198,8 +198,13 @@ impl ProfileCard {
                             banner
                                 .animated
                                 .and_then(|url| {
-                                    super::animated_image::frame("banner".into(), &url, window, cx)?
-                                        .ok()
+                                    lemon_components::animated_image::frame(
+                                        "banner".into(),
+                                        &url,
+                                        window,
+                                        cx,
+                                    )?
+                                    .ok()
                                 })
                                 .map(|frame| picture(frame.into()).id("banner")),
                         )

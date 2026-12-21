@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::markup::{Rich, Span, SpanKind};
+use lemon_components::markup::{Rich, Span, SpanKind};
 
 #[derive(Default)]
 pub struct Spoilers {
@@ -63,7 +63,7 @@ impl Spoilers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::markup::{Document, Reader};
+    use lemon_components::markup::{Document, Reader};
 
     fn paragraph(source: &str) -> Rich {
         let document = Document::new(source, &Reader::local());

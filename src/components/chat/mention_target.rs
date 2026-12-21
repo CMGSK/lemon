@@ -1,12 +1,12 @@
 use gpui_kit::SharedString;
 use gpui_kit::component::input::InlineToken;
 
-use crate::components::user_avatar::AvatarSource;
 #[cfg(test)]
 use fluxer_client::Media;
 #[cfg(test)]
 use fluxer_model::GuildMember;
 use fluxer_model::{GuildRole, RoleId, UserId};
+use lemon_components::user_avatar::AvatarSource;
 use lemon_state::Presence;
 
 /// Someone a message can mention from the composer.
@@ -43,7 +43,9 @@ impl MentionTarget {
             id: member.user.id,
             name: member.display_name().to_owned().into(),
             username: member.user.username.clone().into(),
-            avatar: media.avatar(&member.user).map(Into::into),
+            avatar: media
+                .avatar(&member.user)
+                .map(crate::components::avatar_source),
             presence: Presence::of(member),
         }
     }

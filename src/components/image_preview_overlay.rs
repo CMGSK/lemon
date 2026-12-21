@@ -7,10 +7,10 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::image_fit::{self, Placement};
 use crate::components::chat::ImagePreview;
-use crate::components::modal_overlay::OverlayCloseRequested;
 use crate::image_lru::ImageLru;
+use lemon_components::image_fit::{self, Placement};
+use lemon_components::modal_overlay::OverlayCloseRequested;
 use lemon_theme::tokens::{Radius, Tokens};
 use lemon_theme::zoom::{Shape, Zoom};
 
@@ -154,7 +154,12 @@ impl Render for ImagePreviewOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.step(window, cx);
         let decoded = if self.image.animated {
-            super::animated_image::frame("preview".into(), &self.image.full_size_url, window, cx)
+            lemon_components::animated_image::frame(
+                "preview".into(),
+                &self.image.full_size_url,
+                window,
+                cx,
+            )
         } else {
             let full_size = Resource::Uri(self.image.full_size_url.clone().into());
             self.images

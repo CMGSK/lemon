@@ -6,12 +6,12 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
 use crate::components::loadable::Loadable;
-use crate::components::smooth_scroll::SmoothScroll;
 use crate::prefetch::Pointing;
 use crate::runtime::spawn_request;
 use fluxer_client::{Media, Session};
 use fluxer_model::{Guild, GuildId, Permissions, UserId};
 use guild_button::{Face, GuildButton};
+use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::hue;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::Tokens;

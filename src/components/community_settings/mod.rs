@@ -9,10 +9,10 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::components::modal_overlay::{Entrance, OverlayCloseRequested};
 use crate::components::settings_overlay::layout;
-use crate::components::user_avatar::{AvatarSource, UserAvatar};
 pub(super) use emoji::{Access, EmojiPage};
+use lemon_components::modal_overlay::{Entrance, OverlayCloseRequested};
+use lemon_components::user_avatar::{AvatarSource, UserAvatar};
 use lemon_theme::glide::Glide;
 use lemon_theme::motion;
 use lemon_theme::tokens::{Radius, Tokens};

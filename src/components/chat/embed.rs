@@ -5,8 +5,8 @@ use gpui_kit::SharedString;
 use super::clip::{Clip, Playback};
 use super::picture::{Frame, Picture, Source};
 use super::timeline::time_label;
-use crate::markup::{Document, Reader, Rich, inline, link};
 use fluxer_model::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
+use lemon_components::markup::{Document, Reader, Rich, inline, link};
 
 /// The attachment box, so a link to a picture shows like the picture.
 const MEDIA: Frame = Frame::Fit(400, 300);
@@ -408,7 +408,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::markup::SpanKind;
+    use lemon_components::markup::SpanKind;
 
     fn embeds(value: serde_json::Value) -> Vec<Embed> {
         serde_json::from_value(value).expect("embeds")

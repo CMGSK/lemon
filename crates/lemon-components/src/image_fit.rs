@@ -9,7 +9,7 @@ const FIT: f32 = 0.7;
 const MAGNIFIED: f32 = 2.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Placement {
+pub struct Placement {
     /// Where the picture sits, in window coordinates.
     pub bounds: Bounds<Pixels>,
     /// `pan`, held within reach.
@@ -20,7 +20,7 @@ pub(super) struct Placement {
 
 /// Places a picture of `natural` size in a window of `viewport` size,
 /// centered and then moved by `pan`.
-pub(super) fn place(
+pub fn place(
     natural: Size<Pixels>,
     viewport: Size<Pixels>,
     magnified: bool,
@@ -50,7 +50,7 @@ pub(super) fn place(
 
 /// The pan that magnifies a fitted picture about `pointer`, so the spot under
 /// it stays put; `place` holds it within reach.
-pub(super) fn magnify_at(
+pub fn magnify_at(
     natural: Size<Pixels>,
     viewport: Size<Pixels>,
     pointer: Point<Pixels>,

@@ -3,7 +3,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::*;
 
 use crate::components::ClickHandler;
-use crate::components::emoji_text::EmojiText;
+use lemon_components::emoji_text::EmojiText;
 use lemon_theme::motion;
 use lemon_theme::tokens::Tokens;
 

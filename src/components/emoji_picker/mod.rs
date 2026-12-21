@@ -17,14 +17,14 @@ use gpui_kit::*;
 
 use catalog::{COLUMNS, Layout, Mark, Row, Section, Tile};
 
-use crate::components::emoji_glyph::EmojiGlyph;
-use crate::components::modal_overlay::{Entrance, OverlayCloseRequested, close_on_escape};
 use crate::components::server_emotes::GuildEmotes;
-use crate::components::smooth_scroll::SmoothScroll;
-use crate::components::user_avatar::{AvatarSource, UserAvatar};
 use crate::settings::AppSettings;
 use fluxer_client::Media;
 use fluxer_model::ReactionEmoji;
+use lemon_components::emoji_glyph::EmojiGlyph;
+use lemon_components::modal_overlay::{Entrance, OverlayCloseRequested, close_on_escape};
+use lemon_components::smooth_scroll::SmoothScroll;
+use lemon_components::user_avatar::{AvatarSource, UserAvatar};
 use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, raised};
 use lemon_theme::tokens::{Radius, Tokens};

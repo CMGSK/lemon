@@ -7,11 +7,11 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::components::aurora::Aurora;
-use crate::components::pane_header::PaneHeader;
-use crate::components::user_avatar::UserAvatar;
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use fluxer_model::ChannelId;
+use lemon_components::aurora::Aurora;
+use lemon_components::pane_header::PaneHeader;
+use lemon_components::user_avatar::UserAvatar;
 use lemon_theme::button;
 use lemon_theme::tokens::Tokens;
 use lemon_theme::window_chrome::drag_region;

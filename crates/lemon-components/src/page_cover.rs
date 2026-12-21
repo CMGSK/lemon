@@ -12,11 +12,11 @@ const FADE: Duration = Duration::from_millis(180);
 /// Whether a page hides the app outright, for things drawn outside GPUI,
 /// such as a stream's native surface, that would show through its glass.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct PageCovered(pub bool);
+pub struct PageCovered(pub bool);
 
 impl Global for PageCovered {}
 
-pub(super) struct PageCover {
+pub struct PageCover {
     since: Instant,
     /// How much of the app showed when the fade began.
     from: f32,
@@ -24,7 +24,7 @@ pub(super) struct PageCover {
 }
 
 impl PageCover {
-    pub(super) fn cover(now: Instant) -> Self {
+    pub fn cover(now: Instant) -> Self {
         Self {
             since: now,
             from: 1.,
@@ -33,14 +33,14 @@ impl PageCover {
     }
 
     /// Turns a cover back the other way from wherever it has got to.
-    pub(super) fn uncover(&mut self, now: Instant, reduce_motion: bool) {
+    pub fn uncover(&mut self, now: Instant, reduce_motion: bool) {
         self.from = self.app_shown(now, reduce_motion);
         self.since = now;
         self.covering = false;
     }
 
     /// How much of the app shows, from 0 (hidden) to 1 (all of it).
-    pub(super) fn app_shown(&self, now: Instant, reduce_motion: bool) -> f32 {
+    pub fn app_shown(&self, now: Instant, reduce_motion: bool) -> f32 {
         let target = if self.covering { 0. } else { 1. };
         if reduce_motion {
             return target;
@@ -52,12 +52,12 @@ impl PageCover {
     }
 
     /// Whether the fade is over and the app is back in full.
-    pub(super) fn lifted(&self, now: Instant, reduce_motion: bool) -> bool {
+    pub fn lifted(&self, now: Instant, reduce_motion: bool) -> bool {
         !self.covering && self.app_shown(now, reduce_motion) >= 1.
     }
 
     /// Whether the fade still has frames to draw.
-    pub(super) fn moving(&self, now: Instant, reduce_motion: bool) -> bool {
+    pub fn moving(&self, now: Instant, reduce_motion: bool) -> bool {
         let shown = self.app_shown(now, reduce_motion);
         if self.covering {
             shown > 0.
