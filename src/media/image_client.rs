@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures::future::BoxFuture;
@@ -14,6 +15,11 @@ use lemon_storage::{DiskCache, disk_cache};
 /// so cache hits avoid `spawn_blocking` and filesystem syscalls altogether.
 const MEM_CACHE_BUDGET: usize = 4 * 1024 * 1024;
 const MEM_CACHE_MAX_ITEM: usize = 64 * 1024;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a download may go without a byte arriving. A slow one that keeps
+/// moving has no limit.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Least recently used first, so eviction pops the front.
 #[derive(Default)]
@@ -66,11 +72,19 @@ impl ImageClient {
             DiskCache::open_in_background(dir.join("lemon").join("media"), disk_cache::BUDGET).ok()
         });
         Arc::new(Self {
-            http: reqwest::Client::new(),
+            http: http_client(STALL_TIMEOUT),
             cache,
             mem: Arc::new(MemCache::default()),
         })
     }
+}
+
+fn http_client(stall: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(stall)
+        .build()
+        .expect("the TLS backend starts")
 }
 
 impl HttpClient for ImageClient {
@@ -155,9 +169,15 @@ impl HttpClient for ImageClient {
 
 #[cfg(test)]
 mod tests {
-    use bytes::Bytes;
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::sync::Arc;
+    use std::time::Duration;
 
-    use super::{MEM_CACHE_BUDGET, MEM_CACHE_MAX_ITEM, MemCache};
+    use bytes::Bytes;
+    use gpui_kit::http_client::{AsyncBody, HttpClient as _, Request};
+
+    use super::{ImageClient, MEM_CACHE_BUDGET, MEM_CACHE_MAX_ITEM, MemCache, http_client};
+    use crate::runtime::RUNTIME;
 
     fn item(fill: u8) -> Bytes {
         Bytes::from(vec![fill; MEM_CACHE_MAX_ITEM])
@@ -183,6 +203,33 @@ mod tests {
             assert!(cache.get(kept).is_some(), "{kept} was evicted");
         }
         assert_eq!(cache.get("2").unwrap()[0], 2);
+    }
+
+    #[test]
+    fn a_download_that_stalls_fails() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/cat.png", listener.local_addr().unwrap());
+        let client = ImageClient {
+            http: http_client(Duration::from_millis(50)),
+            cache: None,
+            mem: Arc::default(),
+        };
+        let request = Request::get(url).body(AsyncBody::empty()).unwrap();
+        let download = client.send(request);
+        let mut socket = BufReader::new(listener.accept().unwrap().0);
+        let mut line = String::new();
+        while line != "\r\n" {
+            line.clear();
+            socket.read_line(&mut line).unwrap();
+        }
+        socket
+            .get_mut()
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf")
+            .unwrap();
+
+        let answer = RUNTIME
+            .block_on(async { tokio::time::timeout(Duration::from_secs(10), download).await });
+        assert!(answer.expect("the download never gave up").is_err());
     }
 
     #[test]
