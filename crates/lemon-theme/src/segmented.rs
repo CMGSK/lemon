@@ -5,9 +5,9 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::design::glide::Glide;
-use crate::design::surface::Tip as _;
-use crate::design::tokens::{Radius, Tokens};
+use crate::glide::Glide;
+use crate::surface::Tip as _;
+use crate::tokens::{Radius, Tokens};
 
 pub struct Segmented<T: 'static> {
     id: &'static str,

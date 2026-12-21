@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 /// Widest swing, in pixels, at full level.
 const SHAKE: f32 = 2.;

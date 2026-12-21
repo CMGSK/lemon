@@ -13,7 +13,7 @@ use gpui_kit::*;
 use super::dither;
 use super::light::{Light, PointerState, RIPPLE_LIFE};
 use super::shading::{Lemon, Point, Spot};
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 /// The side of one cell, in pixels.
 const CELL: f32 = 6.;

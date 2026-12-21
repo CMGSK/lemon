@@ -10,9 +10,9 @@ use gpui_kit::*;
 use super::image_fit::{self, Placement};
 use crate::components::chat::ImagePreview;
 use crate::components::modal_overlay::OverlayCloseRequested;
-use crate::design::tokens::{Radius, Tokens};
-use crate::design::zoom::{Shape, Zoom};
 use crate::image_lru::ImageLru;
+use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::zoom::{Shape, Zoom};
 
 const IMAGE_DRAG_THRESHOLD: f64 = 4.0;
 const CLOSE_BUTTON: Pixels = px(36.);
@@ -276,7 +276,7 @@ impl Render for ImagePreviewOverlay {
                 .justify_center()
                 .opacity(pose.dim)
                 .child(
-                    crate::design::surface::raised(cx)
+                    lemon_theme::surface::raised(cx)
                         .p_4()
                         .text_color(t.ink)
                         .occlude()

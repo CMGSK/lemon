@@ -15,9 +15,9 @@ use crate::components::stream_volume::StreamVolume;
 use crate::components::voice_member_card::{self, CardStream, LiveVoiceMemberCard};
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use crate::components::window_focus::WindowFocus;
-use crate::design::surface::Tip as _;
-use crate::design::tokens::Tokens;
 use crate::voice::{CallState, LiveStream, StreamStatsState, VoiceCall, Watching};
+use lemon_theme::surface::Tip as _;
+use lemon_theme::tokens::Tokens;
 
 const TILE_GAP: f32 = 12.;
 

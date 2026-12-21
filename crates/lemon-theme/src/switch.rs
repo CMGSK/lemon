@@ -2,7 +2,7 @@
 
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use crate::tokens::Tokens;
 
 /// A pill toggle switch lit with the accent colour when on, with a spring-
 /// animated thumb.

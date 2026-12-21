@@ -7,14 +7,13 @@ use tokio::{sync::watch, task::JoinHandle};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
-use crate::design::{
-    self,
-    tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius},
-};
 use crate::voice::{NoiseSuppression, StreamQuality, UserAudio, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME};
 use fluxer_model::{ChannelId, GuildId, UserId};
 use lemon_storage::Store;
+use lemon_theme::tokens::{
+    AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius,
+};
 
 /// Which family of themes shows: one the user picked, or whichever the
 /// desktop prefers. Saves as the same `"light"` and `"dark"` as before.
@@ -50,7 +49,7 @@ pub(crate) struct Settings {
     /// picked again or "make lemonade" pours it out.
     pub(crate) lemon: bool,
     /// Scales every box corner, in percent of the designed radius: 0 is
-    /// square, 100 the default. See [`Radius`](crate::design::tokens::Radius).
+    /// square, 100 the default. See [`Radius`](lemon_theme::tokens::Radius).
     pub(crate) corner_radius: u8,
     /// Masks user avatars as square, squircle, or circle, independent of `corner_radius`.
     pub(crate) avatar_shape: AvatarShape,
@@ -59,7 +58,7 @@ pub(crate) struct Settings {
     /// Plays UI transitions and spring animations. Off, elements snap immediately.
     pub(crate) animations: bool,
     /// How wide the channel list is dragged, in pixels. Kept within
-    /// [`sidebar_resize`](crate::components::sidebar_resize)'s bounds when read.
+    /// the theme's sidebar bounds when read.
     pub(crate) sidebar_width: u16,
     /// Whether the chat member list drawer is open.
     pub(crate) members_open: bool,
@@ -254,7 +253,7 @@ impl Default for Settings {
             avatar_shape: AvatarShape::default(),
             smooth_scroll: true,
             animations: true,
-            sidebar_width: crate::components::sidebar_resize::DEFAULT_WIDTH,
+            sidebar_width: lemon_theme::tokens::SIDEBAR_WIDTH,
             members_open: true,
             metrics: false,
             audio: AudioSettings::default(),
@@ -323,7 +322,7 @@ impl AppSettings {
         self.current.system = mode_of(cx.window_appearance());
         cx.set_reduce_motion(!self.current.animations);
         denoise::set_mode(self.current.audio.noise_suppression);
-        design::install(self.current.look(), cx);
+        lemon_theme::install(self.current.look(), cx);
         cx.set_global(self);
     }
 
@@ -355,7 +354,7 @@ impl AppSettings {
             cx.set_reduce_motion(!animations);
         }
         if look != old_look {
-            design::install(look, cx);
+            lemon_theme::install(look, cx);
         }
     }
 
@@ -367,7 +366,7 @@ impl AppSettings {
         settings.current.system = mode_of(appearance);
         let look = settings.current.look();
         if look != old_look {
-            design::install(look, cx);
+            lemon_theme::install(look, cx);
         }
     }
 }
@@ -382,8 +381,8 @@ fn mode_of(appearance: WindowAppearance) -> Mode {
 #[cfg(test)]
 mod tests {
     use super::{Settings, ThemeChoice};
-    use crate::design::tokens::Mode;
     use fluxer_model::{ChannelId, GuildId, UserId};
+    use lemon_theme::tokens::Mode;
 
     #[test]
     fn reads_themes_saved_before_system_existed() {
@@ -438,11 +437,9 @@ mod tests {
     #[test]
     fn every_setting_survives_the_database_and_a_sign_out() {
         use super::{AudioSettings, DeviceSettings, LastChat};
-        use crate::design::tokens::{
-            AvatarShape, CustomPalette, CustomTheme, DarkTheme, LightTheme,
-        };
         use crate::link_rewrite::{LinkSettings, Replacement};
         use crate::voice::{Encoder, FrameRate, Resolution, StreamQuality};
+        use lemon_theme::tokens::{AvatarShape, CustomPalette, CustomTheme, DarkTheme, LightTheme};
 
         let settings = Settings {
             theme: ThemeChoice::Light,

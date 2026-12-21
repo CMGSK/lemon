@@ -5,10 +5,10 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::layout::row;
-use crate::design::button;
-use crate::design::tokens::{Radius, Tokens};
 use crate::settings::AppSettings;
 use crate::voice::{DeafenHold, MicTest, MicTrace, VoiceSwitches};
+use lemon_theme::button;
+use lemon_theme::tokens::{Radius, Tokens};
 
 const DEVICE_GRACE: Duration = Duration::from_millis(900);
 // Trail the newest frame a little so bursty delivery never starves the scroll.
@@ -594,7 +594,7 @@ mod tests {
 
     #[test]
     fn waveform_colors_are_solid_in_every_theme() {
-        use crate::design::tokens::{
+        use lemon_theme::tokens::{
             AvatarShape, DarkTheme, LightTheme, Look, Palette, Radius, Tokens,
         };
         let palettes = [

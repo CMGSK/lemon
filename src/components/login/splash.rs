@@ -7,8 +7,8 @@ use gpui_kit::component::StyledExt as _;
 use gpui_kit::*;
 
 use super::stage::{Lamp, stage};
-use crate::design::brand;
-use crate::design::tokens::Tokens;
+use lemon_theme::brand;
+use lemon_theme::tokens::Tokens;
 
 pub fn splash(cx: &App) -> impl IntoElement {
     let t = Tokens::get(cx);

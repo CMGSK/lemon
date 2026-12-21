@@ -5,11 +5,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::share_caps::{Block, Caps};
-use crate::design::segmented::segmented;
-use crate::design::surface::Tip as _;
-use crate::design::tokens::{Radius, Tokens};
 use crate::settings::AppSettings;
 use crate::voice::{Encoder, FrameRate, Resolution, StreamQuality};
+use lemon_theme::segmented::segmented;
+use lemon_theme::surface::Tip as _;
+use lemon_theme::tokens::{Radius, Tokens};
 
 #[derive(Clone, Copy)]
 pub enum Knob {

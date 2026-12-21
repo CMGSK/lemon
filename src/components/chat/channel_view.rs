@@ -27,9 +27,6 @@ use crate::components::emoji_picker::recents;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::react_actions::ReactActions;
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::design::button;
-use crate::design::surface::Tip as _;
-use crate::design::tokens::Tokens;
 use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::prefetch;
 use crate::runtime::{RUNTIME, spawn_mutation, spawn_request};
@@ -38,6 +35,9 @@ use fluxer_model::{
     AttachmentLimits, ChannelId, ChannelKind, Message, MessageId, Permissions, ReactionEmoji,
 };
 use lemon_state::Nonce;
+use lemon_theme::button;
+use lemon_theme::surface::Tip as _;
+use lemon_theme::tokens::Tokens;
 
 pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 40;
@@ -1644,7 +1644,7 @@ mod tests {
     };
 
     use super::{ChannelView, Delivery, Reveal, reveal_step};
-    use crate::design::button;
+    use lemon_theme::button;
 
     impl ChannelView {
         pub(in crate::components::chat) fn submit_for_test(

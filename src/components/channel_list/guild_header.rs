@@ -10,9 +10,9 @@ use gpui_kit::*;
 
 use crate::components::context_menu::style;
 use crate::components::emoji_text::EmojiText;
-use crate::design::motion;
-use crate::design::tokens::{HEADER_HEIGHT, Tokens};
-use crate::design::window_chrome::drag_region;
+use lemon_theme::motion;
+use lemon_theme::tokens::{HEADER_HEIGHT, Tokens};
+use lemon_theme::window_chrome::drag_region;
 
 /// How tall the banner stands while the channel list rests at the top.
 const BANNER_HEIGHT: f32 = 96.;

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Window};
 
-use crate::design::motion;
+use lemon_theme::motion;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Motion {

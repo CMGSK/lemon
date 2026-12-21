@@ -9,8 +9,8 @@ use gpui_kit::*;
 use super::channel_row::HOME_ROW_HEIGHT;
 use super::guild_header::GuildHeader;
 use crate::components::ClickHandler;
-use crate::design::surface::capsule;
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::surface::capsule;
+use lemon_theme::tokens::{Radius, Tokens};
 
 #[derive(IntoElement)]
 pub(super) struct HomeSidebar {

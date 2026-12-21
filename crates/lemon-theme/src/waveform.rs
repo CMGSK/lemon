@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use crate::tokens::Tokens;
 
 const FLAT: f32 = 3.;
 const BAR: f32 = 2.5;

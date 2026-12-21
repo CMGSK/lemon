@@ -7,7 +7,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 const MIN_WIDTH: f32 = 220.;
 const ROW_PADDING_Y: f32 = 7.;

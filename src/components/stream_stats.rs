@@ -9,10 +9,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::design::surface::{Tip as _, plain_button, raised};
-use crate::design::tokens::{Radius, Tokens};
 use crate::voice::stats::{StreamStats, VideoStats};
 use crate::voice::types::TrackSid;
+use lemon_theme::surface::{Tip as _, plain_button, raised};
+use lemon_theme::tokens::{Radius, Tokens};
 
 mod frame_pipeline;
 

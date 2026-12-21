@@ -1,9 +1,7 @@
 mod app;
 mod auth;
 mod components;
-mod design;
 mod emoji;
-mod fonts;
 mod guild_roles;
 mod image_client;
 mod image_lru;
@@ -45,7 +43,7 @@ fn main() {
         .run(|cx| {
             init(cx);
             settings::AppSettings::init(cx);
-            fonts::init(cx);
+            lemon_theme::fonts::init(cx);
 
             // Lemon draws its own frame: the headers drag the window and the
             // window buttons sit in the top trailing corner.
@@ -53,7 +51,7 @@ fn main() {
             let options = WindowOptions {
                 window_min_size: Some(size(px(880.), px(560.))),
                 window_decorations: Some(WindowDecorations::Client),
-                window_background: design::backdrop(look),
+                window_background: lemon_theme::backdrop(look),
                 ..TitleBar::window_options()
             };
             // The library root fills the window with its opaque background,

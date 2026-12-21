@@ -4,8 +4,8 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use serde::Deserialize;
 
-use super::vsix::extract_themes_from_vsix;
-use crate::design::tokens::CustomTheme;
+use lemon_theme::theme_import::extract_themes_from_vsix;
+use lemon_theme::tokens::CustomTheme;
 
 const SEARCH_URL: &str = "https://open-vsx.org/api/-/search";
 const MAX_VSIX_DOWNLOAD: u64 = 24 * 1024 * 1024;

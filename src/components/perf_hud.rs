@@ -11,8 +11,8 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::profiler::FrameDurationSnapshot;
 use gpui_kit::*;
 
-use crate::design::surface::{Tip as _, icon_button, raised};
-use crate::design::tokens::{GUTTER, Radius, Tokens};
+use lemon_theme::surface::{Tip as _, icon_button, raised};
+use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const HISTORY_BARS: usize = 48;

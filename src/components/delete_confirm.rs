@@ -10,10 +10,10 @@ use gpui_kit::*;
 
 use crate::components::chat::{ChannelView, DeleteRequested};
 use crate::components::modal_overlay::{self, Entrance, OverlayCloseRequested};
-use crate::design::button;
-use crate::design::surface::raised;
-use crate::design::tokens::{Radius, Tokens};
 use fluxer_model::MessageId;
+use lemon_theme::button;
+use lemon_theme::surface::raised;
+use lemon_theme::tokens::{Radius, Tokens};
 
 const WIDTH: Pixels = px(440.);
 /// A long message shows its start and is cut off below.

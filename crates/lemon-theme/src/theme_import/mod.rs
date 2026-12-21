@@ -1,7 +1,6 @@
-//! Imports themes from Open VSX (`.vsix` extensions), VS Code `.json` theme
+//! Imports themes from `.vsix` extensions, VS Code `.json` theme
 //! files, flat `.json` theme files, and Lemon's own theme JSON format.
 
-mod open_vsx;
 mod parse;
 mod vsix;
 
@@ -9,10 +8,10 @@ use std::path::Path;
 
 use anyhow::{Context as _, bail};
 
-use crate::design::tokens::CustomTheme;
+use crate::tokens::CustomTheme;
 
-pub use open_vsx::{OpenVsxExtension, fetch_vsix_themes, search_open_vsx};
 pub use parse::parse_json_themes;
+pub use vsix::extract_themes_from_vsix;
 
 /// Imports one or more themes from a local `.json` or `.vsix` file.
 pub fn import_theme_file(path: &Path) -> anyhow::Result<Vec<CustomTheme>> {

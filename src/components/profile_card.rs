@@ -19,14 +19,14 @@ use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_trigger::ProfileRequested;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
-use crate::design::surface::{Tip as _, icon_button, raised};
-use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::markup::inline;
 use crate::prefetch;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, GuildRole, Profile, ProfileMember};
 use lemon_state::Presence;
+use lemon_theme::surface::{Tip as _, icon_button, raised};
+use lemon_theme::tokens::{Radius, Tokens};
 
 // Fluxer's `PROFILE_POPOUT_GEOMETRY`.
 const WIDTH: f32 = 300.;

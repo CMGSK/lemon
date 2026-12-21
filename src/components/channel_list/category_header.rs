@@ -4,8 +4,8 @@ use gpui_kit::*;
 
 use crate::components::ClickHandler;
 use crate::components::emoji_text::EmojiText;
-use crate::design::motion;
-use crate::design::tokens::Tokens;
+use lemon_theme::motion;
+use lemon_theme::tokens::Tokens;
 
 #[derive(IntoElement)]
 pub struct CategoryHeader {

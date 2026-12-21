@@ -5,7 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::components::chat::reaction_bar::{CHIP_HEIGHT, GLYPH};
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// A message's body text size, as `message_row` draws it.
 const BODY_TEXT: f32 = 14.5;

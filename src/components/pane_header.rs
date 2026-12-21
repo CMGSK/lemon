@@ -7,9 +7,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::emoji_text::EmojiText;
-use crate::design::surface::press_guard;
-use crate::design::tokens::{HEADER_HEIGHT, Radius, Tokens};
-use crate::design::window_chrome::drag_region;
+use lemon_theme::surface::press_guard;
+use lemon_theme::tokens::{HEADER_HEIGHT, Radius, Tokens};
+use lemon_theme::window_chrome::drag_region;
 
 #[derive(IntoElement)]
 pub struct PaneHeader {

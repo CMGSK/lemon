@@ -11,12 +11,10 @@ use crate::components::context_menu::UserMenu;
 use crate::components::muted_voice_cue::muted_voice_cue;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile_above};
-use crate::design::surface::{
-    Tip as _, icon_button_sized, plain_button_sized, press_guard, toggled,
-};
-use crate::design::tokens::{BAR_HEIGHT, Radius, Tokens};
 use crate::voice::VoiceSwitches;
 use lemon_state::Presence;
+use lemon_theme::surface::{Tip as _, icon_button_sized, plain_button_sized, press_guard, toggled};
+use lemon_theme::tokens::{BAR_HEIGHT, Radius, Tokens};
 
 const CONTROL_ICON_SIZE: f32 = 18.;
 
@@ -172,9 +170,9 @@ mod tests {
 
     use super::UserDock;
     use crate::components::chat::Author;
-    use crate::components::sidebar_resize::MIN_WIDTH;
     use crate::settings::AppSettings;
     use fluxer_model::UserId;
+    use lemon_theme::tokens::SIDEBAR_MIN_WIDTH as MIN_WIDTH;
 
     struct Narrow {
         in_voice: bool,

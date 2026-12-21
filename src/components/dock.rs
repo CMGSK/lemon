@@ -9,9 +9,9 @@ use crate::components::chat::Author;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use crate::components::user_dock::UserDock;
 use crate::components::voice_panel::{ShowCall, VoicePanel};
-use crate::design::motion;
-use crate::design::tokens::{GUTTER, Radius, Tokens};
 use crate::voice::{MutedVoiceLevel, VoiceCall, VoiceSwitches};
+use lemon_theme::motion;
+use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
 pub struct Dock {
     me: Author,

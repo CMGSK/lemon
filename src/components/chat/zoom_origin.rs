@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use gpui_kit::*;
 
-use crate::design::zoom::Shape;
+use lemon_theme::zoom::Shape;
 
 /// A thumbnail must show at least this much of itself for the viewer to
 /// close back into it.

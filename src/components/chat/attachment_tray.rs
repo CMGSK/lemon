@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::tray_physics::{Pose, TILE};
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// The tray's bounds from the last paint, to place a drop in tray space.
 pub(super) type TrayBounds = Rc<Cell<Option<Bounds<Pixels>>>>;

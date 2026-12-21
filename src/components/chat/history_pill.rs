@@ -5,8 +5,8 @@
 use gpui_kit::component::{Sizable as _, h_flex, spinner::Spinner};
 use gpui_kit::*;
 
-use crate::design::motion;
-use crate::design::tokens::Tokens;
+use lemon_theme::motion;
+use lemon_theme::tokens::Tokens;
 
 pub(super) struct HistoryPill {
     shown: bool,

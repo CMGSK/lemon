@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{Context as _, bail};
 use serde_json::{Map, Value};
 
-use crate::design::tokens::{
+use crate::tokens::{
     CustomPalette, CustomTheme, Mode, blend_rgb, contrast_ratio, relative_luminance,
 };
 

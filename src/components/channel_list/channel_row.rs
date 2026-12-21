@@ -5,10 +5,10 @@ use super::channel_icon::channel_icon;
 use crate::components::context_menu::channel_menu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::{ClickHandler, HoverHandler};
-use crate::design::glide::Glide;
-use crate::design::motion::{self, HoverFade};
-use crate::design::tokens::{Radius, Tokens};
 use fluxer_model::ChannelKind;
+use lemon_theme::glide::Glide;
+use lemon_theme::motion::{self, HoverFade};
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// A channel row's height, and the gap above it that keeps rows apart.
 pub const ROW_HEIGHT: f32 = 32.;

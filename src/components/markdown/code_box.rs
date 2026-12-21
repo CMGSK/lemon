@@ -6,7 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::copy_button::CopyButton;
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// The widest a code block grows, however wide the chat.
 const MAX_WIDTH: Pixels = px(640.);

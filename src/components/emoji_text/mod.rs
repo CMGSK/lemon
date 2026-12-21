@@ -16,11 +16,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::link_color::link_color;
-use crate::design::tokens::Tokens;
 use crate::emoji::{self, Segment};
 use crate::markup::{Rich, Span, SpanKind};
 use highlights::{Styles, highlights};
 use layout::{EmojiLayout, SPACE_STRS, SPACES, Sizing, TextMetrics, push_placeholder};
+use lemon_theme::tokens::Tokens;
 use paint::{Draw, Placed, paint};
 use pill::{Pill, PillColors};
 use selectable::Selectable;
@@ -582,7 +582,7 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
             .iter()
             .any(|(spoiler, _)| spoiler.start <= range.start && range.end <= spoiler.end)
     };
-    let family = crate::fonts::code();
+    let family = lemon_theme::fonts::code();
 
     let is_dark = PillColors::is_dark(cx);
     let colors = PillColors::new(cx);

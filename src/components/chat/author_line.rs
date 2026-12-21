@@ -7,7 +7,7 @@ use super::timeline::Author;
 use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 const LINE_HEIGHT: Pixels = px(22.);
 const NAME_SIZE: Pixels = px(14.5);

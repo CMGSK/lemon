@@ -10,10 +10,10 @@ use super::{EmojiPage, Source};
 use crate::components::animated_image;
 use crate::components::settings_overlay::layout::section;
 use crate::components::seven_tv::{Emote, Sort};
-use crate::design::button;
-use crate::design::segmented::segmented;
-use crate::design::surface::Tip as _;
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::button;
+use lemon_theme::segmented::segmented;
+use lemon_theme::surface::Tip as _;
+use lemon_theme::tokens::{Radius, Tokens};
 
 const TILE: Pixels = px(76.);
 

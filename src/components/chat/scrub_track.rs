@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 const TRACK: Pixels = px(3.);
 /// Thicker under the pointer and while held, easier to aim at.

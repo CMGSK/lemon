@@ -3,7 +3,7 @@ use std::time::Instant;
 use gpui_kit::*;
 
 use crate::components::member_list::MemberListView;
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 /// The member column's full open width.
 pub(crate) const MEMBERS_WIDTH: f32 = 256.;

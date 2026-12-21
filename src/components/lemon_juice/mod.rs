@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
-use crate::design::tokens::{Palette, Tokens};
+use lemon_theme::tokens::{Palette, Tokens};
 
 use pile::{Pile, Pose};
 

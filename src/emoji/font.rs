@@ -4,7 +4,7 @@ use std::process::Command;
 use swash::FontRef;
 
 /// The font Chromium picks for emoji through fontconfig, which Fluxer shows.
-pub const FAMILY: &str = "Noto Color Emoji";
+pub const FAMILY: &str = lemon_theme::fonts::EMOJI;
 
 pub struct EmojiFont {
     fonts: fontdb::Database,

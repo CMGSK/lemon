@@ -3,7 +3,7 @@ use std::ops::Range;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 const HEIGHT: f32 = 0.9 * 1.375;
 const RADIUS: Rems = Rems(0.25);

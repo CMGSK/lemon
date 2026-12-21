@@ -9,9 +9,9 @@ use gpui_kit::*;
 use crate::components::context_menu::stream_menu;
 use crate::components::stream_video::StreamVideo;
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
-use crate::design::surface::{Tip as _, icon_button, raised};
-use crate::design::tokens::Tokens;
 use crate::voice::{CallState, StreamFrameChanged, VoiceCall};
+use lemon_theme::surface::{Tip as _, icon_button, raised};
+use lemon_theme::tokens::Tokens;
 
 const PIP_WIDTH: f32 = 320.;
 const PIP_HEADER: f32 = 30.;

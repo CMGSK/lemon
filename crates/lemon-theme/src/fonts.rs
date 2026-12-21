@@ -6,9 +6,11 @@ use std::sync::{LazyLock, OnceLock};
 
 use gpui_kit::component::Theme;
 
-use crate::design::tokens::{Palette, Tokens};
+use crate::tokens::{Palette, Tokens};
 use gpui_kit::{App, FontFallbacks, SharedString};
 
+/// The system colour emoji font, which emoji glyphs are drawn from.
+pub const EMOJI: &str = "Noto Color Emoji";
 const SANS: &str = "IBM Plex Sans";
 const MONO: &str = "IBM Plex Mono";
 /// The system's monospace family, for code, once it has been looked up.
@@ -24,18 +26,18 @@ const SCRAWL: &str = "Homemade Apple";
 /// a font like DejaVu Sans and draws 😳 as a flat outline in the text colour.
 /// That is what plain text, such as the composer's placeholder, showed.
 /// CJK and other scripts fall through to the OS font stack.
-const FALLBACKS: [&str; 1] = [crate::emoji::FONT_FAMILY];
+const FALLBACKS: [&str; 1] = [EMOJI];
 
 /// Bundled Latin, Mono and Homemade Apple TTFs (~1.2 MB), loaded synchronously
 /// before opening the window so first paint uses IBM Plex immediately.
 const PRIMARY_FILES: [&[u8]; 7] = [
-    include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexSans-Italic.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexSans-Bold.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
-    include_bytes!("../assets/fonts/HomemadeApple-Regular.ttf"),
+    include_bytes!("../fonts/IBMPlexSans-Regular.ttf"),
+    include_bytes!("../fonts/IBMPlexSans-Italic.ttf"),
+    include_bytes!("../fonts/IBMPlexSans-Medium.ttf"),
+    include_bytes!("../fonts/IBMPlexSans-SemiBold.ttf"),
+    include_bytes!("../fonts/IBMPlexSans-Bold.ttf"),
+    include_bytes!("../fonts/IBMPlexMono-Regular.ttf"),
+    include_bytes!("../fonts/HomemadeApple-Regular.ttf"),
 ];
 
 /// The UI font: Plex Sans, or Homemade Apple in Lemon mode.
@@ -155,7 +157,12 @@ mod tests {
     /// no color emoji font.
     #[test]
     fn plain_text_emoji_come_from_the_color_font() {
-        if crate::emoji::EmojiFont::find().is_none() {
+        let mut system = fontdb::Database::new();
+        system.load_system_fonts();
+        if !system
+            .faces()
+            .any(|face| face.families.iter().any(|(family, _)| family == EMOJI))
+        {
             return;
         }
         let text_system = gpui_kit::platform::current_platform(true).text_system();

@@ -8,9 +8,9 @@ use gpui_kit::*;
 
 use super::{Draft, EmojiPage, Source, import, preview};
 use crate::components::settings_overlay::layout::{field, section};
-use crate::design::button;
-use crate::design::surface::{Tip as _, icon_button};
-use crate::design::tokens::Tokens;
+use lemon_theme::button;
+use lemon_theme::surface::{Tip as _, icon_button};
+use lemon_theme::tokens::Tokens;
 
 pub(super) fn card(
     page: &EmojiPage,

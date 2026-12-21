@@ -24,8 +24,8 @@ use serde_json::json;
 use super::EmojiText;
 use super::highlights::{Styles, highlights};
 use crate::emoji;
-use crate::fonts;
 use crate::markup::{Rich, Span, SpanKind};
+use lemon_theme::fonts;
 
 /// Realistic multi-path emoji SVG (comparable to Twemoji CDN SVGs) served from
 /// an in-memory `HttpClient` so CDN `resvg::render` is benchmarked deterministically

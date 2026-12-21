@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 /// How far the blur spreads each blob past its ellipse.
 const BLUR: f32 = 140.;

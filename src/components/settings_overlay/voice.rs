@@ -12,11 +12,11 @@ use super::layout::{
 };
 use super::mic_test::MicTestControl;
 use super::slider_field::{SliderSpec, slider_field};
-use crate::design::segmented::segmented;
-use crate::design::surface::Tip as _;
 use crate::runtime::RUNTIME;
 use crate::settings::{AppSettings, DeviceSettings};
 use crate::voice::{AudioDevices, NoiseSuppression};
+use lemon_theme::segmented::segmented;
+use lemon_theme::surface::Tip as _;
 
 pub(super) fn matches_mic_test(query: &str) -> bool {
     matches_query(

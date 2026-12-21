@@ -3,6 +3,7 @@
 
 pub mod brand;
 pub mod button;
+pub mod fonts;
 pub mod glide;
 pub mod hue;
 mod lemon;

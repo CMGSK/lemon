@@ -12,16 +12,15 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::open_vsx::{OpenVsxExtension, fetch_vsix_themes, search_open_vsx};
 use crate::components::modal_overlay::Entrance;
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::design::button;
-use crate::design::surface::{Tip as _, icon_button, raised as raised_surface};
-use crate::design::theme_import::{
-    OpenVsxExtension, fetch_vsix_themes, import_theme_file, parse_json_themes, search_open_vsx,
-};
-use crate::design::tokens::{CustomTheme, Mode, Radius, Tokens};
 use crate::runtime::{RUNTIME, spawn_cancellable};
 use crate::settings::AppSettings;
+use lemon_theme::button;
+use lemon_theme::surface::{Tip as _, icon_button, raised as raised_surface};
+use lemon_theme::theme_import::{import_theme_file, parse_json_themes};
+use lemon_theme::tokens::{CustomTheme, Mode, Radius, Tokens};
 
 const POPULAR: [&str; 4] = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);

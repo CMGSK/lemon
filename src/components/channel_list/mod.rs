@@ -25,10 +25,6 @@ use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, ProfileRequested, emit_from};
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::voice_members::{VoiceMember, VoiceMembers, VoiceMembersChanged};
-use crate::design::glide::Glide;
-use crate::design::motion;
-use crate::design::surface::{Tip as _, plain_button_sized};
-use crate::design::tokens::{Radius, Tokens};
 use crate::prefetch::{self, Pointing};
 use crate::runtime::spawn_mutation;
 use crate::voice::{CallState, VoiceCall};
@@ -42,6 +38,10 @@ use fold::Fold;
 use guild_header::GuildHeader;
 use home::HomeSidebar;
 use lemon_state::Presence;
+use lemon_theme::glide::Glide;
+use lemon_theme::motion;
+use lemon_theme::surface::{Tip as _, plain_button_sized};
+use lemon_theme::tokens::{Radius, Tokens};
 use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 
 pub struct ChannelList {
@@ -1168,7 +1168,7 @@ mod bench {
         cx.update(|cx| {
             gpui_kit::component::init(cx);
             crate::settings::AppSettings::init(cx);
-            crate::fonts::init(cx);
+            lemon_theme::fonts::init(cx);
             crate::emoji::init(cx);
         });
 

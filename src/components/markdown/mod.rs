@@ -14,11 +14,11 @@ use gpui_kit::*;
 
 use crate::components::emoji_text::{EmojiText, RevealHandler};
 use crate::components::server_emotes::GuildEmotes;
-use crate::design::tokens::{Radius, Tokens};
 use crate::markup::document::{AlertKind, Align, Block, Item};
 use crate::markup::{Document, Rich, highlight};
 use code_box::CodeBox;
 use fluxer_client::Media;
+use lemon_theme::tokens::{Radius, Tokens};
 use spoilers::Spoilers;
 
 /// Space between a block and the next, in rems.
@@ -83,7 +83,7 @@ impl RenderOnce for Markdown {
                 |_, _| Spoilers::default(),
             )
         });
-        let look = Look::new(Tokens::get(cx), crate::fonts::code());
+        let look = Look::new(Tokens::get(cx), lemon_theme::fonts::code());
         let size = window.text_style().font_size.to_pixels(window.rem_size());
         let mut draw = Draw {
             id: Arc::new(self.id.clone()),

@@ -7,15 +7,15 @@ use gpui_kit::*;
 
 use crate::components::loadable::Loadable;
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::design::hue;
-use crate::design::surface::Tip as _;
-use crate::design::tokens::Tokens;
-use crate::design::window_chrome::drag_region;
 use crate::prefetch::Pointing;
 use crate::runtime::spawn_request;
 use fluxer_client::{Media, Session};
 use fluxer_model::{Guild, GuildId, Permissions, UserId};
 use guild_button::{Face, GuildButton};
+use lemon_theme::hue;
+use lemon_theme::surface::Tip as _;
+use lemon_theme::tokens::Tokens;
+use lemon_theme::window_chrome::drag_region;
 
 pub struct GuildRail {
     guilds: Loadable<Vec<GuildSelected>>,

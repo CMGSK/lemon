@@ -9,10 +9,10 @@ use gpui_kit::*;
 
 use super::field::{group, row};
 use super::{LoginView, action, code, notice, server};
-use crate::design::button;
-use crate::design::surface::Tip as _;
-use crate::design::switch::toggle_switch;
-use crate::design::tokens::Tokens;
+use lemon_theme::button;
+use lemon_theme::surface::Tip as _;
+use lemon_theme::switch::toggle_switch;
+use lemon_theme::tokens::Tokens;
 
 /// A step's contents: what goes on the sheet, and the link under it.
 pub(super) struct Body {

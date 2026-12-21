@@ -13,7 +13,7 @@ use super::picture_frame::PictureFrame;
 use crate::components::context_menu::MessageActions;
 use crate::components::emoji_text::EmojiText;
 use crate::components::markdown::Markdown;
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, Tokens};
 
 const MAX_WIDTH: Pixels = px(432.);
 const PADDING: Pixels = px(12.);

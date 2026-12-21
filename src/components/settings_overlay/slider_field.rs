@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use super::FIELD_WIDTH;
 use super::layout::reset_button;
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 pub(super) struct SliderSpec {
     pub(super) key: &'static str,

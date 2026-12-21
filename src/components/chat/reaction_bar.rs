@@ -18,11 +18,11 @@ use gpui_kit::*;
 use super::reactions::{Bump, Chip, LEAVE, Leaving, Reactions};
 use crate::components::emoji_glyph::EmojiGlyph;
 use crate::components::react_actions::ReactActions;
-use crate::design::motion;
-use crate::design::surface::{Tip as _, press_guard};
-use crate::design::tokens::Tokens;
 use fluxer_client::Media;
 use fluxer_model::ReactionEmoji;
+use lemon_theme::motion;
+use lemon_theme::surface::{Tip as _, press_guard};
+use lemon_theme::tokens::Tokens;
 
 pub(in crate::components) const CHIP_HEIGHT: Pixels = px(26.);
 pub(in crate::components) const GLYPH: Pixels = px(16.);

@@ -13,10 +13,10 @@ use crate::components::emoji_text::EmojiText;
 use crate::components::user_avatar::{UserAvatar, corner};
 use crate::components::voice_members::VoiceMember;
 use crate::components::window_focus::WindowFocus;
-use crate::design::tokens::{Radius, Tokens};
-use crate::design::{button, motion};
 use crate::settings::AppSettings;
 use crate::voice::{ParticipantIdentity, SelfView, SpeakingState, StreamPreviews, VoiceCall};
+use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::{button, motion};
 
 /// Width over height.
 pub const ASPECT_RATIO: f32 = 16. / 9.;

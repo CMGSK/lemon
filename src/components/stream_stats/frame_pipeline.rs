@@ -8,8 +8,8 @@ use gpui_kit::*;
 use super::{
     StatsHistory, UNKNOWN, card as well, card_header, fps_bar_color, fps_scale, sparkline,
 };
-use crate::design::tokens::Tokens;
 use crate::voice::stats::VideoStats;
+use lemon_theme::tokens::Tokens;
 
 /// Seconds of history each stage sparkline shows.
 const STAGE_SLOTS: usize = 14;

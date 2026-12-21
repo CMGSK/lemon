@@ -13,12 +13,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::share_split::{Place, share_split};
-use crate::design::button;
-use crate::design::surface::{Tip as _, plain_button, toggled};
-use crate::design::tokens::{Radius, Tokens};
-use crate::design::waveform::Waveform;
 use crate::settings::AppSettings;
 use crate::voice::{CallState, NoiseSuppression, VoiceCall, denoise};
+use lemon_theme::button;
+use lemon_theme::surface::{Tip as _, plain_button, toggled};
+use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::waveform::Waveform;
 
 const ACTION_HEIGHT: f32 = 30.;
 

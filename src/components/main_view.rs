@@ -42,10 +42,6 @@ use crate::components::voice_lobby::{LobbyChannel, VoiceLobby};
 use crate::components::voice_members::VoiceMembers;
 use crate::components::voice_panel::ShowCall;
 use crate::components::voice_view::VoiceView;
-use crate::design::motion;
-use crate::design::surface::{Tip as _, sheet};
-use crate::design::tokens::GUTTER;
-use crate::design::window_chrome::drag_region;
 use crate::emoji;
 use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::image_lru::ImageLru;
@@ -62,6 +58,10 @@ use fluxer_model::{
     RelationshipKind, UserId,
 };
 use lemon_state::Presence;
+use lemon_theme::motion;
+use lemon_theme::surface::{Tip as _, sheet};
+use lemon_theme::tokens::GUTTER;
+use lemon_theme::window_chrome::drag_region;
 
 /// How many chats and guilds left behind are kept, to come back to as they
 /// were left.
@@ -1581,7 +1581,7 @@ impl Render for MainView {
         // retained views or virtualised list rows — never miss the cache and
         // flicker on first hover.
         let mut surface = div();
-        surface.text_style().font_fallbacks = Some(crate::fonts::fallbacks());
+        surface.text_style().font_fallbacks = Some(lemon_theme::fonts::fallbacks());
         surface
             .image_cache(self.images.clone())
             .size_full()

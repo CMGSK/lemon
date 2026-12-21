@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::parse::{parse_theme_value, strip_jsonc};
-use crate::design::tokens::CustomTheme;
+use crate::tokens::CustomTheme;
 
 const MAX_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 10 * 1024 * 1024;
@@ -49,10 +49,7 @@ struct ZipEntry {
     local_header_offset: usize,
 }
 
-pub(super) fn extract_themes_from_vsix(
-    bytes: &[u8],
-    source_id: &str,
-) -> anyhow::Result<Vec<CustomTheme>> {
+pub fn extract_themes_from_vsix(bytes: &[u8], source_id: &str) -> anyhow::Result<Vec<CustomTheme>> {
     let archive = ZipArchive::parse(bytes)?;
 
     let (base_dir, manifest_bytes) = if let Some(b) = archive.read("extension/package.json")? {
@@ -306,7 +303,7 @@ mod tests {
     use flate2::{Compression, write::DeflateEncoder};
 
     use super::*;
-    use crate::design::tokens::Mode;
+    use crate::tokens::Mode;
 
     fn build_test_zip(files: &[(&str, &[u8], bool)]) -> Vec<u8> {
         let mut out = Vec::new();

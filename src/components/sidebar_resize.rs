@@ -4,12 +4,8 @@
 
 use gpui_kit::*;
 
-use crate::design::tokens::{GUTTER, Tokens};
 use crate::settings::AppSettings;
-
-pub(crate) const DEFAULT_WIDTH: u16 = 252;
-pub(crate) const MIN_WIDTH: u16 = 240;
-const MAX_WIDTH: u16 = 440;
+use lemon_theme::tokens::{GUTTER, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, Tokens};
 
 /// What a drag of the grip carries, and the nothing it draws under the pointer.
 pub(crate) struct SidebarDrag;
@@ -56,7 +52,7 @@ pub(crate) fn grip(cx: &App) -> impl IntoElement {
         .on_drag(SidebarDrag, |_, _, _, cx| cx.new(|_| SidebarDrag))
         .on_click(|event, window, cx| {
             if event.click_count() == 2 {
-                AppSettings::update(cx, |s| s.sidebar_width = DEFAULT_WIDTH);
+                AppSettings::update(cx, |s| s.sidebar_width = SIDEBAR_WIDTH);
                 window.refresh();
             }
         })
@@ -70,5 +66,5 @@ pub(crate) fn grip(cx: &App) -> impl IntoElement {
 }
 
 fn clamp(width: u16) -> u16 {
-    width.clamp(MIN_WIDTH, MAX_WIDTH)
+    width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
 }

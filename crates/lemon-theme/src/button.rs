@@ -4,8 +4,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, spinner::Spinner};
 use gpui_kit::*;
 
-use crate::design::surface::{capsule, plain_button, press_guard};
-use crate::design::tokens::{Palette, Radius, Tokens};
+use crate::surface::{capsule, plain_button, press_guard};
+use crate::tokens::{Palette, Radius, Tokens};
 
 /// A raised capsule button with a text label.
 pub fn raised(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {

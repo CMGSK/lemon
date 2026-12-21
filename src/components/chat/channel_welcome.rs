@@ -3,8 +3,8 @@
 use gpui_kit::*;
 
 use crate::components::emoji_text::EmojiText;
-use crate::design::tokens::Tokens;
 use fluxer_model::ChannelKind;
+use lemon_theme::tokens::Tokens;
 
 /// The channel's name, large, over a line saying this is where it begins.
 #[derive(IntoElement)]

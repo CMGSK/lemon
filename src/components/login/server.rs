@@ -8,8 +8,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::probe::{Probe, Signal};
-use crate::design::tokens::Tokens;
-use crate::design::{brand, hue};
+use lemon_theme::tokens::Tokens;
+use lemon_theme::{brand, hue};
 
 /// The guild rail's tile size and corner, so the server looks the same
 /// before and after signing in.

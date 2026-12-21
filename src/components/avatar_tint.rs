@@ -3,7 +3,7 @@ use std::future::Future;
 use gpui_kit::{App, Asset, Hsla, ImageAssetLoader, Resource, Rgba, SharedString, Window};
 
 use crate::components::user_avatar::AvatarSource;
-use crate::design::{hue, tokens::Tokens};
+use lemon_theme::{hue, tokens::Tokens};
 
 /// Pixels looked at per picture, spread evenly across it.
 const SAMPLES: usize = 4096;

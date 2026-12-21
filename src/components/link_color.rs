@@ -1,6 +1,6 @@
 use gpui_kit::{App, Hsla};
 
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 /// Hyperlink colour from the active theme tokens.
 pub fn link_color(cx: &App) -> Hsla {

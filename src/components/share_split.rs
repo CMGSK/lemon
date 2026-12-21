@@ -8,9 +8,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::share_menu;
-use crate::design::surface::{self, Tip as _, plain_button, toggled};
-use crate::design::tokens::{Radius, Tokens};
 use crate::voice::{Sharing, VoiceCall};
+use lemon_theme::surface::{self, Tip as _, plain_button, toggled};
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// The halves paint only their tint and hover: the capsule under them
 /// carries the resting fill once, as the well and capsule fills are

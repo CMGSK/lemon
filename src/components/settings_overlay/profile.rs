@@ -8,7 +8,7 @@ use gpui_kit::*;
 use super::layout::{matches_query, section};
 use super::profile_preview::{self, OwnProfile, preview};
 use crate::components::chat::Author;
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// Below this the fields wrap under the preview instead of squeezing.
 const FORM_MIN_WIDTH: Pixels = px(300.);

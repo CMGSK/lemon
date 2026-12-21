@@ -4,8 +4,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::components::{ClickHandler, HoverHandler};
-use crate::design::brand;
-use crate::design::tokens::Tokens;
+use lemon_theme::brand;
+use lemon_theme::tokens::Tokens;
 
 pub const TILE: f32 = 42.;
 pub const RADIUS: f32 = 13.;

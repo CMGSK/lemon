@@ -2,8 +2,8 @@
 
 use gpui_kit::*;
 
-use crate::design::surface::capsule;
-use crate::design::tokens::Tokens;
+use lemon_theme::surface::capsule;
+use lemon_theme::tokens::Tokens;
 
 /// A centered day label riding on a rule that fades out toward the edges.
 #[derive(IntoElement)]

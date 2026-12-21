@@ -1,6 +1,6 @@
 use gpui_kit::*;
 
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// How far the badge sits in from the media's top-left corner.
 const INSET: Pixels = px(6.);

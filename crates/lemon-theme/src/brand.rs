@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use crate::tokens::Tokens;
 
 /// A citrus tile `size` across with corners of `radius`, carrying `icon`.
 pub fn mark(size: f32, radius: f32, icon: IconName, cx: &App) -> Div {

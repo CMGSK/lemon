@@ -2,7 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 const SIZE: Pixels = px(52.);
 const ICON: Pixels = px(22.);

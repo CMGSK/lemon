@@ -4,9 +4,9 @@
 
 use gpui_kit::*;
 
-use crate::design::button;
-use crate::design::surface::press_guard;
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::button;
+use lemon_theme::surface::press_guard;
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// The form's one main action, full width. While `busy` it shows a spinner
 /// beside the label and stops reacting to the pointer.

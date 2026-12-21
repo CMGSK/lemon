@@ -8,7 +8,7 @@ use std::time::Instant;
 use gpui_kit::*;
 
 use super::FlatRow;
-use crate::design::motion;
+use lemon_theme::motion;
 
 pub(super) struct Fold {
     /// The flat rows under the category's header.

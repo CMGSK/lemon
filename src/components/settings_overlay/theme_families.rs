@@ -2,8 +2,8 @@
 
 use gpui_kit::{Hsla, SharedString};
 
-use crate::design::tokens::{CustomTheme, DarkTheme, LightTheme, Mode};
 use crate::settings::Settings;
+use lemon_theme::tokens::{CustomTheme, DarkTheme, LightTheme, Mode};
 
 /// One theme, for the mode it was made for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,8 +227,8 @@ fn is_mode_word(word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::design::tokens::{CustomPalette, CustomTheme, DarkTheme, LightTheme, Mode};
     use crate::settings::{Settings, ThemeChoice};
+    use lemon_theme::tokens::{CustomPalette, CustomTheme, DarkTheme, LightTheme, Mode};
 
     use super::{families, split_names};
 

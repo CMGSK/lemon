@@ -231,6 +231,11 @@ impl Radius {
 /// The one gap between floating panels, the window edge, and the bars inset
 /// in a panel.
 pub const GUTTER: f32 = 8.;
+/// How wide the channel list starts, and the narrowest and widest it can be
+/// dragged, in pixels.
+pub const SIDEBAR_WIDTH: u16 = 252;
+pub const SIDEBAR_MIN_WIDTH: u16 = 240;
+pub const SIDEBAR_MAX_WIDTH: u16 = 440;
 /// The server header and the pane header share this height, so their bottom
 /// edges run as one line across the window.
 pub const HEADER_HEIGHT: f32 = 52.;

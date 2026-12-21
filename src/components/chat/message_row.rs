@@ -24,10 +24,10 @@ use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::react_actions::ReactActions;
 use crate::components::user_avatar::{self, UserAvatar};
 use crate::components::{ClickHandler, HoverHandler};
-use crate::design::button;
-use crate::design::motion;
-use crate::design::tokens::{Radius, Tokens};
 use fluxer_client::Media;
+use lemon_theme::button;
+use lemon_theme::motion;
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// The avatar, and the gutter follow-ups keep free under it.
 const AVATAR: f32 = 36.;

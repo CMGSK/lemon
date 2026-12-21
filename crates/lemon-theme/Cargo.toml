@@ -1,0 +1,20 @@
+[package]
+name = "lemon-theme"
+description = "Lemon's look: design tokens, the glass surfaces and controls drawn on them, fonts, and theme import."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+flate2.workspace = true
+gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+fontdb.workspace = true
+swash.workspace = true

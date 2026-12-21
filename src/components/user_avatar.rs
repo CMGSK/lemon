@@ -1,7 +1,7 @@
 use gpui_kit::*;
 
-use crate::design::{hue, tokens::Tokens};
 use fluxer_client::ImageUrls;
+use lemon_theme::{hue, tokens::Tokens};
 
 /// The corner radius of an avatar `size` across, driven by [`AvatarShape`]
 /// independently of `corner_radius`. Rings drawn around an avatar use it too,

@@ -4833,6 +4833,7 @@ dependencies = [
  "jiff 1.0.3",
  "lemon-state",
  "lemon-storage",
+ "lemon-theme",
  "libc",
  "livekit-protocol",
  "mime_guess",
@@ -4884,6 +4885,19 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "lemon-theme"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "fontdb 0.23.0",
+ "gpui-kit",
+ "serde",
+ "serde_json",
+ "swash",
 ]
 
 [[package]]

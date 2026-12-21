@@ -10,9 +10,9 @@ use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::design::surface::{Tip as _, plain_button};
-use crate::design::tokens::{Radius, Tokens};
 use crate::voice::VoiceCall;
+use lemon_theme::surface::{Tip as _, plain_button};
+use lemon_theme::tokens::{Radius, Tokens};
 
 const WHEEL_STEP: i16 = 5;
 

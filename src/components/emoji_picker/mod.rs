@@ -22,12 +22,12 @@ use crate::components::modal_overlay::{Entrance, OverlayCloseRequested, close_on
 use crate::components::server_emotes::GuildEmotes;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
-use crate::design::motion;
-use crate::design::surface::{Tip as _, raised};
-use crate::design::tokens::{Radius, Tokens};
 use crate::settings::AppSettings;
 use fluxer_client::Media;
 use fluxer_model::ReactionEmoji;
+use lemon_theme::motion;
+use lemon_theme::surface::{Tip as _, raised};
+use lemon_theme::tokens::{Radius, Tokens};
 
 const TILE: Pixels = px(36.);
 const GLYPH: Pixels = px(24.);

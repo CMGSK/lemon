@@ -7,8 +7,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::design::surface::capsule;
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::surface::capsule;
+use lemon_theme::tokens::{Radius, Tokens};
 
 pub(super) const DIGITS: usize = 6;
 const BOX_WIDTH: f32 = 44.;

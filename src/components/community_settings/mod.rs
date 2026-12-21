@@ -12,10 +12,10 @@ use gpui_kit::*;
 use crate::components::modal_overlay::{Entrance, OverlayCloseRequested};
 use crate::components::settings_overlay::layout;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
-use crate::design::glide::Glide;
-use crate::design::motion;
-use crate::design::tokens::{Radius, Tokens};
 pub(super) use emoji::{Access, EmojiPage};
+use lemon_theme::glide::Glide;
+use lemon_theme::motion;
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// The community the settings belong to, as the sidebar shows it.
 pub(super) struct Community {

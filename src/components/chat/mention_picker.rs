@@ -8,9 +8,9 @@ use super::mention_query::heading;
 use super::mention_target::MentionTarget;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::design::motion;
-use crate::design::surface::{capsule, raised};
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::motion;
+use lemon_theme::surface::{capsule, raised};
+use lemon_theme::tokens::{Radius, Tokens};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 

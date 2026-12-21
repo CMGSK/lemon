@@ -12,9 +12,9 @@ use gpui_kit::*;
 use super::{CONTENT_MAX_WIDTH, FIELD_WIDTH, SIDEBAR_WIDTH};
 use crate::components::modal_overlay::{self, OverlayCloseRequested};
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::design::glide::Glide;
-use crate::design::surface::{Tip as _, icon_button, sheet};
-use crate::design::tokens::{GUTTER, Radius, Tokens};
+use lemon_theme::glide::Glide;
+use lemon_theme::surface::{Tip as _, icon_button, sheet};
+use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
 /// A choice inside a [`field`], as tall as a segmented picker's.
 const SEGMENT: Pixels = px(26.);

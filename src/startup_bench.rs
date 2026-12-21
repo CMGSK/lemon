@@ -58,7 +58,7 @@ fn cold_startup_benchmark() {
     );
     cx.update(init);
     let t_fonts = Instant::now();
-    cx.update(crate::fonts::init);
+    cx.update(lemon_theme::fonts::init);
     let fonts_init_ms = t_fonts.elapsed().as_secs_f64() * 1e3;
 
     // 4. `EmojiFont::find()` latency

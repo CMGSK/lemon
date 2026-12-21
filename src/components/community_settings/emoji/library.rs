@@ -9,10 +9,10 @@ use gpui_kit::*;
 use super::{EmojiPage, RowEdit};
 use crate::components::settings_overlay::layout::{field, section};
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
-use crate::design::button;
-use crate::design::surface::{Tip as _, icon_button};
-use crate::design::tokens::{Radius, Tokens};
 use fluxer_model::GuildEmoji;
+use lemon_theme::button;
+use lemon_theme::surface::{Tip as _, icon_button};
+use lemon_theme::tokens::{Radius, Tokens};
 
 pub(super) fn card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyElement {
     let t = Tokens::get(cx);

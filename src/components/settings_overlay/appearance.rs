@@ -4,10 +4,10 @@ use super::layout::{matches_query, row, section};
 use super::slider_field::{SliderSpec, slider_field};
 use super::theme_families::families;
 use super::theme_picker::ThemePicker;
-use crate::design::segmented::segmented;
-use crate::design::switch::toggle_switch;
-use crate::design::tokens::{AvatarShape, Radius};
 use crate::settings::{AppSettings, ThemeChoice};
+use lemon_theme::segmented::segmented;
+use lemon_theme::switch::toggle_switch;
+use lemon_theme::tokens::{AvatarShape, Radius};
 
 pub(super) fn sections(
     query: &str,

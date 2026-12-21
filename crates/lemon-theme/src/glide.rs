@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use gpui_kit::*;
 
-use crate::design::tokens::Tokens;
+use crate::tokens::Tokens;
 
 /// How fast the capsule settles, in radians per second: a critically damped
 /// spring, so it eases in and lands without bouncing.

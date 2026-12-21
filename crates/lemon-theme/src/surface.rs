@@ -5,8 +5,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, tooltip::Tooltip};
 use gpui_kit::*;
 
-use crate::design::motion;
-use crate::design::tokens::{Radius, Tokens};
+use crate::motion;
+use crate::tokens::{Radius, Tokens};
 
 /// A floating pane of glass over the window frost: the content sheet and the
 /// inspector.

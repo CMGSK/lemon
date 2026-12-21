@@ -9,12 +9,12 @@ use crate::components::login::{self, LoginView, Reveal, Revealed, SignedIn};
 use crate::components::main_view::MainView;
 use crate::components::perf_hud::PerfHud;
 use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
-use crate::design::tokens::Tokens;
-use crate::design::window_chrome::drag_region;
 use crate::runtime::{RUNTIME, spawn_request};
 use crate::settings::AppSettings;
 use fluxer_client::{Authenticated, Session};
 use lemon_storage::Store;
+use lemon_theme::tokens::Tokens;
+use lemon_theme::window_chrome::drag_region;
 
 pub struct Lemon {
     screen: Screen,

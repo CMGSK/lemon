@@ -12,11 +12,11 @@ use crate::components::emoji_text::EmojiText;
 use crate::components::main_view::MainView;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
-use crate::design::motion::HoverFade;
-use crate::design::surface::{Tip as _, icon_button};
-use crate::design::tokens::{Radius, Tokens};
 use fluxer_model::RelationshipKind;
 use lemon_state::Presence;
+use lemon_theme::motion::HoverFade;
+use lemon_theme::surface::{Tip as _, icon_button};
+use lemon_theme::tokens::{Radius, Tokens};
 
 const ROW_HEIGHT: f32 = 56.;
 const AVATAR: f32 = 36.;

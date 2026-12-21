@@ -11,11 +11,11 @@ use gpui_kit::*;
 use super::layout::section;
 use super::theme_families::{ThemeRef, families};
 use crate::components::smooth_scroll::SmoothScroll;
-use crate::design::button;
-use crate::design::segmented::segmented;
-use crate::design::surface::Tip as _;
-use crate::design::tokens::{DarkTheme, LightTheme, Mode, Radius, Tokens};
 use crate::settings::{AppSettings, Settings};
+use lemon_theme::button;
+use lemon_theme::segmented::segmented;
+use lemon_theme::surface::Tip as _;
+use lemon_theme::tokens::{DarkTheme, LightTheme, Mode, Radius, Tokens};
 
 /// Show the inline filter input once a mode has more than this many themes.
 const FILTER_THRESHOLD: usize = 6;
@@ -487,8 +487,8 @@ mod tests {
     use gpui_kit::{AppContext as _, Modifiers, MouseButton, TestAppContext};
 
     use super::ThemePicker;
-    use crate::design::tokens::{DarkTheme, LightTheme, Mode};
     use crate::settings::{AppSettings, ThemeChoice};
+    use lemon_theme::tokens::{DarkTheme, LightTheme, Mode};
 
     #[gpui_kit::test]
     fn clicking_a_card_applies_immediately_only_to_the_selected_mode(cx: &mut TestAppContext) {

@@ -11,10 +11,10 @@ use crate::components::aurora::Aurora;
 use crate::components::pane_header::PaneHeader;
 use crate::components::user_avatar::UserAvatar;
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
-use crate::design::button;
-use crate::design::tokens::Tokens;
-use crate::design::window_chrome::drag_region;
 use fluxer_model::ChannelId;
+use lemon_theme::button;
+use lemon_theme::tokens::Tokens;
+use lemon_theme::window_chrome::drag_region;
 
 /// Avatars shown before the rest are counted.
 const FACES: usize = 6;

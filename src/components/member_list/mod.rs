@@ -17,13 +17,13 @@ use crate::components::profile_trigger::{
 };
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::components::user_avatar::corner;
-use crate::design::button;
-use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::remembered::Remembered;
 use fluxer_client::Session;
 use fluxer_model::{ChannelId, GuildId, MemberListUpdate, MemberRange, UserId};
 use lemon_state::Presence;
+use lemon_theme::button;
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// Every row in the uniform list, section labels included.
 const ROW_HEIGHT: f32 = 44.;

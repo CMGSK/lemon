@@ -8,7 +8,7 @@ use gpui_kit::component::highlighter::SyntaxHighlighter;
 use gpui_kit::{App, Global, HighlightStyle, Hsla, SharedString};
 
 use super::rich::{Rich, RichBuilder, SpanKind};
-use crate::design::tokens::Tokens;
+use lemon_theme::tokens::Tokens;
 
 /// Blocks kept per generation of the cache.
 const GENERATION_LIMIT: usize = 256;

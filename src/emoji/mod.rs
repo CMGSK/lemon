@@ -13,7 +13,6 @@ use gpui_kit::{App, Global};
 pub use cdn::{Svg, image as svg, set_cdn};
 #[cfg(test)]
 pub(crate) use font::EmojiFont;
-pub use font::FAMILY as FONT_FAMILY;
 pub use glyph::Metrics;
 pub use segment::{Segment, may_contain_emoji, message_segments, segments};
 #[cfg(test)]

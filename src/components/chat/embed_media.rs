@@ -7,7 +7,7 @@ use super::external_video::ExternalVideo;
 use super::image_preview::ImagePreviewHandler;
 use super::picture_frame::PictureFrame;
 use crate::components::context_menu::MessageActions;
-use crate::design::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, Tokens};
 
 /// Matches the 2px the gallery cells leave between them.
 const GAP: Pixels = px(2.);
