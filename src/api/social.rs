@@ -35,11 +35,13 @@ pub struct Relationship {
 pub struct UserPresence {
     pub user: PresenceUser,
     pub status: Option<String>,
+    #[serde(default)]
+    pub mobile: bool,
 }
 
 impl UserPresence {
-    pub fn reported_status(&self) -> Option<(&UserId, &str)> {
-        Some((&self.user.id, self.status.as_deref()?))
+    pub fn reported_status(&self) -> Option<(&UserId, &str, bool)> {
+        Some((&self.user.id, self.status.as_deref()?, self.mobile))
     }
 }
 

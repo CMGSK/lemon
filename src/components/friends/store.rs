@@ -186,9 +186,11 @@ impl Friends {
     ) {
         self.update_presences(
             members.into_iter().filter_map(|member| {
+                let presence = member.presence.as_ref()?;
                 Some((
                     &member.user.id,
-                    member.presence.as_ref()?.status.as_deref()?,
+                    presence.status.as_deref()?,
+                    presence.mobile,
                 ))
             }),
             cx,
@@ -322,12 +324,12 @@ impl Friends {
 
     fn update_presences<'a>(
         &mut self,
-        statuses: impl IntoIterator<Item = (&'a UserId, &'a str)>,
+        statuses: impl IntoIterator<Item = (&'a UserId, &'a str, bool)>,
         cx: &mut Context<Self>,
     ) {
         let mut changed = false;
-        for (user, status) in statuses {
-            let presence = Presence::from_status(Some(status));
+        for (user, status, mobile) in statuses {
+            let presence = Presence::from_status(Some(status), mobile);
             changed |= if presence == Presence::Offline {
                 self.presences.remove(user).is_some()
             } else if self.presences.get(user) != Some(&presence) {

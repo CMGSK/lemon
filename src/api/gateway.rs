@@ -967,7 +967,7 @@ mod tests {
         let batch: PresenceBatch = serde_json::from_value(json!({
             "guild_id": "1",
             "presences": [
-                {"user": {"id": "10"}, "guild_id": "1", "status": "online"},
+                {"user": {"id": "10"}, "guild_id": "1", "status": "online", "mobile": true},
                 {"user": {"id": "11"}, "status": "offline"},
                 {"user": {"id": "12"}, "custom_status": null}
             ]
@@ -977,9 +977,9 @@ mod tests {
             .presences
             .iter()
             .filter_map(UserPresence::reported_status)
-            .map(|(user, status)| (user.as_str(), status))
+            .map(|(user, status, mobile)| (user.as_str(), status, mobile))
             .collect();
-        assert_eq!(statuses, [("10", "online"), ("11", "offline")]);
+        assert_eq!(statuses, [("10", "online", true), ("11", "offline", false)]);
     }
 
     #[test]
