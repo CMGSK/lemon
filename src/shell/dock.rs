@@ -5,17 +5,20 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::call::mute_button::MuteButton;
 use crate::call::panel::{ShowCall, VoicePanel};
-use crate::call::{MutedVoiceLevel, VoiceCall, VoiceSwitches};
+use crate::call::{VoiceCall, VoiceSwitches};
 use crate::chat::Author;
 use crate::members::profile_trigger::{ProfileRequested, emit_from};
-use crate::shell::user_dock::UserDock;
+use crate::shell::user_dock::{self, UserDock};
 use lemon_theme::motion;
 use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
 pub struct Dock {
     me: Author,
     call: Option<DockedCall>,
+    /// Its own view, so the glow while you talk muted redraws only it.
+    mute: Entity<MuteButton>,
     _switches: Subscription,
 }
 
@@ -25,12 +28,9 @@ const CALL_CARD_ROOM: f32 = 110.;
 
 struct DockedCall {
     panel: Entity<VoicePanel>,
-    /// For the mute button in the user row.
-    talking: Entity<MutedVoiceLevel>,
     /// False once you hang up: the card stays until it has folded away.
     joined: bool,
     _show: Subscription,
-    _talking: Subscription,
 }
 
 /// Asks to open settings.
@@ -45,6 +45,7 @@ impl Dock {
         Self {
             me,
             call: None,
+            mute: cx.new(|cx| MuteButton::new(user_dock::mute_look, None, cx)),
             // The mic and headphone switches in the user row.
             _switches: cx.observe_global::<VoiceSwitches>(|_, cx| cx.notify()),
         }
@@ -60,10 +61,10 @@ impl Dock {
             Some((call, guild)) => {
                 let panel = cx.new(|cx| VoicePanel::new(call.clone(), guild, cx));
                 let talking = call.read(cx).muted_voice().clone();
+                self.mute
+                    .update(cx, |mute, cx| mute.follow(Some(talking), cx));
                 self.call = Some(DockedCall {
                     _show: cx.subscribe(&panel, |_, _, _: &ShowCall, cx| cx.emit(ShowCall)),
-                    _talking: cx.observe(&talking, |_, _, cx| cx.notify()),
-                    talking,
                     panel,
                     joined: true,
                 });
@@ -72,6 +73,7 @@ impl Dock {
                 if let Some(docked) = &mut self.call {
                     docked.joined = false;
                 }
+                self.mute.update(cx, |mute, cx| mute.follow(None, cx));
             }
         }
         cx.notify();
@@ -88,10 +90,6 @@ impl Render for Dock {
             self.call = None;
         }
         let in_voice = self.call.as_ref().is_some_and(|docked| docked.joined);
-        let talking = match &self.call {
-            Some(docked) if docked.joined => docked.talking.read(cx).get(),
-            _ => 0.,
-        };
         let t = Tokens::get(cx);
         // A filled bar inside the sidebar panel: no frame or lift of its own.
         div()
@@ -114,7 +112,7 @@ impl Render for Dock {
             .child(UserDock::new(
                 self.me.clone(),
                 in_voice,
-                talking,
+                self.mute.clone(),
                 emit_from(cx.weak_entity()),
                 cx.listener(|_, _, _, cx| cx.emit(SettingsRequested)),
             ))

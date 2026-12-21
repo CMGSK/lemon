@@ -3,27 +3,26 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::call::mute_button::MuteButton;
 use crate::call::{CallState, VoiceCall, VoiceSwitches};
 use crate::stream::share_split::{Place, share_split};
 use crate::stream::volume::StreamVolume;
-use lemon_components::muted_voice_cue::muted_voice_cue;
 use lemon_theme::surface::{Tip as _, plain_button, raised, toggled};
 use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 
 pub fn bar(
     call: &Entity<VoiceCall>,
+    mute: &Entity<MuteButton>,
     stream_volume: &Entity<StreamVolume>,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
     let state = call.read(cx);
-    let (muted, deafened) = (state.muted(), state.deafened());
-    let talking = state.muted_voice().read(cx).get();
+    let deafened = state.deafened();
     let sharing = match state.state() {
         CallState::Live(live) => Some(live.sharing()),
         _ => None,
     };
-    let mute = mute_button(muted, talking, window, cx);
     let deafen = deafen_button(deafened, window, cx);
     let share = share_split(call, sharing, Place::Bar, window, cx);
     let t = Tokens::get(cx);
@@ -41,7 +40,7 @@ pub fn bar(
         .h(px(BAR_HEIGHT))
         .px(px(10.))
         .gap(px(6.))
-        .child(mute)
+        .child(mute.clone())
         .child(deafen)
         .child(share)
         .child(div().w(px(1.)).h(px(22.)).mx(px(4.)).bg(t.hairline))
@@ -108,11 +107,9 @@ fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Sta
     }
 }
 
-fn mute_button(muted: bool, talking: f32, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-    let button = switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx);
-    muted_voice_cue(button, muted, talking, window, cx)
-        .tip(if muted { "Unmute" } else { "Mute" })
-        .on_click(|_, _, cx| VoiceSwitches::toggle_mute(cx))
+/// The mute switch in the call bar's style, for [`MuteButton`].
+pub fn mute_look(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx)
 }
 
 fn deafen_button(deafened: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {

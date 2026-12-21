@@ -6,12 +6,12 @@ use gpui_kit::component::Icon;
 use gpui_kit::*;
 
 use crate::call::VoiceSwitches;
+use crate::call::mute_button::MuteButton;
 use crate::chat::Author;
 use crate::context_menu::UserMenu;
 use crate::members::profile_trigger::{ProfileHandler, opens_profile_above};
 use crate::widgets::ClickHandler;
 use crate::widgets::presence_avatar::PresenceAvatar;
-use lemon_components::muted_voice_cue::muted_voice_cue;
 use lemon_state::Presence;
 use lemon_theme::surface::{Tip as _, icon_button_sized, plain_button_sized, press_guard, toggled};
 use lemon_theme::tokens::{BAR_HEIGHT, Radius, Tokens};
@@ -22,8 +22,7 @@ const CONTROL_ICON_SIZE: f32 = 18.;
 pub struct UserDock {
     me: Author,
     in_voice: bool,
-    /// How loudly you talk while muted, 0 to 1.
-    talking: f32,
+    mute: Entity<MuteButton>,
     on_profile: ProfileHandler,
     on_settings: ClickHandler,
 }
@@ -32,14 +31,14 @@ impl UserDock {
     pub fn new(
         me: Author,
         in_voice: bool,
-        talking: f32,
+        mute: Entity<MuteButton>,
         on_profile: ProfileHandler,
         on_settings: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             me,
             in_voice,
-            talking,
+            mute,
             on_profile,
             on_settings: Box::new(on_settings),
         }
@@ -49,11 +48,7 @@ impl UserDock {
 impl RenderOnce for UserDock {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let switches = VoiceSwitches::get(cx);
-        let (muted, deafened) = (switches.muted(), switches.deafened());
-        let mute = switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx);
-        let mute = muted_voice_cue(mute, muted, self.talking, window, cx)
-            .tip(if muted { "Unmute" } else { "Mute" })
-            .on_click(|_, _, cx| VoiceSwitches::toggle_mute(cx));
+        let deafened = switches.deafened();
         let deafen = switch(
             "deafen",
             deafened,
@@ -129,7 +124,7 @@ impl RenderOnce for UserDock {
             .pl(px(2.))
             .pr(px(6.))
             .child(UserMenu::attach(who, &self.me))
-            .child(mute)
+            .child(self.mute)
             .child(deafen)
             .child(
                 icon_button_sized("open-settings", IconName::Settings, CONTROL_ICON_SIZE, cx)
@@ -137,6 +132,11 @@ impl RenderOnce for UserDock {
                     .on_click(self.on_settings),
             )
     }
+}
+
+/// The mute switch in the dock's style, for [`MuteButton`].
+pub(crate) fn mute_look(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx)
 }
 
 /// A mic or headphone switch: tinted red while it cuts you off.
@@ -164,11 +164,12 @@ mod tests {
 
     use gpui_kit::base::Root;
     use gpui_kit::{
-        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
         TestAppContext, Window, div, px,
     };
 
     use super::UserDock;
+    use crate::call::mute_button::MuteButton;
     use crate::chat::Author;
     use crate::settings::AppSettings;
     use fluxer_model::UserId;
@@ -176,6 +177,7 @@ mod tests {
 
     struct Narrow {
         in_voice: bool,
+        mute: Entity<MuteButton>,
     }
 
     impl Render for Narrow {
@@ -188,7 +190,7 @@ mod tests {
             div().w(px(MIN_WIDTH as f32)).child(UserDock::new(
                 me,
                 self.in_voice,
-                0.,
+                self.mute.clone(),
                 Rc::new(|_, _| {}),
                 |_, _, _| {},
             ))
@@ -201,7 +203,10 @@ mod tests {
             AppSettings::default().install(cx);
         });
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|_| Narrow { in_voice });
+            let view = cx.new(|cx| Narrow {
+                in_voice,
+                mute: cx.new(|cx| MuteButton::new(super::mute_look, None, cx)),
+            });
             Root::new(view, window, cx)
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));

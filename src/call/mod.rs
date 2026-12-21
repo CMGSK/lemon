@@ -6,6 +6,7 @@ pub(crate) mod controls;
 pub(crate) mod lobby;
 pub(crate) mod member_card;
 pub(crate) mod members;
+pub(crate) mod mute_button;
 mod muted_voice;
 pub(crate) mod panel;
 mod self_view;

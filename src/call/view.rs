@@ -9,6 +9,7 @@ use gpui_kit::*;
 use crate::call::controls;
 use crate::call::member_card::{self, CardStream, LiveVoiceMemberCard};
 use crate::call::members::{VoiceMembers, VoiceMembersChanged};
+use crate::call::mute_button::MuteButton;
 use crate::call::{CallState, StreamStatsState, VoiceCall, Watching};
 use crate::context_menu::stream_menu;
 use crate::stream::stats;
@@ -55,7 +56,8 @@ pub struct VoiceView {
     /// Isolated leaf views for call tiles so speaking and preview updates only
     /// re-render the affected tile.
     cards: HashMap<SharedString, Entity<LiveVoiceMemberCard>>,
-    _subscriptions: [Subscription; 3],
+    mute: Entity<MuteButton>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl VoiceView {
@@ -66,7 +68,6 @@ impl VoiceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let stream_stats = call.read(cx).stream_stats().clone();
-        let talking = call.read(cx).muted_voice().clone();
         let focus = cx.new(|cx| WindowFocus::new(window, cx));
         let weak = cx.weak_entity();
         let stats_overlay = cx.new(|cx| {
@@ -79,8 +80,6 @@ impl VoiceView {
             )
         });
         let subscriptions = [
-            // The mute button glows while you talk muted.
-            cx.observe(&talking, |_, _, cx| cx.notify()),
             cx.observe(&call, |this, _, cx| {
                 this.sync_stats_streamer(cx);
                 this.sync_cards(cx);
@@ -100,7 +99,9 @@ impl VoiceView {
                 }
             }),
         ];
+        let talking = call.read(cx).muted_voice().clone();
         let mut this = Self {
+            mute: cx.new(|cx| MuteButton::new(controls::mute_look, Some(talking), cx)),
             stream_volume: cx.new(|cx| StreamVolume::new(call.clone(), window, cx)),
             call,
             voice,
@@ -452,7 +453,13 @@ impl Render for VoiceView {
             .min_w_0()
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
-            .child(controls::bar(&self.call, &self.stream_volume, window, cx))
+            .child(controls::bar(
+                &self.call,
+                &self.mute,
+                &self.stream_volume,
+                window,
+                cx,
+            ))
     }
 }
 
