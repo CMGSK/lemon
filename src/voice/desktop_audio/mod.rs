@@ -371,7 +371,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::runtime::RUNTIME;
     use crate::voice::audio_io::AudioEngine;
 
     /// What `pw-link` shows feeding the share's capture, as `node:port` names.
@@ -441,7 +440,8 @@ mod tests {
                 .spawn()
                 .expect("pw-cat runs"),
         );
-        let (_capture, _samples) = RUNTIME.block_on(DesktopAudio::start()).expect("captures");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let (_capture, _samples) = runtime.block_on(DesktopAudio::start()).expect("captures");
         std::thread::sleep(Duration::from_secs(2));
 
         let sources = captured_sources();

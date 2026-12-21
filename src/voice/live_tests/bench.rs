@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use super::RUNTIME;
 use super::content::ScrollingPage;
 use super::metrics::Sample;
 use super::{Server, Streamer, Viewer};
-use crate::runtime::RUNTIME;
 use crate::voice::connection::VoiceEvent;
 use crate::voice::share_settings::{Encoder, ShareSettings};
 use crate::voice::stats::VideoStats;

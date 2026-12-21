@@ -23,7 +23,6 @@ pub(crate) use cpu::{CpuConverter, PixelFormat, RgbImage};
 pub(crate) use gpu::debug_probe as gpu_debug_probe;
 pub use publisher::LocalVideoSource;
 
-use crate::runtime::RUNTIME;
 use crate::voice::share_settings::{Resolution, ShareSettings};
 use publisher::Publisher;
 
@@ -44,10 +43,11 @@ pub struct ScreenCapture {
 
 #[cfg(target_os = "linux")]
 fn open_cast(
+    runtime: &tokio::runtime::Handle,
     mut stopped: watch::Receiver<bool>,
     events: pipewire::channel::Sender<stream::Control>,
 ) -> ashpd::Result<Option<portal::Cast>> {
-    RUNTIME.block_on(async {
+    runtime.block_on(async {
         tokio::select! {
             biased;
             _ = stopped.changed() => Ok(None),
@@ -68,13 +68,15 @@ impl ScreenCapture {
         let sender = control.clone();
         let (preview, tap) = preview_frames::channel();
         let publisher = Publisher::new(events.clone(), settings, tap);
+        #[cfg(target_os = "linux")]
+        let runtime = tokio::runtime::Handle::current();
         let spawned = std::thread::Builder::new()
             .name("screen-capture".into())
             .spawn(move || {
                 #[cfg(target_os = "linux")]
                 {
                     pipewire::init();
-                    match open_cast(stopped.clone(), sender.clone()) {
+                    match open_cast(&runtime, stopped.clone(), sender.clone()) {
                         Ok(Some(cast)) => {
                             stream::run(cast.remote, cast.node, sender, commands, publisher);
                             return;

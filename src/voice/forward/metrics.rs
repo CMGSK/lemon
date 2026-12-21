@@ -94,7 +94,7 @@ impl Metrics {
     ) -> JoinHandle<()> {
         let stats_snap = self.snapshot.clone();
         let stats_counters = self.counters.clone();
-        RUNTIME.spawn(async move {
+        tokio::spawn(async move {
             let mut ticks = tokio::time::interval(Duration::from_secs(1));
             ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut previous: Option<(Instant, Snapshot)> = None;

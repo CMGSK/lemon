@@ -12,8 +12,6 @@ use ashpd::desktop::{CreateSessionOptions, PersistMode, ResponseError, Session};
 use futures::StreamExt as _;
 use tokio::task::JoinHandle;
 
-use crate::runtime::RUNTIME;
-
 /// A running cast. Dropping it ends it.
 pub struct Cast {
     /// The PipeWire connection the portal opened for us.
@@ -25,6 +23,7 @@ pub struct Cast {
 struct CastSession {
     session: Arc<Session<Screencast>>,
     watcher: JoinHandle<()>,
+    runtime: tokio::runtime::Handle,
 }
 
 impl Drop for CastSession {
@@ -33,7 +32,7 @@ impl Drop for CastSession {
         // Without this the compositor keeps casting until we disconnect from
         // the session bus.
         let session = self.session.clone();
-        RUNTIME.spawn(async move {
+        self.runtime.spawn(async move {
             if let Err(error) = session.close().await {
                 eprintln!("voice: could not end the screen cast: {error}");
             }
@@ -50,7 +49,7 @@ pub async fn ask(closed: impl FnOnce() + Send + 'static) -> ashpd::Result<Option
             .create_session(CreateSessionOptions::default())
             .await?,
     );
-    let watcher = RUNTIME.spawn({
+    let watcher = tokio::spawn({
         let session = session.clone();
         async move {
             if let Ok(mut signal) = session.receive_closed().await
@@ -63,6 +62,7 @@ pub async fn ask(closed: impl FnOnce() + Send + 'static) -> ashpd::Result<Option
     let guard = CastSession {
         session: session.clone(),
         watcher,
+        runtime: tokio::runtime::Handle::current(),
     };
     let cursor = portal
         .available_cursor_modes()

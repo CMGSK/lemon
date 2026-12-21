@@ -5,6 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::layout::row;
+use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
 use crate::voice::{DeafenHold, MicTest, MicTrace, VoiceSwitches};
 use lemon_theme::button;
@@ -84,7 +85,7 @@ impl MicTestControl {
             return;
         }
 
-        match MicTest::start(AppSettings::get(cx).audio.clone()) {
+        match MicTest::start(RUNTIME.handle(), AppSettings::get(cx).audio.clone()) {
             Ok(session) => {
                 self.session = Some(session);
                 self.deafen

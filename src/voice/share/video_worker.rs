@@ -72,6 +72,7 @@ impl VideoWorker {
         let enc_room = room;
         let enc_track = track;
         let mut rx = source.subscribe();
+        let runtime = tokio::runtime::Handle::current();
 
         let encode_thread = std::thread::Builder::new()
             .name("lemon-video-encode".into())
@@ -124,7 +125,7 @@ impl VideoWorker {
                     let mut frame = rx.borrow_and_update().clone();
                     let Some(mut current) = frame.take() else {
                         // Wait for the first frame from PipeWire without busy polling.
-                        RUNTIME.block_on(async {
+                        runtime.block_on(async {
                             tokio::select! {
                                 _ = cancel.cancelled() => {}
                                 _ = rx.changed() => {}
@@ -149,7 +150,7 @@ impl VideoWorker {
                             // Screen is static and CBR has settled: drop to a low
                             // keepalive rate, waking instantly on new capture or PLI.
                             let idle_until = now + IDLE_INTERVAL;
-                            RUNTIME.block_on(async {
+                            runtime.block_on(async {
                                 tokio::select! {
                                     _ = cancel.cancelled() => {}
                                     _ = rx.changed() => {}

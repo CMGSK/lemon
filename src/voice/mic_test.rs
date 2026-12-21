@@ -95,8 +95,11 @@ pub struct MicTest {
 }
 
 impl MicTest {
-    pub fn start(settings: AudioSettings) -> Result<Self, String> {
-        denoise::enable();
+    pub fn start(
+        runtime: &tokio::runtime::Handle,
+        settings: AudioSettings,
+    ) -> Result<Self, String> {
+        denoise::enable(runtime);
         let gate = MicrophoneGate::new(false);
         let mixer = Arc::new(PlaybackMixer::default());
         let loopback_sid = TrackSid::from(LOOPBACK_TRACK);

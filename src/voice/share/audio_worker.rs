@@ -24,7 +24,7 @@ impl AudioInput {
         };
         let capture_stop = cancel.clone();
         let guard = cancel.clone().drop_guard();
-        RUNTIME.spawn(async move {
+        tokio::spawn(async move {
             capture_stop.cancelled().await;
             drop(capture);
         });

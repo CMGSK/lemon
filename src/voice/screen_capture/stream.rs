@@ -206,7 +206,7 @@ impl Capture {
                             // Reconnect may synchronously enter this callback while
                             // PipeWire holds the control channel mutex.
                             let retry = retry.clone();
-                            crate::runtime::RUNTIME.spawn_blocking(move || retry.send(Control::Reconnect).ok());
+                            std::thread::spawn(move || retry.send(Control::Reconnect).ok());
                             return;
                         }
                         StreamState::Error(error) => {

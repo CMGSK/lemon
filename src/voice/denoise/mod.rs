@@ -23,8 +23,6 @@ pub(in crate::voice) use gain::MakeUpGain;
 use model::Dpdfnet;
 use serde::{Deserialize, Serialize};
 
-use crate::runtime::RUNTIME;
-
 /// How aggressively microphone noise suppression runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,10 +90,10 @@ pub fn toggled_mode(current: NoiseSuppression) -> NoiseSuppression {
 
 /// Starts downloading/loading the DPDFNet model asynchronously. Calling it
 /// again does nothing.
-pub fn enable() {
+pub fn enable(runtime: &tokio::runtime::Handle) {
     static ENABLED: Once = Once::new();
     ENABLED.call_once(|| {
-        RUNTIME.spawn(async {
+        runtime.spawn(async {
             if let Err(error) = install().await {
                 eprintln!("voice: no noise suppression: {error:#}");
             }

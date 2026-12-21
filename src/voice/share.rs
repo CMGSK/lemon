@@ -21,7 +21,6 @@ use super::screen_capture::{CaptureEvent, LocalVideoSource, PreviewFrames, Scree
 use super::share_settings::{Resolution, ShareSettings};
 use super::types::{TrackSource, VideoResolution};
 use super::video::VideoEncoder;
-use crate::runtime::RUNTIME;
 
 mod audio_worker;
 mod video_worker;
@@ -72,7 +71,7 @@ impl Share {
             audio: None,
             audio_retry: Default::default(),
         };
-        RUNTIME.spawn(publisher.run());
+        tokio::spawn(publisher.run());
         Self {
             settings: sender,
             keyframe_tx,

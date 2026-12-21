@@ -20,7 +20,6 @@ use super::rtc::room::LiveKitRoom;
 use super::stats::{self, LocalCounters, Snapshot};
 use super::types::{ParticipantIdentity, TrackSid};
 use super::video::{self, VideoDecoder};
-use crate::runtime::RUNTIME;
 
 mod decoder;
 mod delivery;

@@ -24,6 +24,7 @@ use super::stream_previews::StreamPreviews;
 use super::switches::VoiceSwitches;
 use super::types::ParticipantIdentity;
 use super::viewers::StreamViewer;
+use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
 use fluxer_client::{Gateway, Session, VoiceServer, VoiceSession};
 use fluxer_model::{CallLimits, ChannelId, GuildId, StreamKey};
@@ -392,6 +393,7 @@ impl VoiceCall {
         }
         self.audio = AppSettings::get(cx).audio.clone();
         let (connection, mut events, frames) = VoiceConnection::connect(
+            RUNTIME.handle(),
             &server,
             Microphone::Publish {
                 bitrate: self.mic_bitrate,
@@ -410,7 +412,7 @@ impl VoiceCall {
         let muted_voice = connection
             .muted_voice()
             .follow(self.muted_voice.downgrade(), cx);
-        let sizes = forward::sizes(frames.clone());
+        let sizes = forward::sizes(RUNTIME.handle(), frames.clone());
         let mut changes = sizes.clone();
         let resized = cx.spawn(async move |this, cx| {
             while changes.changed().await.is_ok() {
@@ -580,6 +582,7 @@ impl VoiceCall {
                 set_sharing(&mut self.voice, live, Sharing::Live);
                 let stream = StreamKey::new(&self.guild, &self.channel, &live.connection_id);
                 live.preview = Some(Box::new(PreviewUploader::start(
+                    RUNTIME.handle(),
                     self.session.clone(),
                     stream,
                     self.channel,

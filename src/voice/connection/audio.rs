@@ -53,7 +53,7 @@ async fn start_microphone(
     let enc_track = track;
     let enc_bitrate = bitrate.clone();
     let enc_stop = stop.clone();
-
+    let runtime = tokio::runtime::Handle::current();
     match std::thread::Builder::new()
         .name("lemon-mic-opus".into())
         .spawn(move || {
@@ -62,7 +62,7 @@ async fn start_microphone(
                 Ok(e) => e,
                 Err(e) => {
                     eprintln!("voice: mic opus encoder failed: {e}");
-                    RUNTIME.spawn(async move {
+                    runtime.spawn(async move {
                         let _ = enc_room.unpublish_track(enc_track).await;
                     });
                     return;
@@ -475,7 +475,7 @@ impl SessionAudio {
 
         let skip_when_deafened = connection_id.is_none();
         let audio_check = audio.clone();
-        RUNTIME.spawn(async move {
+        tokio::spawn(async move {
             let decoder = match OpusDecoder::new(move |pcm| {
                 let guard = running.lock().unwrap();
                 if !*guard {

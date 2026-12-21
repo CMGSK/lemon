@@ -162,10 +162,11 @@ pub(in crate::voice) type FrameSize = Option<(ParticipantIdentity, (u32, u32))>;
 /// Follows `frames` off the UI thread, so the UI wakes only when the frame
 /// size changes or the stream comes or goes.
 pub(in crate::voice) fn sizes(
+    runtime: &tokio::runtime::Handle,
     mut frames: watch::Receiver<Option<Frame>>,
 ) -> watch::Receiver<FrameSize> {
     let (sender, sizes) = watch::channel(None);
-    RUNTIME.spawn(async move {
+    runtime.spawn(async move {
         loop {
             tokio::select! {
                 changed = frames.changed() => if changed.is_err() {

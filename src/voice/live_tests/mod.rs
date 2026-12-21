@@ -31,9 +31,13 @@ use super::share_settings::{Encoder, ShareSettings};
 use super::types::{TrackSource, VideoResolution};
 use super::video::VideoEncoder;
 use super::viewers::StreamViewer;
-use crate::runtime::RUNTIME;
 use crate::voice::AudioSettings;
 use fluxer_client::VoiceServer;
+
+/// The live tests drive real calls the way the app does, on a shared runtime.
+static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+    tokio::runtime::Runtime::new().expect("failed to start the tokio runtime")
+});
 
 const KEY: &str = "devkey";
 const SECRET: &str = "devsecretdevsecretdevsecretdevsecret";
@@ -334,6 +338,7 @@ impl Viewer {
 
     fn join_as(server: &Server, identity: &str, e2ee_key: Option<String>) -> Self {
         let (call, events, frames) = VoiceConnection::connect(
+            RUNTIME.handle(),
             &VoiceServer {
                 token: server.token(identity),
                 endpoint: server.url.clone(),

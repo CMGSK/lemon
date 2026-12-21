@@ -11,7 +11,6 @@ use tokio::sync::oneshot;
 use super::preview_image;
 use super::preview_schedule::Schedule;
 use super::screen_capture::PreviewFrames;
-use crate::runtime::RUNTIME;
 use fluxer_client::Session;
 use fluxer_model::{ChannelId, StreamKey};
 
@@ -29,6 +28,7 @@ static CLEANUP: LazyLock<Mutex<Pending>> = LazyLock::new(Default::default);
 
 impl PreviewUploader {
     pub fn start(
+        runtime: &tokio::runtime::Handle,
         session: Session,
         stream: StreamKey,
         channel: ChannelId,
@@ -37,7 +37,7 @@ impl PreviewUploader {
         let (stop, mut stopped) = oneshot::channel();
         let (done, cleanup) = oneshot::channel();
         let previous = CLEANUP.lock().unwrap().insert(stream.clone(), cleanup);
-        RUNTIME.spawn(async move {
+        runtime.spawn(async move {
             if let Some(previous) = previous {
                 let _ = previous.await;
             }
@@ -87,9 +87,7 @@ async fn prepare(frames: &PreviewFrames) -> Option<Vec<u8>> {
         eprintln!("voice: no frame for the stream preview");
         return None;
     };
-    let Ok(Some(jpeg)) = RUNTIME
-        .spawn_blocking(move || preview_image::encode(&frame))
-        .await
+    let Ok(Some(jpeg)) = tokio::task::spawn_blocking(move || preview_image::encode(&frame)).await
     else {
         eprintln!("voice: couldn't encode the stream preview");
         return None;

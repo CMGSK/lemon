@@ -27,7 +27,6 @@ use super::speaking::Speaking;
 use super::stats::StreamStats;
 use super::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource};
 use super::viewers::{StreamViewer, Viewers};
-use crate::runtime::RUNTIME;
 use crate::voice::AudioSettings;
 use fluxer_client::VoiceServer;
 use tokio_util::sync::CancellationToken;
@@ -93,6 +92,7 @@ enum Request {
 
 impl VoiceConnection {
     pub fn connect(
+        runtime: &tokio::runtime::Handle,
         server: &VoiceServer,
         microphone: Microphone,
         settings: AudioSettings,
@@ -114,7 +114,7 @@ impl VoiceConnection {
             requests,
             frames,
         };
-        RUNTIME.spawn(session.run(server.clone(), microphone, settings, deafened));
+        runtime.spawn(session.run(server.clone(), microphone, settings, deafened));
         let viewers = Viewers::new({
             let requests = sender.clone();
             move |shown| {
