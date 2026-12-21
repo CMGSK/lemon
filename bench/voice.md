@@ -28,7 +28,7 @@ nix develop -c cargo test --locked -p lemon-voice --lib devices_recover_after_pi
 
 ## Where to make changes
 
-The public entry point is `crates/lemon-voice/src/connection/mod.rs`. Keep UI requests there; `src/voice/call.rs` turns them into GPUI state. The session owns network effects and audio and video workers own their respective media paths.
+The public entry point is `crates/lemon-voice/src/connection/mod.rs`. Keep UI requests there; `src/call/session.rs` turns them into GPUI state. The session owns network effects and audio and video workers own their respective media paths.
 
 | Responsibility | Owner under `crates/lemon-voice/src` | Invariant to preserve |
 | --- | --- | --- |

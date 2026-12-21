@@ -21,7 +21,7 @@ binary=$(cargo test --release --locked --bin lemon --no-run --message-format=jso
 digest=$(sha256sum "$binary" | cut -d' ' -f1)
 
 for ((i = 1; i <= repeats; i++)); do
-  line=$("$binary" --ignored --nocapture media_player::bench | grep '^BENCH ' | cut -c7-)
+  line=$("$binary" --ignored --nocapture media::player::bench | grep '^BENCH ' | cut -c7-)
   if [[ -z $line ]]; then
     echo "run $i: failed" >&2
     exit 1

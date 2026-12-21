@@ -1,24 +1,23 @@
 mod app;
 mod auth;
-mod components;
-mod guild_roles;
-mod image_client;
-mod image_lru;
-mod link_rewrite;
-mod lookahead;
-#[cfg(test)]
-mod markup_bench;
-mod media_player;
-mod member_directory;
+mod call;
+mod channel_list;
+mod chat;
+mod community_settings;
+mod context_menu;
+mod emoji;
+mod friends;
+mod lemonade;
+mod media;
+mod members;
 mod prefetch;
-mod remembered;
 mod runtime;
 mod settings;
+mod shell;
 #[cfg(test)]
 mod startup_bench;
-#[cfg(target_os = "linux")]
-mod video_surface;
-mod voice;
+mod stream;
+mod widgets;
 
 use app::Lemon;
 use gpui_kit::component::TitleBar;
@@ -39,7 +38,7 @@ fn main() {
 
     application()
         .with_assets(assets::AllAssets)
-        .with_http_client(image_client::ImageClient::new())
+        .with_http_client(media::image_client::ImageClient::new())
         .run(|cx| {
             init(cx);
             settings::AppSettings::init(cx);

@@ -23,7 +23,7 @@ digest=$(cat "$binary" "$video" | sha256sum | cut -d" " -f1)
 
 for ((i = 1; i <= repeats; i++)); do
   line=$({
-    "$binary" --ignored --nocapture markup_bench
+    "$binary" --ignored --nocapture chat::markup_bench
     "$video" --ignored --nocapture bench::
   } | grep "^BENCH " | cut -c7- | jq -sc "add")
   if [[ -z $line || $line == null ]]; then
