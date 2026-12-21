@@ -18,11 +18,12 @@ use crate::settings::AppSettings;
 use lemon_components::badge::Badge;
 use lemon_components::button::Button;
 use lemon_components::card::section_label;
-use lemon_components::control::Tone;
+use lemon_components::control::{Tone, clickable};
 use lemon_components::dialog::Dialog;
 use lemon_components::dropzone::Dropzone;
 use lemon_components::feedback::{EmptyState, Loading, Note, Notice};
 use lemon_components::field::{TextArea, TextField};
+use lemon_components::glyph::Chevron;
 use lemon_components::overlay::Entrance;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::tokens::{CustomTheme, Mode, Radius, TextSize, Tokens};
@@ -412,20 +413,16 @@ impl ThemeImporter {
                         Some(VariantState::Loading) if expanded => {
                             Spinner::new().xsmall().into_any_element()
                         }
-                        _ => Icon::new(if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(px(14.))
-                        .text_color(faint)
-                        .into_any_element(),
+                        _ => div()
+                            .text_color(faint)
+                            .child(Chevron::new(("vsx-chevron", index), expanded, px(14.)))
+                            .into_any_element(),
                     };
 
                     let mut card = v_flex()
                         .w_full()
                         .when(index > 0, |el| el.border_t_1().border_color(hairline))
-                        .child(
+                        .child(clickable(
                             h_flex()
                                 .id(("vsx-ext", index))
                                 .w_full()
@@ -433,11 +430,8 @@ impl ThemeImporter {
                                 .py(px(8.))
                                 .gap(px(10.))
                                 .items_center()
-                                .cursor_pointer()
+                                .rounded(ctrl_r)
                                 .hover(move |s| s.bg(hover))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_extension(ext_click.clone(), cx);
-                                }))
                                 .child(icon)
                                 .child(
                                     v_flex()
@@ -481,7 +475,12 @@ impl ThemeImporter {
                                         }),
                                 )
                                 .child(trailing),
-                        );
+                            ext.display_name.clone(),
+                            cx,
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggle_extension(ext_click.clone(), cx);
+                            }),
+                        ));
 
                     if expanded {
                         let detail: AnyElement = match variant_state {

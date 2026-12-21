@@ -9,6 +9,7 @@ pub mod dropzone;
 pub mod emoji;
 pub mod feedback;
 pub mod field;
+pub mod glyph;
 pub mod markup;
 pub mod meter;
 pub mod muted_voice_cue;

@@ -62,7 +62,7 @@ impl RenderOnce for Notice {
             .gap(px(10.))
             .px(px(12.))
             .py(px(10.))
-            .rounded(t.radius(Radius::Control))
+            .rounded(t.radius(Radius::Card))
             .bg(color.opacity(0.12))
             .text_size(TextSize::Body)
             .line_height(px(18.))

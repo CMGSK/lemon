@@ -1,10 +1,8 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
 use gpui_kit::*;
 
 use crate::widgets::ClickHandler;
+use lemon_components::glyph::Chevron;
 use lemon_components::text::EmojiText;
-use lemon_theme::motion;
 use lemon_theme::tokens::{TextSize, Tokens};
 
 #[derive(IntoElement)]
@@ -32,20 +30,10 @@ impl CategoryHeader {
 }
 
 impl RenderOnce for CategoryHeader {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let folded = motion::ease(
-            self.id.clone(),
-            self.collapsed,
-            motion::STANDARD,
-            window,
-            cx,
-        );
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
         let ink = t.ink_muted;
-        let chevron = Icon::new(IconName::ChevronDown)
-            .size_3()
-            .flex_none()
-            .rotate(radians(-std::f32::consts::FRAC_PI_2 * folded));
+        let chevron = Chevron::new((self.id.clone(), "chevron"), !self.collapsed, px(12.));
         // `list()` drops a row's outer margin.
         div().pt(px(14.)).child(
             div()

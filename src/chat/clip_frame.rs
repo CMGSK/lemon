@@ -192,14 +192,14 @@ impl ClipFrame {
         } = self.clip;
         let Some(available) = player::video_support(cx) else {
             return PictureFrame::new(self.id, still)
-                .radius(px(0.))
+                .bare()
                 .gif_badge(false)
                 .into_any_element();
         };
         if !available {
             return match mode {
                 Playback::Loop => PictureFrame::new(self.id, still)
-                    .radius(px(0.))
+                    .bare()
                     .playing(self.playing)
                     .gif_badge(false)
                     .into_any_element(),
@@ -259,7 +259,7 @@ fn looping(
             .child(canvas.clone())
             .into_any_element(),
         false => PictureFrame::new(id, still)
-            .radius(px(0.))
+            .bare()
             .playing(playing && failed)
             .gif_badge(false)
             .into_any_element(),

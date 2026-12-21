@@ -66,6 +66,10 @@ impl RenderOnce for GuildButton {
         let tile = match self.face {
             Face::Home => brand::mark(TILE, RADIUS, IconName::Citrus, cx).into_any_element(),
             Face::Guild { icon, hue } => {
+                let edge = match icon {
+                    Some(_) => vec![t.photo_edge()],
+                    None => vec![t.bevel(), t.edge()],
+                };
                 let picture = match icon {
                     Some(url) => img(url)
                         .id("icon")
@@ -93,13 +97,7 @@ impl RenderOnce for GuildButton {
                     .rounded(radius)
                     .overflow_hidden()
                     .child(picture)
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(radius)
-                            .shadow(vec![t.bevel(), t.edge()]),
-                    )
+                    .child(div().absolute().inset_0().rounded(radius).shadow(edge))
                     .into_any_element()
             }
         };

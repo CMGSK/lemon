@@ -18,6 +18,7 @@ pub struct PictureFrame {
     actions: Option<MessageActions>,
     gif_badge: Option<bool>,
     shown_radius: Option<Pixels>,
+    bare: bool,
 }
 
 impl PictureFrame {
@@ -31,6 +32,7 @@ impl PictureFrame {
             actions: None,
             gif_badge: None,
             shown_radius: None,
+            bare: false,
         }
     }
 
@@ -42,6 +44,11 @@ impl PictureFrame {
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = Some(radius);
         self
+    }
+
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self.radius(px(0.))
     }
 
     pub fn on_preview(mut self, handler: Option<ImagePreviewHandler>) -> Self {
@@ -69,6 +76,7 @@ impl RenderOnce for PictureFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
         let (muted, well) = (t.ink_muted, t.well);
+        let edge = (!self.bare).then(|| t.photo_edge());
         let radius = self.radius.unwrap_or_else(|| t.radius(Radius::Card));
         let badge = self
             .gif_badge
@@ -135,6 +143,13 @@ impl RenderOnce for PictureFrame {
                 }))
             })
             .children(playing)
+            .children(edge.map(|edge| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .shadow(vec![edge])
+            }))
             .children(badge);
         match self.actions {
             Some(actions) => {

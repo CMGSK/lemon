@@ -100,6 +100,13 @@ fn render_tile(tile: Tile, cx: &App) -> Stateful<Div> {
         .bg(t.well)
         .shadow(t.capsule_shadow())
         .child(tile.preview)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(radius)
+                .shadow(vec![t.photo_edge()]),
+        )
         .when(tile.failed, |tile| {
             tile.child(
                 div()

@@ -39,7 +39,7 @@ impl RenderOnce for Dropzone {
             .p(px(14.))
             .gap(px(12.))
             .items_center()
-            .rounded(t.radius(Radius::Control))
+            .rounded(t.radius(Radius::Card))
             .border_1()
             .border_dashed()
             .border_color(t.ink.opacity(0.16))

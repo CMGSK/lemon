@@ -390,6 +390,13 @@ impl Tokens {
         }
     }
 
+    pub fn photo_edge(&self) -> BoxShadow {
+        BoxShadow {
+            color: hsla(0., 0., if self.is_dark() { 1. } else { 0. }, 0.1),
+            ..self.edge()
+        }
+    }
+
     pub fn sheet_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
             return lemon::sticker(3.);

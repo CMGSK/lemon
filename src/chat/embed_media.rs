@@ -25,7 +25,7 @@ impl RenderOnce for EmbedMedia {
         let rounded = t.radius(Radius::Control);
         let frame = |id: ElementId, picture| {
             PictureFrame::new(id, picture)
-                .radius(px(0.))
+                .bare()
                 .playing(self.playing)
                 .shown_radius(rounded)
                 .on_preview(self.on_preview.clone())
@@ -58,6 +58,13 @@ impl RenderOnce for EmbedMedia {
             .overflow_hidden()
             .child(content)
             .child(corners(rounded, t.bar()))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(rounded)
+                    .shadow(vec![t.photo_edge()]),
+            )
     }
 }
 

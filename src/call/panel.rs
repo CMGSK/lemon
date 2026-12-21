@@ -9,7 +9,7 @@ use crate::call::{CallState, VoiceCall};
 use crate::settings::AppSettings;
 use crate::stream::share_split::{Place, share_split};
 use lemon_components::button::IconButton;
-use lemon_components::control::Tone;
+use lemon_components::control::{Tone, clickable};
 use lemon_components::waveform::Waveform;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
@@ -166,10 +166,8 @@ impl Render for VoicePanel {
             .gap(px(10.))
             .p(px(4.))
             .rounded(t.radius(Radius::Control))
-            .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .tip("Show call")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowCall)))
             .child(badge)
             .child(
                 div()
@@ -202,6 +200,8 @@ impl Render for VoicePanel {
                             .child(detail),
                     ),
             );
+        let show = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ShowCall));
+        let place = clickable(place, "Show call", cx, show);
 
         let header = div().flex().items_center().gap(px(4.)).child(place).child(
             IconButton::new("hang-up", IconName::PhoneOff, "Disconnect")

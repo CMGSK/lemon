@@ -30,7 +30,7 @@ impl RenderOnce for ExternalVideo {
             .flex_none()
             .cursor_pointer()
             .on_click(move |_, _, cx| cx.open_url(&url))
-            .child(PictureFrame::new("still", self.still).radius(px(0.)))
+            .child(PictureFrame::new("still", self.still).bare())
             .child(play_overlay(cx))
     }
 }

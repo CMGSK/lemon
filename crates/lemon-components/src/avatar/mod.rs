@@ -51,7 +51,11 @@ impl RenderOnce for UserAvatar {
         let radius = corner(size, cx);
         let t = Tokens::get(cx);
         let (fill, ink) = t.tint(hue::of(&self.name));
-        let (lift, rim) = (t.capsule_shadow(), vec![t.bevel(), t.edge()]);
+        let lift = t.capsule_shadow();
+        let rim = match self.source {
+            Some(_) => vec![t.photo_edge()],
+            None => vec![t.bevel(), t.edge()],
+        };
         let name = self.name;
         let initials = move || {
             let initial: SharedString = name

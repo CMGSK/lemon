@@ -1,10 +1,10 @@
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::example::held;
 use lemon_components::control::{focusable, pressable};
+use lemon_components::glyph::Chevron;
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 pub(super) struct Group {
@@ -48,14 +48,11 @@ pub(super) fn group(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.ink)
         .child(title)
-        .child(
-            Icon::new(match open {
-                true => IconName::ChevronDown,
-                false => IconName::ChevronRight,
-            })
-            .size(px(16.))
-            .text_color(t.ink_muted),
-        );
+        .child(div().text_color(t.ink_muted).child(Chevron::new(
+            SharedString::from(format!("design-chevron-{title}")),
+            open,
+            px(16.),
+        )));
     let header = focusable(header, Vec::new(), t.accent_text);
     v_flex()
         .w_full()

@@ -37,13 +37,18 @@ pub fn share_split(
     cx: &App,
 ) -> Div {
     let on = sharing.is_some_and(|sharing| sharing != Sharing::Off);
-    let (icon, label) = match sharing {
-        Some(Sharing::Live) => (IconName::ScreenShareOff, "Stop sharing"),
-        Some(Sharing::Starting) => (IconName::ScreenShareOff, "Cancel sharing"),
-        Some(Sharing::Off) | None => (IconName::ScreenShare, "Share screen"),
+    let label = match sharing {
+        Some(Sharing::Live) => "Stop sharing",
+        Some(Sharing::Starting) => "Cancel sharing",
+        Some(Sharing::Off) | None => "Share screen",
     };
     let toggle = place
-        .size(IconButton::new("share-screen", icon, label))
+        .size(IconButton::new(
+            "share-screen",
+            IconName::ScreenShare,
+            label,
+        ))
+        .toggled_icon(IconName::ScreenShareOff)
         .joined(Side::Left)
         .tone(Tone::Online)
         .toggled(on)

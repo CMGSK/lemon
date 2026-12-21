@@ -11,7 +11,9 @@ use lemon_components::button::IconButton;
 use lemon_components::control::Tone;
 use lemon_components::feedback::Note;
 use lemon_theme::surface::raised;
-use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Tokens};
+use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
+
+const BAR_INSET: f32 = 7.;
 
 pub fn bar(
     call: &Entity<VoiceCall>,
@@ -34,11 +36,13 @@ pub fn bar(
     };
     let watching = live.is_some_and(|live| live.watching().is_some());
     let has_stream_audio = watching && state.stream_audio().is_some();
+    let corner = t.radius_around(Radius::Control, BAR_INSET);
     let controls = raised(cx)
         .flex()
         .flex_none()
         .items_center()
         .h(px(BAR_HEIGHT))
+        .rounded(corner)
         .px(px(10.))
         .gap(px(6.))
         .child(mute.clone())
@@ -74,6 +78,7 @@ pub fn bar(
                             .flex()
                             .items_center()
                             .h(px(BAR_HEIGHT))
+                            .rounded(corner)
                             .pl(px(9.))
                             .pr(px(14.))
                             .child(stream_volume.clone()),

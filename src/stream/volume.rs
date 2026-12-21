@@ -88,11 +88,10 @@ impl Render for StreamVolume {
         let Some(audio) = self.call.read(cx).stream_audio() else {
             return div().into_any_element();
         };
-        let silent = audio.muted || audio.volume == 0;
         let percent = if audio.muted { 0 } else { audio.volume };
         let mute = IconButton::new(
             "stream-mute",
-            if silent {
+            if audio.volume == 0 {
                 IconName::VolumeX
             } else {
                 IconName::Volume2
@@ -107,6 +106,7 @@ impl Render for StreamVolume {
         .large()
         .tone(Tone::Danger)
         .toggled(audio.muted)
+        .toggled_icon(IconName::VolumeX)
         .on_click(cx.listener(|this, _, _, cx| {
             this.call.update(cx, |call, cx| call.toggle_stream_mute(cx));
         }));

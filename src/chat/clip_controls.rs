@@ -8,6 +8,7 @@ use gpui_kit::*;
 use super::scrub_track::ScrubTrack;
 use super::theater::{Stage, Theater};
 use crate::media::player::{MediaPlayer, PlayerState, Sound};
+use lemon_components::control::{focusable, pressable};
 use lemon_theme::tokens::TextSize;
 
 const HEIGHT: Pixels = px(36.);
@@ -126,9 +127,12 @@ impl RenderOnce for ClipControls {
             .items_center()
             .gap_1()
             .rounded_full()
-            .child(control("mute", volume_icon(sound), move |cx| {
-                mute.update(cx, |player, cx| player.toggle_muted(cx))
-            }))
+            .child(control(
+                "mute",
+                if sound.audible() { "Mute" } else { "Unmute" },
+                volume_icon(sound),
+                move |cx| mute.update(cx, |player, cx| player.toggle_muted(cx)),
+            ))
             .child(
                 div()
                     .w(VOLUME)
@@ -162,6 +166,7 @@ impl RenderOnce for ClipControls {
         let bar = pill()
             .child(control(
                 "toggle",
+                if running { "Pause" } else { "Play" },
                 if running {
                     IconName::Pause
                 } else {
@@ -235,11 +240,14 @@ fn pill() -> Div {
 
 fn control(
     id: &'static str,
+    label: &'static str,
     icon: IconName,
     on_click: impl Fn(&mut App) + 'static,
 ) -> Stateful<Div> {
-    div()
+    let button = div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
         .size(BUTTON)
         .flex_none()
         .flex()
@@ -248,21 +256,34 @@ fn control(
         .rounded_full()
         .cursor_pointer()
         .hover(|this| this.bg(white().opacity(0.16)))
-        .on_click(move |_, _, cx| on_click(cx))
-        .child(Icon::new(icon).size_4().text_color(white()))
+        .child(Icon::new(icon).size_4().text_color(white()));
+    pressable(
+        focusable(button, Vec::new(), white()),
+        Some(Box::new(move |_, _, cx| on_click(cx))),
+    )
 }
 
 fn fullscreen(stage: Stage, cx: &App) -> Stateful<Div> {
     match Theater::stage(cx).is_some_and(|shown| shown.player == stage.player) {
-        true => control("fullscreen", IconName::Minimize, Theater::leave),
-        false => control("fullscreen", IconName::Maximize, move |cx| {
+        true => control(
+            "fullscreen",
+            "Leave full screen",
+            IconName::Minimize,
+            Theater::leave,
+        ),
+        false => control("fullscreen", "Full screen", IconName::Maximize, move |cx| {
             Theater::enter(stage.clone(), cx)
         }),
     }
 }
 
 fn open(page: SharedString) -> Stateful<Div> {
-    control("open", IconName::ExternalLink, move |cx| cx.open_url(&page))
+    control(
+        "open",
+        "Open in browser",
+        IconName::ExternalLink,
+        move |cx| cx.open_url(&page),
+    )
 }
 
 fn track(

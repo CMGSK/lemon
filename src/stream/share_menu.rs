@@ -10,6 +10,7 @@ use crate::stream::quality::Knob;
 use crate::stream::share_caps::{Caps, DisplayCaps};
 use lemon_components::button::Button;
 use lemon_components::card::section_label;
+use lemon_components::nav::NavItem;
 use lemon_theme::surface::raised;
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use lemon_video::StreamQuality;
@@ -55,9 +56,7 @@ fn content(
         .collect();
 
     let t = Tokens::get(cx);
-    let (hover, ink, muted, faint, hairline) =
-        (t.hover, t.ink, t.ink_muted, t.ink_faint, t.hairline);
-    let control = t.radius(Radius::Control);
+    let (faint, hairline) = (t.ink_faint, t.hairline);
 
     let limit_notes = (!notes.is_empty()).then(|| {
         v_flex()
@@ -71,40 +70,24 @@ fn content(
             .children(notes)
     });
 
-    let settings = div()
-        .id("share-menu-settings")
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .h(px(30.))
-        .px(px(8.))
-        .rounded(control)
-        .text_size(TextSize::Body)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(muted)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover).text_color(ink))
-        .on_click(move |_, window, cx| {
-            menu.update(cx, |menu, cx| menu.dismiss(window, cx));
-            SettingsDoor::open_screen_share(cx);
-        })
-        .child(Icon::new(IconName::Settings).size(px(15.)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child("Screen share settings"),
-        )
-        .child(
-            Icon::new(IconName::ChevronRight)
-                .size(px(14.))
-                .text_color(faint),
-        );
+    let settings = NavItem::new(
+        "share-menu-settings",
+        IconName::Settings,
+        "Screen share settings",
+    )
+    .quiet()
+    .trailing(
+        Icon::new(IconName::ChevronRight)
+            .size(px(14.))
+            .text_color(faint),
+    )
+    .on_click(move |_, window, cx| {
+        menu.update(cx, |menu, cx| menu.dismiss(window, cx));
+        SettingsDoor::open_screen_share(cx);
+    });
 
     raised(cx)
-        .border_1()
-        .border_color(hairline)
+        .rounded(t.radius_around(Radius::Control, 8.))
         .flex()
         .flex_col()
         .w(px(WIDTH))

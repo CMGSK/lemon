@@ -7,7 +7,7 @@ use gpui_kit::*;
 
 use lemon_components::badge::Badge;
 use lemon_components::button::IconButton;
-use lemon_components::control::Tone;
+use lemon_components::control::{Tone, focusable, pressable};
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::surface::{Tip as _, raised};
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
@@ -229,8 +229,10 @@ pub fn badge(
         None => (IconName::Cpu, t.ink_muted),
     };
     let hover_bg = t.raised;
-    raised(cx)
+    let badge = raised(cx)
         .id("stream-decoder-badge")
+        .role(Role::Button)
+        .aria_label("Stats for nerds")
         .flex()
         .items_center()
         .gap(px(5.))
@@ -245,7 +247,6 @@ pub fn badge(
         } else {
             "Show stats for nerds"
         })
-        .on_click(on_toggle)
         .text_size(TextSize::Caption)
         .font_family(mono)
         .child(Icon::new(icon).xsmall().text_color(color))
@@ -259,7 +260,11 @@ pub fn badge(
             div()
                 .text_color(t.ink_muted)
                 .child(format!("· {}", badge_details(video))),
-        )
+        );
+    pressable(
+        focusable(badge, t.float_shadow(), t.accent_text),
+        Some(Box::new(on_toggle)),
+    )
 }
 
 pub fn panel(

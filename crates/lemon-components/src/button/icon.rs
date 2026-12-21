@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use super::{DISABLED, PRESSED, flat};
 use crate::control::{OnClick, Tone, focusable, pressable};
+use crate::glyph::IconSwap;
 use lemon_theme::motion;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::{ControlSize, Radius, Tokens, over};
@@ -37,6 +38,7 @@ pub enum Side {
 pub struct IconButton {
     id: ElementId,
     icon: IconName,
+    icon_on: Option<IconName>,
     label: SharedString,
     look: Look,
     size: ControlSize,
@@ -56,6 +58,7 @@ impl IconButton {
         Self {
             id: id.into(),
             icon,
+            icon_on: None,
             label: label.into(),
             look: Look::default(),
             size: ControlSize::default(),
@@ -118,6 +121,11 @@ impl IconButton {
 
     pub fn toggled(mut self, on: bool) -> Self {
         self.toggled = Some(on);
+        self
+    }
+
+    pub fn toggled_icon(mut self, icon: IconName) -> Self {
+        self.icon_on = Some(icon);
         self
     }
 
@@ -282,7 +290,13 @@ impl RenderOnce for IconButton {
             })
             .when(!self.open, |button| button.tip(self.label))
             .when(self.active, |button| button.aria_expanded(true))
-            .child(Icon::new(self.icon).size(icon).flex_none());
+            .child(match (self.icon_on, lit) {
+                (Some(on), Some(by)) => IconSwap::new(self.icon, on, by, icon).into_any_element(),
+                _ => Icon::new(self.icon)
+                    .size(icon)
+                    .flex_none()
+                    .into_any_element(),
+            });
         let button = match live {
             true => focusable(button, paint.shadows, paint.ring),
             false => button,

@@ -31,6 +31,7 @@ use crate::prefetch;
 use crate::settings::AppSettings;
 pub(crate) use door::SettingsDoor;
 use lemon_components::avatar::UserAvatar;
+use lemon_components::control::clickable;
 use lemon_components::feedback::EmptyState;
 use lemon_components::field::TextField;
 use lemon_components::nav::NavItem;
@@ -248,14 +249,14 @@ impl SettingsOverlay {
         let t = Tokens::get(cx);
         let (hover, ink, faint) = (t.hover, t.ink, t.ink_faint);
         let active = query.is_empty() && self.page == Page::Profile;
-        h_flex()
+        let select = cx.listener(|this, _, window, cx| this.select(Page::Profile, window, cx));
+        let row = h_flex()
             .id("settings-profile")
             .h(px(52.))
             .px(px(8.))
             .gap(px(10.))
             .items_center()
             .rounded(t.radius(Radius::Control))
-            .cursor_pointer()
             .map(|row| {
                 if active {
                     row.relative().child(glide.mark())
@@ -263,7 +264,6 @@ impl SettingsOverlay {
                     row.hover(move |s| s.bg(hover))
                 }
             })
-            .on_click(cx.listener(|this, _, window, cx| this.select(Page::Profile, window, cx)))
             .child(UserAvatar::new(self.user.name.clone(), self.user.avatar.clone()).size(px(36.)))
             .child(
                 v_flex()
@@ -287,8 +287,8 @@ impl SettingsOverlay {
                             .child(Icon::new(IconName::Pencil).size(px(11.)))
                             .child("Edit your profile"),
                     ),
-            )
-            .into_any_element()
+            );
+        clickable(row, "Edit your profile", cx, select).into_any_element()
     }
 
     fn render_sidebar(&self, query: &str, cx: &mut Context<Self>) -> impl IntoElement {

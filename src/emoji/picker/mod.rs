@@ -19,6 +19,7 @@ use crate::settings::AppSettings;
 use fluxer_client::Media;
 use fluxer_model::ReactionEmoji;
 use lemon_components::avatar::{AvatarSource, UserAvatar};
+use lemon_components::control::clickable;
 use lemon_components::emoji::EmojiGlyph;
 use lemon_components::field::TextField;
 use lemon_components::overlay::{Entrance, OverlayCloseRequested, close_on_escape};
@@ -210,7 +211,7 @@ impl EmojiPicker {
                     .min_w_0()
                     .child(TextField::search(&self.search).label("Search emoji")),
             )
-            .child(
+            .child(clickable(
                 div()
                     .id("emoji-skin-tone")
                     .size(px(32.))
@@ -219,12 +220,13 @@ impl EmojiPicker {
                     .items_center()
                     .justify_center()
                     .rounded(t.radius(Radius::Control))
-                    .cursor_pointer()
                     .hover(|el| el.bg(t.hover))
                     .tip("Skin tone")
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_tone(cx)))
                     .child(EmojiGlyph::new(tone_sample, px(20.))),
-            )
+                "Skin tone",
+                cx,
+                cx.listener(|this, _, _, cx| this.cycle_tone(cx)),
+            ))
     }
 
     fn render_rail(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -240,35 +242,35 @@ impl EmojiPicker {
             .border_color(t.hairline)
             .children(self.rail.iter().enumerate().map(|(index, (title, mark))| {
                 let active = current == Some(index);
-                div()
+                let go = cx.listener(move |this, _, window, cx| {
+                    if this.searching(cx) {
+                        this.search
+                            .update(cx, |search, cx| search.set_value("", window, cx));
+                        this.rebuild(cx);
+                    }
+                    if let Some(start) = this.layout.starts.get(index) {
+                        this.scroll.scroll_to_item(*start, ScrollStrategy::Top);
+                        cx.notify();
+                    }
+                });
+                let button = div()
                     .id(("emoji-section", index))
                     .size(px(32.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(t.radius(Radius::Control))
-                    .cursor_pointer()
                     .when(active, |el| el.bg(t.accent_wash))
                     .when(!active, |el| el.hover(|el| el.bg(t.hover)))
                     .tip(title.clone())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.searching(cx) {
-                            this.search
-                                .update(cx, |search, cx| search.set_value("", window, cx));
-                            this.rebuild(cx);
-                        }
-                        if let Some(start) = this.layout.starts.get(index) {
-                            this.scroll.scroll_to_item(*start, ScrollStrategy::Top);
-                            cx.notify();
-                        }
-                    }))
                     .child(match mark {
                         Mark::Icon(icon) => Icon::new(*icon)
                             .size(px(16.))
                             .text_color(if active { t.accent_text } else { t.ink_faint })
                             .into_any_element(),
                         Mark::Community => self.community_avatar(px(20.)),
-                    })
+                    });
+                clickable(button, title.clone(), cx, go)
             }))
     }
 

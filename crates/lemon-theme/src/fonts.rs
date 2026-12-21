@@ -211,6 +211,26 @@ mod tests {
     }
 
     #[test]
+    fn every_digit_is_as_wide_so_changing_numbers_stay_put() {
+        let text_system = gpui_kit::platform::current_platform(true).text_system();
+        text_system
+            .add_fonts(PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect())
+            .unwrap();
+        for weight in [400, 500, 600, 700] {
+            let mut font = gpui_kit::font(SANS);
+            font.weight = gpui_kit::FontWeight(weight as f32);
+            let font_id = text_system.font_id(&font).unwrap();
+            let width = |digit: char| {
+                let run = gpui_kit::FontRun { len: 1, font_id };
+                text_system
+                    .layout_line(&digit.to_string(), gpui_kit::px(14.), &[run])
+                    .width
+            };
+            assert!(('0'..='9').all(|digit| width(digit) == width('1')));
+        }
+    }
+
+    #[test]
     fn lemon_mode_writes_accents_in_its_own_hand() {
         let mut fonts = fontdb::Database::new();
         for file in PRIMARY_FILES {

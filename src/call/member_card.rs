@@ -333,7 +333,7 @@ impl RenderOnce for VoiceMemberCard {
                     t.ink
                 };
                 card.when_some(self.preview, |card, preview| {
-                    card.children(backdrop(preview, stream.scrim(), card_r))
+                    card.children(backdrop(preview, stream.scrim(), card_r, t.photo_edge()))
                 })
                 .child(div().absolute().top_2().right_2().child(Badge::live()))
                 .child(stream.action(ink))
@@ -366,7 +366,12 @@ impl Stream {
     }
 }
 
-fn backdrop(preview: Arc<RenderImage>, scrim: f32, radius: Pixels) -> [AnyElement; 2] {
+fn backdrop(
+    preview: Arc<RenderImage>,
+    scrim: f32,
+    radius: Pixels,
+    edge: BoxShadow,
+) -> [AnyElement; 2] {
     [
         img(preview)
             .absolute()
@@ -380,6 +385,7 @@ fn backdrop(preview: Arc<RenderImage>, scrim: f32, radius: Pixels) -> [AnyElemen
             .inset_0()
             .rounded(radius)
             .bg(black().opacity(scrim))
+            .shadow(vec![edge])
             .into_any_element(),
     ]
 }

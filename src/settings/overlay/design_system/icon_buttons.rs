@@ -72,13 +72,11 @@ fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
             )
             .into_any_element(),
         Example::new("Toggles")
-            .note("The color says what being on means.")
+            .note("The color says what being on means, and the icon can change with it.")
             .child({
-                let (icon, label) = match muted {
-                    true => (IconName::MicOff, "Unmute"),
-                    false => (IconName::Mic, "Mute"),
-                };
-                IconButton::new("design-mute", icon, label)
+                let label = if muted { "Unmute" } else { "Mute" };
+                IconButton::new("design-mute", IconName::Mic, label)
+                    .toggled_icon(IconName::MicOff)
                     .tone(Tone::Danger)
                     .toggled(muted)
                     .on_click(move |_, _, cx| set_muted(!muted, cx))
