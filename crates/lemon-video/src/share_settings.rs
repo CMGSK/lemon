@@ -35,7 +35,7 @@ pub struct ShareSettings {
     pub resolution: Resolution,
     pub frame_rate: FrameRate,
     pub encoder: Encoder,
-    pub(crate) limits: ShareLimits,
+    pub limits: ShareLimits,
 }
 
 impl ShareSettings {
@@ -160,10 +160,9 @@ pub enum Encoder {
 }
 
 impl Encoder {
-    #[cfg(test)]
     pub const ALL: [Self; 4] = [Self::H264Gpu, Self::H264Cpu, Self::Vp9, Self::Av1];
 
-    pub(super) fn codec(self) -> Codec {
+    pub fn codec(self) -> Codec {
         match self {
             Self::H264Gpu | Self::H264Cpu => Codec::H264,
             Self::Vp9 => Codec::Vp9,
@@ -185,7 +184,7 @@ impl Encoder {
 #[cfg(test)]
 impl ShareSettings {
     /// A synthetic instance that permits the full benchmark matrix.
-    pub(super) fn for_test_instance() -> Self {
+    pub(crate) fn for_test_instance() -> Self {
         Self::new(
             StreamQuality::default(),
             ShareLimits {

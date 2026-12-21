@@ -10,10 +10,11 @@ use crate::components::stream_surface::stream_surface;
 #[cfg(target_os = "linux")]
 use crate::video_surface::StreamSurface;
 use crate::voice::{
-    CallState, Frame, Nv12Frame, ParticipantIdentity, StreamFrameChanged, StreamViewer, VoiceCall,
+    CallState, Frame, ParticipantIdentity, StreamFrameChanged, StreamViewer, VoiceCall,
 };
 #[cfg(target_os = "linux")]
 use lemon_components::page_cover::PageCovered;
+use lemon_video::Nv12Frame;
 
 /// Renders the watched screen share via a native composition surface on Linux
 /// (falling back to a GPUI dynamic texture / image). Shared between `VoiceView`
@@ -372,7 +373,7 @@ mod bench {
     use tokio::sync::watch;
 
     use super::{Display, FallbackState, Images};
-    use crate::voice::Nv12Frame;
+    use lemon_video::Nv12Frame;
 
     struct FallbackBenchView {
         current: Option<Arc<Nv12Frame>>,

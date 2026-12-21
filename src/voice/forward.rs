@@ -14,12 +14,12 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::connection::VoiceEvent;
-use super::nv12_frame::Nv12Frame;
 use super::rtc::peer::MediaLease;
 use super::rtc::room::LiveKitRoom;
 use super::stats::{self, LocalCounters, Snapshot};
 use super::types::{ParticipantIdentity, TrackSid};
-use super::video::{self, VideoDecoder};
+use lemon_video::Nv12Frame;
+use lemon_video::VideoDecoder;
 
 mod decoder;
 mod delivery;

@@ -162,8 +162,8 @@ fn only_the_visible_region_is_sent() {
 #[test]
 #[ignore = "needs VA-API"]
 fn zero_copy_gpu_encodes_with_hardware_encoders() {
-    use crate::voice::share_settings::Encoder;
-    use crate::voice::video::{VideoEncoder, will_encode_on_gpu};
+    use crate::share_settings::Encoder;
+    use crate::video::{VideoEncoder, will_encode_on_gpu};
 
     let white = gpu_frame("smpte");
     let mut gpu = GpuConverter::new().expect("GPU converter available");
@@ -243,7 +243,7 @@ async fn gpu_frame_reads_back_for_preview() {
     );
 
     // Hardware vapostproc downscale + YUV->BGRA (including odd width) & JPEG.
-    let mut converter = crate::voice::frame_pixels::PreviewConverter::default();
+    let mut converter = crate::frame_pixels::PreviewConverter::default();
     let bgra = converter.bgra(&preview, 321).expect("GPU BGRA preview");
     assert!(
         converter.uses_gpu(),
@@ -260,7 +260,7 @@ async fn gpu_frame_reads_back_for_preview() {
     assert_eq!(bgra2.dimensions(), (321, 240));
 
     // Verify the uploaded JPEG decodes back as blue (catches RGBA/ABGR channel bugs).
-    let jpeg = crate::voice::preview_image::encode(&preview).expect("preview jpeg");
+    let jpeg = crate::preview_image::encode(&preview).expect("preview jpeg");
     assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF]);
     let decoded = image::load_from_memory(&jpeg)
         .expect("decode preview jpeg")
@@ -274,8 +274,8 @@ async fn gpu_frame_reads_back_for_preview() {
     );
 
     // Ensure the VAMemory surface still encodes cleanly after GPU preview scaling.
-    use crate::voice::share_settings::Encoder;
-    use crate::voice::video::{VideoEncoder, will_encode_on_gpu};
+    use crate::share_settings::Encoder;
+    use crate::video::{VideoEncoder, will_encode_on_gpu};
     if will_encode_on_gpu(Encoder::Av1) {
         let mut enc = VideoEncoder::new_with_va_context(
             Encoder::Av1,

@@ -27,17 +27,29 @@ use super::connection::{Microphone, VoiceConnection, VoiceEvent};
 use super::forward::Frame;
 use super::rtc::room::{LiveKitRoom, PublishedTrack, RoomEvent};
 use super::screenshare::LiveStream;
-use super::share_settings::{Encoder, ShareSettings};
-use super::types::{TrackSource, VideoResolution};
-use super::video::VideoEncoder;
+use super::types::TrackSource;
 use super::viewers::StreamViewer;
 use crate::voice::AudioSettings;
 use fluxer_client::VoiceServer;
+use fluxer_model::ShareLimits;
+use lemon_video::{Encoder, ShareSettings, StreamQuality, VideoEncoder, VideoResolution};
 
 /// The live tests drive real calls the way the app does, on a shared runtime.
 static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
     tokio::runtime::Runtime::new().expect("failed to start the tokio runtime")
 });
+
+/// Settings a server with no limits would accept, for the full benchmark matrix.
+fn unlimited_share_settings() -> ShareSettings {
+    ShareSettings::new(
+        StreamQuality::default(),
+        ShareLimits {
+            bitrate: 50_000_000,
+            height: 2160,
+            fps: 120,
+        },
+    )
+}
 
 const KEY: &str = "devkey";
 const SECRET: &str = "devsecretdevsecretdevsecretdevsecret";
@@ -166,7 +178,7 @@ impl Streamer {
                 width: 320,
                 height: 180,
             },
-            ShareSettings::for_test_instance(),
+            unlimited_share_settings(),
         )
         .await
     }
@@ -465,7 +477,7 @@ impl Viewer {
 fn a_1080p_share_is_encoded_on_the_gpu_at_full_frame_rate() {
     let server = Server::start();
     RUNTIME.block_on(async {
-        let settings = ShareSettings::for_test_instance();
+        let settings = unlimited_share_settings();
         let size = VideoResolution {
             width: 1920,
             height: 1080,
@@ -535,7 +547,7 @@ fn every_encoder_sends_a_stream_the_viewer_shows() {
             let server = Server::start();
             let settings = ShareSettings {
                 encoder,
-                ..ShareSettings::for_test_instance()
+                ..unlimited_share_settings()
             };
             let size = VideoResolution {
                 width: 1280,

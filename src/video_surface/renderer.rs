@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result, anyhow};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle, RawWindowHandle};
 
 use super::dmabuf;
-use crate::voice::{Colorimetry, Nv12Frame};
+use lemon_video::{Colorimetry, Nv12Frame};
 
 /// The native surface to present to, and the display connection it lives on.
 #[derive(Debug, Clone, Copy)]

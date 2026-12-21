@@ -3,8 +3,8 @@
 
 use std::os::fd::BorrowedFd;
 
-use crate::voice::{DmaBufFrame, DmaBufPlane};
 use anyhow::{Context as _, Result, anyhow};
+use lemon_video::{DmaBufFrame, DmaBufPlane};
 use wgpu::hal::api::Vulkan;
 
 pub fn supported(device: &wgpu::Device) -> bool {

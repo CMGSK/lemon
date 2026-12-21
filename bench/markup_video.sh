@@ -13,13 +13,20 @@ if [[ -s $out ]]; then
   exit 1
 fi
 mkdir -p "$(dirname "$out")"
-binary=$(cargo test --release --locked --bin lemon --no-run --message-format=json-render-diagnostics |
-  jq -er 'select(.reason == "compiler-artifact" and .target.name == "lemon" and .profile.test and .executable != null) | .executable')
-digest=$(sha256sum "$binary" | cut -d' ' -f1)
+test_binary() {
+  cargo test --release --locked "$@" --no-run --message-format=json-render-diagnostics |
+    jq -er "select(.reason == \"compiler-artifact\" and .profile.test and .executable != null) | .executable"
+}
+binary=$(test_binary --bin lemon)
+video=$(test_binary -p lemon-video --lib)
+digest=$(cat "$binary" "$video" | sha256sum | cut -d" " -f1)
 
 for ((i = 1; i <= repeats; i++)); do
-  line=$("$binary" --ignored --nocapture markup_bench | grep '^BENCH ' | cut -c7-)
-  if [[ -z $line ]]; then
+  line=$({
+    "$binary" --ignored --nocapture markup_bench
+    "$video" --ignored --nocapture bench::
+  } | grep "^BENCH " | cut -c7- | jq -sc "add")
+  if [[ -z $line || $line == null ]]; then
     echo "run $i: failed" >&2
     exit 1
   fi

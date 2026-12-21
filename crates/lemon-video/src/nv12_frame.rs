@@ -1,15 +1,11 @@
 //! Decoded frames in NV12, the layout the stream surface samples.
 
-#[cfg(test)]
-use std::sync::Arc;
 use std::sync::OnceLock;
 
-#[cfg(test)]
-use gpui_kit::RenderImage;
 use gstreamer as gst;
 use gstreamer_video as gst_video;
 
-use super::types::{Colorimetry, DmaBufFrame};
+use super::frame::{Colorimetry, DmaBufFrame};
 use super::video::DecodedVideoFrame;
 
 /// Owned NV12 frame in system memory (tightly or strided).
@@ -35,7 +31,7 @@ pub struct Nv12Frame {
 }
 
 impl Nv12Frame {
-    pub(super) fn from_decoded(frame: DecodedVideoFrame) -> Self {
+    pub fn from_decoded(frame: DecodedVideoFrame) -> Self {
         // Keep the GStreamer sample alive so both zero-copy DMA-BUF imports
         // and system-memory NV12 uploads (`with_planes`) read straight from
         // the buffer without allocating or copying 3-5.5 MB on the decode thread.
@@ -51,7 +47,6 @@ impl Nv12Frame {
         }
     }
 
-    #[cfg(test)]
     pub fn from_cpu_nv12(
         width: u32,
         height: u32,
@@ -157,15 +152,6 @@ impl Nv12Frame {
             );
         });
         (width, height)
-    }
-
-    #[cfg(test)]
-    pub fn to_render_image(&self) -> Arc<RenderImage> {
-        let mut pixels = Vec::new();
-        let (width, height) = self.write_bgra_into(&mut pixels);
-        let image = image::RgbaImage::from_raw(width, height, pixels)
-            .expect("write_bgra_into matches width * height * 4");
-        Arc::new(RenderImage::new([image::Frame::new(image)]))
     }
 }
 
@@ -694,8 +680,8 @@ mod tests {
     #[test]
     fn red_nv12_converts_to_bgra_red() {
         let frame = Nv12Frame::from_cpu_nv12(4, 2, vec![81; 8], 4, vec![90, 240, 90, 240], 4);
-        let img = frame.to_render_image();
-        let bgra = img.as_bytes(0).unwrap();
+        let mut bgra = Vec::new();
+        assert_eq!(frame.write_bgra_into(&mut bgra), (4, 2));
         assert_eq!(bgra.len(), 4 * 2 * 4);
         let (pixels, _) = bgra.as_chunks::<4>();
         for &pixel in pixels {

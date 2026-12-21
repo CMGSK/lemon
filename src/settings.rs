@@ -6,7 +6,7 @@ use tokio::{sync::watch, task::JoinHandle};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
-use crate::voice::{AudioSettings, StreamQuality, denoise};
+use crate::voice::{AudioSettings, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME};
 use fluxer_model::{ChannelId, GuildId, UserId};
 use lemon_components::smooth_scroll;
@@ -14,6 +14,7 @@ use lemon_storage::Store;
 use lemon_theme::tokens::{
     AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius,
 };
+use lemon_video::StreamQuality;
 
 /// Which family of themes shows: one the user picked, or whichever the
 /// desktop prefers. Saves as the same `"light"` and `"dark"` as before.
@@ -367,8 +368,8 @@ mod tests {
         use super::LastChat;
         use crate::link_rewrite::{LinkSettings, Replacement};
         use crate::voice::{AudioSettings, DeviceSettings};
-        use crate::voice::{Encoder, FrameRate, Resolution, StreamQuality};
         use lemon_theme::tokens::{AvatarShape, CustomPalette, CustomTheme, DarkTheme, LightTheme};
+        use lemon_video::{Encoder, FrameRate, Resolution, StreamQuality};
 
         let settings = Settings {
             theme: ThemeChoice::Light,

@@ -146,12 +146,13 @@ fn decode(jpeg: &[u8]) -> Option<RenderImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice::{frame_pixels, preview_image};
 
     #[test]
     fn decodes_an_uploaded_preview_as_bgra() {
-        let frame = frame_pixels::tests::frame(320, 200, [220, 30, 30]);
-        let jpeg = preview_image::encode(&frame).expect("jpeg");
+        let red = image::RgbImage::from_pixel(320, 200, image::Rgb([220, 30, 30]));
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        red.write_to(&mut jpeg, ImageFormat::Jpeg).expect("jpeg");
+        let jpeg = jpeg.into_inner();
         let image = decode(&jpeg).expect("decodes");
         let size = image.size(0);
         assert_eq!((size.width.0, size.height.0), (320, 200));

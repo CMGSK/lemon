@@ -19,16 +19,16 @@ use super::muted_voice::MutedVoice;
 use super::opus::{OpusDecoder, OpusEncoder};
 use super::playback::{self, StreamAudio};
 use super::rtc::room::{LiveKitRoom, PublishedTrack, RemotePublication, RoomEvent};
-use super::screen_capture::PreviewFrames;
 use super::screenshare::{LiveStream, Screenshare, parse_identity};
 use super::share::{Share, ShareId};
-use super::share_settings::ShareSettings;
 use super::speaking::Speaking;
 use super::stats::StreamStats;
 use super::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource};
 use super::viewers::{StreamViewer, Viewers};
 use crate::voice::AudioSettings;
 use fluxer_client::VoiceServer;
+use lemon_video::PreviewFrames;
+use lemon_video::ShareSettings;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]

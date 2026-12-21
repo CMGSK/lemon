@@ -15,6 +15,7 @@ lemon-state = { path = "crates/lemon-state" }
 lemon-storage = { path = "crates/lemon-storage" }
 lemon-components = { path = "crates/lemon-components" }
 lemon-theme = { path = "crates/lemon-theme" }
+lemon-video = { path = "crates/lemon-video" }
 
 # gpui-fast: retained rendering, and native window composition for stream video.
 gpui-kit = { version = "1.0.0", default-features = false }
@@ -104,6 +105,7 @@ lemon-state.workspace = true
 lemon-storage.workspace = true
 lemon-components.workspace = true
 lemon-theme.workspace = true
+lemon-video.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler"] }
 reqwest = { workspace = true, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess.workspace = true
@@ -148,11 +150,10 @@ resvg.workspace = true
 libc.workspace = true
 clipboard-rs = { workspace = true, features = ["wayland"] }
 pipewire.workspace = true
-ashpd = { workspace = true, features = ["async-io", "file_chooser", "screencast"] }
+ashpd = { workspace = true, features = ["async-io", "file_chooser"] }
 wgpu = { workspace = true, features = ["std", "vulkan", "gles", "wgsl"] }
 raw-window-handle.workspace = true
 gstreamer.workspace = true
-gstreamer-allocators.workspace = true
 gstreamer-app = { workspace = true, features = ["v1_20"] }
 gstreamer-video.workspace = true
 

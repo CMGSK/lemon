@@ -69,8 +69,8 @@ mod tests {
     use image::GenericImageView as _;
 
     use super::*;
-    use crate::voice::frame_pixels::tests::frame;
-    use crate::voice::screen_capture::{CapturedFrame, FrameData};
+    use crate::frame_pixels::tests::frame;
+    use crate::screen_capture::{CapturedFrame, FrameData};
 
     fn noise(width: u32, height: u32) -> PreviewFrame {
         let mut rng = fastrand::Rng::with_seed(7);

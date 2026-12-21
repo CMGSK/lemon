@@ -12,10 +12,11 @@ use crate::components::settings_overlay::SettingsDoor;
 use crate::components::share_caps::{Caps, DisplayCaps};
 use crate::components::stream_presets;
 use crate::components::stream_quality::Knob;
-use crate::voice::{Sharing, StreamQuality, VoiceCall};
+use crate::voice::{Sharing, VoiceCall};
 use lemon_theme::button;
 use lemon_theme::surface::{Tip as _, raised};
 use lemon_theme::tokens::{Radius, Tokens};
+use lemon_video::StreamQuality;
 
 const WIDTH: f32 = 308.;
 

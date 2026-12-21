@@ -71,7 +71,7 @@ pub(super) fn spawn(
                     }
                 };
                 let payload_slice: &[u8] = plain.as_deref().unwrap_or(&md.data);
-                let keyframe = video::is_keyframe(codec, payload_slice);
+                let keyframe = lemon_video::is_keyframe(codec, payload_slice);
                 if expired || !recovery.admit(now, keyframe) {
                     // Pre-first-keyframe delta frames on stream join aren't real drops.
                     if expired || has_decoded {

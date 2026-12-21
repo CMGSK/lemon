@@ -405,7 +405,7 @@ impl State {
                 format: format.pixels,
                 modifier,
             };
-            let want_gpu = crate::voice::video::will_encode_on_gpu(settings.encoder);
+            let want_gpu = crate::video::will_encode_on_gpu(settings.encoder);
             let Some(frame) = gpu.convert(&image, resolution, want_gpu) else {
                 eprintln!("voice: the GPU could not convert the screen; using the CPU");
                 self.gpu = None;
@@ -585,7 +585,7 @@ mod bench {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::voice::share_settings::Resolution;
+    use crate::share_settings::Resolution;
 
     fn run_capture_sim(
         pixels: &[u8],

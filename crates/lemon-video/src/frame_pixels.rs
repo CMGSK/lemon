@@ -10,8 +10,8 @@ use gstreamer_app as gst_app;
 use gstreamer_video::{self as gst_video, VideoFrameExt as _};
 use image::{RgbImage, RgbaImage};
 
+use super::frame::Colorimetry;
 use super::screen_capture::{CapturedFrame, FrameData, PreviewFrame};
-use super::types::Colorimetry;
 use super::video::same_va_display;
 
 /// Reusable preview pixel converter. Keeps a single hardware `vapostproc`
@@ -406,7 +406,7 @@ pub(super) mod tests {
     use super::*;
 
     /// A frame of one color (BT.601 limited-range NV12).
-    pub(in crate::voice) fn frame(width: u32, height: u32, rgb: [u8; 3]) -> PreviewFrame {
+    pub(crate) fn frame(width: u32, height: u32, rgb: [u8; 3]) -> PreviewFrame {
         let (r, g, b) = (i32::from(rgb[0]), i32::from(rgb[1]), i32::from(rgb[2]));
         let y_val = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(16, 235) as u8;
         let u_val = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;

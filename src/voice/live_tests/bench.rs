@@ -14,9 +14,9 @@ use super::content::ScrollingPage;
 use super::metrics::Sample;
 use super::{Server, Streamer, Viewer};
 use crate::voice::connection::VoiceEvent;
-use crate::voice::share_settings::{Encoder, ShareSettings};
 use crate::voice::stats::VideoStats;
-use crate::voice::types::VideoResolution;
+use lemon_video::VideoResolution;
+use lemon_video::{Encoder, ShareSettings};
 
 const WARM_UP: Duration = Duration::from_secs(2);
 
@@ -37,7 +37,7 @@ fn screen_share_pipeline() {
     };
     let settings = ShareSettings {
         encoder,
-        ..ShareSettings::for_test_instance()
+        ..super::unlimited_share_settings()
     };
     let max_bitrate = settings.bitrate(size.width, size.height);
     let server = Server::start();

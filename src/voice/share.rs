@@ -17,10 +17,11 @@ use super::desktop_audio::DesktopAudio;
 use super::opus::{FRAME_SAMPLES, OpusEncoder};
 use super::rate_controller::RateController;
 use super::rtc::room::{LiveKitRoom, PublishedTrack};
-use super::screen_capture::{CaptureEvent, LocalVideoSource, PreviewFrames, ScreenCapture};
-use super::share_settings::{Resolution, ShareSettings};
-use super::types::{TrackSource, VideoResolution};
-use super::video::VideoEncoder;
+use super::types::TrackSource;
+use lemon_video::VideoEncoder;
+use lemon_video::VideoResolution;
+use lemon_video::{CaptureEvent, LocalVideoSource, PreviewFrames, ScreenCapture};
+use lemon_video::{Resolution, ShareSettings};
 
 mod audio_worker;
 mod video_worker;

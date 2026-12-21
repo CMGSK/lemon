@@ -18,7 +18,6 @@ use super::preview_uploader::PreviewUploader;
 use super::screenshare::LiveStream;
 use super::self_view::SelfView;
 use super::share::ShareId;
-use super::share_settings::ShareSettings;
 use super::stats::StreamStats;
 use super::stream_previews::StreamPreviews;
 use super::switches::VoiceSwitches;
@@ -28,6 +27,7 @@ use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
 use fluxer_client::{Gateway, Session, VoiceServer, VoiceSession};
 use fluxer_model::{CallLimits, ChannelId, GuildId, StreamKey};
+use lemon_video::ShareSettings;
 
 pub struct VoiceCall {
     guild: GuildId,

@@ -6,9 +6,9 @@ use gpui_kit::*;
 
 use crate::components::share_caps::Caps;
 use crate::settings::AppSettings;
-use crate::voice::{FrameRate, Resolution, StreamQuality};
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::{Radius, Tokens};
+use lemon_video::{FrameRate, Resolution, StreamQuality};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
@@ -121,7 +121,7 @@ pub fn pills(shown: StreamQuality, caps: Caps, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
     use super::Preset;
-    use crate::voice::{FrameRate, Resolution, StreamQuality};
+    use lemon_video::{FrameRate, Resolution, StreamQuality};
 
     #[test]
     fn a_preset_is_found_from_the_quality_it_sets() {

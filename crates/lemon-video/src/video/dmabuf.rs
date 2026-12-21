@@ -1,7 +1,7 @@
 //! Validate per-plane layout before exporting descriptors from a decoded sample.
 use std::time::{Duration, Instant};
 
-use crate::voice::types::{DmaBufFrame, DmaBufPlane};
+use crate::frame::{DmaBufFrame, DmaBufPlane};
 use gstreamer as gst;
 use gstreamer_allocators as gst_alloc;
 use gstreamer_video as gst_video;
@@ -10,7 +10,7 @@ impl DmaBufFrame {
     /// VA-API can return a recycled surface before decoding has overwritten
     /// its previous contents. Vulkan imports don't wait on implicit DMA-BUF
     /// fences. POLLIN signals that the producer has finished writing.
-    pub(in crate::voice) fn wait_readable(&self, timeout: Duration) -> bool {
+    pub fn wait_readable(&self, timeout: Duration) -> bool {
         let start = Instant::now();
         let [y, uv] = &self.planes;
         let ready = |fd| {

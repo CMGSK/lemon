@@ -1,0 +1,32 @@
+[package]
+name = "lemon-video"
+description = "Screen capture, video encoding and decoding, and the frames between them."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+fluxer-model.workspace = true
+futures.workspace = true
+image = { workspace = true, features = ["jpeg"] }
+serde = { workspace = true, features = ["derive"] }
+str0m.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { workspace = true, features = ["async-io", "screencast"] }
+gstreamer.workspace = true
+gstreamer-allocators.workspace = true
+gstreamer-app = { workspace = true, features = ["v1_20"] }
+gstreamer-video.workspace = true
+libc.workspace = true
+pipewire.workspace = true
+
+[dev-dependencies]
+fastrand.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

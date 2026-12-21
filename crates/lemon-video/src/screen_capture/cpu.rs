@@ -4,7 +4,7 @@
 use bytes::Bytes;
 use gstreamer as gst;
 
-use crate::voice::share_settings::Resolution;
+use crate::share_settings::Resolution;
 
 /// 32-bit RGB pixel formats supported by the screen capturer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

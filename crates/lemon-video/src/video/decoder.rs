@@ -13,7 +13,7 @@ use str0m::format::Codec;
 
 use super::dmabuf::{extract_dmabuf_frame, parse_drm_modifier};
 use super::keyframe::is_vp9_keyframe;
-use crate::voice::types::{ColorMatrix, Colorimetry, DmaBufFrame};
+use crate::frame::{ColorMatrix, Colorimetry, DmaBufFrame};
 
 /// A decoded frame held directly in GPU video memory as zero-copy NV12 DMA-BUF
 /// planes (with its `gst::Sample` keeping the fds alive), or in system memory NV12.

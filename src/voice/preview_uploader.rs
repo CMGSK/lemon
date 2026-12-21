@@ -8,11 +8,11 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-use super::preview_image;
 use super::preview_schedule::Schedule;
-use super::screen_capture::PreviewFrames;
 use fluxer_client::Session;
 use fluxer_model::{ChannelId, StreamKey};
+use lemon_video::PreviewFrames;
+use lemon_video::preview_image;
 
 const REFRESH: Duration = Duration::from_secs(60);
 const JITTER: Duration = Duration::from_secs(10);

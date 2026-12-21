@@ -4825,7 +4825,6 @@ dependencies = [
  "futures",
  "gpui-kit",
  "gstreamer",
- "gstreamer-allocators",
  "gstreamer-app",
  "gstreamer-video",
  "hashlink",
@@ -4835,6 +4834,7 @@ dependencies = [
  "lemon-state",
  "lemon-storage",
  "lemon-theme",
+ "lemon-video",
  "libc",
  "livekit-protocol",
  "mime_guess",
@@ -4919,6 +4919,28 @@ dependencies = [
  "serde",
  "serde_json",
  "swash",
+]
+
+[[package]]
+name = "lemon-video"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ashpd 0.13.13",
+ "bytes",
+ "fastrand",
+ "fluxer-model",
+ "futures",
+ "gstreamer",
+ "gstreamer-allocators",
+ "gstreamer-app",
+ "gstreamer-video",
+ "image",
+ "libc",
+ "pipewire",
+ "serde",
+ "str0m",
+ "tokio",
 ]
 
 [[package]]

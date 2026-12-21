@@ -6,8 +6,8 @@ use std::time::Duration;
 use gpui_kit::{AppContext as _, Context, RenderImage, Task};
 use tokio::sync::Notify;
 
-use super::frame_pixels::PreviewConverter;
-use super::screen_capture::{PreviewFrame, PreviewFrames};
+use lemon_video::PreviewConverter;
+use lemon_video::{PreviewFrame, PreviewFrames};
 
 /// A tile is small, so this is plenty sharp.
 const MAX_SIDE: u32 = 960;

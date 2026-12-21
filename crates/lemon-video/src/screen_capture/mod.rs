@@ -23,7 +23,7 @@ pub(crate) use cpu::{CpuConverter, PixelFormat, RgbImage};
 pub(crate) use gpu::debug_probe as gpu_debug_probe;
 pub use publisher::LocalVideoSource;
 
-use crate::voice::share_settings::{Resolution, ShareSettings};
+use crate::share_settings::{Resolution, ShareSettings};
 use publisher::Publisher;
 
 pub use preview_frames::{PreviewFrame, PreviewFrames};

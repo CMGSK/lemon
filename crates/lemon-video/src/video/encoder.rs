@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::voice::screen_capture::{CapturedFrame, FrameData};
-use crate::voice::share_settings::Encoder;
+use crate::screen_capture::{CapturedFrame, FrameData};
+use crate::share_settings::Encoder;
 use anyhow::{Context, Result, anyhow};
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -33,10 +33,8 @@ fn cpb_kbits(bitrate_kbps: u32) -> u32 {
 /// The encoder reports whether the packet can restart a broken prediction chain.
 pub struct EncodedVideoPacket {
     pub data: Arc<[u8]>,
-    #[cfg(test)]
     pub pts_ns: u64,
     pub is_keyframe: bool,
-    #[cfg(test)]
     pub encode_time: Duration,
 }
 
@@ -100,7 +98,6 @@ pub struct VideoEncoder {
 }
 
 impl VideoEncoder {
-    #[cfg(test)]
     pub fn new(
         setting: Encoder,
         width: u32,
@@ -461,7 +458,7 @@ impl VideoEncoder {
         match &frame.data {
             FrameData::Gpu { sample, va_context } => {
                 if !self.backend.is_vaapi() {
-                    let bytes = crate::voice::frame_pixels::packed_nv12(frame)
+                    let bytes = crate::frame_pixels::packed_nv12(frame)
                         .context("could not map VA frame for software encoding")?;
                     self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
                     self.ensure_caps(&self.cpu_caps);
@@ -501,7 +498,7 @@ impl VideoEncoder {
         }
     }
 
-    #[cfg(test)]
+    /// Encodes one frame of packed NV12 at the encoder's size.
     pub fn encode_nv12(&self, nv12_bytes: &[u8]) -> Result<EncodedVideoPacket> {
         self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
         self.ensure_caps(&self.cpu_caps);
@@ -530,7 +527,6 @@ impl VideoEncoder {
             .map_err(|e| anyhow!("appsrc push_buffer: {e:?}"))?;
 
         let sample = self.pull(started + Duration::from_secs(2))?;
-        #[cfg(test)]
         let encode_time = started.elapsed();
 
         let out_buf = sample
@@ -540,10 +536,8 @@ impl VideoEncoder {
 
         Ok(EncodedVideoPacket {
             data: Arc::from(map.as_slice()),
-            #[cfg(test)]
             pts_ns: out_buf.pts().map_or(pts_ns, gst::ClockTime::nseconds),
             is_keyframe: !out_buf.flags().contains(gst::BufferFlags::DELTA_UNIT),
-            #[cfg(test)]
             encode_time,
         })
     }

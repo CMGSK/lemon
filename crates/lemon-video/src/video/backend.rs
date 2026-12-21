@@ -1,7 +1,7 @@
 //! Choose the encoder once for both capture planning and pipeline creation.
 use std::sync::OnceLock;
 
-use crate::voice::share_settings::Encoder;
+use crate::share_settings::Encoder;
 use gstreamer as gst;
 use str0m::format::Codec;
 
@@ -49,10 +49,7 @@ pub(super) fn nv_encoder_factory(codec: Codec) -> Option<&'static str> {
 pub fn will_encode_on_gpu(setting: Encoder) -> bool {
     Backend::select(setting).is_vaapi()
 }
-pub(in crate::voice) fn same_va_display(
-    a: Option<&gst::Context>,
-    b: Option<&gst::Context>,
-) -> bool {
+pub(crate) fn same_va_display(a: Option<&gst::Context>, b: Option<&gst::Context>) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return false;
     };
