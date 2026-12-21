@@ -46,10 +46,10 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 
 ## D4: headless client → `fluxer-client`
 
-1. Move `api/client.rs` and `api/gateway.rs` into `crates/fluxer-client`. Move the gateway benchmark's SQLite and voice parts to the crates that own them.
-2. Make the event and command channels bounded, and coalesce Focus and member subscriptions.
-3. Add a batching consumer in `main_view`. It drains every event that is ready and applies them in one `update`.
-4. Write tests against a local `tokio-tungstenite` server with paused time. They cover hello and heartbeat, missed heartbeat acks, resume with seq, reconnect backoff, fatal and session close codes, malformed dispatches, duplicate events, and backpressure when the consumer stalls.
+1. Move `api/client.rs` and `api/gateway.rs` into `crates/fluxer-client`. Move the gateway benchmark's SQLite and voice parts to the crates that own them. Done. The gateway also split into handle, connection, inbound, outbound and wanted modules.
+2. Make the event and command channels bounded, and coalesce Focus and member subscriptions. Done. Events use a channel of 256 with backpressure on the socket. Commands became a `watch` of the wanted state, so focus, member lists, voice joins and flags, and member searches all coalesce.
+3. Add a batching consumer in `main_view`. It drains every event that is ready and applies them in one `update`. Measured and not done: GPUI overhead is about 0.13 µs per update, and frames are not affected. D5 revisits it with renders per event in the real views.
+4. Write tests against a local `tokio-tungstenite` server with paused time. They cover hello and heartbeat, missed heartbeat acks, resume with seq, reconnect backoff, fatal and session close codes, malformed dispatches, duplicate events, and backpressure when the consumer stalls. Done, over an in-memory duplex instead of loopback TCP, which made paused time flaky. Duplicate events are left to D5: the gateway forwards what the server sends, and the reducers decide what a duplicate means. The READY fixture deferred from D2 is in `crates/fluxer-client/tests/fixtures/`.
 
 ## D5: application state → `lemon-state`
 
@@ -89,7 +89,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 | D1 | done | `build: D1 workspace foundation` |
 | D2 | done | `refactor: move wire models into fluxer-model`, `refactor: snowflake ids and permission bitflags` |
 | D3 | done | `fix: cancel superseded requests`, `perf: O(1) eviction in the image memory cache`, `refactor: move the image client out of runtime.rs`, `refactor: the gateway runs on a runtime handle`, `fix: cancel the remaining superseded Tokio reads` |
-| D4 | pending | |
+| D4 | done | `refactor: move the API and gateway client into crates/fluxer-client`, `refactor: split the gateway into handle, connection, inbound and outbound modules`, `test: characterize the gateway connection against an in-memory server`, `fix: the gateway bounds its events and collapses stale commands`, `test: a sanitized READY snapshot reaches the app and its session resumes` |
 | D5 | pending | |
 | D6 | pending | |
 | D7 | pending | |

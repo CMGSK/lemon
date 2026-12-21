@@ -59,9 +59,9 @@ Each finding was checked against the code. The ✔ mark means the preliminary re
 
 ### Gateway (`src/api/gateway.rs`)
 
-- ✔ **Unbounded queues.** Events and commands both use `futures::channel::mpsc::unbounded` (`gateway.rs:142-143`). If the UI stalls, events pile up without limit.
-- **No batching on the consumer.** `main_view.rs:313-323` takes events one at a time and runs a full `this.update(...)` for each, so every event can notify and re-render. A READY or a burst of presence updates becomes hundreds of separate entity updates.
-- Reconnects use backoff from 1 to 30 s. Fatal and session close codes are classified (`FATAL_CLOSES`, `SESSION_CLOSES`). Resume uses `seq`. Malformed dispatches are logged with `eprintln!` and skipped. None of this has a headless test against a local WebSocket server.
+- ✔ **Unbounded queues.** Events and commands both use `futures::channel::mpsc::unbounded` (`gateway.rs:142-143`). If the UI stalls, events pile up without limit. Resolved in D4: events go through a channel of 256 with backpressure on the socket, and commands collapse into the latest wanted state.
+- **No batching on the consumer.** `main_view.rs:313-323` takes events one at a time and runs a full `this.update(...)` for each, so every event can notify and re-render. A READY or a burst of presence updates becomes hundreds of separate entity updates. Measured in D4 with a proxy and not changed: an update costs about 0.13 µs of GPUI overhead, and GPUI redraws once per frame however many updates notified. See [benchmarks](benchmarks.md).
+- Reconnects use backoff from 1 to 30 s. Fatal and session close codes are classified (`FATAL_CLOSES`, `SESSION_CLOSES`). Resume uses `seq`. Malformed dispatches are logged with `eprintln!` and skipped. None of this has a headless test against a local WebSocket server. Resolved in D4: 13 tests drive the connection against an in-memory WebSocket server with paused time.
 
 ### Models (`src/api/models.rs`)
 

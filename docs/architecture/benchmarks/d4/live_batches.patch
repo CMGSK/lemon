@@ -1,0 +1,194 @@
+diff --git a/src/runtime.rs b/src/runtime.rs
+index 06ed953..b240a35 100644
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -1,6 +1,7 @@
+ use std::sync::LazyLock;
+ 
+ use gpui_kit::{Context, Task, Window};
++use tokio::sync::mpsc;
+ use tokio::task::JoinError;
+ use tokio_util::task::AbortOnDropHandle;
+ 
+@@ -57,6 +58,49 @@ where
+     apply_when_done(window, cx, RUNTIME.spawn(request), apply)
+ }
+ 
++/// Most events [`apply_live`] applies in one entity update.
++const LIVE_BATCH: usize = 64;
++
++/// Applies each event to the entity, until either the events or the entity end.
++/// Events that arrive together share one update, so a burst wakes observers
++/// once per batch instead of once per event.
++pub fn apply_live<V, E>(
++    cx: &mut Context<V>,
++    events: mpsc::Receiver<E>,
++    apply: impl Fn(&mut V, E, &mut Context<V>) + 'static,
++) -> Task<()>
++where
++    V: 'static,
++    E: 'static,
++{
++    apply_in_batches(cx, events, LIVE_BATCH, apply)
++}
++
++fn apply_in_batches<V, E>(
++    cx: &mut Context<V>,
++    mut events: mpsc::Receiver<E>,
++    limit: usize,
++    apply: impl Fn(&mut V, E, &mut Context<V>) + 'static,
++) -> Task<()>
++where
++    V: 'static,
++    E: 'static,
++{
++    cx.spawn(async move |entity, cx| {
++        let mut batch = Vec::with_capacity(limit);
++        while events.recv_many(&mut batch, limit).await > 0 {
++            let applied = entity.update(cx, |entity, cx| {
++                for event in batch.drain(..) {
++                    apply(entity, event, cx);
++                }
++            });
++            if applied.is_err() {
++                break;
++            }
++        }
++    })
++}
++
+ fn apply_when_done<V, T>(
+     window: &Window,
+     cx: &mut Context<V>,
+@@ -76,12 +120,16 @@ where
+ 
+ #[cfg(test)]
+ mod tests {
++    use std::cell::Cell;
++    use std::rc::Rc;
+     use std::time::Duration;
+ 
+-    use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div};
+-    use tokio::sync::oneshot;
++    use gpui_kit::{
++        AppContext as _, Context, Entity, IntoElement, Render, Task, TestAppContext, Window, div,
++    };
++    use tokio::sync::{mpsc, oneshot};
+ 
+-    use super::{RUNTIME, spawn_mutation, spawn_request};
++    use super::{LIVE_BATCH, RUNTIME, apply_in_batches, spawn_mutation, spawn_request};
+     use fluxer_client as api;
+ 
+     struct Idle;
+@@ -150,4 +198,111 @@ mod tests {
+             .block_on(async { tokio::time::timeout(Duration::from_secs(5), finished).await });
+         assert!(matches!(outcome, Ok(Ok(()))), "the mutation did not finish");
+     }
++
++    #[gpui_kit::test]
++    fn a_burst_of_events_arrives_in_order_and_wakes_observers_once(cx: &mut TestAppContext) {
++        let (sender, events) = mpsc::channel(16);
++        for event in 0..10 {
++            sender.try_send(event).expect("the channel has room");
++        }
++        let feed = feed(cx, events, LIVE_BATCH);
++        let wakes = observe(cx, &feed);
++        cx.run_until_parked();
++        assert_eq!(
++            feed.read_with(cx, |feed, _| feed.seen.clone()),
++            (0..10).collect::<Vec<_>>()
++        );
++        assert_eq!(wakes.get(), 1);
++    }
++
++    #[gpui_kit::test]
++    fn dropping_the_entity_stops_taking_events(cx: &mut TestAppContext) {
++        let (sender, events) = mpsc::channel(1);
++        let feed = feed(cx, events, LIVE_BATCH);
++        cx.run_until_parked();
++        assert!(!sender.is_closed());
++        cx.update(|_| drop(feed));
++        cx.run_until_parked();
++        assert!(sender.is_closed());
++    }
++
++    pub(super) struct Feed {
++        pub(super) seen: Vec<u32>,
++        _live: Task<()>,
++    }
++
++    pub(super) fn feed(
++        cx: &mut TestAppContext,
++        events: mpsc::Receiver<u32>,
++        limit: usize,
++    ) -> Entity<Feed> {
++        cx.new(|cx| Feed {
++            seen: Vec::new(),
++            _live: apply_in_batches(cx, events, limit, |feed: &mut Feed, event, cx| {
++                feed.seen.push(event);
++                cx.notify();
++            }),
++        })
++    }
++
++    /// Counts how often observers of `feed` run.
++    pub(super) fn observe(cx: &mut TestAppContext, feed: &Entity<Feed>) -> Rc<Cell<usize>> {
++        let wakes = Rc::new(Cell::new(0));
++        let counted = wakes.clone();
++        let subscription =
++            cx.update(|cx| cx.observe(feed, move |_, _| counted.set(counted.get() + 1)));
++        subscription.detach();
++        wakes
++    }
++}
++
++#[cfg(test)]
++mod bench {
++    use std::time::Instant;
++
++    use gpui_kit::TestAppContext;
++    use tokio::sync::mpsc;
++
++    use super::tests::{feed, observe};
++
++    const EVENTS: u32 = 20_000;
++
++    /// A proxy for the live event loop: each event pushes to a vec and
++    /// notifies one counting observer. Real events and observers do more work,
++    /// so this bounds what batching saves per update, not what the app saves.
++    /// `cargo test --release live_batches -- --ignored --nocapture`
++    #[gpui_kit::test]
++    #[ignore = "benchmark"]
++    fn live_batches(cx: &mut TestAppContext) {
++        let mut results = serde_json::Map::new();
++        for limit in [1, 16, 64, 256] {
++            let mut runs = Vec::new();
++            let mut wakes = 0;
++            for _ in 0..7 {
++                let (sender, events) = mpsc::channel(EVENTS as usize);
++                for event in 0..EVENTS {
++                    sender.try_send(event).expect("the channel has room");
++                }
++                drop(sender);
++                let feed = feed(cx, events, limit);
++                let woke = observe(cx, &feed);
++                let start = Instant::now();
++                cx.run_until_parked();
++                runs.push(start.elapsed().as_secs_f64() * 1e3);
++                assert_eq!(
++                    feed.read_with(cx, |feed, _| feed.seen.len()),
++                    EVENTS as usize
++                );
++                wakes = woke.get();
++                cx.update(|_| drop(feed));
++            }
++            runs.sort_by(f64::total_cmp);
++            results.insert(
++                format!("live_batch_{limit}_ms"),
++                runs[runs.len() / 2].into(),
++            );
++            results.insert(format!("live_batch_{limit}_wakes"), wakes.into());
++        }
++        println!("BENCH {}", serde_json::Value::Object(results));
++    }
+ }

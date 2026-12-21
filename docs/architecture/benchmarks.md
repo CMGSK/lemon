@@ -144,11 +144,40 @@ Puts 16 384 distinct 1 KiB items into the 4 MiB cache, so 4 096 stay resident an
 
 The put cost was the full scan for the oldest entry, about 4 µs for each evicting put at 4 096 entries, all of it under the lock. Now eviction pops the front of the list. The faster hit is inferred, not profiled: the old map hashed with SipHash, while `hashlink` uses hashbrown's default hasher, and moving an entry to the back is a pointer swap. With 16 KiB avatars only 256 entries fit, so the old scan cost about 16 times less there. This worst case is real for emoji, which are small.
 
+### Gateway, WebRTC, SQLite after the client move (D4)
+
+`bench/gateway_webrtc.sh`, medians of 5. Before is `6a9014b`, the last commit with the client in the binary. After is `1ba5713`, with the client in `crates/fluxer-client` and each benchmark beside the code it measures. Raw runs: [`benchmarks/d4/`](benchmarks/d4/).
+
+| Field | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `ready_10_ms` | 7.665 | 7.584 | −1.1 % |
+| `ignored_10k_ms` | 2.699 | 2.640 | −2.2 % |
+| `messages_5k_ms` | 3.859 | 3.848 | −0.3 % |
+| `e2ee_h264_1k_ms` | 32.637 | 32.572 | −0.2 % |
+| `e2ee_av1_1k_ms` | 12.320 | 12.275 | −0.4 % |
+| `track_sid_1m_ms` | 2.625 | 2.921 | +11.3 % |
+| `sqlite_50_ms` | 1.789 | 1.820 | +1.7 % |
+
+The move changed no measured code. `track_sid_1m_ms` ranged from 2.410 to 3.074 ms before and from 2.870 to 3.258 ms after, and `voice::types` did not change, so the shift is inferred to come from the benchmark now running in its own test binary, not from the code. The script now runs the benchmarks one at a time: run in parallel, `sqlite_50_ms` read 2.147 ms against 1.712 ms serially.
+
+The bounded event channel (`5a0cf6d`) needs no rerun. These benchmarks parse payloads directly and never touch the channel.
+
+### Batched live events: proxy (D4, rejected)
+
+The plan had `main_view` apply every ready gateway event in one entity update instead of one update per event. A proxy measured what that saves: 20 000 buffered events, each pushing to a vec and notifying one counting observer, run through a GPUI test app. Medians of 7, release build. Raw run and the benchmark as a patch on `5a0cf6d`: [`benchmarks/d4/live_batches.*`](benchmarks/d4/).
+
+| Events per update | 1 | 16 | 64 | 256 |
+| --- | ---: | ---: | ---: | ---: |
+| Time for 20 000 events, ms | 2.958 | 0.501 | 0.381 | 0.352 |
+| Observer runs | 20 000 | 1 250 | 313 | 79 |
+
+An update costs about 0.13 µs of GPUI overhead, so batching would save about 2.6 ms per 20 000 events, plus whatever the observers do. The two observers in `main_view`, `sync_emote_menu` and the friends observer, recompute one permission flag and notify. Observers in other views were not measured. Frames do not improve either: with events already buffered, both loops run the whole burst without yielding, and GPUI redraws once per frame however many updates notified. The change was not made. D5 measures renders per event in the real views and revisits this if they are expensive.
+
 ## Gaps
 
 These measurements are still missing. Each will be filled in by the milestone that owns the code:
 
-- idle and steady-state RSS of the real app, and task counts (D3, D4)
-- gateway event throughput into the UI, end to end with batching (D4)
+- idle and steady-state RSS of the real app, and task counts (D5, since it needs the app running and D4 stayed headless)
+- gateway event throughput into the real views, end to end (D5, which measures renders per event)
 - channel switching and scrolling frame times (D5, D7)
 - `heaptrack` and `perf` are not in the dev shell. Allocation profiling will use `dhat` behind a dev feature when a milestone needs it.
