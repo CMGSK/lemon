@@ -75,12 +75,12 @@ struct Run {
     frames: Vec<(u32, u32, usize)>,
 }
 
-/// Plays until `done` holds for the states so far, or `limit` passes.
+/// Plays until `done` holds for the run so far, or `limit` passes.
 async fn play(
     mut player: Player,
     mut signals: UnboundedReceiver<Signal>,
     limit: Duration,
-    done: impl Fn(&[PlayerState]) -> bool,
+    done: impl Fn(&Run) -> bool,
 ) -> Run {
     let mut run = Run {
         states: Vec::new(),
@@ -88,7 +88,7 @@ async fn play(
     };
     player.handle(Event::Play);
     let deadline = Instant::now() + limit;
-    while !done(&run.states) {
+    while !done(&run) {
         let left = deadline.saturating_duration_since(Instant::now());
         let Ok(Some(signal)) = tokio::time::timeout(left, signals.next()).await else {
             break;
@@ -132,8 +132,8 @@ async fn a_watched_clip_plays_to_its_end_in_bgra_frames() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (player, signals) = open(clip(dir.path()), Playback::Watch);
 
-    let run = play(player, signals, Duration::from_secs(10), |states| {
-        states.last() == Some(&PlayerState::Ended)
+    let run = play(player, signals, Duration::from_secs(10), |run| {
+        run.states.last() == Some(&PlayerState::Ended)
     })
     .await;
 
@@ -164,7 +164,10 @@ async fn a_looping_clip_keeps_playing_past_its_end() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (player, signals) = open(clip(dir.path()), Playback::Loop);
 
-    let run = play(player, signals, Duration::from_millis(2500), |_| false).await;
+    let run = play(player, signals, Duration::from_secs(10), |run| {
+        run.frames.len() > 40
+    })
+    .await;
 
     assert!(
         matches!(run.states.last(), Some(PlayerState::Playing(_))),
@@ -302,8 +305,8 @@ async fn odd_dimensions_scale_and_convert_cleanly() {
         audio: AudioOut::Discard,
     };
     let (player, signals) = Player::new(clip(dir.path()), options, Sound::default());
-    let run = play(player, signals, Duration::from_secs(10), |states| {
-        states.last() == Some(&PlayerState::Ended)
+    let run = play(player, signals, Duration::from_secs(10), |run| {
+        run.states.last() == Some(&PlayerState::Ended)
     })
     .await;
     let pixels = (odd.0 * odd.1 * 4) as usize;
@@ -343,9 +346,9 @@ async fn a_transparent_webm_plays_instead_of_failing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (player, signals) = open(transparent_clip(dir.path()), Playback::Watch);
 
-    let run = play(player, signals, Duration::from_secs(10), |states| {
+    let run = play(player, signals, Duration::from_secs(10), |run| {
         matches!(
-            states.last(),
+            run.states.last(),
             Some(PlayerState::Ended | PlayerState::Failed(_))
         )
     })
