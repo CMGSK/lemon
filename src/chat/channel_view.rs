@@ -19,6 +19,7 @@ use super::image_preview::ImagePreview;
 use super::mention_completion::{MentionCompletion, MentionContext};
 use super::mention_query::MAX_MEMBERS;
 use super::message_row::MessageRow;
+use super::reaction_toggles::{ReactionToggles, settle};
 use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Row, Timeline, day_label};
@@ -31,7 +32,8 @@ use crate::prefetch;
 use crate::runtime::{RUNTIME, spawn_mutation, spawn_request};
 use fluxer_client::{self as api, MessageEvent, MessagePage, Session};
 use fluxer_model::{
-    AttachmentLimits, ChannelId, ChannelKind, Message, MessageId, Permissions, ReactionEmoji,
+    AttachmentLimits, ChannelId, ChannelKind, Message, MessageId, Permissions, ReactionChange,
+    ReactionEmoji,
 };
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_state::Nonce;
@@ -79,6 +81,7 @@ pub struct ChannelView {
     animated_rows: RefCell<HashMap<RowKey, Entity<AnimatedMessageRow>>>,
     /// Rows arriving, settling after a send, or showing why one failed.
     row_motions: RowMotions<RowKey>,
+    reaction_toggles: ReactionToggles,
     /// The message just jumped to, until the timer clears it.
     jumped: Option<(fluxer_model::MessageId, Task<()>)>,
     /// The messages around one being jumped to that isn't loaded.
@@ -414,6 +417,7 @@ impl ChannelView {
             live_during_fetch: false,
             animated_rows: RefCell::new(HashMap::new()),
             row_motions: RowMotions::default(),
+            reaction_toggles: ReactionToggles::default(),
             jumped: None,
             _fetching_jump: None,
             permissions: None,
@@ -749,28 +753,41 @@ impl ChannelView {
         if mine && emoji.id.is_none() {
             recents::remember(&emoji.name, cx);
         }
-        let (session, channel, id) = (self.session.clone(), self.channel, *message);
-        let sent = emoji.clone();
+        self.send_reaction(*message, emoji, mine, window, cx);
+    }
+
+    fn send_reaction(
+        &mut self,
+        message: MessageId,
+        emoji: ReactionEmoji,
+        mine: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(latest) = self.reaction_toggles.want(&message, &emoji, mine) else {
+            return;
+        };
+        let (session, channel) = (self.session.clone(), self.channel);
         spawn_mutation(
             window,
             cx,
-            async move {
-                if mine {
-                    session.add_reaction(&channel, &id, &sent).await
-                } else {
-                    session.remove_reaction(&channel, &id, &sent).await
+            settle(session, channel, message, emoji.clone(), !mine, latest),
+            move |this, result, window, cx| {
+                let wanted = this.reaction_toggles.finish(&message, &emoji);
+                let (Ok(settled), Some(wanted)) = (result, wanted) else {
+                    return;
+                };
+                if settled.on == wanted {
+                    return;
                 }
-            },
-            {
-                let message = *message;
-                move |this, result, _, cx| {
-                    if result.is_err()
-                        && let Some(change) = this
-                            .timeline
-                            .react(&message, |reactions| reactions.set_mine(&emoji, !mine))
-                    {
-                        this.apply_change(change, cx);
-                    }
+                if !settled.refused {
+                    // Clicked again just as the last request landed.
+                    this.send_reaction(message, emoji, wanted, window, cx);
+                } else if let Some(change) = this
+                    .timeline
+                    .react(&message, |reactions| reactions.set_mine(&emoji, settled.on))
+                {
+                    this.apply_change(change, cx);
                 }
             },
         )
@@ -886,10 +903,19 @@ impl ChannelView {
             }
             MessageEvent::Reacted(event) => {
                 let me = self.me.id;
+                let toggles = &self.reaction_toggles;
+                let outrun = |change: &ReactionChange| match change {
+                    ReactionChange::Added { user, emoji }
+                    | ReactionChange::Removed { user, emoji } => {
+                        *user == me && toggles.pending(&event.message_id, emoji)
+                    }
+                    _ => false,
+                };
                 self.timeline.react(&event.message_id, |reactions| {
                     event
                         .changes
                         .into_iter()
+                        .filter(|change| !outrun(change))
                         .map(|change| reactions.apply(change, &me))
                         .fold(false, |changed, this| changed | this)
                 })
@@ -1691,6 +1717,17 @@ mod tests {
                     Delivery::Failed { .. } => "failed",
                 })
                 .collect()
+        }
+
+        /// Whether this account's `emoji` shows on `message`.
+        pub(in crate::chat) fn reacted_for_test(
+            &self,
+            message: &fluxer_model::MessageId,
+            emoji: &fluxer_model::ReactionEmoji,
+        ) -> bool {
+            self.timeline
+                .reactions(message)
+                .is_some_and(|reactions| reactions.mine(emoji))
         }
 
         pub(in crate::chat) fn retry_for_test(&mut self, index: usize, cx: &mut Context<Self>) {

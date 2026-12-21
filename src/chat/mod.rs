@@ -43,6 +43,7 @@ mod play_button;
 mod quote_continue;
 pub(crate) mod react_actions;
 pub(crate) mod reaction_bar;
+mod reaction_toggles;
 mod reactions;
 mod row_motion;
 mod scrub_track;

@@ -30,6 +30,7 @@ pub(super) struct Fixture {
     pub(super) window: AnyWindowHandle,
     pub(super) main: Entity<MainView>,
     pub(super) posts: mpsc::UnboundedReceiver<Post>,
+    pub(super) reactions: mpsc::UnboundedReceiver<Reacting>,
     pub(super) history: History,
     pub(super) guilds: Guilds,
 }
@@ -37,13 +38,14 @@ pub(super) struct Fixture {
 /// Runs `scenario` in a fresh app, failing it after ten seconds.
 pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Result<()> + 'static) {
     let (sender, posts) = mpsc::unbounded_channel();
+    let (reacting, reactions) = mpsc::unbounded_channel();
     let history = History::default();
     let guilds = Guilds::default();
     let served = (history.clone(), guilds.clone());
     let (auth, server) = RUNTIME.block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        let server = RUNTIME.spawn(serve(listener, origin.clone(), sender, served));
+        let server = RUNTIME.spawn(serve(listener, origin.clone(), (sender, reacting), served));
         let auth = Client::connect(&origin)
             .await
             .unwrap()
@@ -72,6 +74,7 @@ pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Res
                     window,
                     main,
                     posts,
+                    reactions,
                     history,
                     guilds,
                 };
@@ -138,6 +141,22 @@ pub(super) async fn wait_for_deliveries(
     let deliveries = cx.update(|cx| active_chat(main, cx).read(cx).deliveries_for_test());
     assert_eq!(deliveries, expected);
 }
+
+/// This account turning a reaction on (`PUT`) or off (`DELETE`).
+pub(super) struct Reacting {
+    pub(super) method: String,
+    response: oneshot::Sender<u16>,
+}
+
+impl Reacting {
+    pub(super) fn respond(self, status: u16) -> Result<()> {
+        self.response
+            .send(status)
+            .map_err(|_| anyhow::anyhow!("client gave up on its reaction"))
+    }
+}
+
+type Held = (mpsc::UnboundedSender<Post>, mpsc::UnboundedSender<Reacting>);
 
 pub(super) struct Post {
     channel: String,
@@ -222,16 +241,11 @@ impl Guilds {
     }
 }
 
-async fn serve(
-    listener: TcpListener,
-    origin: String,
-    posts: mpsc::UnboundedSender<Post>,
-    state: (History, Guilds),
-) {
+async fn serve(listener: TcpListener, origin: String, held: Held, state: (History, Guilds)) {
     while let Ok((socket, _)) = listener.accept().await {
-        let (origin, posts, state) = (origin.clone(), posts.clone(), state.clone());
+        let (origin, held, state) = (origin.clone(), held.clone(), state.clone());
         RUNTIME.spawn(async move {
-            handle_request(socket, &origin, &posts, &state).await.ok();
+            handle_request(socket, &origin, &held, &state).await.ok();
         });
     }
 }
@@ -239,7 +253,7 @@ async fn serve(
 async fn handle_request(
     socket: TcpStream,
     origin: &str,
-    posts: &mpsc::UnboundedSender<Post>,
+    (posts, reactions): &Held,
     (history, guilds): &(History, Guilds),
 ) -> Result<()> {
     let mut socket = BufReader::new(socket);
@@ -292,6 +306,14 @@ async fn handle_request(
                 history.push(channel, body.clone());
             }
             (status, body)
+        }
+        ("PUT" | "DELETE", route, _) if route.contains("/reactions/") => {
+            let (response, reply) = oneshot::channel();
+            reactions.send(Reacting {
+                method: method.clone(),
+                response,
+            })?;
+            (reply.await?, json!({}))
         }
         _ => (404, json!({})),
     };
