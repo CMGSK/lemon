@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Gateway JSON, WebRTC E2EE, TrackSid, and SQLite WAL benchmarks in release mode.
 # Each lives beside the code it measures; one run merges their BENCH lines into one JSON line.
+# They run one at a time, since concurrent benchmarks slow each other down.
 # `nix develop -c bench/gateway_webrtc.sh [out.jsonl] [repeats]`
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,8 +32,8 @@ digest=$(for target in "${!binaries[@]}"; do sha256sum "${binaries[$target]}"; d
 for ((i = 1; i <= repeats; i++)); do
   line=$(for target in "${!filters[@]}"; do
     # shellcheck disable=SC2086 # the filters are separate arguments
-    "${binaries[$target]}" --ignored --nocapture ${filters[$target]}
-  done | grep '^BENCH ' | cut -c7- | jq -sc 'add')
+    "${binaries[$target]}" --ignored --nocapture --test-threads=1 ${filters[$target]}
+  done | grep -o 'BENCH {.*}' | cut -c7- | jq -sc 'add')
   if [[ $(jq 'length' <<<"$line") != 7 ]]; then
     echo "run $i: failed ($line)" >&2
     exit 1
