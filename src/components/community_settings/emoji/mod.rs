@@ -17,7 +17,7 @@ use gpui_kit::*;
 use crate::api::{EmojiLimits, GuildEmoji, Session, UserId, valid_emoji_name};
 use crate::components::server_emotes::GuildEmotes;
 use crate::components::seven_tv::{self, Emote, Sort};
-use crate::runtime::spawn_request;
+use crate::runtime::{spawn_mutation, spawn_request};
 
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -348,7 +348,7 @@ impl EmojiPage {
         }
         let (session, guild) = (self.session.clone(), self.guild.read(cx).id);
         let max_bytes = self.limits.max_bytes;
-        self.uploading = Some(spawn_request(
+        self.uploading = Some(spawn_mutation(
             window,
             cx,
             async move {
@@ -461,7 +461,7 @@ impl EmojiPage {
             return cx.notify();
         }
         let (session, guild) = (self.session.clone(), self.guild.read(cx).id);
-        self.row_request = Some(spawn_request(
+        self.row_request = Some(spawn_mutation(
             window,
             cx,
             async move { session.rename_guild_emoji(&guild, &id, &name).await },
@@ -478,7 +478,7 @@ impl EmojiPage {
             return;
         }
         let (session, guild, id) = (self.session.clone(), self.guild.read(cx).id, id.clone());
-        self.row_request = Some(spawn_request(
+        self.row_request = Some(spawn_mutation(
             window,
             cx,
             async move { session.delete_guild_emoji(&guild, &id).await },

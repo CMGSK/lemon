@@ -11,7 +11,7 @@ use crate::api::{
 };
 use crate::components::loadable::Loadable;
 use crate::components::presence::Presence;
-use crate::runtime::spawn_request;
+use crate::runtime::{spawn_mutation, spawn_request};
 
 pub(in crate::components) struct Friends {
     session: Session,
@@ -342,7 +342,7 @@ impl Friends {
         let by_name = matches!(action, Action::ByName(..));
         self.notice = None;
         let session = self.session.clone();
-        self.action = Some(spawn_request(
+        self.action = Some(spawn_mutation(
             window,
             cx,
             async move {

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::{App, AsyncApp, Context, Entity, Task, WeakEntity};
+use tokio_util::task::AbortOnDropHandle;
 
 use crate::api::{
     GuildId, GuildRole, OverwriteTarget, PermissionOverwrite, Permissions, RoleId, Session, UserId,
@@ -87,7 +88,8 @@ impl GuildRoles {
         self.request = Some(
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let fetch = async move { session.roles(&guild).await };
-                let result = RUNTIME.spawn(fetch).await;
+                // A seed that replaces this request cancels the fetch too.
+                let result = AbortOnDropHandle::new(RUNTIME.spawn(fetch)).await;
                 this.update(cx, |this, cx| {
                     this.request = None;
                     if let Ok(Ok(roles)) = result {

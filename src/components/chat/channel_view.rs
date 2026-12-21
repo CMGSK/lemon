@@ -36,7 +36,7 @@ use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::prefetch;
-use crate::runtime::{RUNTIME, spawn_request};
+use crate::runtime::{RUNTIME, spawn_mutation, spawn_request};
 
 pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 40;
@@ -725,7 +725,7 @@ impl ChannelView {
         }
         let (session, channel, id) = (self.session.clone(), self.channel, *message);
         let sent = emoji.clone();
-        spawn_request(
+        spawn_mutation(
             window,
             cx,
             async move {

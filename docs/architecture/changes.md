@@ -6,6 +6,7 @@ This file lists every bug fixed and every measured improvement that came out of 
 
 | Milestone | Fix | Evidence |
 | --- | --- | --- |
+| D3 | Dropping the task from `spawn_request` used to leave its Tokio request running. A search replaced on every keystroke, a jump to an older message, a server probe or a view that closed mid-load kept its HTTP request going until it finished, and the result was then thrown away. Reads now stop when their task is dropped. Changes the server must see through (closing a DM, friend actions, emoji upload, rename and delete, reactions) moved to `spawn_mutation`, which keeps the old run-to-completion behaviour on purpose. A guild role fetch replaced by a gateway snapshot now stops too. | `runtime::tests::dropping_a_request_task_cancels_the_request` fails before the fix, `a_mutation_finishes_after_its_task_is_dropped` guards the mutation path |
 
 ## Improvements
 

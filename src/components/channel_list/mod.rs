@@ -35,7 +35,7 @@ use crate::design::motion;
 use crate::design::surface::{Tip as _, plain_button_sized};
 use crate::design::tokens::{Radius, Tokens};
 use crate::prefetch::{self, Pointing};
-use crate::runtime::spawn_request;
+use crate::runtime::spawn_mutation;
 use crate::voice::{CallState, VoiceCall};
 use category_header::CategoryHeader;
 use channel_row::{ChannelRow, ROW_GAP, ROW_HOVER_GROUP};
@@ -399,7 +399,7 @@ impl ChannelList {
             return;
         }
         let (channel, closing) = (*id, *id);
-        let task = spawn_request(
+        let task = spawn_mutation(
             window,
             cx,
             async move { session.close_direct_message(&channel).await },
