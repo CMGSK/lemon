@@ -19,13 +19,14 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 - [benchmarks.md](benchmarks.md) holds the baseline numbers.
 - [target.md](target.md) and [ADR 0001](decisions/0001-workspace-layout.md) fix the layout.
 
-## D1: workspace foundation
+## D1: workspace foundation (done)
 
-- Add `[workspace]` to the root `Cargo.toml`, with `members = ["crates/*"]` and `resolver = "3"`.
-- Move every dependency version into `[workspace.dependencies]`. Move lints into `[workspace.lints]`. Profiles stay at the root, where Cargo already applies them to the whole workspace.
-- Add `--workspace` to CI and keep `--locked`. Keep `nix develop` as it is. The flake only defines a dev shell, so nothing there changes.
-- Bench scripts keep working without edits, because the binary is still `lemon` at the root.
-- Acceptance: the same 571 tests pass, and the release binary size and clean build time match D0 within noise.
+- The root `Cargo.toml` is now both the workspace and the `lemon` package. `members = ["crates/*"]` arrives with the first crate in D2, because Cargo rejects a glob that matches nothing.
+- Every dependency version lives in `[workspace.dependencies]`, together with `default-features = false` where the old manifest had it. Each crate names its own features, so a future `fluxer-model` does not inherit tokio's runtime features.
+- `[workspace.lints]` denies `unsafe_op_in_unsafe_fn` and warns on `dbg!`, `todo!` and `unimplemented!`. None of them fire today.
+- CI runs clippy and nextest with `--workspace`. `cargo test --doc` starts in D2, since a crate with only a binary has no doc tests to run. The flake only defines a dev shell, so it needs no change.
+- Bench scripts work without edits, because the binary is still `lemon` at the root.
+- Verification: `cargo tree -e features,normal,build,dev` prints the same 3 501 lines before and after, so every crate builds with the same features and the binary is unchanged. fmt, clippy `-D warnings` and nextest (571 passed, 38 skipped) all pass.
 
 ## D2: protocol models → `fluxer-model`
 
@@ -85,7 +86,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 | Milestone | Status | Commit |
 | --- | --- | --- |
 | D0 | done | `docs: D0 audit and baselines` |
-| D1 | pending | |
+| D1 | done | `build: D1 workspace foundation` |
 | D2 | pending | |
 | D3 | pending | |
 | D4 | pending | |

@@ -57,7 +57,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
@@ -65,4 +65,4 @@ jobs:
           tool: nextest@0.9.152
 
       - name: Run tests
-        run: cargo nextest run --locked --all-targets
+        run: cargo nextest run --workspace --locked --all-targets
