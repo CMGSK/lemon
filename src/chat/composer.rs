@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Context as _;
@@ -28,7 +29,7 @@ use crate::chat::link_rewrite::rewrite;
 use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
 use fluxer_client::AttachmentUpload;
-use fluxer_model::{AttachmentLimits, MessageId, ReplyTo};
+use fluxer_model::{AttachmentLimits, MessageId, PermissionOverwrite, ReplyTo};
 use lemon_components::text::EmojiText;
 use lemon_theme::controls::button;
 use lemon_theme::surface::{Lit, Tip as _, icon_button_sized, lit};
@@ -54,6 +55,7 @@ pub struct Composer {
     /// The text's length in bytes, to tell typing from deleting.
     typed: usize,
     reply: Option<Replying>,
+    window: AnyWindowHandle,
     _input_events: Subscription,
 }
 
@@ -357,7 +359,30 @@ impl Composer {
             mentions: None,
             typed: 0,
             reply: None,
+            window: window.window_handle(),
             _input_events: input_events,
+        }
+    }
+
+    pub fn set_placeholder(&self, placeholder: String, cx: &mut Context<Self>) {
+        let (input, window) = (self.input.clone(), self.window);
+        // The input wants a window, which live events come without.
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    input.update(cx, |input, cx| {
+                        input.set_placeholder(placeholder, window, cx)
+                    });
+                })
+                .ok();
+        });
+    }
+
+    pub fn set_overwrites(&self, overwrites: Arc<[PermissionOverwrite]>, cx: &mut Context<Self>) {
+        if let Some(mentions) = &self.mentions {
+            mentions.completion.update(cx, |completion, cx| {
+                completion.set_overwrites(overwrites, cx)
+            });
         }
     }
 

@@ -4,9 +4,9 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use fluxer_model::{
-    Channel, ChannelId, ChunkPresence, GuildEmojisUpdate, GuildId, GuildMember, GuildRole,
-    MemberListUpdate, MembersChunk, Message, MessageId, ReactionEvent, Relationship, User, UserId,
-    UserPresence, VoiceState,
+    Channel, ChannelChange, ChannelId, ChunkPresence, GuildEmojisUpdate, GuildId, GuildMember,
+    GuildRole, MemberListUpdate, MembersChunk, Message, MessageId, ReactionEvent, Relationship,
+    User, UserId, UserPresence, VoiceState,
 };
 
 pub enum GatewayEvent {
@@ -19,7 +19,9 @@ pub enum GatewayEvent {
     Message(MessageEvent),
     SocialReady(SocialReady),
     PrivateChannelChanged(Channel),
-    ChannelRemoved(ChannelId),
+    PrivateChannelRemoved(ChannelId),
+    /// A guild's channels changed.
+    GuildChannels(GuildId, ChannelChange),
     RelationshipChanged(Relationship),
     RelationshipRemoved(UserId),
     PresencesChanged(Vec<UserPresence>),
@@ -126,6 +128,43 @@ pub struct SocialReady {
 #[derive(Deserialize)]
 pub(super) struct PresenceBatch {
     pub(super) presences: Vec<UserPresence>,
+}
+
+pub(super) fn channel_changed(channel: Channel) -> GatewayEvent {
+    match channel.guild_id {
+        Some(guild) => GatewayEvent::GuildChannels(guild, ChannelChange::Upserted(vec![channel])),
+        None => GatewayEvent::PrivateChannelChanged(channel),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct RemovedChannel {
+    id: ChannelId,
+    #[serde(default)]
+    guild_id: Option<GuildId>,
+}
+
+impl From<RemovedChannel> for GatewayEvent {
+    fn from(channel: RemovedChannel) -> Self {
+        match channel.guild_id {
+            Some(guild) => Self::GuildChannels(guild, ChannelChange::Removed(channel.id)),
+            None => Self::PrivateChannelRemoved(channel.id),
+        }
+    }
+}
+
+/// Several of a guild's channels changed at once, as in a reorder.
+#[derive(Deserialize)]
+pub(super) struct ChannelBatch {
+    guild_id: GuildId,
+    #[serde(deserialize_with = "lenient_vec")]
+    channels: Vec<Channel>,
+}
+
+impl From<ChannelBatch> for GatewayEvent {
+    fn from(batch: ChannelBatch) -> Self {
+        Self::GuildChannels(batch.guild_id, ChannelChange::Upserted(batch.channels))
+    }
 }
 
 #[derive(Deserialize)]

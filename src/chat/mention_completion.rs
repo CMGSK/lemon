@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Subscription, Task};
@@ -8,7 +9,7 @@ use super::mention_target::MentionTarget;
 use crate::members::guild_roles::ChannelPermissions;
 use crate::members::member_directory::GuildDirectoryUpdated;
 use fluxer_client::MemberSearch;
-use fluxer_model::Permissions;
+use fluxer_model::{PermissionOverwrite, Permissions};
 
 /// Typing pauses this long before the server is asked in the background, so a
 /// burst of keys makes one search (matching Fluxer's 200ms debounce).
@@ -67,6 +68,18 @@ impl MentionCompletion {
             dismissed: false,
             request: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// The channel's permissions changed.
+    pub fn set_overwrites(
+        &mut self,
+        overwrites: Arc<[PermissionOverwrite]>,
+        cx: &mut Context<Self>,
+    ) {
+        self.permissions.overwrites = overwrites;
+        if self.query.is_some() {
+            self.refresh(true, cx);
         }
     }
 

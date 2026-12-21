@@ -12,7 +12,7 @@ mod user;
 mod voice;
 
 pub use guild::{
-    Category, Channel, ChannelKind, ChannelTree, ChunkPresence, Guild, GuildEmoji,
+    Category, Channel, ChannelChange, ChannelKind, ChannelTree, ChunkPresence, Guild, GuildEmoji,
     GuildEmojisUpdate, GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate,
     MemberRange, MembersChunk, OverwriteTarget, PermissionOverwrite, Permissions, attach_presences,
     valid_emoji_name,

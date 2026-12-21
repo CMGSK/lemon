@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::{GuildId, UserId};
 
-pub use channel::{Category, Channel, ChannelKind, ChannelTree};
+pub use channel::{Category, Channel, ChannelChange, ChannelKind, ChannelTree};
 pub use emoji::{GuildEmoji, GuildEmojisUpdate, valid_name as valid_emoji_name};
 pub use members::{
     ChunkPresence, GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate,

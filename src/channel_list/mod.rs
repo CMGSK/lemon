@@ -4,6 +4,7 @@ mod channel_row;
 mod fold;
 mod guild_header;
 mod home;
+mod live;
 mod voice_member_row;
 
 use std::collections::{HashMap, HashSet};
@@ -30,7 +31,8 @@ use category_header::CategoryHeader;
 use channel_row::{ChannelRow, ROW_GAP, ROW_HOVER_GROUP};
 use fluxer_client::{Media, Session};
 use fluxer_model::{
-    Channel, ChannelId, ChannelKind, ChannelTree, GuildId, MessageId, PermissionOverwrite, UserId,
+    Channel, ChannelChange, ChannelId, ChannelKind, ChannelTree, GuildId, MessageId,
+    PermissionOverwrite, UserId,
 };
 use fold::Fold;
 use guild_header::GuildHeader;
@@ -73,7 +75,9 @@ struct GuildView {
     /// Channel to reopen once `channels` finishes loading, if the user hasn't
     /// clicked something else first.
     restore: Option<ChannelId>,
-    collapsed: HashSet<usize>,
+    /// Changes that came in while `channels` loads.
+    changed_meanwhile: Option<Vec<ChannelChange>>,
+    collapsed: HashSet<ChannelId>,
     /// Cached flattened visible rows rendered lazily via `list(list_state)`.
     rows: Vec<FlatRow>,
     list_state: ListState,
@@ -85,10 +89,14 @@ struct GuildView {
 }
 
 impl GuildView {
-    /// The flat rows under category `index`, up to the next category.
-    fn category_rows(&self, index: usize) -> Range<usize> {
-        let is_header = |row: &FlatRow, at: Option<usize>| matches!(row, FlatRow::Category { index, .. } if at.is_none_or(|at| *index == at));
-        let Some(header) = self.rows.iter().position(|row| is_header(row, Some(index))) else {
+    /// The flat rows under `category`, up to the next category.
+    fn category_rows(&self, category: &ChannelId) -> Range<usize> {
+        let is_header = |row: &FlatRow, at: Option<&ChannelId>| matches!(row, FlatRow::Category { id, .. } if at.is_none_or(|at| id == at));
+        let Some(header) = self
+            .rows
+            .iter()
+            .position(|row| is_header(row, Some(category)))
+        else {
             return 0..0;
         };
         let start = header + 1;
@@ -102,7 +110,7 @@ impl GuildView {
 
 enum FlatRow {
     Category {
-        index: usize,
+        id: ChannelId,
         name: SharedString,
         collapsed: bool,
     },
@@ -141,22 +149,23 @@ impl FlatRow {
         match (self, other) {
             (
                 Self::Category {
-                    index: a_idx,
+                    id: a_id,
                     name: a_name,
                     collapsed: a_col,
                 },
                 Self::Category {
-                    index: b_idx,
+                    id: b_id,
                     name: b_name,
                     collapsed: b_col,
                 },
-            ) => a_idx == b_idx && a_name == b_name && a_col == b_col,
+            ) => a_id == b_id && a_name == b_name && a_col == b_col,
             (
                 Self::Channel {
                     id: a_id,
                     kind: a_kind,
                     name: a_name,
                     bitrate: a_br,
+                    overwrites: a_over,
                     selected: a_sel,
                     ..
                 },
@@ -165,6 +174,7 @@ impl FlatRow {
                     kind: b_kind,
                     name: b_name,
                     bitrate: b_br,
+                    overwrites: b_over,
                     selected: b_sel,
                     ..
                 },
@@ -173,6 +183,7 @@ impl FlatRow {
                     && a_kind == b_kind
                     && a_name == b_name
                     && a_br == b_br
+                    && a_over == b_over
                     && a_sel == b_sel
             }
             (Self::LiveVoiceMember(a), Self::LiveVoiceMember(b)) => a.entity_id() == b.entity_id(),
@@ -307,6 +318,7 @@ impl ChannelList {
             channels: stale.map_or(Loadable::Loading, Loadable::Loaded),
             selected: None,
             restore,
+            changed_meanwhile: None,
             collapsed: HashSet::new(),
             rows: Vec::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
@@ -314,22 +326,7 @@ impl ChannelList {
             fold: None,
             _load: None,
         });
-        let load = prefetch::deliver(self, tree, cx, |this, result, cx| {
-            let Some(guild) = &mut this.guild else {
-                return;
-            };
-            match result {
-                Ok(tree) => guild.channels = Loadable::Loaded(tree),
-                // Channels already shown stay over an error.
-                Err(_) if matches!(guild.channels, Loadable::Loaded(_)) => return,
-                Err(error) => guild.channels = Loadable::Failed(error),
-            }
-            this.rebuild_rows(cx);
-            this.try_restore(cx);
-            cx.notify();
-        });
         if let Some(guild) = &mut self.guild {
-            guild._load = load;
             let weak = cx.weak_entity();
             guild.list_state.set_scroll_handler(move |_, _, cx| {
                 let weak = weak.clone();
@@ -338,6 +335,7 @@ impl ChannelList {
                 });
             });
         }
+        self.load_channels(tree, cx);
         self.rebuild_rows(cx);
         self.try_restore(cx);
         cx.notify();
@@ -624,11 +622,11 @@ impl ChannelList {
 
     /// Opening adds the rows at once and grows them in. Closing keeps them
     /// while they shrink away, and `drive_fold` drops them after.
-    fn toggle_category(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn toggle_category(&mut self, category: ChannelId, cx: &mut Context<Self>) {
         let Some(guild) = &mut self.guild else {
             return;
         };
-        let opening = guild.collapsed.remove(&index);
+        let opening = guild.collapsed.remove(&category);
         if opening {
             self.rebuild_rows(cx);
         } else {
@@ -638,13 +636,13 @@ impl ChannelList {
                 self.rebuild_rows(cx);
             }
             if let Some(guild) = &mut self.guild {
-                guild.collapsed.insert(index);
+                guild.collapsed.insert(category);
             }
         }
         let Some(guild) = &mut self.guild else {
             return;
         };
-        let rows = guild.category_rows(index);
+        let rows = guild.category_rows(&category);
         if let Some(FlatRow::Category { collapsed, .. }) = rows
             .start
             .checked_sub(1)
@@ -684,8 +682,12 @@ impl ChannelList {
             self.live_rows.clear();
             return false;
         };
-        // Rows move under a running fold, so it ends here.
-        guild.fold = None;
+        // Rows move under a running fold, so it ends here and its rows take
+        // their full height.
+        let folding = guild.fold.take().map(|fold| fold.rows);
+        if let Some(rows) = &folding {
+            guild.list_state.remeasure_items(rows.clone());
+        }
         let Loadable::Loaded(tree) = &guild.channels else {
             let old_len = guild.list_state.item_count();
             guild.rows.clear();
@@ -796,11 +798,11 @@ impl ChannelList {
         for channel in &tree.uncategorized {
             push_channel(channel, &mut rows, &mut live_rows, &mut active_live_ids, cx);
         }
-        for (index, category) in tree.categories.iter().enumerate() {
-            let collapsed = guild.collapsed.contains(&index);
+        for category in &tree.categories {
+            let collapsed = guild.collapsed.contains(&category.channel.id);
             rows.push(FlatRow::Category {
-                index,
-                name: category.name.clone().into(),
+                id: category.channel.id,
+                name: category.channel.name.clone().unwrap_or_default().into(),
                 collapsed,
             });
             for channel in &category.channels {
@@ -822,7 +824,7 @@ impl ChannelList {
             .take_while(|(a, b)| a.same(b))
             .count();
         if prefix == old_len && old_len == new_len && guild.list_state.item_count() == new_len {
-            return false;
+            return folding.is_some();
         }
         let max_suffix = (old_len - prefix).min(new_len - prefix);
         let suffix = (0..max_suffix)
@@ -852,18 +854,18 @@ impl ChannelList {
         };
         match row {
             FlatRow::Category {
-                index,
+                id,
                 name,
                 collapsed,
             } => {
-                let category_index = *index;
+                let category = *id;
                 let view = view.clone();
                 CategoryHeader::new(
-                    ("category", category_index),
+                    ("category", category.get()),
                     name.clone(),
                     *collapsed,
                     move |_, _, cx| {
-                        view.update(cx, |this, cx| this.toggle_category(category_index, cx))
+                        view.update(cx, |this, cx| this.toggle_category(category, cx))
                             .ok();
                     },
                 )
@@ -1214,6 +1216,7 @@ mod bench {
                         channels: Loadable::Loaded(Arc::new(tree)),
                         selected: Some(channel_id(2000)),
                         restore: None,
+                        changed_meanwhile: None,
                         collapsed: HashSet::new(),
                         rows: Vec::new(),
                         list_state: ListState::new(0, ListAlignment::Top, px(200.)),

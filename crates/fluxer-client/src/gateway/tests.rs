@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
-use fluxer_model::{ChannelId, GuildId, MessageId, UserId};
+use fluxer_model::{ChannelChange, ChannelId, GuildId, MessageId, UserId};
 
 use super::connection::Endpoint;
 use super::{Gateway, GatewayEvent, MessageEvent};
@@ -315,6 +315,61 @@ async fn malformed_events_are_skipped() {
         peer.dispatch(1, "MESSAGE_CREATE", json!({"id": "not a snowflake"}));
         peer.dispatch(2, "MESSAGE_CREATE", message(7));
         assert_eq!(created_id(next_event(&mut events).await), MessageId::new(7));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_events_say_whose_channels_changed() {
+    let guild = GuildId::new(5);
+    bounded(async {
+        let (mut server, _gateway, mut events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        for (seq, name) in [(1, "CHANNEL_CREATE"), (2, "CHANNEL_UPDATE")] {
+            let channel = json!({"id": "7", "type": 0, "name": "general", "guild_id": "5"});
+            peer.dispatch(seq, name, channel);
+            let Some(GatewayEvent::GuildChannels(whose, ChannelChange::Upserted(channels))) =
+                next_event(&mut events).await
+            else {
+                panic!("{name} changes the guild's channels");
+            };
+            assert_eq!(whose, guild);
+            assert_eq!(channels[0].id, ChannelId::new(7));
+        }
+
+        let reordered = json!({"guild_id": "5", "channels": [
+            {"id": "7", "type": 0, "position": 1},
+            {"id": "malformed"},
+            {"id": "8", "type": 0, "position": 0},
+        ]});
+        peer.dispatch(3, "CHANNEL_UPDATE_BULK", reordered);
+        let Some(GatewayEvent::GuildChannels(whose, ChannelChange::Upserted(channels))) =
+            next_event(&mut events).await
+        else {
+            panic!("a reorder changes several at once");
+        };
+        assert_eq!(whose, guild);
+        let ids: Vec<_> = channels.iter().map(|channel| channel.id).collect();
+        assert_eq!(ids, [ChannelId::new(7), ChannelId::new(8)]);
+
+        let deleted = json!({"id": "7", "type": 0, "guild_id": "5"});
+        peer.dispatch(4, "CHANNEL_DELETE", deleted);
+        assert!(matches!(
+            next_event(&mut events).await,
+            Some(GatewayEvent::GuildChannels(whose, ChannelChange::Removed(id)))
+                if whose == guild && id == ChannelId::new(7)
+        ));
+
+        peer.dispatch(5, "CHANNEL_CREATE", json!({"id": "9", "type": 1}));
+        assert!(matches!(
+            next_event(&mut events).await,
+            Some(GatewayEvent::PrivateChannelChanged(channel)) if channel.id == ChannelId::new(9)
+        ));
+        peer.dispatch(6, "CHANNEL_DELETE", json!({"id": "9", "type": 1}));
+        assert!(matches!(
+            next_event(&mut events).await,
+            Some(GatewayEvent::PrivateChannelRemoved(id)) if id == ChannelId::new(9)
+        ));
     })
     .await;
 }

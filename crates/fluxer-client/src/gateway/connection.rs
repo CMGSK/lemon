@@ -18,8 +18,8 @@ use fluxer_model::{
 };
 
 use super::inbound::{
-    Deleted, GatewayEvent, Hello, MessageEvent, Payload, PresenceBatch, ReadyPayload, Refusal,
-    Removed, SocialReady, VoiceServer, reacted,
+    ChannelBatch, Deleted, GatewayEvent, Hello, MessageEvent, Payload, PresenceBatch, ReadyPayload,
+    Refusal, Removed, RemovedChannel, SocialReady, VoiceServer, channel_changed, reacted,
 };
 use super::outbound::{focus, leave, member_list_subscription, request_members, voice_state};
 use super::wanted::{Command, Wanted};
@@ -441,11 +441,12 @@ impl Connection {
             Some("PRESENCE_UPDATE_BULK") => serde_json::from_str::<PresenceBatch>(raw_d)
                 .map(|batch| GatewayEvent::PresencesChanged(batch.presences)),
             Some("CHANNEL_CREATE" | "CHANNEL_UPDATE") => {
-                serde_json::from_str(raw_d).map(GatewayEvent::PrivateChannelChanged)
+                serde_json::from_str(raw_d).map(channel_changed)
             }
-            Some("CHANNEL_DELETE") => {
-                serde_json::from_str(raw_d).map(|Removed { id }| GatewayEvent::ChannelRemoved(id))
+            Some("CHANNEL_UPDATE_BULK") => {
+                serde_json::from_str::<ChannelBatch>(raw_d).map(Into::into)
             }
+            Some("CHANNEL_DELETE") => serde_json::from_str::<RemovedChannel>(raw_d).map(Into::into),
             Some("GUILD_EMOJIS_UPDATE") => {
                 serde_json::from_str(raw_d).map(GatewayEvent::GuildEmojis)
             }

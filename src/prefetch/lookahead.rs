@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::chat::{NewestPage, newest_page};
 use crate::prefetch::{self, Pending, Prefetch};
 use fluxer_client::Session;
-use fluxer_model::{ChannelId, ChannelTree, GuildId, Profile, UserId};
+use fluxer_model::{ChannelChange, ChannelId, ChannelTree, GuildId, Profile, UserId};
 
 /// Messages go stale fast, but each live event for a channel also drops
 /// its page.
@@ -63,6 +63,16 @@ impl Lookahead {
         });
         let stale = tree.peek().is_none().then(|| self.trees.last(guild));
         (tree, stale.flatten())
+    }
+
+    pub fn guild_channels_changed(&mut self, guild: &GuildId, change: &ChannelChange) {
+        self.trees
+            .revise(guild, |tree| Arc::make_mut(tree).apply(change));
+    }
+
+    /// Changes to any guild's channels may have been missed.
+    pub fn outdate_trees(&mut self) {
+        self.trees.outdate();
     }
 
     pub fn profile(&mut self, guild: Option<&GuildId>, user: &UserId) -> Pending<Arc<Profile>> {

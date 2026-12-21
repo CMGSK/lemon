@@ -89,6 +89,10 @@ pub struct ChannelView {
     _roles_loaded: Option<Subscription>,
 }
 
+fn composer_placeholder(channel: &ChannelSelected) -> String {
+    format!("Message {}", channel_label(&channel.name, channel.kind))
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum RowKey {
     Sent(fluxer_model::MessageId),
@@ -302,6 +306,27 @@ impl ChannelView {
         &self.name
     }
 
+    /// Takes on what the channel is called and allows now.
+    pub fn channel_changed(&mut self, channel: &ChannelSelected, cx: &mut Context<Self>) {
+        if (&self.name, self.kind) != (&channel.name, channel.kind) {
+            self.name = channel.name.clone();
+            self.kind = channel.kind;
+            let placeholder = composer_placeholder(channel);
+            self.composer
+                .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
+            cx.notify();
+        }
+        if let Some(permissions) = &mut self.permissions
+            && permissions.overwrites != channel.overwrites
+        {
+            permissions.overwrites = channel.overwrites.clone();
+            self.composer.update(cx, |composer, cx| {
+                composer.set_overwrites(channel.overwrites.clone(), cx)
+            });
+            cx.notify();
+        }
+    }
+
     pub fn new(
         sends: Entity<SendQueue>,
         me: Author,
@@ -336,8 +361,8 @@ impl ChannelView {
             channel: jump_channel,
         });
         let history_pill = cx.new(|_| HistoryPill::new());
-        let target = channel_label(&channel.name, channel.kind);
-        let composer = cx.new(|cx| Composer::new(format!("Message {target}"), limits, window, cx));
+        let placeholder = composer_placeholder(channel);
+        let composer = cx.new(|cx| Composer::new(placeholder, limits, window, cx));
 
         let subscriptions = [
             cx.subscribe(&composer, |this, _, submission: &Submit, cx| {

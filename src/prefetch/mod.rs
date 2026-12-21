@@ -41,6 +41,14 @@ where
     pending
 }
 
+/// A request already answered with `value`.
+fn landed<T: Clone + Send + Sync + 'static>(value: T) -> Pending<T> {
+    let pending = futures::future::ready(Ok(value)).boxed().shared();
+    // Polled once, so `peek` finds the result.
+    pending.clone().now_or_never();
+    pending
+}
+
 /// Hands `pending`'s result to `apply` on the view: right away when it is
 /// already in, so nothing shows as loading for even a frame, or else once it
 /// lands through the returned task. Dropping that task drops the result
@@ -71,6 +79,8 @@ pub struct Prefetch<K, V> {
 struct Slot<V> {
     pending: Pending<V>,
     sent: Instant,
+    /// The answer may be older than what is known since.
+    outdated: bool,
     /// What the request this one replaced brought, until this one lands.
     previous: Option<V>,
 }
@@ -98,6 +108,7 @@ impl<K: PartialEq, V: Clone> Prefetch<K, V> {
             Slot {
                 pending: pending.clone(),
                 sent: Instant::now(),
+                outdated: false,
                 previous,
             },
         );
@@ -119,7 +130,38 @@ impl<K: PartialEq, V: Clone> Prefetch<K, V> {
         self.slots.take(key);
     }
 
+    /// Brings what is known for `key` up to date with `revision`. An answer still
+    /// on its way may or may not have it, so the next `get` asks again.
+    pub fn revise(&mut self, key: &K, revision: impl FnOnce(&mut V))
+    where
+        V: Send + Sync + 'static,
+    {
+        let Some(slot) = self.slots.get_mut(key) else {
+            return;
+        };
+        if let Some(Ok(value)) = slot.pending.peek() {
+            let mut value = value.clone();
+            revision(&mut value);
+            slot.pending = landed(value);
+            return;
+        }
+        slot.outdated = true;
+        if let Some(previous) = &mut slot.previous {
+            revision(previous);
+        }
+    }
+
+    /// Has every `get` ask again, keeping what is known to show meanwhile.
+    pub fn outdate(&mut self) {
+        for slot in self.slots.values_mut() {
+            slot.outdated = true;
+        }
+    }
+
     fn reusable(&self, slot: &Slot<V>) -> bool {
+        if slot.outdated {
+            return false;
+        }
         match slot.pending.peek() {
             None => true,
             Some(Ok(_)) => slot.sent.elapsed() < self.max_age,
@@ -240,6 +282,36 @@ mod tests {
         drop(prefetch.get("a", || ready(1)));
         drop(prefetch.get("a", || request(async move { Ok(receive.await.unwrap()) })));
         assert_eq!(prefetch.last(&"a"), Some(1));
+    }
+
+    #[test]
+    fn a_revision_changes_what_landed_without_asking_again() {
+        let mut prefetch = Prefetch::new(4, Duration::from_secs(60));
+        drop(prefetch.get("a", || ready(1)));
+        prefetch.revise(&"a", |value| *value += 10);
+        prefetch.revise(&"unknown", |_| unreachable!("nothing to revise"));
+        let revised = prefetch.get("a", || unreachable!("still fresh"));
+        assert_eq!(revised.peek(), Some(&Ok(11)));
+    }
+
+    #[test]
+    fn an_answer_on_its_way_during_a_revision_is_asked_for_again() {
+        let (_send, receive) = tokio::sync::oneshot::channel::<u32>();
+        let mut prefetch = Prefetch::new(4, Duration::ZERO);
+        drop(prefetch.get("a", || ready(1)));
+        drop(prefetch.get("a", || request(async move { Ok(receive.await.unwrap()) })));
+        prefetch.revise(&"a", |value| *value += 10);
+        assert_eq!(prefetch.last(&"a"), Some(11));
+        assert_eq!(prefetch.get("a", || ready(2)).peek(), Some(&Ok(2)));
+    }
+
+    #[test]
+    fn an_outdated_value_still_shows_while_it_is_asked_for_again() {
+        let mut prefetch = Prefetch::new(4, Duration::from_secs(60));
+        drop(prefetch.get("a", || ready(1)));
+        prefetch.outdate();
+        assert_eq!(prefetch.last(&"a"), Some(1));
+        assert_eq!(prefetch.get("a", || ready(2)).peek(), Some(&Ok(2)));
     }
 
     #[test]

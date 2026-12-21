@@ -49,8 +49,8 @@ use crate::shell::sidebar_resize::{self, SidebarDrag};
 use crate::stream::pip::{ExpandPip, StreamPip};
 use fluxer_client::{Authenticated, Gateway, GatewayEvent, MessageEvent, Session};
 use fluxer_model::{
-    AccountLimits, ChannelId, ChannelKind, GuildId, GuildRole, Permissions, ReactionEmoji,
-    RelationshipKind, UserId,
+    AccountLimits, Channel, ChannelChange, ChannelId, ChannelKind, GuildId, GuildRole, Permissions,
+    ReactionEmoji, RelationshipKind, UserId,
 };
 use lemon_components::emoji;
 use lemon_components::overlay::OverlayCloseRequested;
@@ -641,6 +641,13 @@ impl MainView {
         }
     }
 
+    /// The chat of `channel`, on screen or kept to go back to.
+    fn known_chat(&self, channel: &ChannelId, cx: &App) -> Option<&Entity<ChannelView>> {
+        self.shown_chat()
+            .filter(|chat| chat.read(cx).channel_id() == channel)
+            .or_else(|| self.chats.get(channel).map(|chat| &chat.view))
+    }
+
     fn open_chat(
         &mut self,
         channel: &ChannelSelected,
@@ -650,6 +657,7 @@ impl MainView {
         let newest = self.lookahead.newest(&channel.id);
         if let Some(chat) = self.chats.take(&channel.id) {
             chat.view.update(cx, |chat, cx| {
+                chat.channel_changed(channel, cx);
                 chat.set_emotes(self.emotes.clone(), cx);
                 chat.catch_up(newest, cx);
             });
@@ -928,14 +936,88 @@ impl MainView {
         }
     }
 
-    /// Fetches what the open chat missed while no session was live. The kept
-    /// ones catch up when they are shown again.
+    /// Fetches what the open chat and server missed while no session was live.
+    /// The others catch up when they are shown again.
     fn catch_up(&mut self, cx: &mut Context<Self>) {
+        self.lookahead.outdate_trees();
+        if let Some(guild) = &self.guild {
+            let (tree, _) = self.lookahead.tree(&guild.id);
+            self.channels
+                .update(cx, |channels, cx| channels.load_channels(tree, cx));
+        }
         self.lookahead.forget_pages();
         if let Some(chat) = self.shown_chat().cloned() {
             let newest = self.lookahead.newest(chat.read(cx).channel_id());
             chat.update(cx, |chat, cx| chat.catch_up(newest, cx));
         }
+    }
+
+    fn guild_channels_changed(
+        &mut self,
+        guild: &GuildId,
+        change: &ChannelChange,
+        cx: &mut Context<Self>,
+    ) {
+        self.lookahead.guild_channels_changed(guild, change);
+        self.channels.update(cx, |channels, cx| {
+            channels.channels_changed(guild, change, cx)
+        });
+        match change {
+            ChannelChange::Upserted(channels) => {
+                for channel in channels {
+                    self.channel_changed(channel, cx);
+                }
+            }
+            ChannelChange::Removed(channel) => self.channel_removed(guild, channel, cx),
+        }
+    }
+
+    /// Whatever shows `channel` takes on its new name, bitrate and permissions.
+    fn channel_changed(&mut self, channel: &Channel, cx: &mut Context<Self>) {
+        let changed = ChannelSelected::from(channel);
+        if let Some(chat) = self.known_chat(&changed.id, cx).cloned() {
+            chat.update(cx, |chat, cx| chat.channel_changed(&changed, cx));
+            cx.notify();
+        }
+        if let Some(Pane::Lobby(lobby)) = &self.pane
+            && *lobby.read(cx).channel_id() == changed.id
+        {
+            let channel = LobbyChannel {
+                id: changed.id,
+                name: changed.name.clone(),
+                bitrate: changed.bitrate,
+            };
+            lobby.update(cx, |lobby, cx| lobby.channel_changed(channel, cx));
+        }
+        if let Some(call) = &mut self.call
+            && *call.call.read(cx).channel_id() == changed.id
+        {
+            call.channel_bitrate = changed.bitrate;
+            call.call
+                .update(cx, |call, cx| call.rename(changed.name, cx));
+            self.refresh_call_limits(cx);
+        }
+    }
+
+    /// Closes the chat or lobby of a channel that is gone. A call ends when the
+    /// server ends it.
+    fn channel_removed(&mut self, guild: &GuildId, channel: &ChannelId, cx: &mut Context<Self>) {
+        if self.last_channels.get(guild) == Some(channel) {
+            self.last_channels.remove(guild);
+        }
+        let shown = match &self.pane {
+            Some(Pane::Chat(chat)) => chat.view.read(cx).channel_id() == channel,
+            Some(Pane::Lobby(lobby)) => lobby.read(cx).channel_id() == channel,
+            _ => false,
+        };
+        if shown {
+            self.hide_members(cx);
+            self.set_pane(None, cx);
+            self.channels
+                .update(cx, |channels, cx| channels.set_selected(None, cx));
+            cx.notify();
+        }
+        self.chats.take(channel);
     }
 
     fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
@@ -968,12 +1050,7 @@ impl MainView {
                 self.sends.update(cx, |sends, _| sends.apply_live(&event));
                 let channel = *event.channel_id();
                 self.lookahead.channel_changed(&channel);
-                let chat = self
-                    .shown_chat()
-                    .filter(|chat| chat.read(cx).channel_id() == &channel)
-                    .or_else(|| self.chats.get(&channel).map(|chat| &chat.view))
-                    .cloned();
-                if let Some(chat) = chat {
+                if let Some(chat) = self.known_chat(&channel, cx).cloned() {
                     chat.update(cx, |chat, cx| chat.apply_live(event, cx));
                 }
             }
@@ -993,9 +1070,12 @@ impl MainView {
                 self.channels
                     .update(cx, |channels, cx| channels.upsert_dm(channel, cx));
             }
-            GatewayEvent::ChannelRemoved(id) => {
+            GatewayEvent::PrivateChannelRemoved(id) => {
                 self.channels
                     .update(cx, |channels, cx| channels.remove_dm(&id, cx));
+            }
+            GatewayEvent::GuildChannels(guild, change) => {
+                self.guild_channels_changed(&guild, &change, cx)
             }
             GatewayEvent::RelationshipChanged(relationship) => {
                 self.friends.update(cx, |friends, cx| {

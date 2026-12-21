@@ -44,6 +44,16 @@ impl<K: PartialEq, T> Remembered<K, T> {
             .iter()
             .find_map(|(kept, item)| (kept == key).then_some(item))
     }
+
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut T> {
+        self.items
+            .iter_mut()
+            .find_map(|(kept, item)| (kept == key).then_some(item))
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.items.iter_mut().map(|(_, item)| item)
+    }
 }
 
 #[cfg(test)]

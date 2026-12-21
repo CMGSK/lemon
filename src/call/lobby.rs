@@ -57,6 +57,16 @@ impl VoiceLobby {
             _members: members,
         }
     }
+
+    pub fn channel_id(&self) -> &ChannelId {
+        &self.channel.id
+    }
+
+    /// Takes on the channel's new name and bitrate.
+    pub fn channel_changed(&mut self, channel: LobbyChannel, cx: &mut Context<Self>) {
+        self.channel = channel;
+        cx.notify();
+    }
 }
 
 impl Render for VoiceLobby {

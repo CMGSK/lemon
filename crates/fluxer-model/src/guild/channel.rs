@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::{ChannelId, MessageId, PermissionOverwrite, User};
+use crate::{ChannelId, GuildId, MessageId, PermissionOverwrite, User};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(from = "u16")]
@@ -41,6 +41,9 @@ pub struct Channel {
     pub id: ChannelId,
     #[serde(rename = "type")]
     pub kind: ChannelKind,
+    /// Only gateway events say it, and only for a guild's channel.
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
     pub name: Option<String>,
     pub parent_id: Option<ChannelId>,
     #[serde(default)]
@@ -63,15 +66,25 @@ impl Channel {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ChannelTree {
     pub uncategorized: Vec<Channel>,
     pub categories: Vec<Category>,
 }
 
-#[derive(Debug)]
+/// What a gateway event did to a guild's channels.
+#[derive(Debug, Clone)]
+pub enum ChannelChange {
+    /// These are new, or replace what was known of them.
+    Upserted(Vec<Channel>),
+    /// Deleted, or hidden from us.
+    Removed(ChannelId),
+}
+
+#[derive(Debug, Clone)]
 pub struct Category {
-    pub name: String,
+    /// The category itself, which is a channel too.
+    pub channel: Channel,
     pub channels: Vec<Channel>,
 }
 
@@ -105,15 +118,39 @@ impl ChannelTree {
         let categories = categories
             .into_iter()
             .zip(buckets)
-            .map(|(category, channels)| Category {
-                name: category.name.unwrap_or_default(),
-                channels,
-            })
+            .map(|(channel, channels)| Category { channel, channels })
             .collect();
         Self {
             uncategorized,
             categories,
         }
+    }
+
+    /// Applies `change` and sorts every channel into its place again. The
+    /// channels of a removed category stay, outside any.
+    pub fn apply(&mut self, change: &ChannelChange) {
+        let mut channels = std::mem::take(self).into_channels();
+        match change {
+            ChannelChange::Upserted(changed) => {
+                for channel in changed {
+                    match channels.iter_mut().find(|known| known.id == channel.id) {
+                        Some(known) => known.clone_from(channel),
+                        None => channels.push(channel.clone()),
+                    }
+                }
+            }
+            ChannelChange::Removed(id) => channels.retain(|channel| channel.id != *id),
+        }
+        *self = Self::new(channels);
+    }
+
+    fn into_channels(self) -> Vec<Channel> {
+        let mut channels = self.uncategorized;
+        for category in self.categories {
+            channels.push(category.channel);
+            channels.extend(category.channels);
+        }
+        channels
     }
 
     pub fn find(&self, id: &ChannelId) -> Option<&Channel> {
@@ -161,7 +198,12 @@ mod tests {
         let categories: Vec<_> = tree
             .categories
             .iter()
-            .map(|category| (category.name.as_str(), names(&category.channels)))
+            .map(|category| {
+                (
+                    category.channel.name.as_deref().unwrap(),
+                    names(&category.channels),
+                )
+            })
             .collect();
         assert_eq!(
             categories,
@@ -170,6 +212,87 @@ mod tests {
                 ("Voice", vec!["lounge"])
             ]
         );
+    }
+
+    fn shape(tree: &ChannelTree) -> Vec<(&str, Vec<&str>)> {
+        std::iter::once(("", names(&tree.uncategorized)))
+            .chain(tree.categories.iter().map(|category| {
+                (
+                    category.channel.name.as_deref().unwrap_or_default(),
+                    names(&category.channels),
+                )
+            }))
+            .collect()
+    }
+
+    fn upserted(channels: serde_json::Value) -> ChannelChange {
+        ChannelChange::Upserted(serde_json::from_value(channels).expect("valid channels"))
+    }
+
+    fn text_and_voice() -> ChannelTree {
+        tree(json!([
+            {"id": "10", "type": 4, "name": "Text", "position": 0},
+            {"id": "11", "type": 0, "name": "general", "parent_id": "10", "position": 0},
+            {"id": "12", "type": 0, "name": "random", "parent_id": "10", "position": 1},
+            {"id": "20", "type": 4, "name": "Voice", "position": 1},
+        ]))
+    }
+
+    #[test]
+    fn a_new_channel_lands_where_its_position_says() {
+        let mut tree = text_and_voice();
+        tree.apply(&upserted(json!([
+            {"id": "9", "type": 0, "name": "rules", "parent_id": "10", "position": -1},
+        ])));
+        assert_eq!(
+            shape(&tree),
+            [
+                ("", vec![]),
+                ("Text", vec!["rules", "general", "random"]),
+                ("Voice", vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_changed_channel_is_replaced_and_moves() {
+        let mut tree = text_and_voice();
+        tree.apply(&upserted(json!([
+            {"id": "11", "type": 0, "name": "lobby", "parent_id": "20", "position": 0},
+            {"id": "20", "type": 4, "name": "Hangout", "position": -1},
+        ])));
+        assert_eq!(
+            shape(&tree),
+            [
+                ("", vec![]),
+                ("Hangout", vec!["lobby"]),
+                ("Text", vec!["random"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_removed_category_leaves_its_channels() {
+        let mut tree = text_and_voice();
+        tree.apply(&ChannelChange::Removed(ChannelId::new(10)));
+        assert_eq!(
+            shape(&tree),
+            [("", vec!["general", "random"]), ("Voice", vec![])]
+        );
+        tree.apply(&ChannelChange::Removed(ChannelId::new(11)));
+        assert_eq!(shape(&tree), [("", vec!["random"]), ("Voice", vec![])]);
+    }
+
+    #[test]
+    fn applying_a_change_twice_changes_nothing_more() {
+        let mut tree = text_and_voice();
+        let change = upserted(json!([
+            {"id": "13", "type": 0, "name": "new", "parent_id": "10", "position": 2},
+        ]));
+        tree.apply(&change);
+        let once = format!("{:?}", tree);
+        tree.apply(&change);
+        assert_eq!(format!("{:?}", tree), once);
     }
 
     #[test]
