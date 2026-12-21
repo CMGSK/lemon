@@ -25,6 +25,17 @@ Every figure here is measured. Each milestone that can move a number reruns the 
 | `cargo nextest run` (571 tests) | 11.2 s |
 | `cargo clippy --all-targets` (warm deps) | 1m 08s |
 
+### Incremental rebuild after the model split (D2)
+
+The same two edits, made in the old `src/api/models.rs` on the D0 commit and in `crates/fluxer-model/src/models.rs` after D2, each followed by `cargo build --bin lemon`. The body edit swaps `unwrap_or(&self.username)` for `unwrap_or(self.username.as_str())` in `User::display_name`. Each figure is the median of six rebuilds: three edits and three reverts.
+
+| Edit | D0 | D2 |
+| --- | ---: | ---: |
+| function body in `models.rs` | 3.52 s | 3.62 s |
+| `const` appended to `models.rs` | 3.35 s | 3.62 s |
+
+Both edits sit at the floor set by linking the 1.7 GiB dev binary. The split adds about 0.1 to 0.3 s for the extra crate, and it saves nothing measurable. The 8.9 s D0 row came from a body edit that was not recorded, so this pair cannot reproduce it. Any rebuild-time gain has to come from moving heavy code out of the binary, which is D7 and D8 territory, and from the link step itself.
+
 ## Runtime suites
 
 Medians of 5 runs on the D0 binary at `5a17566`.
