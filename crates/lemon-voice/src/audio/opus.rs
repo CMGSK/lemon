@@ -36,6 +36,7 @@ const OPUS_SET_PACKET_LOSS_PERC_REQUEST: c_int = 4014;
 type OpusEncoderCreateFn = unsafe extern "C" fn(c_int, c_int, c_int, *mut c_int) -> *mut c_void;
 type OpusEncoderDestroyFn = unsafe extern "C" fn(*mut c_void);
 type OpusEncoderCtlFn = unsafe extern "C" fn(*mut c_void, c_int, ...) -> c_int;
+#[cfg(test)]
 type OpusEncodeFn = unsafe extern "C" fn(*mut c_void, *const i16, c_int, *mut u8, c_int) -> c_int;
 type OpusEncodeFloatFn =
     unsafe extern "C" fn(*mut c_void, *const f32, c_int, *mut u8, c_int) -> c_int;
@@ -49,7 +50,7 @@ struct LibOpus {
     encoder_create: OpusEncoderCreateFn,
     encoder_destroy: OpusEncoderDestroyFn,
     encoder_ctl: OpusEncoderCtlFn,
-    #[allow(dead_code)]
+    #[cfg(test)]
     encode: OpusEncodeFn,
     encode_float: OpusEncodeFloatFn,
     decoder_create: OpusDecoderCreateFn,
@@ -101,6 +102,7 @@ impl LibOpus {
                 encoder_create: sym(handle, c"opus_encoder_create")?,
                 encoder_destroy: sym(handle, c"opus_encoder_destroy")?,
                 encoder_ctl: sym(handle, c"opus_encoder_ctl")?,
+                #[cfg(test)]
                 encode: sym(handle, c"opus_encode")?,
                 encode_float: sym(handle, c"opus_encode_float")?,
                 decoder_create: sym(handle, c"opus_decoder_create")?,
@@ -305,11 +307,6 @@ impl OpusDecoder {
                 output: Box::new(output),
             }),
         })
-    }
-
-    #[allow(dead_code)]
-    pub fn failed(&self) -> bool {
-        false
     }
 
     pub fn push(&self, packet: Arc<[u8]>, pts_ns: u64) -> Result<()> {
