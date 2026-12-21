@@ -1,3 +1,5 @@
+//! Downloaded media kept on disk between launches.
+
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::PathBuf;
@@ -15,6 +17,8 @@ const TOUCH_INTERVAL: Duration = Duration::from_secs(60);
 
 const SIGNED_PARAMS: [&str; 4] = ["ex", "is", "hm", "uc"];
 
+/// Downloaded media on disk, keyed by URL, kept under `budget` bytes by
+/// deleting the least recently used files.
 pub struct DiskCache {
     dir: PathBuf,
     budget: u64,
@@ -22,6 +26,8 @@ pub struct DiskCache {
     evicting: AtomicBool,
 }
 
+/// The key a URL is cached under. A signed CDN URL drops its signature, so the
+/// same image re-signed later still hits the file already on disk.
 pub fn cache_key(url: &str) -> String {
     let Some((base, query)) = url.split_once('?') else {
         return url.to_owned();
@@ -44,35 +50,36 @@ pub fn cache_key(url: &str) -> String {
 }
 
 impl DiskCache {
-    #[cfg(test)]
+    /// Opens the cache directory and counts what it already holds before
+    /// returning.
     pub fn open(dir: PathBuf, budget: u64) -> io::Result<Arc<Self>> {
-        fs::create_dir_all(&dir)?;
-        let cache = Arc::new(Self {
-            dir,
-            budget,
-            used: AtomicU64::new(0),
-            evicting: AtomicBool::new(false),
-        });
+        let cache = Self::create(dir, budget)?;
         cache.scan_existing()?;
         Ok(cache)
     }
 
-    /// Opens the cache directory immediately without blocking the caller on a
-    /// full directory scan, reconciling `.tmp` leftovers and byte usage on a
-    /// background worker thread.
-    pub fn open_async(dir: PathBuf, budget: u64) -> io::Result<Arc<Self>> {
+    /// Opens the cache directory without blocking the caller on a full
+    /// directory scan: `.tmp` leftovers and byte usage are reconciled on a
+    /// thread of their own.
+    pub fn open_in_background(dir: PathBuf, budget: u64) -> io::Result<Arc<Self>> {
+        let cache = Self::create(dir, budget)?;
+        let scan = cache.clone();
+        std::thread::Builder::new()
+            .name("disk-cache-scan".into())
+            .spawn(move || {
+                let _ = scan.scan_existing();
+            })?;
+        Ok(cache)
+    }
+
+    fn create(dir: PathBuf, budget: u64) -> io::Result<Arc<Self>> {
         fs::create_dir_all(&dir)?;
-        let cache = Arc::new(Self {
+        Ok(Arc::new(Self {
             dir,
             budget,
             used: AtomicU64::new(0),
             evicting: AtomicBool::new(false),
-        });
-        let bg = cache.clone();
-        crate::runtime::RUNTIME.spawn_blocking(move || {
-            let _ = bg.scan_existing();
-        });
-        Ok(cache)
+        }))
     }
 
     fn scan_existing(&self) -> io::Result<()> {
@@ -287,79 +294,5 @@ mod tests {
         assert!(dir.path().join("kept").exists());
         cache.put("new", &[0; 10]).unwrap();
         assert!(!dir.path().join("kept").exists());
-    }
-}
-
-#[cfg(test)]
-mod bench {
-    use std::hint::black_box;
-    use std::sync::Arc;
-    use std::time::Instant;
-
-    use gpui_kit::{HeadlessAppContext, assets, init, platform};
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    #[ignore = "benchmark: measures DiskCache startup/read throughput, fonts::init, and EmojiFont::find"]
-    fn cold_startup_benchmark() {
-        let dir = tempfile::tempdir().unwrap();
-        let file_count = 5_000usize;
-        let payload = [42u8; 256];
-        let keys: Vec<String> = (0..file_count)
-            .map(|i| format!("https://media.fluxer.app/avatars/{i}/hash.webp?size=64"))
-            .collect();
-
-        // Populate 5,000 cache entries before timing startup open + reads.
-        {
-            let seed = DiskCache::open(dir.path().into(), BUDGET).unwrap();
-            for key in &keys {
-                seed.put(key, &payload).unwrap();
-            }
-        }
-
-        // 1. Main-thread startup open latency (5,000 files on disk)
-        let t_open = Instant::now();
-        let cache = open_for_startup(dir.path().into(), BUDGET).unwrap();
-        let open_ms = t_open.elapsed().as_secs_f64() * 1e3;
-
-        // 2. 5,000 cache hit reads
-        let t_get = Instant::now();
-        for key in &keys {
-            let bytes = cache.get(black_box(key)).expect("cache hit");
-            black_box(bytes);
-        }
-        let get_5k_ms = t_get.elapsed().as_secs_f64() * 1e3;
-
-        // 3. `fonts::init(cx)` main-thread blocking latency
-        let mut cx = HeadlessAppContext::with_platform(
-            platform::current_platform(true).text_system(),
-            Arc::new(assets::AllAssets),
-            platform::current_headless_renderer,
-        );
-        cx.update(init);
-        let t_fonts = Instant::now();
-        cx.update(crate::fonts::init);
-        let fonts_init_ms = t_fonts.elapsed().as_secs_f64() * 1e3;
-
-        // 4. `EmojiFont::find()` latency
-        let t_emoji_font = Instant::now();
-        let found = crate::emoji::EmojiFont::find().is_some();
-        let emoji_font_ms = t_emoji_font.elapsed().as_secs_f64() * 1e3;
-
-        let report = json!({
-            "files": file_count,
-            "disk_cache_open_ms": (open_ms * 1000.0).round() / 1000.0,
-            "disk_cache_get_5k_ms": (get_5k_ms * 100.0).round() / 100.0,
-            "fonts_init_ms": (fonts_init_ms * 100.0).round() / 100.0,
-            "emoji_font_found": found,
-            "emoji_font_find_ms": (emoji_font_ms * 100.0).round() / 100.0,
-        });
-        println!("BENCH {report}");
-    }
-
-    fn open_for_startup(dir: PathBuf, budget: u64) -> io::Result<Arc<DiskCache>> {
-        DiskCache::open_async(dir, budget)
     }
 }

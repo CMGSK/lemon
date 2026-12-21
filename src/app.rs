@@ -13,8 +13,8 @@ use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
 use crate::runtime::{RUNTIME, spawn_request};
 use crate::settings::AppSettings;
-use crate::store::Store;
 use fluxer_client::{Authenticated, Session};
+use lemon_storage::Store;
 
 pub struct Lemon {
     screen: Screen,

@@ -4832,6 +4832,7 @@ dependencies = [
  "image",
  "jiff 1.0.3",
  "lemon-state",
+ "lemon-storage",
  "libc",
  "livekit-protocol",
  "mime_guess",
@@ -4846,7 +4847,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "sqlx",
  "str0m",
  "swash",
  "tempfile",
@@ -4870,6 +4870,20 @@ dependencies = [
  "jiff 1.0.3",
  "proptest",
  "serde_json",
+]
+
+[[package]]
+name = "lemon-storage"
+version = "0.1.0"
+dependencies = [
+ "dirs 7.0.0",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

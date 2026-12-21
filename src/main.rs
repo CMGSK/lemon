@@ -2,7 +2,6 @@ mod app;
 mod auth;
 mod components;
 mod design;
-mod disk_cache;
 mod emoji;
 mod fonts;
 mod guild_roles;
@@ -17,7 +16,8 @@ mod prefetch;
 mod remembered;
 mod runtime;
 mod settings;
-mod store;
+#[cfg(test)]
+mod startup_bench;
 #[cfg(target_os = "linux")]
 mod video_surface;
 mod voice;

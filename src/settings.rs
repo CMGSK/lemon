@@ -12,8 +12,9 @@ use crate::design::{
     tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius},
 };
 use crate::voice::{NoiseSuppression, StreamQuality, UserAudio, denoise};
-use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
+use crate::{link_rewrite::LinkSettings, runtime::RUNTIME};
 use fluxer_model::{ChannelId, GuildId, UserId};
+use lemon_storage::Store;
 
 /// Which family of themes shows: one the user picked, or whichever the
 /// desktop prefers. Saves as the same `"light"` and `"dark"` as before.
@@ -294,7 +295,7 @@ impl AppSettings {
             return Self::default();
         };
         let current = store
-            .settings()
+            .settings::<Settings>()
             .await
             .inspect_err(|error| eprintln!("lemon: couldn't load settings: {error}"))
             .unwrap_or_default();
@@ -432,5 +433,134 @@ mod tests {
         let resaved = serde_json::to_value(&settings).expect("save");
         assert_eq!(resaved["last_chat"]["guild_id"], "8");
         assert_eq!(resaved["audio"]["users"]["7"]["volume"], 150);
+    }
+
+    #[test]
+    fn every_setting_survives_the_database_and_a_sign_out() {
+        use super::{AudioSettings, DeviceSettings, LastChat};
+        use crate::design::tokens::{
+            AvatarShape, CustomPalette, CustomTheme, DarkTheme, LightTheme,
+        };
+        use crate::link_rewrite::{LinkSettings, Replacement};
+        use crate::voice::{Encoder, FrameRate, Resolution, StreamQuality};
+
+        let settings = Settings {
+            theme: ThemeChoice::Light,
+            system: Mode::default(),
+            dark_theme: DarkTheme::GruvboxHard,
+            light_theme: LightTheme::GruvboxSoft,
+            custom_themes: vec![CustomTheme {
+                id: "catppuccin-mocha".into(),
+                name: "Catppuccin Mocha".into(),
+                appearance: Mode::Dark,
+                source: Some("Catppuccin.catppuccin-vsc".into()),
+                palette: CustomPalette {
+                    window: 0x11111b,
+                    sheet: 0x1e1e2e,
+                    raised: 0x181825,
+                    well: 0x11111b,
+                    capsule: 0x313244,
+                    ink: 0xcdd6f4,
+                    ink_muted: 0xa6adc8,
+                    ink_faint: 0x6c7086,
+                    accent: 0xcba6f7,
+                    online: 0xa6e3a1,
+                    idle: 0xf9e2af,
+                    danger: 0xf38ba8,
+                    link: 0x89b4fa,
+                },
+            }],
+            active_dark_custom: Some("catppuccin-mocha".into()),
+            active_light_custom: None,
+            lemon: true,
+            glass: false,
+            corner_radius: 0,
+            avatar_shape: AvatarShape::Circle,
+            smooth_scroll: false,
+            animations: false,
+            sidebar_width: 320,
+            members_open: false,
+            metrics: true,
+            audio: AudioSettings {
+                input: DeviceSettings {
+                    device: Some("Headset".into()),
+                    volume: 150,
+                },
+                output: DeviceSettings::default(),
+                noise_suppression: crate::voice::NoiseSuppression::Strong,
+                users: [(
+                    fluxer_model::UserId::new(2),
+                    crate::voice::UserAudio {
+                        volume: 140,
+                        muted: false,
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            },
+            stream: StreamQuality {
+                resolution: Resolution::P1440,
+                frame_rate: FrameRate::Fps120,
+                encoder: Encoder::Av1,
+            },
+            links: LinkSettings {
+                twitter: Replacement::Preset("fxtwitter.com".into()),
+                tiktok: Replacement::Custom("tnktok.com".into()),
+            },
+            last_chat: Some(LastChat {
+                instance: "https://chat.example".into(),
+                user_id: fluxer_model::UserId::new(1),
+                guild_id: fluxer_model::GuildId::new(1),
+                channel_id: fluxer_model::ChannelId::new(1),
+            }),
+            recent_emoji: vec!["🍋".into(), "👍".into()],
+            emoji_skin_tone: 3,
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("lemon.db");
+        crate::runtime::RUNTIME.block_on(async {
+            let store = lemon_storage::Store::open_at(&path).await.expect("open");
+            store.save_settings(&settings).await.expect("save settings");
+            let saved = lemon_storage::SavedSession {
+                instance: "https://chat.example".into(),
+                token: "flx_a".into(),
+            };
+            store.save_session(&saved).await.expect("save session");
+            store
+                .forget_session(&saved.instance, &saved.token)
+                .await
+                .expect("forget session");
+            drop(store);
+            let reopened = lemon_storage::Store::open_at(&path).await.expect("reopen");
+            assert_eq!(
+                reopened.settings::<Settings>().await.expect("read"),
+                settings
+            );
+        });
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use std::time::Instant;
+
+    use super::Settings;
+
+    /// Saves default settings 50 times to an on-disk database.
+    #[test]
+    #[ignore]
+    fn settings_save_benchmark() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("bench.db");
+        let settings = Settings::default();
+        let sqlite_50_ms = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let store = lemon_storage::Store::open_at(&db_path).await.unwrap();
+            let t = Instant::now();
+            for _ in 0..50 {
+                store.save_settings(&settings).await.unwrap();
+            }
+            t.elapsed().as_secs_f64() * 1e3
+        });
+        println!("BENCH {{\"sqlite_50_ms\":{sqlite_50_ms:.3}}}");
     }
 }

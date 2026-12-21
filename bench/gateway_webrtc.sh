@@ -19,7 +19,7 @@ mkdir -p "$(dirname "$out")"
 # Test binary for each target, then the benchmark modules it holds.
 declare -A filters=(
   [fluxer_client]="gateway::inbound::bench"
-  [lemon]="voice::rtc::e2ee::bench voice::types::bench store::bench"
+  [lemon]="voice::rtc::e2ee::bench voice::types::bench settings::bench"
 )
 artifacts=$(cargo test --release --locked --workspace --no-run --message-format=json-render-diagnostics |
   jq -c 'select(.reason == "compiler-artifact" and .profile.test and .executable != null)')

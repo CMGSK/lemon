@@ -1,0 +1,22 @@
+[package]
+name = "lemon-storage"
+description = "What lemon keeps on disk between launches: the SQLite store and the media cache."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+dirs.workspace = true
+serde.workspace = true
+sha2.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "migrate", "macros", "json"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

@@ -7,8 +7,8 @@ use gpui_kit::http_client::{AsyncBody, HttpClient, Inner, Request, Response, Url
 use hashlink::LinkedHashMap;
 use tokio_util::task::AbortOnDropHandle;
 
-use crate::disk_cache::{self, DiskCache};
 use crate::runtime::RUNTIME;
+use lemon_storage::{DiskCache, disk_cache};
 
 /// In-memory hot cache for small repeated media fetches (avatars, icons, SVGs)
 /// so cache hits avoid `spawn_blocking` and filesystem syscalls altogether.
@@ -63,7 +63,7 @@ pub struct ImageClient {
 impl ImageClient {
     pub fn new() -> Arc<Self> {
         let cache = dirs::cache_dir().and_then(|dir| {
-            DiskCache::open_async(dir.join("lemon").join("media"), disk_cache::BUDGET).ok()
+            DiskCache::open_in_background(dir.join("lemon").join("media"), disk_cache::BUDGET).ok()
         });
         Arc::new(Self {
             http: reqwest::Client::new(),
@@ -211,8 +211,8 @@ mod bench {
     use gpui_kit::http_client::{AsyncBody, HttpClient as _, Request};
 
     use super::{ImageClient, MemCache};
-    use crate::disk_cache::{self, DiskCache};
     use crate::runtime::RUNTIME;
+    use lemon_storage::{DiskCache, disk_cache};
 
     #[test]
     #[ignore]

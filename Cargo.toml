@@ -12,6 +12,7 @@ edition = "2024"
 fluxer-model = { path = "crates/fluxer-model" }
 fluxer-client = { path = "crates/fluxer-client" }
 lemon-state = { path = "crates/lemon-state" }
+lemon-storage = { path = "crates/lemon-storage" }
 
 # gpui-fast: retained rendering, and native window composition for stream video.
 gpui-kit = { version = "1.0.0", default-features = false }
@@ -98,6 +99,7 @@ workspace = true
 fluxer-model.workspace = true
 fluxer-client.workspace = true
 lemon-state.workspace = true
+lemon-storage.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "tree-sitter-rust", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-python", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-go", "tree-sitter-toml", "tree-sitter-yaml"] }
 reqwest = { workspace = true, features = ["json", "multipart", "rustls-tls", "stream", "gzip", "brotli"] }
 mime_guess.workspace = true
@@ -116,7 +118,6 @@ futures.workspace = true
 fastrand.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
-sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "migrate", "macros", "json"] }
 dirs.workspace = true
 sha2.workspace = true
 ort = { workspace = true, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
