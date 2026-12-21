@@ -149,7 +149,7 @@ pub(super) mod tests {
     const RATE: f32 = 48_000.;
 
     /// Repeatable noise in `-1..1`.
-    pub(in crate::denoise) fn noise(seed: u32) -> impl FnMut() -> f32 {
+    pub(in crate::audio::denoise) fn noise(seed: u32) -> impl FnMut() -> f32 {
         let mut state = seed;
         move || {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -159,7 +159,7 @@ pub(super) mod tests {
 
     /// A voice at `pitch` Hz with harmonics falling 12 dB an octave and a
     /// little breath under it, `len` samples from sample `start`.
-    pub(in crate::denoise) fn voice(pitch: f32, start: usize, len: usize) -> Vec<f32> {
+    pub(in crate::audio::denoise) fn voice(pitch: f32, start: usize, len: usize) -> Vec<f32> {
         let mut breath = noise(start as u32 + 7);
         (start..start + len)
             .map(|n| {

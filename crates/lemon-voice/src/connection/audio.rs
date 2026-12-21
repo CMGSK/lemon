@@ -4,7 +4,7 @@ use crate::lifecycle::{AudioRetry, Worker};
 use crate::rtc::room::TrackPublishTimeout;
 use futures::future::BoxFuture;
 
-type MicReceiver = tokio_mpsc::Receiver<crate::audio_io::MicFrame>;
+type MicReceiver = tokio_mpsc::Receiver<crate::audio::io::MicFrame>;
 
 struct PendingMicrophone {
     pcm: MicReceiver,
@@ -68,7 +68,7 @@ async fn start_microphone(
                     return;
                 }
             };
-            let mut processor = crate::audio_io::MicProcessor::new();
+            let mut processor = crate::audio::io::MicProcessor::new();
             while !enc_stop.load(Ordering::Relaxed) {
                 let Some(mut frame) = pcm_rx.blocking_recv() else {
                     break;

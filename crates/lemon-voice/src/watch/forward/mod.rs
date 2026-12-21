@@ -13,11 +13,11 @@ use str0m::stats::{MediaIngressStats, PeerStats};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use super::connection::VoiceEvent;
-use super::rtc::peer::MediaLease;
-use super::rtc::room::LiveKitRoom;
-use super::stats::{self, LocalCounters, Snapshot};
-use super::types::{ParticipantIdentity, TrackSid};
+use crate::connection::VoiceEvent;
+use crate::rtc::peer::MediaLease;
+use crate::rtc::room::LiveKitRoom;
+use crate::types::{ParticipantIdentity, TrackSid};
+use crate::watch::stats::{self, LocalCounters, Snapshot};
 use lemon_video::Nv12Frame;
 use lemon_video::VideoDecoder;
 
@@ -30,10 +30,10 @@ use delivery::Gate;
 pub use delivery::{FrameSize, frame_sizes};
 use metrics::{Counters, Metrics};
 /// Running video decoder + stats emitter for one watched stream.
-pub(super) struct VideoForwarder {
+pub(crate) struct VideoForwarder {
     packet_tx: std::sync::mpsc::SyncSender<(Box<MediaData>, MediaLease)>,
     dropped: AtomicBool,
-    pub(super) metrics: Metrics,
+    pub(crate) metrics: Metrics,
     stop: Arc<AtomicBool>,
     gate: Arc<Gate>,
     stats_task: JoinHandle<()>,

@@ -124,7 +124,7 @@ impl VoiceSession {
             }
         };
         if matches!(microphone, Microphone::Publish { .. }) {
-            crate::denoise::enable(&tokio::runtime::Handle::current());
+            crate::audio::denoise::enable(&tokio::runtime::Handle::current());
         }
         let _ = self.events.unbounded_send(VoiceEvent::Connected);
         // Cancelling setup or a slow command drops all local workers before

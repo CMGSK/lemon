@@ -2,9 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::audio_io::AudioEngine;
-use super::rtc::room::RemotePublication;
-use super::types::TrackSource;
+use crate::audio::io::AudioEngine;
+use crate::rtc::room::RemotePublication;
+use crate::types::TrackSource;
 
 /// Per-user local playback level and mute, remembered across calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -49,7 +49,7 @@ impl Default for StreamAudio {
 }
 
 /// Updates the local mixer independently of the stream's server subscription.
-pub(super) fn apply(
+pub(crate) fn apply(
     audio: &AudioEngine,
     publication: &RemotePublication,
     deafened: bool,
@@ -71,7 +71,7 @@ pub(super) fn apply(
 
 /// Fluxer's curve, under which each step sounds about as loud as the last:
 /// 100% plays audio as sent, and 200% four times as loud.
-pub(super) fn gain(percent: u8) -> f64 {
+pub(crate) fn gain(percent: u8) -> f64 {
     let above_full = (f64::from(percent) - 100.0) / 100.0;
     match percent {
         0 => 0.0,

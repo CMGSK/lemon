@@ -9,7 +9,7 @@ use super::{
     StatsHistory, UNKNOWN, card as well, card_header, fps_bar_color, fps_scale, sparkline,
 };
 use lemon_theme::tokens::Tokens;
-use lemon_voice::stats::VideoStats;
+use lemon_voice::VideoStats;
 
 /// Seconds of history each stage sparkline shows.
 const STAGE_SLOTS: usize = 14;

@@ -129,10 +129,10 @@ async fn install() -> anyhow::Result<()> {
 /// The loopback uses its own recurrent state and delay buffers so its
 /// samples never enter the denoiser used by the call.
 #[derive(Default)]
-pub(super) struct PreviewDenoiser(OnceCell<Option<Denoiser>>);
+pub(crate) struct PreviewDenoiser(OnceCell<Option<Denoiser>>);
 
 impl PreviewDenoiser {
-    pub(super) fn process(&mut self, samples: &mut [f32], sample_rate: u32) -> bool {
+    pub(crate) fn process(&mut self, samples: &mut [f32], sample_rate: u32) -> bool {
         let current = mode();
         let Some(path) = MODEL_PATH.get().filter(|_| current.is_on()) else {
             return false;

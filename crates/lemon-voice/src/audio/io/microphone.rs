@@ -1,11 +1,11 @@
 //! Capture and processing share only the input gain, permission and level.
 use super::{ActiveStream, audio_format};
-use crate::{
+use crate::audio::{
     denoise::{self, MakeUpGain},
-    lifecycle::{MicrophoneGate, Transmission},
     muted_voice::{MutedVoice, MutedVoiceDetector},
     opus::{FRAME_SAMPLES, SAMPLE_RATE},
 };
+use crate::lifecycle::{MicrophoneGate, Transmission};
 use pipewire::{self as pw, properties::properties, spa};
 use std::sync::{
     Arc,

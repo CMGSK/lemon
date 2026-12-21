@@ -14,7 +14,7 @@ use super::content::ScrollingPage;
 use super::metrics::Sample;
 use super::{Server, Streamer, Viewer};
 use crate::connection::VoiceEvent;
-use crate::stats::VideoStats;
+use crate::watch::stats::VideoStats;
 use lemon_video::VideoResolution;
 use lemon_video::{Encoder, ShareSettings};
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use str0m::stats::{MediaIngressStats, PeerStats};
 
-use super::types::TrackSid;
+use crate::types::TrackSid;
 
 /// Totals counted by the frame forwarder since the stream was watched.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

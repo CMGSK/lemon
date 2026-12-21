@@ -28,19 +28,19 @@ nix develop -c cargo test --locked -p lemon-voice --lib devices_recover_after_pi
 
 ## Where to make changes
 
-The public entry point is `crates/lemon-voice/src/connection.rs`. Keep UI requests there; `src/voice/call.rs` turns them into GPUI state. The session owns network effects and audio and video workers own their respective media paths.
+The public entry point is `crates/lemon-voice/src/connection/mod.rs`. Keep UI requests there; `src/voice/call.rs` turns them into GPUI state. The session owns network effects and audio and video workers own their respective media paths.
 
 | Responsibility | Owner under `crates/lemon-voice/src` | Invariant to preserve |
 | --- | --- | --- |
 | Join, recover and leave | `connection/session.rs` | Closing is terminal. Mute and stop revoke transmission before queued commands run. Each failed restoration invalidates temporary routes again. |
-| Microphone and remote audio | `connection/audio.rs`, `audio_io/` | The session owns devices. Decoder callbacks can write only to registered mixer tracks. Retire the old callback before reusing a SID. |
+| Microphone and remote audio | `connection/audio.rs`, `audio/io/` | The session owns devices. Decoder callbacks can write only to registered mixer tracks. Retire the old callback before reusing a SID. |
 | Reconnection | `rtc/room/reconnect.rs` | Treat a server rejection as terminal. Retry failed restorations on fresh peers and reset the retry budget after success. |
 | Local tracks and SDP | `rtc/room/publisher.rs`, `rtc/room/negotiation.rs` | Serialize mutations and allow one pending reply. Match a track by CID. The room driver must keep servicing replies during restoration. |
 | Network input | `rtc/ice.rs`, `rtc/peer.rs` | The transport owns sockets, discovery and the disconnect deadline. Feed each input to str0m and drain its outputs before the next input. |
-| Rate control | `rate_controller.rs` | Combine the configured ceiling with the uplink estimate and audio reserve. Use the applied rate when reopening an encoder. |
-| Screen publishing | `share.rs`, `share/` | The publisher owns track changes. Retune bitrate in place. Stop and join the previous video worker before replacing its track. Desktop audio has a separate lifetime. |
+| Rate control | `share/rate_controller.rs` | Combine the configured ceiling with the uplink estimate and audio reserve. Use the applied rate when reopening an encoder. |
+| Screen publishing | `share/` | The publisher owns track changes. Retune bitrate in place. Stop and join the previous video worker before replacing its track. Desktop audio has a separate lifetime. |
 | Codec and memory layout | `crates/lemon-video/src/codec/` | Use the same backend selection for VA capture planning and encoder startup. Validate the entire plane span before handing a DMA-BUF descriptor to the renderer. |
-| Watching | `screenshare.rs`, `screenshare/subscription.rs`, `forward/` | Keep viewing intent across peer changes. Wait for a confirmed video MID before starting a decoder. Each forwarder owns its recovery state, frame gate and stats. Reject late frames after the gate closes. |
+| Watching | `watch/`, `watch/subscription.rs`, `watch/forward/` | Keep viewing intent across peer changes. Wait for a confirmed video MID before starting a decoder. Each forwarder owns its recovery state, frame gate and stats. Reject late frames after the gate closes. |
 
 ### Trace a failed reconnect
 

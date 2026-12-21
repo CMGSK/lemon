@@ -3,7 +3,7 @@
 //! the capture instead.
 
 #[cfg(test)]
-pub(super) mod routing;
+pub(crate) mod routing;
 #[cfg(not(test))]
 mod routing;
 
@@ -27,14 +27,14 @@ const CHANNELS: u32 = 2;
 /// encoder fell behind, and the newest audio is dropped rather than delayed.
 const QUEUED_CHUNKS: usize = 16;
 
-pub(super) struct Chunk {
+pub(crate) struct Chunk {
     pub captured: std::time::Instant,
     pub samples: Vec<f32>,
 }
 
 /// Dropping it removes the capture stream and its links.
 pub struct DesktopAudio {
-    _worker: super::lifecycle::Worker,
+    _worker: crate::lifecycle::Worker,
     stop: pw::channel::Sender<()>,
 }
 
@@ -51,7 +51,7 @@ impl DesktopAudio {
         // Own the stop signal even if startup is cancelled before PipeWire is ready.
         let capture = Self {
             stop,
-            _worker: super::lifecycle::Worker::new(thread),
+            _worker: crate::lifecycle::Worker::new(thread),
         };
         started
             .await
@@ -86,7 +86,7 @@ fn run(
     pipewire.mainloop.run();
 }
 
-pub(super) fn capture_name() -> String {
+pub(crate) fn capture_name() -> String {
     format!("lemon-screen-audio-{}", std::process::id())
 }
 
@@ -371,7 +371,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::audio_io::AudioEngine;
+    use crate::audio::io::AudioEngine;
 
     /// What `pw-link` shows feeding the share's capture, as `node:port` names.
     fn captured_sources() -> Vec<String> {

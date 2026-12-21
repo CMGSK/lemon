@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use super::audio_io::{AudioEngine, MicProcessor, PlaybackMixer};
-use super::denoise;
-use super::lifecycle::{MicrophoneGate, Worker};
-use super::opus::{FRAME_SAMPLES, SAMPLE_RATE};
-use super::playback;
-use super::types::TrackSid;
 use crate::AudioSettings;
+use crate::audio::denoise;
+use crate::audio::io::{AudioEngine, MicProcessor, PlaybackMixer};
+use crate::audio::opus::{FRAME_SAMPLES, SAMPLE_RATE};
+use crate::audio::playback;
+use crate::lifecycle::{MicrophoneGate, Worker};
+use crate::types::TrackSid;
 
 const LOOPBACK_TRACK: &str = "lemon-mic-test-loopback";
 // Enough 20 ms frames to fill a wide settings window with bars.

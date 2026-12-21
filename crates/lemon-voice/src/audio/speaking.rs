@@ -28,7 +28,7 @@ fn now_micros() -> u64 {
 /// Lock-free handle held by a remote audio decoder task to mark its speaker
 /// active without touching a mutex or allocating a `String`.
 #[derive(Clone)]
-pub(super) struct SpeakerHandle {
+pub(crate) struct SpeakerHandle {
     last_heard_us: Arc<AtomicU64>,
 }
 
@@ -44,7 +44,7 @@ impl SpeakerHandle {
 
 /// Keyed by voice connection id.
 #[derive(Default, Clone)]
-pub(super) struct Speaking {
+pub(crate) struct Speaking {
     heard: Arc<Mutex<HashMap<String, Arc<AtomicU64>>>>,
     current: HashSet<String>,
 }
@@ -105,7 +105,7 @@ impl Speaking {
 }
 
 #[inline]
-pub(super) fn exceeds_remote_level(samples: &[i16]) -> bool {
+pub(crate) fn exceeds_remote_level(samples: &[i16]) -> bool {
     if samples.is_empty() {
         return false;
     }

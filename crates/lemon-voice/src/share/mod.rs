@@ -5,25 +5,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use super::lifecycle::{AudioRetry, Transmission};
+use crate::lifecycle::{AudioRetry, Transmission};
 use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
 use str0m::media::{Frequency, MediaTime};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use super::connection::VoiceEvent;
-use super::desktop_audio::DesktopAudio;
-use super::opus::{FRAME_SAMPLES, OpusEncoder};
-use super::rate_controller::RateController;
-use super::rtc::room::{LiveKitRoom, PublishedTrack};
-use super::types::TrackSource;
+use crate::audio::desktop_audio::DesktopAudio;
+use crate::audio::opus::{FRAME_SAMPLES, OpusEncoder};
+use crate::connection::VoiceEvent;
+use crate::rtc::room::{LiveKitRoom, PublishedTrack};
+use crate::share::rate_controller::RateController;
+use crate::types::TrackSource;
 use lemon_video::VideoEncoder;
 use lemon_video::VideoResolution;
 use lemon_video::{CaptureEvent, LocalVideoSource, PreviewFrames, ScreenCapture};
 use lemon_video::{Resolution, ShareSettings};
 
 mod audio_worker;
+pub(crate) mod rate_controller;
 mod video_worker;
 use audio_worker::{AudioInput, AudioWorker};
 use video_worker::VideoWorker;

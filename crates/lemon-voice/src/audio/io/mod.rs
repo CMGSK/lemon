@@ -10,14 +10,13 @@
 mod devices;
 mod microphone;
 mod mixer;
-use super::{
-    lifecycle::MicrophoneGate, muted_voice::MutedVoice, opus::SAMPLE_RATE, types::TrackSid,
-};
+use crate::audio::{muted_voice::MutedVoice, opus::SAMPLE_RATE};
+use crate::{lifecycle::MicrophoneGate, types::TrackSid};
 use devices::DeviceManager;
 pub use devices::DeviceStatus;
 use microphone::MicrophoneInput;
-pub(super) use microphone::{MicFrame, MicProcessor};
-pub(super) use mixer::PlaybackMixer;
+pub(crate) use microphone::{MicFrame, MicProcessor};
+pub(crate) use mixer::PlaybackMixer;
 use pipewire::{self as pw, properties::properties, spa};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -62,7 +61,7 @@ impl AudioEngine {
         )?;
         Ok((Self { devices, endpoints }, mic_rx))
     }
-    pub(super) fn status(&self) -> DeviceStatus {
+    pub(crate) fn status(&self) -> DeviceStatus {
         self.devices.status()
     }
     pub fn set_input_volume(&self, percent: u8) {
@@ -84,7 +83,7 @@ impl AudioEngine {
     pub fn remove_remote_track(&self, sid: &TrackSid) {
         self.endpoints.mixer.remove_remote_track(sid);
     }
-    pub(super) fn playback(&self) -> Arc<PlaybackMixer> {
+    pub(crate) fn playback(&self) -> Arc<PlaybackMixer> {
         self.endpoints.mixer.clone()
     }
 }

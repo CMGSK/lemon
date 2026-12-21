@@ -18,7 +18,7 @@ binary=$(cargo test --release --locked -p lemon-voice --lib --no-run --message-f
 digest=$(sha256sum "$binary" | cut -d' ' -f1)
 
 for ((i = 1; i <= repeats; i++)); do
-  line=$("$binary" --ignored --nocapture denoise::bench | grep '^BENCH ' | cut -c7-)
+  line=$("$binary" --ignored --nocapture audio::denoise::bench | grep '^BENCH ' | cut -c7-)
   if [[ -z $line ]]; then
     echo "run $i: failed" >&2
     exit 1

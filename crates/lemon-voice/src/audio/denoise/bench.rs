@@ -8,9 +8,9 @@ use super::denoiser::Denoiser;
 use super::gain::MakeUpGain;
 use super::model::Dpdfnet;
 use super::stft::Stft;
-use crate::audio_io::PlaybackMixer;
-use crate::desktop_audio::routing::{Graph, Props};
-use crate::speaking::Speaking;
+use crate::audio::desktop_audio::routing::{Graph, Props};
+use crate::audio::io::PlaybackMixer;
+use crate::audio::speaking::Speaking;
 use crate::types::TrackSid;
 
 #[test]

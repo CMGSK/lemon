@@ -24,7 +24,7 @@ enum Side {
     Above,
 }
 
-pub(super) struct RateController {
+pub(crate) struct RateController {
     ceiling: u64,
     configured: u64,
     side: Side,
@@ -43,15 +43,15 @@ impl RateController {
         }
     }
 
-    pub(super) fn probe_target(ceiling: u64) -> u64 {
+    pub(crate) fn probe_target(ceiling: u64) -> u64 {
         ceiling.saturating_add(AUDIO_HEADROOM)
     }
 
-    pub(super) fn configured(&self) -> u64 {
+    pub(crate) fn configured(&self) -> u64 {
         self.configured
     }
 
-    pub(super) fn update(
+    pub(crate) fn update(
         &mut self,
         ceiling: u64,
         estimate: Option<u64>,

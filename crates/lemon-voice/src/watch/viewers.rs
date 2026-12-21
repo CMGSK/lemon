@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-pub(super) struct Viewers {
+pub(crate) struct Viewers {
     count: Mutex<usize>,
     /// Told `true` when the first view opens and `false` when the last closes.
     show: Box<dyn Fn(bool) + Send + Sync>,
@@ -13,14 +13,14 @@ pub(super) struct Viewers {
 pub struct StreamViewer(Arc<Viewers>);
 
 impl Viewers {
-    pub(super) fn new(show: impl Fn(bool) + Send + Sync + 'static) -> Arc<Self> {
+    pub(crate) fn new(show: impl Fn(bool) + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             count: Mutex::new(0),
             show: Box::new(show),
         })
     }
 
-    pub(super) fn open(self: &Arc<Self>) -> StreamViewer {
+    pub(crate) fn open(self: &Arc<Self>) -> StreamViewer {
         let mut count = self.count.lock().unwrap();
         *count += 1;
         if *count == 1 {

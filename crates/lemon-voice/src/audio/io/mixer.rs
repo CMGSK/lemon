@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use arc_swap::ArcSwap;
 
-use crate::{opus::SAMPLE_RATE, types::TrackSid};
+use crate::audio::opus::SAMPLE_RATE;
+use crate::types::TrackSid;
 
 /// Maximum buffered stereo samples per remote track (~200 ms at 48 kHz stereo)
 /// before older samples are trimmed to bound latency.

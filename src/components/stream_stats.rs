@@ -11,8 +11,8 @@ use gpui_kit::*;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::surface::{Tip as _, plain_button, raised};
 use lemon_theme::tokens::{Radius, Tokens};
-use lemon_voice::stats::{StreamStats, VideoStats};
-use lemon_voice::types::TrackSid;
+use lemon_voice::TrackSid;
+use lemon_voice::{StreamStats, VideoStats};
 
 mod frame_pipeline;
 
@@ -761,10 +761,10 @@ fn counter_chip(
 
 #[cfg(test)]
 mod tests {
-    use lemon_voice::types::TrackSid;
+    use lemon_voice::TrackSid;
 
     use super::{HISTORY_LEN, StatsHistory};
-    use lemon_voice::stats::{StreamStats, VideoStats};
+    use lemon_voice::{StreamStats, VideoStats};
 
     fn video() -> VideoStats {
         VideoStats {

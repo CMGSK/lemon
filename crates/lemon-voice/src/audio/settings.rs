@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use fluxer_model::UserId;
 use serde::{Deserialize, Serialize};
 
-use super::{NoiseSuppression, UserAudio};
+use crate::audio::denoise::NoiseSuppression;
+use crate::audio::playback::UserAudio;
 
 /// What calls record from and play on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

@@ -1,6 +1,6 @@
 //! Prepare the capture and codec before advertising a desktop audio track.
 use super::*;
-use crate::desktop_audio::Chunk;
+use crate::audio::desktop_audio::Chunk;
 use crate::lifecycle::Worker;
 /// Fluxer's stream audio bitrate.
 const AUDIO_BITRATE: u64 = 128_000;

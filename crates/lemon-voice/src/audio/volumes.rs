@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use super::playback::StreamAudio;
-use super::types::ParticipantIdentity;
+use crate::audio::playback::StreamAudio;
+use crate::types::ParticipantIdentity;
 
 #[derive(Default)]
 pub struct StreamVolumes {

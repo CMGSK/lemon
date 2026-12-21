@@ -8,7 +8,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-use super::preview_schedule::PreviewSchedule;
+use crate::preview::schedule::PreviewSchedule;
 use fluxer_client::Session;
 use fluxer_model::{ChannelId, StreamKey};
 use lemon_video::PreviewFrames;

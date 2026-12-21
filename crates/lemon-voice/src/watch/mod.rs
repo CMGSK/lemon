@@ -9,13 +9,16 @@ use str0m::media::{MediaData, Mid};
 use str0m::stats::{MediaIngressStats, PeerStats};
 use tokio::sync::watch;
 
-use super::connection::VoiceEvent;
-use super::forward::{Frame, VideoForwarder};
-use super::rtc::room::{LiveKitRoom, RemoteParticipant, RemotePublication, RoomEvent};
-use super::types::{ParticipantIdentity, TrackSid, TrackSource};
+use crate::connection::VoiceEvent;
+use crate::rtc::room::{LiveKitRoom, RemoteParticipant, RemotePublication, RoomEvent};
+use crate::types::{ParticipantIdentity, TrackSid, TrackSource};
+use crate::watch::forward::{Frame, VideoForwarder};
 use fluxer_model::UserId;
 
+pub(crate) mod forward;
+pub(crate) mod stats;
 mod subscription;
+pub(crate) mod viewers;
 use subscription::{Effect, SubscriptionController};
 /// A streamer has at most one stream, which outlives the tracks they publish
 /// it on.
@@ -27,7 +30,7 @@ pub struct LiveStream {
     pub connection_id: String,
 }
 
-pub(super) struct Screenshare {
+pub(crate) struct Screenshare {
     events: UnboundedSender<VoiceEvent>,
     frames: watch::Sender<Option<Frame>>,
     subscriptions: SubscriptionController,
@@ -35,7 +38,7 @@ pub(super) struct Screenshare {
 }
 
 impl Screenshare {
-    pub(super) fn new(
+    pub(crate) fn new(
         events: UnboundedSender<VoiceEvent>,
         frames: watch::Sender<Option<Frame>>,
     ) -> Self {
@@ -47,10 +50,10 @@ impl Screenshare {
             forwarder: None,
         }
     }
-    pub(super) fn gives_up(&self) -> Option<Instant> {
+    pub(crate) fn gives_up(&self) -> Option<Instant> {
         self.subscriptions.gives_up()
     }
-    pub(super) async fn handle(&mut self, room: &LiveKitRoom, event: &RoomEvent) {
+    pub(crate) async fn handle(&mut self, room: &LiveKitRoom, event: &RoomEvent) {
         match event {
             RoomEvent::Connected { participants } => {
                 for participant in participants {
@@ -99,11 +102,11 @@ impl Screenshare {
 
     /// Routes an incoming video `MediaData` packet to the active forwarder if it
     /// belongs to the watched screen share.
-    pub(super) fn push_video_media(
+    pub(crate) fn push_video_media(
         &self,
         track_sid: &TrackSid,
         data: Box<MediaData>,
-        lease: super::rtc::peer::MediaLease,
+        lease: crate::rtc::peer::MediaLease,
     ) {
         if let Some((sid, fwd)) = &self.forwarder
             && sid == track_sid
@@ -112,7 +115,7 @@ impl Screenshare {
         }
     }
 
-    pub(super) fn update_ingress_stats(&self, track_sid: &TrackSid, stats: &MediaIngressStats) {
+    pub(crate) fn update_ingress_stats(&self, track_sid: &TrackSid, stats: &MediaIngressStats) {
         let Some((video_sid, fwd)) = &self.forwarder else {
             return;
         };
@@ -123,7 +126,7 @@ impl Screenshare {
         }
     }
 
-    pub(super) fn update_peer_stats(&self, stats: &PeerStats, relayed: bool) {
+    pub(crate) fn update_peer_stats(&self, stats: &PeerStats, relayed: bool) {
         if let Some((_, fwd)) = &self.forwarder {
             fwd.metrics.update_peer_stats(stats, relayed);
         }
@@ -167,7 +170,7 @@ impl Screenshare {
             .reconcile(streamer, participant.as_ref(), Instant::now());
         self.apply(room, effects).await;
     }
-    pub(super) async fn watch(
+    pub(crate) async fn watch(
         &mut self,
         room: &LiveKitRoom,
         streamer: Option<ParticipantIdentity>,
@@ -181,11 +184,11 @@ impl Screenshare {
             self.sync(room, &streamer).await;
         }
     }
-    pub(super) async fn show(&mut self, room: &LiveKitRoom, shown: bool) {
+    pub(crate) async fn show(&mut self, room: &LiveKitRoom, shown: bool) {
         let effects = self.subscriptions.show(shown);
         self.apply(room, effects).await;
     }
-    pub(super) async fn give_up(&mut self, room: &LiveKitRoom) {
+    pub(crate) async fn give_up(&mut self, room: &LiveKitRoom) {
         if let Some(streamer) = self.subscriptions.selected().cloned() {
             self.watch(room, None).await;
             let _ = self
@@ -236,13 +239,13 @@ impl Screenshare {
         self.frames.send_replace(None);
     }
 
-    pub(super) fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         self.subscriptions.reconnecting();
         self.clear_video();
     }
 }
 /// LiveKit identities look like `user_{user id}_{connection id}`.
-pub(super) fn parse_identity(identity: &str) -> Option<(UserId, String)> {
+pub(crate) fn parse_identity(identity: &str) -> Option<(UserId, String)> {
     let (user, connection) = identity.strip_prefix("user_")?.split_once('_')?;
     if !user.bytes().all(|byte| byte.is_ascii_digit()) || connection.is_empty() {
         return None;
