@@ -10,6 +10,9 @@ use fluxer_model::{
 };
 
 pub enum GatewayEvent {
+    /// A new session began. Whatever happened since the last one ended was
+    /// never sent, unlike after a resume.
+    SessionStarted,
     UserTraits(UserTraits),
     GuildFeatures(GuildFeatures),
     GuildEmojis(GuildEmojisUpdate),

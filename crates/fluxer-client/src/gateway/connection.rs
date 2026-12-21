@@ -421,6 +421,7 @@ impl Connection {
                     Ok(ready) => self.emit(GatewayEvent::SocialReady(ready))?,
                     Err(error) => eprintln!("gateway: skipped READY friends: {error}"),
                 }
+                self.emit(GatewayEvent::SessionStarted)?;
                 // The voice connection ended with the previous session.
                 if let Some(voice) = &mut self.voice {
                     voice.connection_id = None;

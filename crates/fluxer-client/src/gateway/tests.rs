@@ -379,11 +379,21 @@ async fn a_ready_snapshot_reaches_the_app_and_its_session_resumes() {
             Some(MessageId::new(1_453_912_345_678_901_250))
         );
 
+        assert!(matches!(
+            next_event(&mut events).await,
+            Some(GatewayEvent::SessionStarted)
+        ));
+
         peer.close(1001);
-        let (_peer, resume) = server.greet(QUIET).await;
+        let (peer, resume) = server.greet(QUIET).await;
         assert_eq!(resume["op"], 6);
         assert_eq!(resume["d"]["session_id"], "s-ready-1");
         assert_eq!(resume["d"]["seq"], 1);
+
+        // A resumed session replays what was missed, so it is not a new one.
+        peer.dispatch(2, "RESUMED", json!({}));
+        peer.dispatch(3, "MESSAGE_CREATE", message(7));
+        assert_eq!(created_id(next_event(&mut events).await), MessageId::new(7));
     })
     .await;
 }

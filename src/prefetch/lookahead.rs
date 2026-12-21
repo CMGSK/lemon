@@ -46,6 +46,11 @@ impl Lookahead {
         self.pages.forget(channel);
     }
 
+    /// Messages may have been missed in any channel.
+    pub fn forget_pages(&mut self) {
+        self.pages = Prefetch::new(PAGES.0, PAGES.1);
+    }
+
     /// `guild`'s channels, and the last ones known to show until they land.
     pub fn tree(
         &mut self,

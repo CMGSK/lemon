@@ -928,8 +928,19 @@ impl MainView {
         }
     }
 
+    /// Fetches what the open chat missed while no session was live. The kept
+    /// ones catch up when they are shown again.
+    fn catch_up(&mut self, cx: &mut Context<Self>) {
+        self.lookahead.forget_pages();
+        if let Some(chat) = self.shown_chat().cloned() {
+            let newest = self.lookahead.newest(chat.read(cx).channel_id());
+            chat.update(cx, |chat, cx| chat.catch_up(newest, cx));
+        }
+    }
+
     fn apply_live(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
         match event {
+            GatewayEvent::SessionStarted => self.catch_up(cx),
             GatewayEvent::UserTraits(user) => {
                 if user.id == self.me.id
                     && let Some(traits) = user.traits
@@ -1620,7 +1631,7 @@ fn empty_pane() -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChannelSelected, ChannelView, Context, Entity, MainView};
+    use super::{ChannelSelected, ChannelView, Context, Entity, GatewayEvent, MainView};
 
     impl MainView {
         pub(crate) fn select_channel_for_test(
@@ -1629,6 +1640,10 @@ mod tests {
             cx: &mut Context<Self>,
         ) {
             self.channels.update(cx, |_, cx| cx.emit(channel));
+        }
+
+        pub(crate) fn apply_live_for_test(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
+            self.apply_live(event, cx);
         }
 
         pub(crate) fn active_chat_for_test(&self) -> Option<&Entity<ChannelView>> {
