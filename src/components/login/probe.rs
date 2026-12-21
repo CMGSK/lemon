@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::SharedString;
 
-use crate::api::{Client, Identity};
+use fluxer_client::{Client, Identity};
 
 pub(super) enum Probe {
     Checking,

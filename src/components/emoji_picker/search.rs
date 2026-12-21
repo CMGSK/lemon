@@ -4,7 +4,7 @@ use emojis::SkinTone;
 use gpui_kit::assets::IconName;
 
 use super::catalog::{Mark, Section, Tile, drawable, letters, toned};
-use crate::api::ReactionEmoji;
+use fluxer_client::ReactionEmoji;
 
 /// How a tile matches the query, best first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

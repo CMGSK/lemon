@@ -22,10 +22,6 @@ use super::message_row::MessageRow;
 use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
-use crate::api::{
-    self, AttachmentLimits, ChannelId, ChannelKind, MessageEvent, MessageId, MessagePage,
-    Permissions, ReactionEmoji, Session,
-};
 use crate::components::channel_list::ChannelSelected;
 use crate::components::emoji_picker::recents;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
@@ -37,6 +33,10 @@ use crate::design::tokens::Tokens;
 use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::prefetch;
 use crate::runtime::{RUNTIME, spawn_mutation, spawn_request};
+use fluxer_client::{
+    self as api, AttachmentLimits, ChannelId, ChannelKind, MessageEvent, MessageId, MessagePage,
+    Permissions, ReactionEmoji, Session,
+};
 
 pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 40;

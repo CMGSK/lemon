@@ -23,10 +23,10 @@ use super::stream_previews::StreamPreviews;
 use super::switches::VoiceSwitches;
 use super::types::ParticipantIdentity;
 use super::viewers::StreamViewer;
-use crate::api::{
+use crate::settings::{AppSettings, AudioSettings};
+use fluxer_client::{
     CallLimits, ChannelId, Gateway, GuildId, Session, StreamKey, VoiceServer, VoiceSession,
 };
-use crate::settings::{AppSettings, AudioSettings};
 
 pub struct VoiceCall {
     guild: GuildId,

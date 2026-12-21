@@ -2,13 +2,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::channel_icon::channel_icon;
-use crate::api::ChannelKind;
 use crate::components::context_menu::channel_menu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::{ClickHandler, HoverHandler};
 use crate::design::glide::Glide;
 use crate::design::motion::{self, HoverFade};
 use crate::design::tokens::{Radius, Tokens};
+use fluxer_client::ChannelKind;
 
 /// A channel row's height, and the gap above it that keeps rows apart.
 pub const ROW_HEIGHT: f32 = 32.;

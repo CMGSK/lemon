@@ -13,7 +13,7 @@ use super::connection::VoiceEvent;
 use super::forward::{Frame, VideoForwarder};
 use super::rtc::room::{LiveKitRoom, RemoteParticipant, RemotePublication, RoomEvent};
 use super::types::{ParticipantIdentity, TrackSid, TrackSource};
-use crate::api::UserId;
+use fluxer_client::UserId;
 
 mod subscription;
 use subscription::{Effect, SubscriptionController};

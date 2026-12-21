@@ -3,12 +3,12 @@ use std::ops::Range;
 
 use gpui_kit::SharedString;
 
-use crate::api::{
-    GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate, MemberRange, RoleId,
-};
 use crate::components::chat::Author;
 use crate::components::presence::Presence;
 use crate::guild_roles::Roles;
+use fluxer_client::{
+    GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate, MemberRange, RoleId,
+};
 
 const PAGE: usize = 100;
 const MAX_INDEX: usize = 100_000;

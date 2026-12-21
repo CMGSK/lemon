@@ -1,7 +1,7 @@
 use gpui_kit::SharedString;
 
-use crate::api::{self, ChannelId, RoleId, UserId};
 use crate::guild_roles::Roles;
+use fluxer_client::{self as api, ChannelId, RoleId, UserId};
 
 const PADDING: char = '\u{2005}';
 const WORD_JOINER: char = '\u{2060}';

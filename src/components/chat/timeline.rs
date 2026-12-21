@@ -16,11 +16,11 @@ use super::mention_target::MentionTarget;
 use super::picture::{Frame, Picture, Source};
 use super::reactions::Reactions;
 use super::send_queue::{Nonce, Pending};
-use crate::api::{self, Media, MessageId, MessageKind, ReplyTo, User, UserId};
 use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
 use crate::markup::{Document, Rich, SpanKind};
+use fluxer_client::{self as api, Media, MessageId, MessageKind, ReplyTo, User, UserId};
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
 const ATTACHMENT: Frame = Frame::Fit(400, 300);

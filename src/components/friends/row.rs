@@ -5,7 +5,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::RelationshipKind;
 use crate::components::ClickHandler;
 use crate::components::chat::Author;
 use crate::components::context_menu::UserMenu;
@@ -17,6 +16,7 @@ use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::design::motion::HoverFade;
 use crate::design::surface::{Tip as _, icon_button};
 use crate::design::tokens::{Radius, Tokens};
+use fluxer_client::RelationshipKind;
 
 const ROW_HEIGHT: f32 = 56.;
 const AVATAR: f32 = 36.;

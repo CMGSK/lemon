@@ -2235,6 +2235,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluxer-client"
+version = "0.1.0"
+dependencies = [
+ "altcha",
+ "base64 0.22.1",
+ "bytes",
+ "fluxer-model",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "fluxer-model"
 version = "0.1.0"
 dependencies = [
@@ -4801,6 +4819,7 @@ dependencies = [
  "emojis",
  "fastrand",
  "flate2",
+ "fluxer-client",
  "fluxer-model",
  "fontdb 0.23.0",
  "futures",

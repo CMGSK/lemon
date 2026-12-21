@@ -6,12 +6,12 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::*;
 
-use crate::api::{
-    GuildMember, Media, Relationship, RelationshipKind, Session, User, UserId, UserPresence,
-};
 use crate::components::loadable::Loadable;
 use crate::components::presence::Presence;
 use crate::runtime::{spawn_mutation, spawn_request};
+use fluxer_client::{
+    GuildMember, Media, Relationship, RelationshipKind, Session, User, UserId, UserPresence,
+};
 
 pub(in crate::components) struct Friends {
     session: Session,

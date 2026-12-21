@@ -9,7 +9,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
 
-use crate::api::{GuildId, Media, Profile};
 use crate::components::chat::Author;
 use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
@@ -20,6 +19,7 @@ use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
 use crate::design::tokens::{Radius, Tokens};
 use crate::markup::inline;
 use crate::prefetch;
+use fluxer_client::{GuildId, Media, Profile};
 
 pub(super) const WIDTH: Pixels = px(300.);
 const BANNER_HEIGHT: f32 = 108.;

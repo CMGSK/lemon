@@ -10,7 +10,6 @@ use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::api::{GuildId, GuildRole, Media, Profile, ProfileMember};
 use crate::components::chat::Author;
 use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
@@ -26,6 +25,7 @@ use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::markup::inline;
 use crate::prefetch;
+use fluxer_client::{GuildId, GuildRole, Media, Profile, ProfileMember};
 
 // Fluxer's `PROFILE_POPOUT_GEOMETRY`.
 const WIDTH: f32 = 300.;

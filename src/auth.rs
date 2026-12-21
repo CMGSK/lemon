@@ -1,5 +1,5 @@
-use crate::api::{self, Authenticated, Client, Session};
 use crate::store::{SavedSession, Store, StoreError};
+use fluxer_client::{self as api, Authenticated, Client, Session};
 
 pub enum Startup {
     SignedIn(Box<Authenticated>),

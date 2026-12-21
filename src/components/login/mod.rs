@@ -33,11 +33,11 @@ pub use splash::splash;
 pub use stage::release_stage;
 
 use super::modal_overlay::Entrance;
-use crate::api::{self, Authenticated, Client, LoginOutcome, TotpChallenge};
 use crate::design::brand;
 use crate::design::surface::sheet;
 use crate::design::tokens::{GUTTER, Tokens};
 use crate::runtime::spawn_request;
+use fluxer_client::{self as api, Authenticated, Client, LoginOutcome, TotpChallenge};
 use light::Light;
 use probe::Probe;
 use shading::Lemon;

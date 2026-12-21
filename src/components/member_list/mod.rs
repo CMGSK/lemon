@@ -9,7 +9,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use self::member_list::{MemberList, MemberRow, Row, viewport_ranges};
-use crate::api::{ChannelId, GuildId, MemberListUpdate, MemberRange, Session, UserId};
 use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
 use crate::components::presence::Presence;
@@ -23,6 +22,7 @@ use crate::design::button;
 use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::remembered::Remembered;
+use fluxer_client::{ChannelId, GuildId, MemberListUpdate, MemberRange, Session, UserId};
 
 /// Every row in the uniform list, section labels included.
 const ROW_HEIGHT: f32 = 44.;

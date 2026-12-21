@@ -27,9 +27,9 @@ use super::speaking::Speaking;
 use super::stats::StreamStats;
 use super::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource};
 use super::viewers::{StreamViewer, Viewers};
-use crate::api::VoiceServer;
 use crate::runtime::RUNTIME;
 use crate::settings::AudioSettings;
+use fluxer_client::VoiceServer;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]

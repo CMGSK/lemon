@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use super::mention_target::{MentionSection, MentionTarget};
-use crate::api::GuildRole;
 use crate::member_directory::SearchForm;
+use fluxer_client::GuildRole;
 
 pub const MAX_MEMBERS: usize = 10;
 const MAX_ROLES: usize = 10;

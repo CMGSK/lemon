@@ -14,10 +14,10 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::{EmojiLimits, GuildEmoji, Session, UserId, valid_emoji_name};
 use crate::components::server_emotes::GuildEmotes;
 use crate::components::seven_tv::{self, Emote, Sort};
 use crate::runtime::{spawn_mutation, spawn_request};
+use fluxer_client::{EmojiLimits, GuildEmoji, Session, UserId, valid_emoji_name};
 
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -371,7 +371,7 @@ impl EmojiPage {
                 }
                 Ok(outcomes)
             },
-            |this, result: crate::api::Result<Vec<(usize, Result<(), String>)>>, window, cx| {
+            |this, result: fluxer_client::Result<Vec<(usize, Result<(), String>)>>, window, cx| {
                 this.uploading = None;
                 let outcomes = result.unwrap_or_default();
                 let added = outcomes.iter().filter(|(_, result)| result.is_ok()).count();
@@ -489,7 +489,7 @@ impl EmojiPage {
 
     fn row_done(
         &mut self,
-        result: crate::api::Result<()>,
+        result: fluxer_client::Result<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

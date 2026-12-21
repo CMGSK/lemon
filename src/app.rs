@@ -3,7 +3,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tokio::task::JoinHandle;
 
-use crate::api::{Authenticated, Session};
 use crate::auth::{Sessions, Startup};
 use crate::components::emoji_text::copy_when_unfocused;
 use crate::components::login::{self, LoginView, Reveal, Revealed, SignedIn};
@@ -15,6 +14,7 @@ use crate::design::window_chrome::drag_region;
 use crate::runtime::{RUNTIME, spawn_request};
 use crate::settings::AppSettings;
 use crate::store::Store;
+use fluxer_client::{Authenticated, Session};
 
 pub struct Lemon {
     screen: Screen,

@@ -17,7 +17,6 @@ use super::reaction_bar::ReactionBar;
 use super::reactions::Reactions;
 use super::row_motion::Pose;
 use super::timeline::{Attachment, Author, Body, Delivery, Entry, Original, Quote, Reply};
-use crate::api::Media;
 use crate::components::context_menu::{MessageActions, UserMenu, message_menu};
 use crate::components::emoji_text::EmojiText;
 use crate::components::markdown::Markdown;
@@ -28,6 +27,7 @@ use crate::components::{ClickHandler, HoverHandler};
 use crate::design::button;
 use crate::design::motion;
 use crate::design::tokens::{Radius, Tokens};
+use fluxer_client::Media;
 
 /// The avatar, and the gutter follow-ups keep free under it.
 const AVATAR: f32 = 36.;

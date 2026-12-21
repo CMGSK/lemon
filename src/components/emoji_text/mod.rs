@@ -39,7 +39,7 @@ const PREPARED_GENERATION_LIMIT: usize = 512;
 pub struct EmojiText {
     id: Option<ElementId>,
     rich: Rich,
-    media: Option<crate::api::Media>,
+    media: Option<fluxer_client::Media>,
     kind: Kind,
     /// Where the text sits among the window's selectable text, if it can be selected.
     order: Option<u64>,
@@ -238,7 +238,7 @@ impl EmojiText {
         }
     }
 
-    pub(super) fn custom_media(mut self, media: Option<crate::api::Media>) -> Self {
+    pub(super) fn custom_media(mut self, media: Option<fluxer_client::Media>) -> Self {
         self.media = media;
         self
     }
@@ -654,7 +654,7 @@ fn render_prepared(
     meta: &SpanMetadata,
     selection: Option<(ElementId, u64)>,
     on_reveal: Option<RevealHandler>,
-    media: Option<&crate::api::Media>,
+    media: Option<&fluxer_client::Media>,
     font_size: Pixels,
     window: &mut Window,
     cx: &mut App,

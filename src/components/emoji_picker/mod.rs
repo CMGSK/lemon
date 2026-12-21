@@ -17,7 +17,6 @@ use gpui_kit::*;
 
 use catalog::{COLUMNS, Layout, Mark, Row, Section, Tile};
 
-use crate::api::{Media, ReactionEmoji};
 use crate::components::emoji_glyph::EmojiGlyph;
 use crate::components::modal_overlay::{Entrance, OverlayCloseRequested, close_on_escape};
 use crate::components::server_emotes::GuildEmotes;
@@ -27,6 +26,7 @@ use crate::design::motion;
 use crate::design::surface::{Tip as _, raised};
 use crate::design::tokens::{Radius, Tokens};
 use crate::settings::AppSettings;
+use fluxer_client::{Media, ReactionEmoji};
 
 const TILE: Pixels = px(36.);
 const GLYPH: Pixels = px(24.);

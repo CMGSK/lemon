@@ -924,7 +924,7 @@ async fn next_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::RelationshipKind;
+    use crate::RelationshipKind;
 
     #[test]
     fn ready_carries_relationships_presence_and_private_channels() {

@@ -2,8 +2,8 @@
 
 use gpui_kit::*;
 
-use crate::api::{GuildEmoji, GuildId, Session};
 use crate::runtime::spawn_request;
+use fluxer_client::{GuildEmoji, GuildId, Session};
 
 pub(super) struct GuildEmotes {
     pub id: GuildId,

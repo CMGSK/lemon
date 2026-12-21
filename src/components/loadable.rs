@@ -1,6 +1,6 @@
 use gpui_kit::SharedString;
 
-use crate::api;
+use fluxer_client as api;
 
 pub enum Loadable<T> {
     Loading,

@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use futures::future::{BoxFuture, FutureExt as _, Shared};
 use gpui_kit::{Context, SharedString, Task};
 
-use crate::api;
 use crate::remembered::Remembered;
 use crate::runtime::RUNTIME;
+use fluxer_client as api;
 
 /// A request on its way, or its result once in, through [`Shared::peek`].
 pub type Pending<T> = Shared<BoxFuture<'static, Result<T, SharedString>>>;
@@ -180,7 +180,7 @@ mod tests {
     use futures::executor::block_on;
 
     use super::{Prefetch, request};
-    use crate::api;
+    use fluxer_client as api;
 
     fn ready(value: u32) -> super::Pending<u32> {
         let pending = request(async move { Ok(value) });

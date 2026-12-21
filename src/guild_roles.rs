@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use gpui_kit::{App, AsyncApp, Context, Entity, Task, WeakEntity};
 
-use crate::api::{
-    GuildId, GuildRole, OverwriteTarget, PermissionOverwrite, Permissions, RoleId, Session, UserId,
-};
 use crate::member_directory::MemberDirectory;
 use crate::runtime::spawn_cancellable;
+use fluxer_client::{
+    GuildId, GuildRole, OverwriteTarget, PermissionOverwrite, Permissions, RoleId, Session, UserId,
+};
 
 /// Everything that decides what we may do in one guild channel.
 #[derive(Clone)]

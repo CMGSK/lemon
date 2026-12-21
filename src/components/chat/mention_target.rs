@@ -1,11 +1,11 @@
 use gpui_kit::SharedString;
 use gpui_kit::component::input::InlineToken;
 
-#[cfg(test)]
-use crate::api::{GuildMember, Media};
-use crate::api::{GuildRole, RoleId, UserId};
 use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
+#[cfg(test)]
+use fluxer_client::{GuildMember, Media};
+use fluxer_client::{GuildRole, RoleId, UserId};
 
 /// Someone a message can mention from the composer.
 #[derive(Clone, PartialEq, Eq)]

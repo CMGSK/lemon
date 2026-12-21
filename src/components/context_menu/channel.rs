@@ -3,7 +3,7 @@ use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _};
 use gpui_kit::{Div, Stateful};
 
 use super::style::{card, row};
-use crate::api::ChannelKind;
+use fluxer_client::ChannelKind;
 
 pub(in crate::components) fn channel_menu(
     element: Stateful<Div>,

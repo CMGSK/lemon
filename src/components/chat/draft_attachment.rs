@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
-use crate::api::AttachmentUpload;
+use fluxer_client::AttachmentUpload;
 
 const BYTES_PER_MB: u64 = 1024 * 1024;
 const THUMBNAIL_SIZE: u32 = 144;

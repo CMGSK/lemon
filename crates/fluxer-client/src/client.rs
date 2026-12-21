@@ -318,7 +318,7 @@ impl Session {
         &self.client.instance
     }
 
-    pub(crate) fn token(&self) -> &str {
+    pub fn token(&self) -> &str {
         &self.token
     }
 
@@ -609,7 +609,7 @@ fn message_payload(
 }
 
 impl AttachmentUpload {
-    pub(crate) async fn validate_for_upload(&self) -> Result<()> {
+    pub async fn validate_for_upload(&self) -> Result<()> {
         if let AttachmentSource::File(path, metadata) = &self.source {
             self.open_for_upload(path, metadata).await?;
         }
@@ -942,8 +942,8 @@ mod tests {
             let client = Client::connect(&origin).await.unwrap();
             let auth = client.resume("local-test").await.unwrap();
             let resolve = |config: Arc<LimitConfig>| {
-                crate::api::AccountLimits::new(config, auth.user.traits.clone())
-                    .for_call(&crate::api::GuildId::new(1), None)
+                crate::AccountLimits::new(config, auth.user.traits.clone())
+                    .for_call(&crate::GuildId::new(1), None)
                     .share
                     .bitrate
             };
@@ -1027,11 +1027,11 @@ mod tests {
             assert_eq!(relationship.id, target);
             assert!(matches!(
                 relationship.kind,
-                crate::api::RelationshipKind::Outgoing
+                crate::RelationshipKind::Outgoing
             ));
             let channel = session.open_direct_message(&target).await.unwrap();
             assert_eq!(channel.id, ChannelId::new(43));
-            assert_eq!(channel.kind, crate::api::ChannelKind::DirectMessage);
+            assert_eq!(channel.kind, crate::ChannelKind::DirectMessage);
             assert_eq!(channel.recipients[0].id, target);
             session.close_direct_message(&channel.id).await.unwrap();
         });

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
-use crate::api::{Guild, GuildId, Media, Permissions, Session, UserId};
 use crate::components::loadable::Loadable;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::hue;
@@ -14,6 +13,7 @@ use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
 use crate::prefetch::Pointing;
 use crate::runtime::spawn_request;
+use fluxer_client::{Guild, GuildId, Media, Permissions, Session, UserId};
 use guild_button::{Face, GuildButton};
 
 pub struct GuildRail {
@@ -227,7 +227,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{GuildSelected, pick_initial_guild};
-    use crate::api::GuildId;
+    use fluxer_client::GuildId;
 
     fn guild(id: u64) -> GuildSelected {
         GuildSelected {

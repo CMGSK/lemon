@@ -7,13 +7,13 @@ use tokio::{sync::watch, task::JoinHandle};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
-use crate::api::{ChannelId, GuildId, UserId};
 use crate::design::{
     self,
     tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius},
 };
 use crate::voice::{NoiseSuppression, StreamQuality, UserAudio, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
+use fluxer_client::{ChannelId, GuildId, UserId};
 
 /// Which family of themes shows: one the user picked, or whichever the
 /// desktop prefers. Saves as the same `"light"` and `"dark"` as before.
@@ -381,8 +381,8 @@ fn mode_of(appearance: WindowAppearance) -> Mode {
 #[cfg(test)]
 mod tests {
     use super::{Settings, ThemeChoice};
-    use crate::api::{ChannelId, GuildId, UserId};
     use crate::design::tokens::Mode;
+    use fluxer_client::{ChannelId, GuildId, UserId};
 
     #[test]
     fn reads_themes_saved_before_system_existed() {

@@ -18,10 +18,6 @@ use gpui_kit::component::{WindowExt as _, notification::Notification, spinner::S
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::{
-    Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Media, MessageId, PermissionOverwrite,
-    Session, UserId,
-};
 use crate::components::friends::Friends;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
@@ -39,6 +35,10 @@ use crate::runtime::spawn_mutation;
 use crate::voice::{CallState, VoiceCall};
 use category_header::CategoryHeader;
 use channel_row::{ChannelRow, ROW_GAP, ROW_HOVER_GROUP};
+use fluxer_client::{
+    Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Media, MessageId, PermissionOverwrite,
+    Session, UserId,
+};
 use fold::Fold;
 use guild_header::GuildHeader;
 use home::HomeSidebar;
@@ -207,7 +207,11 @@ impl From<&Channel> for ChannelSelected {
             name: channel
                 .name
                 .as_deref()
-                .or_else(|| channel.dm_recipient().map(crate::api::User::display_name))
+                .or_else(|| {
+                    channel
+                        .dm_recipient()
+                        .map(fluxer_client::User::display_name)
+                })
                 .unwrap_or_default()
                 .to_owned()
                 .into(),
@@ -1075,10 +1079,10 @@ mod bench {
     use serde_json::json;
 
     use super::{ChannelList, GuildView};
-    use crate::api::{Channel, ChannelId, ChannelTree, GuildId, Media, VoiceState};
     use crate::components::loadable::Loadable;
     use crate::components::voice_members::VoiceMembers;
     use crate::voice::SpeakingState;
+    use fluxer_client::{Channel, ChannelId, ChannelTree, GuildId, Media, VoiceState};
 
     fn guild_id(n: u64) -> GuildId {
         GuildId::new(n)

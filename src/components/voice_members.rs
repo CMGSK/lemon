@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::*;
 
-use crate::api::{ChannelId, GuildId, Media, VoiceState};
 use crate::components::chat::Author;
 use crate::voice::VoiceCall;
+use fluxer_client::{ChannelId, GuildId, Media, VoiceState};
 
 /// Who is in which voice channel. Keyed by voice connection, since one user
 /// can connect more than once, and indexed by channel so per-channel lookups

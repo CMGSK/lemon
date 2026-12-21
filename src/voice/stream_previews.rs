@@ -9,8 +9,8 @@ use gpui_kit::{Context, RenderImage, Task};
 use image::ImageFormat;
 
 use super::preview_schedule::Schedule;
-use crate::api::{self, ChannelId, GuildId, Session, StreamKey};
 use crate::runtime::{RUNTIME, spawn_cancellable};
+use fluxer_client::{self as api, ChannelId, GuildId, Session, StreamKey};
 
 const REFRESH: Duration = Duration::from_secs(60);
 

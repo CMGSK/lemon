@@ -10,7 +10,6 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::ReactionEmoji;
 use crate::components::HoverHandler;
 use crate::components::context_menu::DeleteHandler;
 use crate::components::emoji_glyph::EmojiGlyph;
@@ -20,6 +19,7 @@ use crate::design::surface::{
     Tip as _, icon_button_sized, plain_button_sized, press_guard, raised,
 };
 use crate::design::tokens::{Radius, Tokens};
+use fluxer_client::ReactionEmoji;
 
 /// Emoji the bar offers before the picker.
 const QUICK: usize = 3;

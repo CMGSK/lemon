@@ -7,7 +7,6 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::ChannelId;
 use crate::components::aurora::Aurora;
 use crate::components::pane_header::PaneHeader;
 use crate::components::user_avatar::UserAvatar;
@@ -15,6 +14,7 @@ use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use crate::design::button;
 use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
+use fluxer_client::ChannelId;
 
 /// Avatars shown before the rest are counted.
 const FACES: usize = 6;

@@ -4,7 +4,7 @@ use gpui_kit::{Context, Task, Window};
 use tokio::task::JoinError;
 use tokio_util::task::AbortOnDropHandle;
 
-use crate::api;
+use fluxer_client as api;
 
 pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8));
@@ -82,7 +82,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::{RUNTIME, spawn_mutation, spawn_request};
-    use crate::api;
+    use fluxer_client as api;
 
     struct Idle;
 

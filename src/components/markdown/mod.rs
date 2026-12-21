@@ -12,13 +12,13 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::Media;
 use crate::components::emoji_text::{EmojiText, RevealHandler};
 use crate::components::server_emotes::GuildEmotes;
 use crate::design::tokens::{Radius, Tokens};
 use crate::markup::document::{AlertKind, Align, Block, Item};
 use crate::markup::{Document, Rich, highlight};
 use code_box::CodeBox;
+use fluxer_client::Media;
 use spoilers::Spoilers;
 
 /// Space between a block and the next, in rems.

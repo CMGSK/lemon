@@ -19,12 +19,12 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
 use super::super::ChannelView;
-use crate::api::{ChannelKind, Client};
 use crate::components::channel_list::ChannelSelected;
 use crate::components::main_view::MainView;
 use crate::components::sign_out_button::SignOutButton;
 use crate::emoji;
 use crate::runtime::RUNTIME;
+use fluxer_client::{ChannelKind, Client};
 
 const FILE_BYTES: &[u8] = b"attachment contents for the send queue test";
 

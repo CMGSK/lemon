@@ -2,12 +2,12 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{Context, EventEmitter};
 
-use crate::api::{
+use crate::components::chat::mention_target::MentionTarget;
+use crate::components::presence::Presence;
+use fluxer_client::{
     ChunkPresence, GuildId, GuildMember, Media, MemberListUpdate, RoleId, UserId, VoiceState,
     attach_presences,
 };
-use crate::components::chat::mention_target::MentionTarget;
-use crate::components::presence::Presence;
 
 const SCORE_EXACT_PREFIX: u8 = 10;
 const SCORE_CONTAINS: u8 = 5;

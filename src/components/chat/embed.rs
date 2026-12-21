@@ -5,8 +5,8 @@ use gpui_kit::SharedString;
 use super::clip::{Clip, Playback};
 use super::picture::{Frame, Picture, Source};
 use super::timeline::time_label;
-use crate::api::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
 use crate::markup::{Document, Reader, Rich, inline, link};
+use fluxer_client::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
 
 /// The attachment box, so a link to a picture shows like the picture.
 const MEDIA: Frame = Frame::Fit(400, 300);

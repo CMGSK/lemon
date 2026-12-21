@@ -8,7 +8,7 @@ use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
 use image::imageops::FilterType;
 use image::{AnimationDecoder as _, ImageFormat};
 
-use crate::api::{Error, Result};
+use fluxer_client::{Error, Result};
 
 /// The side of the square a still emoji is scaled to fit.
 const SIDE: u32 = 128;

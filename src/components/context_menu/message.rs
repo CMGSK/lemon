@@ -7,11 +7,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::style::{card, row};
-use crate::api::ReactionEmoji;
 use crate::components::emoji_glyph::EmojiGlyph;
 use crate::components::emoji_picker::recents;
 use crate::components::react_actions::ReactActions;
 use crate::design::tokens::{Radius, Tokens};
+use fluxer_client::ReactionEmoji;
 
 /// Emoji the menu offers in its top row.
 const QUICK: usize = 4;

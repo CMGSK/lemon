@@ -8,12 +8,12 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::api::MessageId;
 use crate::components::chat::{ChannelView, DeleteRequested};
 use crate::components::modal_overlay::{self, Entrance, OverlayCloseRequested};
 use crate::design::button;
 use crate::design::surface::raised;
 use crate::design::tokens::{Radius, Tokens};
+use fluxer_client::MessageId;
 
 const WIDTH: Pixels = px(440.);
 /// A long message shows its start and is cut off below.

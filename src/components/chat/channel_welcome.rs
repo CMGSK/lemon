@@ -2,9 +2,9 @@
 
 use gpui_kit::*;
 
-use crate::api::ChannelKind;
 use crate::components::emoji_text::EmojiText;
 use crate::design::tokens::Tokens;
+use fluxer_client::ChannelKind;
 
 /// The channel's name, large, over a line saying this is where it begins.
 #[derive(IntoElement)]

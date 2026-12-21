@@ -5,7 +5,7 @@ use emojis::{Emoji, Group, SkinTone};
 use gpui_kit::SharedString;
 use gpui_kit::assets::IconName;
 
-use crate::api::ReactionEmoji;
+use fluxer_client::ReactionEmoji;
 
 /// Tiles in a row.
 pub const COLUMNS: usize = 9;

@@ -5,10 +5,10 @@ use gpui_kit::{Context, Subscription, Task};
 
 use super::mention_query::{MAX_MEMBERS, Query, suggestions};
 use super::mention_target::MentionTarget;
-use crate::api::MemberSearch;
-use crate::api::Permissions;
 use crate::guild_roles::ChannelPermissions;
 use crate::member_directory::GuildDirectoryUpdated;
+use fluxer_client::MemberSearch;
+use fluxer_client::Permissions;
 
 /// Typing pauses this long before the server is asked in the background, so a
 /// burst of keys makes one search (matching Fluxer's 200ms debounce).

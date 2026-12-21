@@ -24,7 +24,6 @@ use super::mention_query::{Query, active_query};
 use super::mention_target::MentionTarget;
 use super::quote_continue::{self, NewLine};
 use super::tray_physics::Tray;
-use crate::api::{AttachmentLimits, AttachmentUpload, MessageId, ReplyTo};
 use crate::components::emoji_text::EmojiText;
 use crate::design::button;
 use crate::design::surface::{Lit, Tip as _, icon_button_sized, lit};
@@ -32,6 +31,7 @@ use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 use crate::link_rewrite::rewrite;
 use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
+use fluxer_client::{AttachmentLimits, AttachmentUpload, MessageId, ReplyTo};
 
 pub struct Composer {
     input: Entity<TextareaState>,
@@ -656,7 +656,7 @@ impl Composer {
 
     pub(super) fn insert_emoji(
         &mut self,
-        emoji: crate::api::ReactionEmoji,
+        emoji: fluxer_client::ReactionEmoji,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1347,8 +1347,8 @@ mod quote_tests {
     use gpui_kit::{AppContext as _, Entity, Focusable as _, TestAppContext, VisualTestContext};
 
     use super::Composer;
-    use crate::api::AttachmentLimits;
     use crate::settings::AppSettings;
+    use fluxer_client::AttachmentLimits;
 
     fn composer(cx: &mut TestAppContext) -> (Entity<Composer>, &mut VisualTestContext) {
         cx.update(|cx| {

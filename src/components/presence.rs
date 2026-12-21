@@ -1,4 +1,4 @@
-use crate::api::GuildMember;
+use fluxer_client::GuildMember;
 
 /// Whether someone is around, from the status Fluxer reports for them.
 #[derive(Clone, Copy, PartialEq, Eq)]

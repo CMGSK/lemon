@@ -37,7 +37,7 @@ fn named(tag: &str, names: &Names, roles: &Roles) -> Option<Mentioned> {
 
 /// Serializes approved shortcodes to native emoji tags while keeping
 /// code, escaped punctuation and link targets as entered.
-pub(super) fn expand_emotes(source: &str, emojis: &[crate::api::GuildEmoji]) -> String {
+pub(super) fn expand_emotes(source: &str, emojis: &[fluxer_client::GuildEmoji]) -> String {
     use crate::markup::markdown::{Block, Inline, parse};
 
     fn visits_inlines(nodes: &[Inline], visitor: &mut impl FnMut(&std::ops::Range<usize>)) {
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn sends_only_approved_shortcodes_as_native_emoji() {
-        let emotes = [crate::api::GuildEmoji {
+        let emotes = [fluxer_client::GuildEmoji {
             id: "42".into(),
             name: "cat_JAM".into(),
             animated: true,

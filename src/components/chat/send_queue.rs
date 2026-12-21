@@ -6,8 +6,8 @@ use gpui_kit::{Context, EventEmitter, SharedString, Task};
 use jiff::Timestamp;
 
 use super::composer::Submit;
-use crate::api::{ChannelId, Message, MessageEvent, Session, UserId};
 use crate::runtime::RUNTIME;
+use fluxer_client::{ChannelId, Message, MessageEvent, Session, UserId};
 
 /// one queue per channel with pending sends, owned by the current session
 pub struct SendQueue {

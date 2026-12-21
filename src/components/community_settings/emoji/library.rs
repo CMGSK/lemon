@@ -7,12 +7,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{EmojiPage, RowEdit};
-use crate::api::GuildEmoji;
 use crate::components::settings_overlay::layout::{field, section};
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
 use crate::design::button;
 use crate::design::surface::{Tip as _, icon_button};
 use crate::design::tokens::{Radius, Tokens};
+use fluxer_client::GuildEmoji;
 
 pub(super) fn card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyElement {
     let t = Tokens::get(cx);

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::api::{Error, Result};
+use fluxer_client::{Error, Result};
 
 const API: &str = "https://7tv.io/v4/gql";
 const CDN: &str = "https://cdn.7tv.app/emote/";

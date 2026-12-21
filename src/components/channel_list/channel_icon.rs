@@ -1,7 +1,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 
-use crate::api::ChannelKind;
+use fluxer_client::ChannelKind;
 
 /// A filled speaker, as Fluxer draws voice channels, where the stock icons
 /// only have an outline.
