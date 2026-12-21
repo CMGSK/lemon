@@ -12,6 +12,11 @@ use super::Session;
 use super::upload::AttachmentUpload;
 use crate::{Error, Result};
 
+/// How long the server may take to answer a sent message.
+const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+/// The slowest upload worth waiting for, in bytes per second.
+const SLOWEST_UPLOAD: u64 = 64 * 1024;
+
 pub enum MessagePage<'a> {
     Latest,
     Before(&'a MessageId),
@@ -72,9 +77,10 @@ impl Session {
         reply: Option<&ReplyTo>,
         uploads: &[AttachmentUpload],
     ) -> Result<Message> {
+        let uploaded = uploads.iter().map(AttachmentUpload::size).sum();
         let request = self
             .request(Method::POST, &format!("/channels/{}/messages", channel))
-            .timeout(Duration::from_secs(60));
+            .timeout(send_timeout(uploaded));
         let mut payload = message_payload(channel, content, nonce, reply);
         if uploads.is_empty() {
             return self.send(request.json(&payload)).await;
@@ -94,6 +100,11 @@ impl Session {
             .await
             .map_err(Error::from_upload_request)
     }
+}
+
+/// How long sending a message with `uploaded` bytes of attachments may take.
+fn send_timeout(uploaded: u64) -> Duration {
+    SEND_TIMEOUT + Duration::from_secs(uploaded / SLOWEST_UPLOAD)
 }
 
 /// A new message's JSON. Allowed mentions only say whether a reply pings its
@@ -169,6 +180,14 @@ mod tests {
             path(MessagePage::Around(&message)),
             "/channels/5/messages?limit=50&around=7"
         );
+    }
+
+    #[test]
+    fn an_upload_gets_longer_the_more_it_carries() {
+        assert_eq!(send_timeout(0), SEND_TIMEOUT);
+        // 100 MB at 1 Mbit/s takes over 13 minutes.
+        let needed = Duration::from_secs(100_000_000 * 8 / 1_000_000);
+        assert!(send_timeout(100_000_000) > needed);
     }
 
     #[test]
