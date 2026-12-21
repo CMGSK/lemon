@@ -134,4 +134,5 @@ The channel list bench counts renders: 60 voice joins in another guild cause 0 r
 
 These are deferred to the milestone that owns them:
 
-- frame copies and cleanup in `voice/` and `media_player/` (D8)
+- Settled in D8: cleanup in `lemon-voice`. Dropping a room now leaves the call. The other detached tasks end with their owner, or finish a bounded leave or delete on purpose.
+- Measured in D8 and left for later: CPU screen capture allocates a fresh output buffer per frame, which costs about half of its 1.91 ms at 1440p ([benchmarks](benchmarks.md)). Copies in the clip player were not audited.

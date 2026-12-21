@@ -306,6 +306,69 @@ Renders per event are unchanged: 60 voice joins in another guild cause no render
 
 The image 1440p RSS ranged from 175 to 190 MiB before and from 161 to 195 MiB after, so that row is noise. A first attempt ran the two builds in separate sessions. That attempt showed the hidden window 7 to 9 MiB larger after. Interleaved, the difference is gone, so it was drift between sessions. The D0 table above reads 35 to 45 MiB higher, likely for the same reason. That was not checked.
 
+### Incremental rebuild after the voice and video split (D8)
+
+The D7 method: an edit, then `cargo build --bin lemon`, six rebuilds each. Before is `4655dc7`, the last D7 commit. After is `7593588`. Raw timings: [`benchmarks/d8/`](benchmarks/d8/).
+
+| Edit | Before | After | Ranges, before / after |
+| --- | ---: | ---: | --- |
+| function body in the video encoder (now `lemon-video`) | 8.48 s | 5.85 s | 8.16–12.31 / 5.50–8.68 |
+| `const` in the video encoder | 3.36 s | 5.39 s | 3.05–4.64 / 4.58–6.90 |
+| function body in the mixer (now `lemon-voice`) | 8.26 s | 4.35 s | 7.93–9.92 / 3.36–5.63 |
+| `const` in the mixer | 3.41 s | 4.02 s | 3.02–3.65 / 3.57–4.80 |
+
+A real edit to media code rebuilds in 31 to 47 % less time. A new `const` in `lemon-video` costs 2 s more. `cargo build --timings` over three such edits shows why: three crates rebuild one after the other, `lemon-video` in 0.5 to 1.7 s, `lemon-voice` in 0.8 to 0.9 s and the binary in 2.9 to 3.4 s. The binary's share alone is about what the whole edit cost before.
+
+### Runtime suites after D8
+
+Medians of 5, release build, `4655dc7` against `7593588`, run back to back in one session. D8 moved the media code into crates and grouped files by feature, and it changed no kernel, codec or mixer logic. Raw runs: [`benchmarks/d8/`](benchmarks/d8/).
+
+| Field | Before | After | Change | Ranges, before / after |
+| --- | ---: | ---: | ---: | --- |
+| `ready_10_ms` | 7.410 | 7.577 | +2.3 % | 7.37–7.50 / 7.47–8.22 |
+| `messages_5k_ms` | 3.813 | 3.888 | +2.0 % | 3.81–3.87 / 3.79–3.92 |
+| `ignored_10k_ms` | 2.644 | 2.676 | +1.2 % | 2.62–2.67 / 2.64–2.69 |
+| `e2ee_h264_1k_ms` | 31.81 | 30.62 | −3.7 % | 31.74–32.07 / 30.20–31.37 |
+| `e2ee_av1_1k_ms` | 11.88 | 12.15 | +2.3 % | 11.79–12.02 / 11.84–12.43 |
+| `track_sid_1m_ms` | 2.960 | 2.835 | −4.2 % | 2.50–2.98 / 2.63–3.09 |
+| `sqlite_50_ms` | 1.796 | 1.789 | −0.4 % | 1.75–1.85 / 1.73–2.12 |
+| `dpdf_speech_200_ms` | 178.1 | 180.3 | +1.2 % | 177.0–179.5 / 178.5–182.8 |
+| `mixer_10spk_ms` | 9.385 | 9.605 | +2.3 % | 9.36–10.64 / 9.31–10.12 |
+| `routing_5k_ms` | 22.30 | 22.30 | 0 % | 22.04–23.02 / 22.05–22.83 |
+| `hz144_to_60_ms` | 63.72 | 63.39 | −0.5 % | 63.53–64.36 / 63.33–63.79 |
+| `inline_cpu_ms` | 92.39 | 90.55 | −2.0 % | 89.80–98.35 / 88.55–92.23 |
+| `fullscreen_cpu_ms` | 47.84 | 47.68 | −0.3 % | 45.25–48.48 / 47.49–50.06 |
+| `ui_frame_median_ms` | 0.248 | 0.251 | +1.2 % | 0.237–0.274 / 0.238–0.259 |
+| `drop_call_us` | 6.8 | 12.1 | +78 % | 6.6–8.1 / 10.4–13.3 |
+| `rgb_to_nv12_scaled_30_ms` | 31.76 | 33.16 | +4.4 % | 31.63–32.15 / 32.67–35.07 |
+| `rgb_to_nv12_1440p_30_ms` | 29.03 | 34.18 | +18 % | 28.97–29.52 / 33.91–34.41 |
+| `nv12_to_bgra_1440p_30_ms` | 15.67 | 18.71 | +19 % | 15.47–15.93 / 18.68–18.83 |
+
+Most rows moved by less than 5 %. Three did not:
+
+- **Pixel conversion** got 18 and 19 % slower, which is 0.17 ms and 0.10 ms per 1440p frame. Twenty alternating pairs of runs confirmed it. The source is not the cause: the same `lemon-video` source, built again in a second checkout, ran at the old speed (29.1 and 15.7 ms). Moving the buffers changed nothing. The speed depends on the built binary, which points to code layout, but the mechanism was not traced.
+- **`drop_call_us`** is 5 µs more per closed player. The player's code changed only in imports and tests, so the cause is unknown. It runs once per player.
+- **AV1 on the GPU at 1440p** had two slow first runs after the change (14.9 and 48.8 fps, where 60 is normal). Twelve more runs of the new build had four slow ones. Then 18 alternating runs of each build had none. Nothing in the encoder's logic changed, so something else on the GPU is the likely cause. The old build was not running during a slow spell, so that is not proven.
+
+The other codec setups kept their frame rate, in three runs each: 60 fps with a GPU encoder at 1080p and 1440p, 17.5 → 17.8 and 10.3 → 10.5 fps with H.264 on the CPU, 63.8 → 64.5 and 48.0 → 49.8 fps with AV1 on the CPU.
+
+### Performance libraries (D8, none adopted)
+
+Candidates were timed against the code they would replace, on the same inputs. Medians of 5. [`libraries.patch`](benchmarks/d8/libraries.patch) holds the benches. Their raw output was not kept.
+
+| Work | Today | Candidate |
+| --- | ---: | ---: |
+| 1440p frame, BGRx to NV12, as the app runs it | 1.91 ms | |
+| the same with a reused output buffer | 0.95 ms | `yuv` Balanced 0.48 ms, Fast 0.33 ms |
+| 1440p frame, NV12 to BGRA | 0.50 ms | `yuv` Balanced 0.48 ms, Fast 0.36 ms |
+| parse a 550 KB READY | 0.73 ms with `serde_json` | `simd-json` 0.67 ms, before it builds any struct |
+| the same with `mimalloc` | 0.69 ms | `simd-json` 0.47 ms, before it builds any struct |
+
+- **`yuv` is worth it for CPU screen capture, later.** Half of the 1.91 ms is the fresh buffer: `main.rs` makes glibc return freed images to the system, so each frame faults its pages in again. A pool of buffers plus `yuv` Balanced would bring a frame to about 0.5 ms. Colours stay within 2 of 255 of today's. `yuv` Fast shifts brightness by about 1, so it is out. At 60 fps this would save about 8 % of one core, and only for captures that cannot use the GPU. The user chose to leave it for now.
+- **`simd-json` and `sonic-rs`**: a READY arrives once per session and parses in under a millisecond, and a message takes 0.77 µs. `sonic-rs` asks for `target-cpu=native`, which a released binary cannot use. It was not timed.
+- **`nom` and `winnow`**: no parser of ours shows up as a cost, so they were not timed.
+- **`mimalloc`** saves 6 % of a READY and nothing on a message, and would drop the glibc setting above, which is there to keep memory low.
+
 ## Gaps
 
 These measurements are still missing. Each will be filled in by the milestone that owns the code:

@@ -1,0 +1,189 @@
+diff --git a/crates/fluxer-client/Cargo.toml b/crates/fluxer-client/Cargo.toml
+index 79b92dc..5d898d0 100644
+--- a/crates/fluxer-client/Cargo.toml
++++ b/crates/fluxer-client/Cargo.toml
+@@ -22,5 +22,11 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt",
+ tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+ 
+ [dev-dependencies]
++simd-json = "=0.19.0"
++mimalloc = { version = "=0.1.52", optional = false }
++libc.workspace = true
+ tempfile.workspace = true
+ tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
++
++[features]
++mi = []
+diff --git a/crates/fluxer-client/src/gateway/inbound.rs b/crates/fluxer-client/src/gateway/inbound.rs
+index e51c123..1b8c533 100644
+--- a/crates/fluxer-client/src/gateway/inbound.rs
++++ b/crates/fluxer-client/src/gateway/inbound.rs
+@@ -167,6 +167,9 @@ pub struct GuildProperties {
+     pub owner_id: Option<UserId>,
+ }
+ 
++#[cfg(test)]
++static BORROW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ /// Deserializes a JSON array while skipping any malformed individual entries so
+ /// a partial/unexpected element in READY never drops the whole session snapshot.
+ fn lenient_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+@@ -174,6 +177,11 @@ where
+     D: serde::Deserializer<'de>,
+     T: serde::de::DeserializeOwned,
+ {
++    #[cfg(test)]
++    if BORROW.load(std::sync::atomic::Ordering::Relaxed) {
++        let items: Option<Vec<&'de RawValue>> = Option::deserialize(deserializer)?;
++        return Ok(items.unwrap_or_default().into_iter().filter_map(|raw| serde_json::from_str::<T>(raw.get()).ok()).collect());
++    }
+     let items: Option<Vec<Box<RawValue>>> = Option::deserialize(deserializer)?;
+     Ok(items
+         .unwrap_or_default()
+@@ -452,6 +460,34 @@ mod bench {
+     }
+ 
+     /// Runs in the normal suite so a model change cannot silently turn the
++    #[cfg(feature = "mi")]
++    #[global_allocator]
++    static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
++
++    fn median(mut f: impl FnMut()) -> f64 {
++        for _ in 0..5 { f(); }
++        let mut t: Vec<f64> = (0..100).map(|_| { let s = Instant::now(); f(); s.elapsed().as_secs_f64() * 1e6 }).collect();
++        t.sort_by(f64::total_cmp);
++        t[50]
++    }
++
++    #[test]
++    #[ignore]
++    fn libbench_json() {
++        #[cfg(not(feature = "mi"))]
++        unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
++        let text = make_ready_json();
++        let msg = make_message_json();
++        let envelope = median(|| { let p: Payload<'_> = serde_json::from_str(&text).unwrap(); black_box(p.d.map(RawValue::get)); });
++        let ready = median(|| { black_box(parse_ready(&text).guilds.len()); });
++        let ready_borrowed = { super::BORROW.store(true, std::sync::atomic::Ordering::Relaxed); let m = median(|| { black_box(parse_ready(&text).guilds.len()); }); super::BORROW.store(false, std::sync::atomic::Ordering::Relaxed); m };
++        let mut buf = text.clone().into_bytes();
++        let copy = median(|| { buf.clear(); buf.extend_from_slice(text.as_bytes()); black_box(&buf); });
++        let tape = median(|| { buf.clear(); buf.extend_from_slice(text.as_bytes()); black_box(simd_json::to_tape(&mut buf).unwrap().0.len()); });
++        let message = median(|| { for _ in 0..100 { black_box(parse_message(&msg)); } }) / 100.;
++        println!("BENCH {{\"mimalloc\":{},\"ready_bytes\":{},\"envelope_us\":{envelope:.0},\"ready_us\":{ready:.0},\"ready_borrowed_us\":{ready_borrowed:.0},\"copy_us\":{copy:.0},\"simd_tape_us\":{tape:.0},\"message_us\":{message:.2}}}", cfg!(feature = "mi"), text.len());
++    }
++
+     /// benchmark into a measurement of a parse error.
+     #[test]
+     fn benchmark_fixtures_parse_completely() {
+diff --git a/crates/lemon-video/Cargo.toml b/crates/lemon-video/Cargo.toml
+index b797a40..d889228 100644
+--- a/crates/lemon-video/Cargo.toml
++++ b/crates/lemon-video/Cargo.toml
+@@ -28,5 +28,6 @@ libc.workspace = true
+ pipewire.workspace = true
+ 
+ [dev-dependencies]
++yuv = { version = "=0.8.23", features = ["fast_mode"] }
+ fastrand.workspace = true
+ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+diff --git a/crates/lemon-video/src/capture/cpu.rs b/crates/lemon-video/src/capture/cpu.rs
+index 593a652..2c8a86e 100644
+--- a/crates/lemon-video/src/capture/cpu.rs
++++ b/crates/lemon-video/src/capture/cpu.rs
+@@ -1256,3 +1256,96 @@ mod tests {
+         check_order!(1, 2, 3);
+     }
+ }
++
++#[cfg(test)]
++mod libbench {
++    use super::*;
++    use std::{hint::black_box, time::Instant};
++    use yuv::*;
++
++    fn median(mut f: impl FnMut()) -> f64 {
++        for _ in 0..5 { f(); }
++        let mut t: Vec<f64> = (0..100).map(|_| { let s = Instant::now(); f(); s.elapsed().as_secs_f64() * 1e6 }).collect();
++        t.sort_by(f64::total_cmp);
++        t[50]
++    }
++
++    #[test]
++    #[ignore]
++    fn libbench_placement() {
++        let (w, h) = (2560usize, 1440usize);
++        let two = 2 << 20;
++        let align = |v: &[u8]| (two - v.as_ptr() as usize % two) % two;
++        let mut src = vec![7u8; w * h * 4 + 2 * two];
++        let mut dst = vec![7u8; w * h * 4 + 2 * two];
++        let (sa, da) = (align(&src), align(&dst));
++        for off in [0usize, 16, 64, 256, 1024, 2048, 3072, 4032] {
++            let p = &src[sa + off..][..w * h * 4];
++            let (y, uv) = dst[da..].split_at_mut(w * h);
++            let a = median(|| { convert_unscaled_8bit::<2, 1, 0>(p, w * 4, h, w, h, y, &mut uv[..w * h / 2]); });
++            let s = &src[sa + off..];
++            let b = median(|| { crate::frame::nv12::nv12_to_bgra(&s[..w * h], w, &s[w * h..][..w * h / 2], w, &mut dst[da..][..w * h * 4], w, h, crate::Colorimetry::BT709_LIMITED); });
++            println!("PLACE src+{off} to_nv12 {:.1} to_bgra {:.1} (ms per 30)", a * 0.03, b * 0.03);
++        }
++        for off in [16usize, 64, 2048] {
++            let p = &src[sa..][..w * h * 4];
++            let (y, uv) = dst[da + off..].split_at_mut(w * h);
++            let a = median(|| { convert_unscaled_8bit::<2, 1, 0>(p, w * 4, h, w, h, y, &mut uv[..w * h / 2]); });
++            println!("PLACE dst+{off} to_nv12 {:.1}", a * 0.03);
++        }
++        src[0] = 1;
++    }
++
++    #[test]
++    #[ignore]
++    fn libbench_colours() {
++        let (w, h) = (640usize, 480usize);
++        for (name, smooth) in [("noise", false), ("gradient", true)] {
++            let pixels: Vec<u8> = (0..w * h * 4).map(|i| if smooth { let (x, yy, c) = ((i / 4) % w, i / 4 / w, i % 4); [x * 255 / w, yy * 255 / h, (x + yy) * 255 / (w + h), 255][c] as u8 } else { fastrand::u8(..) }).collect();
++            let (mut y, mut uv) = (vec![0u8; w * h], vec![0u8; w * h / 2]);
++            convert_unscaled_8bit::<2, 1, 0>(&pixels, w * 4, h, w, h, &mut y, &mut uv);
++            for (m, mode) in [("balanced", YuvConversionMode::Balanced), ("fast", YuvConversionMode::Fast)] {
++                let (mut y2, mut uv2) = (vec![0u8; w * h], vec![0u8; w * h / 2]);
++                let mut out = YuvBiPlanarImageMut { y_plane: BufferStoreMut::Borrowed(&mut y2), y_stride: w as u32, uv_plane: BufferStoreMut::Borrowed(&mut uv2), uv_stride: w as u32, width: w as u32, height: h as u32 };
++                bgra_to_yuv_nv12(&mut out, &pixels, w as u32 * 4, YuvRange::Limited, YuvStandardMatrix::Bt601, mode).unwrap();
++                let d = |a: &[u8], b: &[u8]| { let v: Vec<u32> = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u32).collect(); (*v.iter().max().unwrap(), v.iter().sum::<u32>() as f64 / v.len() as f64) };
++                println!("COL {name} {m} y {:?} uv {:?}", d(&y, &y2), d(&uv, &uv2));
++                // against exact maths
++                let exact = |yp: &[u8], uvp: &[u8]| { let mut ey = 0f64; let mut euv = 0f64; for by in 0..h / 2 { for bx in 0..w / 2 { let mut s = [0f64; 3]; for (dy, dx) in [(0,0),(0,1),(1,0),(1,1)] { let (py, px) = (by * 2 + dy, bx * 2 + dx); let p = &pixels[(py * w + px) * 4..]; let (b, g, r) = (p[0] as f64, p[1] as f64, p[2] as f64); s[0] += r; s[1] += g; s[2] += b; ey += (16. + (65.481 * r + 128.553 * g + 24.966 * b) / 255. - yp[py * w + px] as f64).abs(); } let [r, g, b] = s.map(|v| v / 4.); let u = 128. + (-37.797 * r - 74.203 * g + 112. * b) / 255.; let v = 128. + (112. * r - 93.786 * g - 18.214 * b) / 255.; euv += (u - uvp[by * w + bx * 2] as f64).abs() + (v - uvp[by * w + bx * 2 + 1] as f64).abs(); } } (ey / (w * h) as f64, euv / (w * h / 2) as f64) };
++                println!("ERR {name} {m} lemon {:.3?} yuv {:.3?}", exact(&y, &uv), exact(&y2, &uv2));
++            }
++        }
++    }
++
++    #[test]
++    #[ignore]
++    fn libbench_pixels() {
++        let (w, h) = (2560usize, 1440usize);
++        let pixels: Vec<u8> = (0..w * h * 4).map(|i| (i.wrapping_mul(31) & 0xff) as u8).collect();
++        let image = RgbImage { pixels: &pixels, stride: w as u32 * 4, width: w as u32, height: h as u32, format: PixelFormat::Bgrx };
++        let mut cpu = CpuConverter::default();
++        let fresh = median(|| { black_box(cpu.convert(&image, Resolution::P1440).unwrap()); });
++        let (mut y, mut uv) = (vec![0u8; w * h], vec![0u8; w * h / 2]);
++        let reused = median(|| { convert_unscaled_8bit::<2, 1, 0>(&pixels, w * 4, h, w, h, &mut y, &mut uv); black_box(&y); });
++        let avx2 = median(|| { unsafe { convert_unscaled_8bit_avx2::<2, 1, 0>(&pixels, w * 4, h, w, h, &mut y, &mut uv) }; black_box(&y); });
++        let mut lib = |mode| median(|| {
++            let mut out = YuvBiPlanarImageMut { y_plane: BufferStoreMut::Borrowed(&mut y), y_stride: w as u32, uv_plane: BufferStoreMut::Borrowed(&mut uv), uv_stride: w as u32, width: w as u32, height: h as u32 };
++            bgra_to_yuv_nv12(&mut out, &pixels, w as u32 * 4, YuvRange::Limited, YuvStandardMatrix::Bt601, mode).unwrap();
++        });
++        let yuv_balanced = lib(YuvConversionMode::Balanced);
++        let yuv_fast = lib(YuvConversionMode::Fast);
++        // What the app itself pays: main.rs sets this threshold.
++        unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
++        let fresh_mallopt = median(|| { black_box(cpu.convert(&image, Resolution::P1440).unwrap()); });
++
++        let mut bgra = vec![0u8; w * h * 4];
++        let back = median(|| { crate::frame::nv12::nv12_to_bgra(&y, w, &uv, w, &mut bgra, w, h, crate::Colorimetry::BT709_LIMITED); black_box(&bgra); });
++        let mut back_lib = |mode| median(|| {
++            let img = YuvBiPlanarImage { y_plane: &y, y_stride: w as u32, uv_plane: &uv, uv_stride: w as u32, width: w as u32, height: h as u32 };
++            yuv_nv12_to_bgra(&img, &mut bgra, w as u32 * 4, YuvRange::Limited, YuvStandardMatrix::Bt709, mode).unwrap();
++        });
++        let back_balanced = back_lib(YuvConversionMode::Balanced);
++        let back_fast = back_lib(YuvConversionMode::Fast);
++        println!("BENCH {{\"to_nv12_fresh_us\":{fresh:.0},\"to_nv12_fresh_mallopt_us\":{fresh_mallopt:.0},\"to_nv12_reused_us\":{reused:.0},\"to_nv12_avx2_reused_us\":{avx2:.0},\"to_nv12_yuv_balanced_us\":{yuv_balanced:.0},\"to_nv12_yuv_fast_us\":{yuv_fast:.0},\"to_bgra_us\":{back:.0},\"to_bgra_yuv_balanced_us\":{back_balanced:.0},\"to_bgra_yuv_fast_us\":{back_fast:.0}}}");
++    }
++}

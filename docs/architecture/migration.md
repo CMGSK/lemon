@@ -72,9 +72,12 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 
 ## D8: media and platform
 
-1. Move `voice/` into `lemon-voice`, minus its six GPUI files, which stay in `lemon-ui`.
-2. Move `video_surface/`, the capture code and the GStreamer pipeline into `lemon-video`. Move the portals, PipeWire and clipboard into `lemon-platform`.
-3. Replace the 10 s real-time wait in `room::tests` with paused time.
+1. Move `voice/` into `lemon-voice`, minus its six GPUI files, which stay in `lemon-ui`. Done, with the GPUI files staying in the binary. Voice stopped reading the global runtime first, and it now runs on whatever runtime its caller is in. A room whose last handle is dropped now leaves the call, which only `close()` did before.
+2. Move `video_surface/`, the capture code and the GStreamer pipeline into `lemon-video`. Move the portals, PipeWire and clipboard into `lemon-platform`. Done for `lemon-video`: capture, codecs and frame conversion. `video_surface/` draws with GPUI, so it stays in the binary. `lemon-platform` was not created. The portal code is 105 lines that only capture uses, PipeWire audio is part of voice, and the clipboard is used by views. The crate would have held three unrelated pieces with one caller each.
+3. Replace the 10 s real-time wait in `room::tests` with paused time. Done another way: the test shortens the ack timeout to 1 s. The str0m peers read the system clock, so under paused time their timer loop would spin.
+4. Group each crate and the binary by feature, which the user asked for during D8. Done, with a workspace lint that keeps the folder style.
+5. Compare rebuilds and the media benches against D7. Done ([benchmarks](benchmarks.md)). A body edit in media code rebuilds in 31 to 47 % less time. Pixel conversion runs slower in the new binary with unchanged source, by at most 0.17 ms per 1440p frame.
+6. Audit renders and review the repo for bugs. Done ([changes](changes.md)). Two render fan-outs and seven bugs were fixed. The review also found a live test that had failed unseen since D5, because it was ignored. The app was right and the test was out of date. It now runs with the others.
 
 ## D9: consolidation
 
@@ -93,5 +96,5 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 | D5 | done | `refactor: message order and send identity move to lemon-state`, `fix: messages keep id order, deletes win and edits never go back`, `bench: the timeline under live traffic, and prepend in scrollback order`, `refactor: the friends list and presence move to lemon-state` |
 | D6 | done, without credentials | `fix: a rewritten disk cache entry no longer counts twice`, `refactor: the store, migrations and disk cache move to lemon-storage`, `bench: time disk cache puts and rewrites in the startup bench` |
 | D7 | done, `lemon-ui` deferred to after D8 | `refactor: design tokens, controls and fonts move to lemon-theme`, `refactor: reusable widgets, emoji and markup move to lemon-components`, `refactor: the direct message list moves to lemon-state` |
-| D8 | pending | |
+| D8 | done, `lemon-platform` not created | `refactor: screen capture and video coding move into lemon-video`, `refactor: voice connections move into lemon-voice`, `fix: a room dropped without closing it still leaves the call`, `refactor: the binary groups its views into feature slices`, `fix: talking muted redraws only the mute button`, `fix: a gateway that never says hello is tried again` and the six commits after it |
 | D9 | pending | |
