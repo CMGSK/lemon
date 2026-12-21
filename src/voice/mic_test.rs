@@ -15,7 +15,7 @@ use super::lifecycle::{MicrophoneGate, Worker};
 use super::opus::{FRAME_SAMPLES, SAMPLE_RATE};
 use super::playback;
 use super::types::TrackSid;
-use crate::settings::AudioSettings;
+use crate::voice::AudioSettings;
 
 const LOOPBACK_TRACK: &str = "lemon-mic-test-loopback";
 // Enough 20 ms frames to fill a wide settings window with bars.

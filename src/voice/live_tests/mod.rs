@@ -32,7 +32,7 @@ use super::types::{TrackSource, VideoResolution};
 use super::video::VideoEncoder;
 use super::viewers::StreamViewer;
 use crate::runtime::RUNTIME;
-use crate::settings::AudioSettings;
+use crate::voice::AudioSettings;
 use fluxer_client::VoiceServer;
 
 const KEY: &str = "devkey";

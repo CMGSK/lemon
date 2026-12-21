@@ -4,6 +4,7 @@
 
 mod audio;
 mod audio_io;
+mod audio_settings;
 mod call;
 mod connection;
 pub mod denoise;
@@ -37,6 +38,7 @@ pub mod types;
 mod video;
 mod viewers;
 
+pub use audio_settings::{AudioSettings, DeviceSettings};
 pub use call::{
     CallEvent, CallState, Sharing, SpeakingState, StreamFrameChanged, StreamStatsState, VoiceCall,
     Watching,

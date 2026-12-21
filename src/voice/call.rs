@@ -8,6 +8,7 @@ use futures::StreamExt as _;
 use gpui_kit::*;
 use tokio::sync::watch;
 
+use super::AudioSettings;
 use super::audio::StreamVolumes;
 use super::connection::{Microphone, VoiceConnection, VoiceEvent};
 use super::forward::{self, Frame, FrameSize};
@@ -23,7 +24,7 @@ use super::stream_previews::StreamPreviews;
 use super::switches::VoiceSwitches;
 use super::types::ParticipantIdentity;
 use super::viewers::StreamViewer;
-use crate::settings::{AppSettings, AudioSettings};
+use crate::settings::AppSettings;
 use fluxer_client::{Gateway, Session, VoiceServer, VoiceSession};
 use fluxer_model::{CallLimits, ChannelId, GuildId, StreamKey};
 
