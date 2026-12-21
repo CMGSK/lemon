@@ -243,14 +243,14 @@ impl Emote {
             .filter(|file| file.size <= limit)
             .max_by_key(|file| file.height)
             .ok_or_else(|| {
-                invalid("No compatible 7TV image fits this server’s emoji size limit.")
+                invalid("No compatible 7TV image fits this server's emoji size limit.")
             })?;
         let mut response = client()?.get(&file.url).send().await?.error_for_status()?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             if bytes.len().saturating_add(chunk.len()) > limit {
                 return Err(invalid(
-                    "The 7TV image exceeds this server’s emoji size limit.",
+                    "The 7TV image exceeds this server's emoji size limit.",
                 ));
             }
             bytes.extend_from_slice(&chunk);

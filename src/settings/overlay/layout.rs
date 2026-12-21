@@ -79,7 +79,7 @@ pub(crate) fn sidebar() -> Div {
 
 pub(crate) fn page_header(
     title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
     cx: &App,
 ) -> Div {
     let t = Tokens::get(cx);
@@ -93,12 +93,12 @@ pub(crate) fn page_header(
                 .text_color(t.ink)
                 .child(title.into()),
         )
-        .child(
+        .children(subtitle.map(|subtitle| {
             div()
                 .text_size(TextSize::Body)
                 .text_color(t.ink_muted)
-                .child(subtitle.into()),
-        )
+                .child(subtitle)
+        }))
 }
 
 pub(crate) fn page_body(

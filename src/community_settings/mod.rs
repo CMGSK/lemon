@@ -76,7 +76,6 @@ impl CommunitySettings {
 
         let glide = Glide::new();
         let items = vec![
-            layout::nav_heading("Expressions", cx).into_any_element(),
             NavItem::new(
                 "community-nav-emoji",
                 IconName::FaceSlightlySmiling,
@@ -99,11 +98,7 @@ impl Render for CommunitySettings {
         let entrance = self.entrance.progress(window, cx);
         let shown =
             motion::presence("community-page", true, motion::STANDARD, window, cx).unwrap_or(1.);
-        let header = layout::page_header(
-            "Emoji",
-            "Custom emoji everyone in this community can use.",
-            cx,
-        );
+        let header = layout::page_header("Emoji", None, cx);
         let content = layout::page_body(
             "community-body",
             &self.scroll,

@@ -36,7 +36,7 @@ fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     };
     vec![
         Example::new("Variants")
-            .note("One primary button per view. Click any of them for a toast.")
+            .note("One primary per view.")
             .child(Button::new("design-secondary", "Secondary").on_click(says("Secondary clicked")))
             .child(
                 Button::new("design-primary", "Primary")
@@ -82,7 +82,7 @@ fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
             )
             .into_any_element(),
         Example::new("Loading")
-            .note("Click one. The spinner takes the label's place, so the width stays the same.")
+            .note("Click one. Its width stays the same.")
             .child(
                 Button::new("design-busy", "Save changes")
                     .primary()

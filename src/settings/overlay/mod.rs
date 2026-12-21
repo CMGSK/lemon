@@ -9,6 +9,8 @@ mod open_vsx;
 mod profile;
 mod profile_preview;
 mod screen_share;
+#[cfg(test)]
+mod tests;
 mod theme_families;
 mod theme_importer;
 mod theme_picker;
@@ -75,7 +77,7 @@ impl Page {
         match self {
             Self::Profile => "Profile",
             Self::Appearance => "Appearance",
-            Self::Voice => "Voice & Audio",
+            Self::Voice => "Voice & audio",
             Self::ScreenShare => "Screen share",
             Self::Links => "Links",
             Self::Advanced => "Advanced",
@@ -83,15 +85,12 @@ impl Page {
         }
     }
 
-    fn subtitle(self) -> &'static str {
+    fn subtitle(self) -> Option<&'static str> {
         match self {
-            Self::Profile => "How you appear to everyone else.",
-            Self::Appearance => "How Lemon looks on this computer.",
-            Self::Voice => "Choose your microphone, speakers and call levels.",
-            Self::ScreenShare => "The quality of the screen you share in calls.",
-            Self::Links => "Send social links through embed-friendly hosts.",
-            Self::Advanced => "Diagnostics for when something feels off.",
-            Self::DesignSystem => "Every control Lemon is built from, live.",
+            Self::Profile => Some("How you appear to everyone else."),
+            Self::ScreenShare => Some("Servers can set lower limits."),
+            Self::Links => Some("Swaps links you send for ones that show a preview."),
+            _ => None,
         }
     }
 
@@ -146,7 +145,7 @@ impl SettingsOverlay {
                 if matches!(event, InputEvent::Change) {
                     let query = search.read(cx).value().trim().to_ascii_lowercase();
                     if (query.is_empty() && this.page != Page::Voice)
-                        || !voice::matches_mic_test(&query)
+                        || !voice::shows_microphone(&query)
                     {
                         this.mic_test.update(cx, MicTestControl::stop);
                     }
@@ -313,8 +312,8 @@ impl SettingsOverlay {
             nav_item(Page::Voice, cx),
             nav_item(Page::ScreenShare, cx),
             nav_item(Page::Links, cx),
-            nav_item(Page::Advanced, cx),
             layout::nav_heading("Developer", cx).into_any_element(),
+            nav_item(Page::Advanced, cx),
             nav_item(Page::DesignSystem, cx),
         ];
         let chosen = query.is_empty().then_some(self.page as usize);
@@ -350,13 +349,14 @@ impl SettingsOverlay {
         let ink = Tokens::get(cx).ink;
 
         let body: Vec<AnyElement> = if query.is_empty() {
-            let header = layout::page_header(self.page.title(), self.page.subtitle(), cx);
+            let subtitle = self.page.subtitle().map(SharedString::from);
+            let header = layout::page_header(self.page.title(), subtitle, cx);
             let mut items = vec![header.into_any_element()];
             items.extend(self.page_sections(self.page, "", window, cx));
             items
         } else {
             let matching = format!("Matching “{}”", self.search.read(cx).value().trim());
-            let header = layout::page_header("Search results", matching, cx);
+            let header = layout::page_header("Search results", Some(matching.into()), cx);
             let mut items = vec![header.into_any_element()];
             let mut found = false;
             for page in Page::ALL {

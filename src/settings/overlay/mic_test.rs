@@ -105,7 +105,7 @@ impl MicTestControl {
 impl Render for MicTestControl {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        let mut notice = self.start_failed.then_some("Couldn't start test");
+        let mut notice = self.start_failed.then_some("Couldn't start the test");
         let mut live = None;
         let action = if let Some(session) = self.session.as_ref() {
             window.request_animation_frame();
@@ -125,14 +125,14 @@ impl Render for MicTestControl {
                 >= DEVICE_GRACE
             {
                 notice = Some(match (input_ready, output_ready) {
-                    (false, false) => "Audio devices unavailable",
+                    (false, false) => "Microphone and speakers unavailable",
                     (false, true) => "Microphone unavailable",
-                    _ => "Output device unavailable",
+                    _ => "Speakers unavailable",
                 });
             }
             Button::new("mic-test", "Stop test").icon(IconName::Square)
         } else {
-            Button::new("mic-test", "Test mic")
+            Button::new("mic-test", "Start test")
                 .icon(IconName::Mic)
                 .primary()
         };
@@ -144,9 +144,10 @@ impl Render for MicTestControl {
         );
         v_flex()
             .debug_selector(|| "mic-test-card".to_owned())
-            .child(SettingRow::new("Microphone test", action).description(
-                "Use headphones to hear your mic with the current noise suppression settings.",
-            ))
+            .child(
+                SettingRow::new("Mic test", action)
+                    .description("Plays your microphone back to you. Use headphones."),
+            )
             .child(level_panel(live, notice, now, cx))
     }
 }

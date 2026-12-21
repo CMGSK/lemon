@@ -38,7 +38,7 @@ pub(super) fn card(
                     .gap(px(12.))
                     .items_center()
                     .justify_between()
-                    .child(Note::new("Names can use letters, numbers and underscores."))
+                    .child(Note::new("Names take letters, numbers and underscores."))
                     .child(add),
             ),
         )
@@ -79,7 +79,7 @@ fn row(draft: &Draft, busy: bool, window: &mut Window, cx: &mut Context<EmojiPag
                 .child(note),
         )
         .child(
-            IconButton::new(("emoji-draft-remove", key), IconName::Close, "Don’t add")
+            IconButton::new(("emoji-draft-remove", key), IconName::Close, "Don't add")
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| this.remove_draft(key, cx))),
         );

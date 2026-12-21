@@ -15,25 +15,11 @@ pub enum Knob {
 }
 
 impl Knob {
-    pub const ALL: [Self; 3] = [Self::Resolution, Self::FrameRate, Self::Encoder];
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Resolution => "Resolution",
             Self::FrameRate => "Frame rate",
             Self::Encoder => "Encoder",
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::Resolution => {
-                "Larger screens are scaled down. Calls lower it to what the server allows."
-            }
-            Self::FrameRate => "Higher is smoother and uses more bandwidth.",
-            Self::Encoder => {
-                "AV1 and VP9 look sharper for the same bandwidth. GPU encoding falls back to the CPU."
-            }
         }
     }
 

@@ -13,23 +13,36 @@ use lemon_components::slider::PercentSlider;
 use lemon_voice::DeviceSettings;
 use lemon_voice::{AudioDevices, NoiseSuppression};
 
-pub(super) fn matches_mic_test(query: &str) -> bool {
-    matches_query(
-        query,
-        &[
-            "voice",
-            "audio",
-            "input",
-            "microphone",
-            "microphone test",
-            "mic",
-            "test",
-            "level",
-            "loopback",
-            "noise",
-            "suppression",
-        ],
-    )
+const MICROPHONE: &[&str] = &[
+    "voice",
+    "audio",
+    "video",
+    "input",
+    "microphone",
+    "device",
+    "volume",
+    "noise suppression",
+    "denoise",
+    "background",
+    "natural",
+    "strong",
+    "mic test",
+    "level",
+    "loopback",
+];
+const SPEAKERS: &[&str] = &[
+    "voice",
+    "audio",
+    "video",
+    "output",
+    "speakers",
+    "headphones",
+    "device",
+    "volume",
+];
+
+pub(super) fn shows_microphone(query: &str) -> bool {
+    matches_query(query, MICROPHONE)
 }
 
 pub(super) fn sections(
@@ -42,59 +55,17 @@ pub(super) fn sections(
         refresh(cx);
         AudioDevices::default()
     });
-    let mut out = Vec::new();
-    if let Some(input) = side_section(
-        Side::Input,
-        "Input",
-        "Microphone used in voice channels.",
-        "Gain applied to your microphone.",
-        &[
-            "voice",
-            "audio",
-            "video",
-            "input",
-            "microphone",
-            "mic",
-            "device",
-            "volume",
-            "noise",
-            "suppression",
-            "denoise",
-            "background",
-            "natural",
-            "strong",
-        ],
-        &devices,
-        query,
-        cx,
-    ) {
-        out.push(input);
-    }
-    if matches_mic_test(query) {
-        out.push(Card::new().row(mic_test.clone()).into_any_element());
-    }
-    if let Some(output) = side_section(
-        Side::Output,
-        "Output",
-        "Speakers or headphones for voice audio.",
-        "Playback level for people in calls.",
-        &[
-            "voice",
-            "audio",
-            "video",
-            "output",
-            "speakers",
-            "headphones",
-            "device",
-            "volume",
-        ],
-        &devices,
-        query,
-        cx,
-    ) {
-        out.push(output);
-    }
-    out
+    let microphone = shows_microphone(query).then(|| {
+        side_card(Side::Input, &devices, cx)
+            .row(noise_suppression(cx))
+            .row(mic_test.clone())
+    });
+    let speakers = matches_query(query, SPEAKERS).then(|| side_card(Side::Output, &devices, cx));
+    microphone
+        .into_iter()
+        .chain(speakers)
+        .map(IntoElement::into_any_element)
+        .collect()
 }
 
 fn refresh(cx: &mut Context<AudioDevices>) {
@@ -114,61 +85,24 @@ fn refresh(cx: &mut Context<AudioDevices>) {
     .detach();
 }
 
-#[allow(clippy::too_many_arguments)]
-fn side_section(
-    side: Side,
-    title: &'static str,
-    device_desc: &'static str,
-    volume_desc: &'static str,
-    keywords: &[&str],
-    devices: &Entity<AudioDevices>,
-    query: &str,
-    cx: &App,
-) -> Option<AnyElement> {
-    if !matches_query(query, keywords) {
-        return None;
-    }
-    let settings = side.settings(cx);
+fn side_card(side: Side, devices: &Entity<AudioDevices>, cx: &App) -> Card {
+    let volume = side.settings(cx).volume;
     let default = DeviceSettings::default().volume;
-    let device_label = SharedString::from(format!("{title} device"));
-    let volume_label = SharedString::from(format!("{title} volume"));
-    let set_volume =
-        move |volume, cx: &mut App| side.update(cx, |settings| settings.volume = volume);
-    let volume = PercentSlider::new(
-        side.slider_key(),
-        volume_label.clone(),
-        settings.volume,
-        set_volume,
-    )
-    .max(DeviceSettings::MAX_VOLUME);
-    let card = Card::new()
-        .title(title)
-        .row(
-            SettingRow::new(
-                device_label.clone(),
-                field_slot(device_select(side, device_label, devices, cx)),
-            )
-            .description(device_desc)
-            .reset(
-                SharedString::from(format!("{}-device-reset", side.key())),
-                settings.device.is_some(),
-                move |_, cx| side.update(cx, |settings| settings.device = None),
-            ),
-        )
-        .row(
-            SettingRow::new(volume_label, field_slot(volume))
-                .description(volume_desc)
-                .reset(
-                    SharedString::from(format!("{}-reset", side.slider_key())),
-                    settings.volume != default,
-                    move |_, cx| set_volume(default, cx),
-                ),
-        );
-    let card = match side {
-        Side::Output => card,
-        Side::Input => card.row(noise_suppression(cx)),
-    };
-    Some(card.into_any_element())
+    let set = move |volume, cx: &mut App| side.update(cx, |settings| settings.volume = volume);
+    let label = format!("{} volume", side.title());
+    let slider =
+        PercentSlider::new(side.slider_key(), label, volume, set).max(DeviceSettings::MAX_VOLUME);
+    Card::new()
+        .title(side.title())
+        .row(SettingRow::new(
+            "Device",
+            field_slot(device_select(side, devices, cx)),
+        ))
+        .row(SettingRow::new("Volume", field_slot(slider)).reset(
+            SharedString::from(format!("{}-reset", side.slider_key())),
+            volume != default,
+            move |_, cx| set(default, cx),
+        ))
 }
 
 fn noise_suppression(cx: &App) -> SettingRow {
@@ -180,17 +114,11 @@ fn noise_suppression(cx: &App) -> SettingRow {
     .on_select(|mode, _, cx| {
         AppSettings::update(cx, |settings| settings.audio.noise_suppression = mode);
     });
-    SettingRow::new("Noise suppression", picker).description(
-        "Natural preserves laughs and expressive sounds; Strong suppresses aggressively for noisy rooms.",
-    )
+    SettingRow::new("Noise suppression", picker)
+        .description("Natural keeps laughter. Strong is for noisy rooms.")
 }
 
-fn device_select(
-    side: Side,
-    label: SharedString,
-    devices: &Entity<AudioDevices>,
-    cx: &App,
-) -> Select<Option<String>> {
+fn device_select(side: Side, devices: &Entity<AudioDevices>, cx: &App) -> Select<Option<String>> {
     let chosen = side.settings(cx).device.clone();
     let options = choices(side.connected(devices.read(cx)), chosen.as_deref());
     let devices = devices.clone();
@@ -202,7 +130,7 @@ fn device_select(
     .on_click(move |_, _, cx| devices.update(cx, |_, cx| refresh(cx)));
     Select::new(
         SharedString::from(format!("{}-device", side.key())),
-        label,
+        format!("{} device", side.title()),
         options,
         chosen,
     )
@@ -235,6 +163,13 @@ enum Side {
 }
 
 impl Side {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Input => "Microphone",
+            Self::Output => "Speakers",
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Input => "input",

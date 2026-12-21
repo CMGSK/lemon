@@ -21,7 +21,7 @@ fn invalid(message: impl Into<String>) -> Error {
 pub(super) async fn file(path: &Path, max_bytes: usize) -> Result<Upload> {
     let bytes = tokio::fs::read(path)
         .await
-        .map_err(|error| invalid(format!("Couldn’t read the file: {error}")))?;
+        .map_err(|error| invalid(format!("Couldn't read the file: {error}")))?;
     tokio::task::spawn_blocking(move || encode(bytes, max_bytes))
         .await
         .map_err(|error| invalid(error.to_string()))?
@@ -45,7 +45,7 @@ fn encode(bytes: Vec<u8>, max_bytes: usize) -> Result<Upload> {
         };
     }
     let image = image::load_from_memory_with_format(&bytes, format)
-        .map_err(|_| invalid("The image couldn’t be read."))?;
+        .map_err(|_| invalid("The image couldn't be read."))?;
     if image.width() <= SIDE && image.height() <= SIDE && bytes.len() <= max_bytes {
         return Ok(Upload { mime, bytes });
     }
@@ -53,7 +53,7 @@ fn encode(bytes: Vec<u8>, max_bytes: usize) -> Result<Upload> {
     image
         .resize(SIDE, SIDE, FilterType::Lanczos3)
         .write_to(&mut Cursor::new(&mut scaled), ImageFormat::Png)
-        .map_err(|_| invalid("The image couldn’t be resized."))?;
+        .map_err(|_| invalid("The image couldn't be resized."))?;
     if scaled.len() > max_bytes {
         return Err(too_large(max_bytes));
     }

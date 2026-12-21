@@ -41,7 +41,7 @@ fn examples(_: &mut Window, _: &mut App) -> Vec<AnyElement> {
         Example::new("Note")
             .note("One line next to the thing it is about.")
             .stacked()
-            .child(Note::new("Names can use letters, numbers and underscores."))
+            .child(Note::new("Names take letters, numbers and underscores."))
             .child(
                 Note::error("Couldn't send.").action(
                     Button::new("design-note-retry", "Retry")

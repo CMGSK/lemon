@@ -86,7 +86,7 @@ pub async fn search_open_vsx(query: &str) -> anyhow::Result<Vec<OpenVsxExtension
     let parsed: SearchResponse = response
         .json()
         .await
-        .context("Couldn't read Open VSX search response")?;
+        .context("Couldn't read the search results")?;
 
     let mut items: Vec<OpenVsxExtension> = parsed
         .extensions
@@ -133,26 +133,23 @@ pub async fn fetch_vsix_themes(
         .get(download_url)
         .send()
         .await
-        .context("Couldn't download theme package from Open VSX")?;
+        .context("Couldn't download the theme")?;
     if !response.status().is_success() {
-        bail!("Open VSX download returned HTTP {}", response.status());
+        bail!("Open VSX returned HTTP {}", response.status());
     }
     if response
         .content_length()
         .is_some_and(|len| len > MAX_VSIX_DOWNLOAD)
     {
-        bail!("Theme package is larger than 24 MB.");
+        bail!("This theme is larger than 24 MB.");
     }
-    let bytes = response
-        .bytes()
-        .await
-        .context("Couldn't read theme package")?;
+    let bytes = response.bytes().await.context("Couldn't read the theme")?;
     if bytes.len() as u64 > MAX_VSIX_DOWNLOAD {
-        bail!("Theme package is larger than 24 MB.");
+        bail!("This theme is larger than 24 MB.");
     }
     let themes = extract_themes_from_vsix(&bytes, source_id)?;
     if themes.is_empty() {
-        bail!("This extension has no color themes (it may be an icon pack).");
+        bail!("This extension has no color themes.");
     }
     Ok(themes)
 }

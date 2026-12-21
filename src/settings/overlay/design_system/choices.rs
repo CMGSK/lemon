@@ -77,7 +77,7 @@ fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
                 Select::new(
                     "design-host",
                     "Example select",
-                    [(0, "Don't replace"), (1, "Random"), (2, "Custom domain")],
+                    [(0, "Off"), (1, "Random"), (2, "Custom domain")],
                     host,
                 )
                 .on_select(move |option, _, cx| set_host(option, cx)),

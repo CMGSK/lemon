@@ -104,7 +104,7 @@ fn content(
             v_flex()
                 .gap(px(4.))
                 .child(section_label("Preset", cx).px(px(8.)))
-                .child(presets::picker(shown, caps)),
+                .child(presets::picker(shown, caps).full_width()),
         )
         .child(
             div()

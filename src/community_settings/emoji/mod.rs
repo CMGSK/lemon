@@ -327,9 +327,8 @@ impl EmojiPage {
             self.drafts[index].error = problem.map(Into::into);
         }
         let free = self.free_slots(cx);
-        self.upload_notice = (jobs.len() > free).then(|| {
-            format!("Only {free} emoji slots are free. Remove some drafts or emoji first.")
-        });
+        self.upload_notice = (jobs.len() > free)
+            .then(|| format!("Only {free} emoji slots left. Remove some first."));
         if blocked || jobs.len() > free {
             cx.notify();
             return;

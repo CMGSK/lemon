@@ -39,11 +39,11 @@ fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         .title("Card title")
         .row(
             SettingRow::new(
-                "Frame metrics",
-                Switch::new("design-card-metrics", "Frame metrics", metrics)
+                "Performance overlay",
+                Switch::new("design-card-metrics", "Performance overlay", metrics)
                     .on_toggle(move |on, _, cx| set_metrics(on, cx)),
             )
-            .description("A row holds a label, a short description and one control."),
+            .description("A description, only when the label isn't enough."),
         )
         .row(
             SettingRow::new(
@@ -55,7 +55,7 @@ fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
                     set_level,
                 )),
             )
-            .description("A changed value gets a reset button.")
+            .description("A changed slider gets a reset button.")
             .reset("design-card-reset", level != 100, move |_, cx| {
                 reset_level(100, cx)
             }),
@@ -69,7 +69,7 @@ fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
             .child(Dropzone::new(
                 "design-dropzone",
                 "Drop files here",
-                "Only an example, nothing is uploaded.",
+                "Nothing is uploaded.",
                 Button::new("design-choose", "Choose files").on_click(says("Choose files clicked")),
             ))
             .into_any_element(),
@@ -82,7 +82,7 @@ fn navigation(window: &mut Window, cx: &mut App) -> Div {
     let glide = Glide::new();
     let pages = [
         (IconName::Palette, "Appearance"),
-        (IconName::Mic, "Voice & Audio"),
+        (IconName::Mic, "Voice & audio"),
     ];
     let mut items: Vec<_> = pages
         .into_iter()

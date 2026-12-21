@@ -24,7 +24,7 @@ pub(super) fn upload_card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyE
     let dropzone = Dropzone::new(
         "emoji-dropzone",
         "Drop images here",
-        format!("PNG, JPEG, GIF or WebP under {kb} KB. Stills are scaled to 128 × 128."),
+        format!("PNG, JPEG, GIF or WebP under {kb} KB."),
         Button::new("emoji-choose", "Choose files")
             .icon(IconName::Image)
             .primary()
@@ -150,9 +150,7 @@ pub(super) fn seven_tv_card(
                     h_flex()
                         .justify_between()
                         .items_center()
-                        .child(Note::new(format!(
-                            "{count} found. Click an emote to add it."
-                        )))
+                        .child(Note::new(format!("{count} found. Click one to add it.")))
                         .when(count > 1, |head| {
                             head.child(
                                 Button::new("seven-tv-add-all", format!("Add all {count}"))

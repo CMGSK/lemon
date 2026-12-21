@@ -10,8 +10,7 @@ pub(super) fn sections(query: &str, cx: &App) -> Vec<AnyElement> {
         "advanced",
         "metrics",
         "fps",
-        "frame",
-        "frametime",
+        "frame time",
         "performance",
         "hud",
         "overlay",
@@ -20,15 +19,10 @@ pub(super) fn sections(query: &str, cx: &App) -> Vec<AnyElement> {
     if !matches_query(query, &terms) {
         return Vec::new();
     }
-    let metrics = Switch::new(
-        "settings-metrics",
-        "Frame metrics",
-        AppSettings::get(cx).metrics,
-    )
-    .on_toggle(|enabled, _, cx| AppSettings::update(cx, |s| s.metrics = enabled));
-    let card = Card::new().title("Diagnostics").row(
-        SettingRow::new("Frame metrics", metrics)
-            .description("Show a floating FPS and frame-time overlay."),
-    );
-    vec![card.into_any_element()]
+    let on = AppSettings::get(cx).metrics;
+    let switch = Switch::new("settings-metrics", "Performance overlay", on)
+        .on_toggle(|on, _, cx| AppSettings::update(cx, |s| s.metrics = on));
+    let row =
+        SettingRow::new("Performance overlay", switch).description("Shows FPS and frame times.");
+    vec![Card::new().row(row).into_any_element()]
 }

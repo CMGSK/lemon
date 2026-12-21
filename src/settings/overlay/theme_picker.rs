@@ -9,9 +9,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::theme_families::{ThemeRef, families};
-use crate::settings::{AppSettings, Settings};
+use crate::settings::{AppSettings, Settings, ThemeChoice};
 use lemon_components::button::{Button, IconButton};
-use lemon_components::card::{Card, card_row};
+use lemon_components::card::{Card, SettingRow, card_row, section_label};
 use lemon_components::choice::Segmented;
 use lemon_components::control::{Tone, focusable};
 use lemon_components::feedback::EmptyState;
@@ -27,6 +27,7 @@ pub(super) struct OpenThemeImporter;
 
 #[derive(Clone, PartialEq, Eq)]
 struct ThemeSnapshot {
+    choice: ThemeChoice,
     app_mode: Mode,
     dark_theme: DarkTheme,
     light_theme: LightTheme,
@@ -39,6 +40,7 @@ struct ThemeSnapshot {
 impl ThemeSnapshot {
     fn from_settings(settings: &Settings) -> Self {
         Self {
+            choice: settings.theme,
             app_mode: settings.mode(),
             dark_theme: settings.dark_theme,
             light_theme: settings.light_theme,
@@ -75,7 +77,7 @@ impl ThemePicker {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let snapshot = ThemeSnapshot::from_settings(AppSettings::get(cx));
         let mode = snapshot.app_mode;
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter themes"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search themes"));
         let subscriptions = [
             cx.subscribe(&search, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -88,7 +90,7 @@ impl ThemePicker {
                 if next == this.snapshot {
                     return;
                 }
-                if next.app_mode != this.snapshot.app_mode {
+                if (next.choice, next.app_mode) != (this.snapshot.choice, this.snapshot.app_mode) {
                     this.mode = next.app_mode;
                 }
                 this.snapshot = next;
@@ -363,21 +365,26 @@ impl Render for ThemePicker {
         };
 
         let picker = cx.entity().downgrade();
-        let mode_picker = Segmented::new(
-            "theme-picker-mode",
-            [(Mode::Light, "Light"), (Mode::Dark, "Dark")],
-            self.mode,
-        )
-        .on_select(move |mode, window, cx| {
-            picker
-                .update(cx, |this, cx| this.set_mode(mode, window, cx))
-                .ok();
-        });
+        let shown = match settings.theme {
+            ThemeChoice::System => Segmented::new(
+                "theme-picker-mode",
+                [(Mode::Light, "Light"), (Mode::Dark, "Dark")],
+                self.mode,
+            )
+            .on_select(move |mode, window, cx| {
+                picker
+                    .update(cx, |this, cx| this.set_mode(mode, window, cx))
+                    .ok();
+            })
+            .into_any_element(),
+            ThemeChoice::Light => section_label("Light themes", cx).into_any_element(),
+            ThemeChoice::Dark => section_label("Dark themes", cx).into_any_element(),
+        };
 
         let filter_input = show_filter.then(|| {
             div()
                 .w(px(172.))
-                .child(TextField::search(&self.search).label("Filter themes"))
+                .child(TextField::search(&self.search).label("Search themes"))
         });
 
         let add_btn = Button::new("appearance-add-theme", "Add theme")
@@ -390,7 +397,7 @@ impl Render for ThemePicker {
                 .gap(px(12.))
                 .items_center()
                 .justify_between()
-                .child(mode_picker)
+                .child(shown)
                 .child(
                     h_flex()
                         .items_center()
@@ -402,7 +409,7 @@ impl Render for ThemePicker {
 
         let body = if cards.is_empty() {
             EmptyState::new(format!(
-                "No matching {} themes.",
+                "No {} themes match your search.",
                 match self.mode {
                     Mode::Dark => "dark",
                     Mode::Light => "light",
@@ -418,8 +425,7 @@ impl Render for ThemePicker {
                 }),
             );
             if needs_scroll {
-                div()
-                    .p(px(14.))
+                card_row()
                     .child(
                         div()
                             .id("theme-grid-scrollbar")
@@ -440,12 +446,34 @@ impl Render for ThemePicker {
                     )
                     .into_any_element()
             } else {
-                div().p(px(14.)).child(grid).into_any_element()
+                card_row().child(grid).into_any_element()
             }
         };
 
-        Card::new().title("Themes").row(header).row(body)
+        Card::new()
+            .title("Theme")
+            .row(SettingRow::new("Mode", mode_choice(settings.theme)))
+            .row(header)
+            .row(body)
     }
+}
+
+fn mode_choice(chosen: ThemeChoice) -> Segmented<ThemeChoice> {
+    Segmented::new(
+        "settings-theme-mode",
+        [
+            (ThemeChoice::System, "System"),
+            (ThemeChoice::Light, "Light"),
+            (ThemeChoice::Dark, "Dark"),
+        ],
+        chosen,
+    )
+    .on_select(|mode, _, cx| {
+        AppSettings::update(cx, |s| {
+            s.theme = mode;
+            s.lemon = false;
+        })
+    })
 }
 
 #[cfg(all(test, debug_assertions))]

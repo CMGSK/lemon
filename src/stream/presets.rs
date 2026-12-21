@@ -65,7 +65,6 @@ pub fn picker(shown: StreamQuality, caps: Caps) -> Segmented<Preset> {
     )
     .blocked(move |preset| caps.block(preset.apply(shown)).map(Block::reason))
     .tips(|preset| Some(preset.detail()))
-    .full_width()
     .on_select(|preset, _, cx| {
         AppSettings::update(cx, |s| s.stream = preset.apply(s.stream));
     })

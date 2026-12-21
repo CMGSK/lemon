@@ -38,7 +38,7 @@ pub(super) struct ThemeImporterClosed;
 
 enum SearchState {
     Idle,
-    Loading(String),
+    Loading,
     Loaded {
         query: String,
         results: Vec<OpenVsxExtension>,
@@ -80,7 +80,7 @@ impl EventEmitter<ThemeImporterClosed> for ThemeImporter {}
 impl ThemeImporter {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search themes..."));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Open VSX"));
         let json_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(6, 9)
@@ -163,7 +163,7 @@ impl ThemeImporter {
             cx.notify();
             return;
         }
-        self.search_state = SearchState::Loading(query.clone());
+        self.search_state = SearchState::Loading;
         self.expanded_ext = None;
         cx.notify();
 
@@ -250,7 +250,7 @@ impl ThemeImporter {
         let count = themes.len();
         install_themes(themes, cx);
         self.feedback = Some(Feedback::Success(format!(
-            "Added {count} {} and applied the matching variant.",
+            "Added {count} {}.",
             if count == 1 { "theme" } else { "themes" }
         )));
         cx.notify();
@@ -283,10 +283,12 @@ impl ThemeImporter {
                 this.picking_files = false;
                 let (imported, errors) = parsed;
                 if imported.is_empty() {
-                    this.feedback =
-                        Some(Feedback::Error(errors.into_iter().next().unwrap_or_else(
-                            || "No valid themes found in the selected files.".into(),
-                        )));
+                    this.feedback = Some(Feedback::Error(
+                        errors
+                            .into_iter()
+                            .next()
+                            .unwrap_or_else(|| "No themes in those files.".into()),
+                    ));
                     cx.notify();
                     return;
                 }
@@ -294,7 +296,7 @@ impl ThemeImporter {
                 install_themes(imported, cx);
                 if let Some(first_err) = errors.into_iter().next() {
                     this.feedback = Some(Feedback::Error(format!(
-                        "Some files couldn't be imported: {first_err}"
+                        "Couldn't import every file: {first_err}"
                     )));
                     cx.notify();
                 } else {
@@ -336,9 +338,7 @@ impl ThemeImporter {
         let raw = self.json_input.read(cx).value();
         let trimmed = raw.trim();
         if trimmed.is_empty() {
-            self.feedback = Some(Feedback::Error(
-                "Paste a VS Code or Lemon theme JSON first.".into(),
-            ));
+            self.feedback = Some(Feedback::Error("Paste a theme first.".into()));
             cx.notify();
             return;
         }
@@ -373,16 +373,13 @@ impl ThemeImporter {
 
         let body: AnyElement = match &self.search_state {
             SearchState::Idle => return None,
-            SearchState::Loading(query) => Loading::new()
-                .label(format!("Searching Open VSX for “{query}”…"))
-                .into_any_element(),
+            SearchState::Loading => Loading::new().label("Searching…").into_any_element(),
             SearchState::Failed(err) => div()
                 .p(px(8.))
                 .child(Notice::error(err.clone()))
                 .into_any_element(),
             SearchState::Loaded { query, results } if results.is_empty() => {
-                EmptyState::new(format!("No Open VSX themes found for “{query}”."))
-                    .into_any_element()
+                EmptyState::new(format!("No themes match “{query}”.")).into_any_element()
             }
             SearchState::Loaded { results, .. } => {
                 let mut rows = Vec::with_capacity(results.len());
@@ -484,9 +481,9 @@ impl ThemeImporter {
 
                     if expanded {
                         let detail: AnyElement = match variant_state {
-                            Some(VariantState::Loading) | None => Loading::new()
-                                .label("Unpacking theme variants…")
-                                .into_any_element(),
+                            Some(VariantState::Loading) | None => {
+                                Loading::new().label("Loading variants…").into_any_element()
+                            }
                             Some(VariantState::Failed(err)) => div()
                                 .px(px(12.))
                                 .pb(px(10.))
@@ -692,13 +689,13 @@ impl Render for ThemeImporter {
             .gap(px(12.))
             .py(px(2.))
             .child(div().flex_1().h(px(1.)).bg(hairline))
-            .child(section_label("Or import a file", cx))
+            .child(section_label("Or bring your own", cx))
             .child(div().flex_1().h(px(1.)).bg(hairline));
 
         let dropzone = Dropzone::new(
             "theme-file-dropzone",
-            "Theme file",
-            "Drop Lemon or VS Code .json / .vsix files",
+            "Drop a theme file here",
+            "Lemon or VS Code, .json or .vsix",
             Button::new("theme-choose-files", "Choose files")
                 .busy(self.picking_files)
                 .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx))),
@@ -712,12 +709,11 @@ impl Render for ThemeImporter {
         let dismiss = cx.listener(|this, _: &(), _, cx| this.close(cx));
         Dialog::new(
             "theme-importer",
-            "Add a theme",
+            "Add theme",
             &self.focus,
             p,
             move |window, cx| dismiss(&(), window, cx),
         )
-        .description("Find open-source themes from Open VSX, or bring your own.")
         .width(px(580.))
         .scroll(&self.modal_scroll)
         .on_files({
@@ -726,7 +722,7 @@ impl Render for ThemeImporter {
             });
             move |paths, window, cx| import(&paths, window, cx)
         })
-        .child(TextField::search(&self.search).label("Search community themes"))
+        .child(TextField::search(&self.search).label("Search Open VSX"))
         .child(popular)
         .children(results_panel)
         .child(divider)
@@ -735,12 +731,12 @@ impl Render for ThemeImporter {
             v_flex()
                 .w_full()
                 .gap(px(6.))
-                .child(section_label("Theme JSON", cx).px(px(4.)))
+                .child(section_label("Or paste JSON", cx).px(px(4.)))
                 .child(TextArea::new(&self.json_input, "Theme JSON", JSON_HEIGHT)),
         )
         .children(feedback)
         .action(
-            Button::new("theme-importer-cancel", "Cancel")
+            Button::new("theme-importer-close", "Close")
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         )
         .action(
@@ -808,7 +804,5 @@ async fn pick_theme_files() -> anyhow::Result<Vec<PathBuf>> {
 
 #[cfg(not(target_os = "linux"))]
 async fn pick_theme_files() -> anyhow::Result<Vec<PathBuf>> {
-    anyhow::bail!(
-        "File picker isn't supported on this platform; drag and drop a file or paste JSON."
-    )
+    anyhow::bail!("There is no file picker here. Drop a file or paste JSON instead.")
 }

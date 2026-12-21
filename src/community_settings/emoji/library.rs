@@ -30,7 +30,7 @@ pub(super) fn card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyElement 
         format!("{total} emoji"),
         div()
             .w(px(240.))
-            .child(TextField::search(&page.filter).label("Filter emoji")),
+            .child(TextField::search(&page.filter).label("Search emoji")),
     );
     let state = if let Some(error) = error {
         let retry = Button::new("emoji-reload", "Retry")
@@ -50,10 +50,7 @@ pub(super) fn card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyElement 
     } else if loading && total == 0 {
         Some(Loading::new().label("Loading emoji…").into_any_element())
     } else if total == 0 {
-        Some(
-            EmptyState::new("No emoji yet. Upload some or import them from 7TV.")
-                .into_any_element(),
-        )
+        Some(EmptyState::new("No emoji yet.").into_any_element())
     } else {
         Some(EmptyState::new("No emoji match your search.").into_any_element())
     };
