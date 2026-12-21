@@ -250,11 +250,67 @@ The D2 method: an edit to `store.rs`, then `cargo build --bin lemon`. Before, th
 
 The split saves nothing here. `cargo build --timings` on one body edit after D6 gave `lemon-storage` 0.08 s and the `lemon` binary 12.17 s of the 12.53 s total, so an edit to storage still rebuilds the binary. The `const` edit costs about 0.3 s more, about what D2 found an extra crate costs. The body edit ranges overlap: 11.08 to 13.88 s before, 11.61 to 15.44 s after. Why this body edit costs the binary about 12 s, against 3.6 s for the D2 model edit, was not traced.
 
+### Incremental rebuild after the theme and components split (D7)
+
+The D2 method: an edit, then `cargo build --bin lemon`. The body edit puts `std::hint::black_box(());` at the top of a function, and the `const` edit appends one. Each figure is the median of six rebuilds: three edits and three reverts. Before is `03282d6`, the last commit before D7. Raw timings: [`benchmarks/d7/`](benchmarks/d7/).
+
+| Edit | Before | After |
+| --- | ---: | ---: |
+| function body in the theme tokens (`design/tokens.rs`, now `lemon-theme`) | 8.26 s | 4.05 s |
+| `const` in the theme tokens | 3.40 s | 3.64 s |
+| function body in smooth scroll (now `lemon-components`) | 8.13 s | 4.01 s |
+| `const` in smooth scroll | 3.38 s | 3.89 s |
+| function body in `chat/timeline.rs` (still in the binary) | 9.18 s | 8.76 s, 9.33 s |
+| `const` in `chat/timeline.rs` | 3.71 s | 3.17 s, 3.43 s |
+
+An edit inside the theme or a widget now rebuilds in half the time. `cargo build --timings` on one theme body edit gave `lemon-theme` 0.65 s, `lemon-components` 0.56 s and the binary 2.96 s, 4.23 s in all. The binary still rebuilds, but its own sources are unchanged, so incremental compilation reuses most of it. That leaves about what a `const` edit costs. Before, the same edit recompiled the one crate that held everything. A `const` edit costs 0.2 to 0.5 s more than before, about what D2 found an extra crate costs.
+
+An edit to a view gains nothing, which is why `lemon-ui` waits ([target.md](target.md)). The timeline figures were taken in one session, under the same load. The 9.18 s baseline is a rerun of `03282d6`, and the two after figures are two runs. A first baseline taken earlier that day under a lighter load read 7.94 s. The body edit ranges overlap: 8.74 to 9.89 s before, 8.53 to 9.91 s after.
+
+### Runtime suites after D7
+
+Medians of 5, release build, before (`03282d6`) and after run back to back in one session. After is `40602b3` for the channel list and the timeline, and `3b97d25` for emoji and markup, whose runs are marked `-dirty` because docs were being edited. No source file differed. D7 moved code between crates and changed four widgets' inputs. It changed no reducer, layout or paint logic. Raw runs: [`benchmarks/d7/`](benchmarks/d7/).
+
+| Field | Before | After | Change | Ranges, before / after |
+| --- | ---: | ---: | ---: | --- |
+| `cross_guild_60_ms` (renders) | 1.533 (0) | 1.559 (0) | +1.7 % | 1.49–1.55 / 1.53–2.32 |
+| `speaking_60_ms` (renders) | 20.133 (60) | 20.155 (60) | +0.1 % | 20.05–21.18 / 19.94–22.13 |
+| `render_300ch_ms` | 0.355 | 0.364 | +2.5 % | 0.353–0.369 / 0.357–0.379 |
+| `in_channel_30_us` | 0.155 | 0.156 | +0.6 % | |
+| `receive_2k_ms` | 1.866 | 1.913 | +2.5 % | 1.82–2.22 / 1.88–2.11 |
+| `update_2k_ms` | 1.681 | 1.908 | +13.5 % | 1.66–2.10 / 1.70–2.05 |
+| `send_200_ms` | 0.429 | 0.445 | +3.8 % | 0.423–0.461 / 0.433–0.455 |
+| `prepend_5k_ms` | 5.618 | 5.188 | −7.7 % | 5.04–8.71 / 5.12–7.40 |
+| `remove_500_ms` | 4.298 | 4.304 | +0.1 % | |
+| `index_of_10k_ms` | 0.622 | 0.627 | +0.9 % | |
+| `catch_up_100_ms` | 0.193 | 0.193 | +0.1 % | |
+| emoji `steady_median_ms` | 0.928 | 0.886 | −4.5 % | 0.898–0.966 / 0.882–0.891 |
+| emoji `emoji_render_only_us` | 80.9 | 79.1 | −2.2 % | 79.8–83.2 / 78.1–82.3 |
+| emoji `svg_arrival_frame_ms` | 1.711 | 1.009 | −41 % | 0.99–2.08 / 0.98–1.31 |
+| `markup_adv_ms` | 0.905 | 0.863 | −4.6 % | 0.75–3.35 / 0.83–2.63 |
+
+None of these is a change D7 made. Each range overlaps, apart from the emoji frame's, which misses by 7 µs. The rows `update_2k_ms` and `prepend_5k_ms` move in opposite directions, though they run the same log code. For a reading of the noise, `bench/markup_video.sh` also times the pixel conversion, which D7 did not touch and which stays in the binary. It ran 3 to 7 % slower in the after run, which came second: `rgb_to_nv12_scaled_30_ms` went from 32.35 to 33.81 ms, and the ranges do not overlap. The emoji bench now builds `lemon-components` alone, so before and after are different test binaries. The custom emoji URL function that replaced the media client is not exercised, because the bench draws no custom emoji.
+
+Renders per event are unchanged: 60 voice joins in another guild cause no render, and 60 speaking changes in the open guild cause 60. The audit behind the other views is in [current.md](current.md).
+
+### Window after D7
+
+`bench/window.sh` with both builds passed in, so each setup ran before, then after, three times over. The `revision` field in the raw file names the checkout the script ran from. The build is told apart by `label` and `binary_sha256`. `examples/window_bench` draws no Lemon view, so D7 could reach it only through the build.
+
+| Setup | CPU before | CPU after | main thread | RSS before | RSS after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| image 1080p | 49.9 % | 49.7 % | 6.39 → 6.44 % | 140.6 MiB | 138.3 MiB |
+| image 1440p | 94.1 % | 93.9 % | 18.3 → 17.9 % | 180.7 MiB | 161.4 MiB |
+| hidden 1080p | 0.81 % | 0.82 % | 0.10 → 0.10 % | 97.9 MiB | 97.8 MiB |
+| hidden 1440p | 1.37 % | 1.26 % | 0.10 → 0.10 % | 104.8 MiB | 104.8 MiB |
+
+The image 1440p RSS ranged from 175 to 190 MiB before and from 161 to 195 MiB after, so that row is noise. A first attempt ran the two builds in separate sessions. That attempt showed the hidden window 7 to 9 MiB larger after. Interleaved, the difference is gone, so it was drift between sessions. The D0 table above reads 35 to 45 MiB higher, likely for the same reason. That was not checked.
+
 ## Gaps
 
 These measurements are still missing. Each will be filled in by the milestone that owns the code:
 
-- idle and steady-state RSS of the real app, and task counts. This needs a signed-in session against a real server, so it will be taken by hand or by extending `examples/window_bench` (D7)
-- gateway event throughput into the real views, end to end, and renders per event (D7, where the views change; D5 left invalidation as it was)
-- channel switching and scrolling frame times (D7)
+- idle and steady-state RSS of the real app, and task counts. This needs a signed-in session against a real server, so it will be taken by hand or by extending `examples/window_bench`. D7 did not take it: the window bench draws no Lemon view (D9)
+- gateway event throughput into the real views, end to end. Renders per event are counted for the channel list only. The other views were audited by reading the code ([current.md](current.md)) (D9)
+- channel switching and scrolling frame times. They need the views under a real window, which waits for `lemon-ui` (D9)
 - `heaptrack` and `perf` are not in the dev shell. Allocation profiling will use `dhat` behind a dev feature when a milestone needs it.

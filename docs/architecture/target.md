@@ -14,13 +14,13 @@ The table below is the plan. Each row is confirmed or merged when its milestone 
 | `fluxer-model` | snowflake IDs, permission bitflags, wire types, serde | serde, jiff, bitflags | tokio, reqwest, std::fs, GPUI |
 | `fluxer-client` | REST client, gateway session, reconnect, a bounded event queue, the wanted state | `fluxer-model`, tokio, reqwest, tokio-tungstenite | GPUI, SQLite, media |
 | `lemon-storage` | SQLite schema and migrations, the session, the settings blob, the disk cache | sqlx, serde, sha2, dirs | GPUI, `fluxer-client` |
-| `lemon-state` | application state and the reducers that apply gateway events and REST results: message order and identity, the friends list and presence | `fluxer-model`, jiff | GPUI, tokio, I/O |
+| `lemon-state` | application state and the reducers that apply gateway events and REST results: message order and identity, the friends list and presence, the direct message list | `fluxer-model`, jiff | GPUI, tokio, I/O |
 | `lemon-voice` | LiveKit signalling, WebRTC, Opus, denoise, mixing | `fluxer-model`, str0m, ort | GPUI, chat state |
 | `lemon-video` | capture, encode, decode, frame conversion | GStreamer | GPUI, chat state |
 | `lemon-platform` | PipeWire, portals, clipboard, Linux-only glue | ashpd, pipewire, clipboard-rs | state, network |
-| `lemon-theme` | design tokens, theme import | GPUI | state, network |
-| `lemon-components` | reusable widgets with no app knowledge | GPUI, `lemon-theme` | state, network |
-| `lemon-ui` | feature views: chat, channel list, voice, settings | everything above | — |
+| `lemon-theme` | design tokens and layout bounds, glass and surface controls, motion, fonts, theme import from local files | GPUI | state, network. The Open VSX theme search is HTTP, so it stays in the binary. |
+| `lemon-components` | reusable widgets with no app knowledge: avatars, emoji, markup, smooth scroll, image fit, modal overlay, pane header | GPUI, `lemon-theme` | state, `fluxer-client`. Images load through GPUI's own HTTP client. |
+| `lemon-ui` | feature views: chat, channel list, voice, settings. Not created yet: see below. | everything above | — |
 | `lemon` (root) | `main`, the Tokio runtime, the GPUI request bridge, asset wiring | everything | — |
 
 Dependencies point down the table. Nothing below `lemon-theme` sees GPUI.
@@ -29,6 +29,7 @@ Dependencies point down the table. Nothing below `lemon-theme` sees GPUI.
 
 - **No `lemon-runtime` crate.** After the cancellation fix the runtime is a `LazyLock<Runtime>` plus one GPUI bridge function. A crate for that adds a boundary and no enforcement. Library crates take a `tokio::runtime::Handle`, or run on whatever runtime the caller is in. The executor and the bridge stay in the binary.
 - **`lemon-assets` folds into `lemon-storage` and the binary.** The disk cache is storage. The image client and `image_lru` are GPUI cache adapters, so they belong with the presentation code. Embedded assets (`assets::AllAssets`) already come from `gpui-kit`.
+- **`lemon-ui` waits for D8.** The feature views still import the binary: of the 158 view files, 24 use `voice`, 31 use `settings` and 14 use the `runtime` request bridge, which stays in the binary. Two binary modules, `member_directory` and `lookahead`, import the views back. A crate holding the views would also hold nearly all of the binary, and moving 9 600 lines out in D7 did not change the rebuild after a view edit ([benchmarks](benchmarks.md)). The split is retried once `voice` is a crate and the bridge has a home.
 - **No `lemon-test-support` yet.** The shared fixtures are sanitized gateway JSON files. They live under `crates/fluxer-client/tests/fixtures/` and are read with `include_str!`. The crate gets added if a second crate needs the same builders.
 
 ## Rules that apply to every crate

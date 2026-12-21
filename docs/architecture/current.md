@@ -40,7 +40,7 @@ emoji, image_lru, remembered -> nothing
 Two cycles block a straight crate split:
 
 - `api -> runtime -> api`. `api/gateway.rs:156` spawns on the global `runtime::RUNTIME`. `runtime` only needs `api::Result` and `api::Error` for `spawn_request`.
-- `settings -> components -> settings`. `settings.rs:60` and `settings.rs:255` reference `components::sidebar_resize` for a width constant and its clamp.
+- `settings -> components -> settings`. `settings.rs:60` and `settings.rs:255` reference `components::sidebar_resize` for a width constant and its clamp. Resolved in D7: the bounds are tokens in `lemon-theme`, which both read.
 
 `api` has no GPUI import. That makes it the cheapest first extraction.
 
@@ -109,7 +109,8 @@ Taken at `c548359`. `MainView::apply_live` (`components/main_view.rs`) hands eac
 | sends queued per channel | `chat/send_queue.rs` | GPUI scenario test | stays. It owns HTTP requests and their retries. Its nonce comes from `lemon-state`. |
 | guild members and mention search | `member_directory.rs` | 4 | stays for now. It answers with `MentionTarget`, a view type holding `SharedString` and avatar sources, and its tests already run without a window. Moving it means splitting the search from that projection, which belongs with the D7 view split. |
 | voice states per channel | `components/voice_members.rs` | 3 | stays for now, for the same reason: it stores `Author`, a view type. |
-| guild channels and DMs | `channel_list/mod.rs` | 0 | stays. `GuildView` and the DM map are view state mixed with fold, selection and glide state. The D7 split of `channel_list` is where it gets tests. |
+| guild channels | `channel_list/mod.rs` | bench only | stays. `GuildView` is view state mixed with fold, selection and glide state. |
+| direct messages | `channel_list/mod.rs` | 0 | moved in D7 to `lemon_state::DirectMessages`, with 9 tests. The channel list keeps the selection and the close requests in flight. |
 | roles | `guild_roles.rs` | 3 | stays. It is a request plus a pure permission calculation. |
 | reactions | `chat/reactions.rs` | 6 | stays. It is pure already, but carries animation timing (`Instant`), which is view state. |
 | read state | none | — | Lemon tracks no unread or read markers. |
@@ -117,9 +118,20 @@ Taken at `c548359`. `MainView::apply_live` (`components/main_view.rs`) hands eac
 A delete still shifts the rows behind it in the log. 500 deletes in a 5 000 message channel take 4.3 ms ([benchmarks](benchmarks.md)), about 9 µs each, so it stays.
 
 Known and not fixed: when the gateway echo of our own message settles a send before the HTTP answer does, `ChannelView` leaves that row's motion keyed by the send's nonce, so the row skips its settle animation. This predates D5.
+
+## Invalidation (D7 audit)
+
+`MainView::apply_live` hands each gateway event to the one entity that owns it, and every receiver checks whether anything it draws changed before it calls `notify`:
+
+- `Friends` re-renders on a presence only when the presence changed.
+- `MemberDirectory` re-renders after a member chunk only when a member changed.
+- `ChannelView` returns early for events in other channels.
+- The channel list re-renders for DM activity and presence only while Home is showing, and for voice only when the event touches the open guild.
+
+The channel list bench counts renders: 60 voice joins in another guild cause 0 renders, and 60 speaking changes in the open guild cause 60 ([benchmarks](benchmarks.md)). The other views have no render counter, so their counts are read from the code, not measured. Cloning in `components/` was not audited beyond the duplicate D5 removed.
+
 ## Not yet investigated in depth
 
 These are deferred to the milestone that owns them:
 
-- cloning and broad invalidation in `components/` (D7). D5 removed one duplicate, the id set the timeline kept beside its rows. The rest of `components/` was not audited for it.
 - frame copies and cleanup in `voice/` and `media_player/` (D8)
