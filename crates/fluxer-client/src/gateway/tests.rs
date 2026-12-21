@@ -1,0 +1,336 @@
+//! The gateway against a local WebSocket server, on paused tokio time so
+//! heartbeats and backoff take no real time and land on exact instants.
+
+use std::future::Future;
+use std::time::Duration;
+
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::stream::SplitStream;
+use futures::{SinkExt as _, StreamExt as _};
+use serde_json::{Value, json};
+use tokio::io::DuplexStream;
+use tokio::time::{Instant, timeout};
+use tokio_tungstenite::tungstenite::Message as Frame;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::{WebSocketStream, accept_async};
+
+use fluxer_model::{GuildId, MessageId};
+
+use super::connection::Endpoint;
+use super::{Gateway, GatewayEvent, MessageEvent};
+
+const TOKEN: &str = "local-test-token";
+/// Long enough that no heartbeat falls inside a test that is not about them.
+const QUIET: u64 = 45_000;
+const SECOND: Duration = Duration::from_secs(1);
+
+type Events = UnboundedReceiver<GatewayEvent>;
+
+/// Fails a test that stops making progress instead of hanging it. Paused
+/// time jumps here as soon as every task waits.
+async fn bounded<F: Future>(test: F) -> F::Output {
+    timeout(Duration::from_secs(3600), test)
+        .await
+        .expect("the test stalled")
+}
+
+struct Server(UnboundedReceiver<DuplexStream>);
+
+impl Server {
+    async fn start() -> (Self, Gateway, Events) {
+        let (connections, accepted) = unbounded();
+        let (gateway, events) = Gateway::start(
+            Endpoint::Memory(connections),
+            TOKEN.into(),
+            &tokio::runtime::Handle::current(),
+        );
+        (Self(accepted), gateway, events)
+    }
+
+    async fn accept(&mut self) -> Peer {
+        let stream = self.0.next().await.expect("the gateway stopped");
+        Peer::new(accept_async(stream).await.unwrap())
+    }
+
+    /// Accepts the next connection and says hello, returning what the
+    /// client answered.
+    async fn greet(&mut self, heartbeat_interval: u64) -> (Peer, Value) {
+        let mut peer = self.accept().await;
+        peer.hello(heartbeat_interval);
+        let handshake = peer.recv().await;
+        (peer, handshake)
+    }
+}
+
+/// The server's end of one connection. Sends go through a writer task, so a
+/// client that stops reading can never block the test.
+struct Peer {
+    outgoing: UnboundedSender<Frame>,
+    incoming: SplitStream<WebSocketStream<DuplexStream>>,
+}
+
+impl Peer {
+    fn new(socket: WebSocketStream<DuplexStream>) -> Self {
+        let (mut sink, incoming) = socket.split();
+        let (outgoing, mut frames) = unbounded();
+        tokio::spawn(async move {
+            while let Some(frame) = frames.next().await {
+                if sink.send(frame).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Self { outgoing, incoming }
+    }
+
+    fn send(&self, payload: Value) {
+        self.outgoing
+            .unbounded_send(Frame::Text(payload.to_string().into()))
+            .unwrap();
+    }
+
+    fn hello(&self, heartbeat_interval: u64) {
+        self.send(json!({"op": 10, "d": {"heartbeat_interval": heartbeat_interval}}));
+    }
+
+    fn dispatch(&self, seq: u64, kind: &str, d: Value) {
+        self.send(json!({"op": 0, "s": seq, "t": kind, "d": d}));
+    }
+
+    fn ready(&self, seq: u64, session_id: &str) {
+        self.dispatch(seq, "READY", json!({"session_id": session_id}));
+    }
+
+    fn close(&self, code: u16) {
+        let frame = CloseFrame {
+            code: code.into(),
+            reason: "".into(),
+        };
+        self.outgoing
+            .unbounded_send(Frame::Close(Some(frame)))
+            .unwrap();
+    }
+
+    /// The next payload the client sent.
+    async fn recv(&mut self) -> Value {
+        loop {
+            match self.incoming.next().await {
+                Some(Ok(Frame::Text(text))) => return serde_json::from_str(&text).unwrap(),
+                Some(Ok(_)) => {}
+                other => panic!("the client hung up: {other:?}"),
+            }
+        }
+    }
+
+    /// Whether the client sends anything within `period`.
+    async fn silent_for(&mut self, period: Duration) -> bool {
+        timeout(period, self.recv()).await.is_err()
+    }
+}
+
+fn message(id: u64) -> Value {
+    json!({
+        "id": id.to_string(), "channel_id": "2", "type": 0, "content": "hi",
+        "timestamp": "2026-01-01T00:00:00Z", "author": {"id": "3", "username": "kit"},
+    })
+}
+
+async fn next_event(events: &mut Events) -> Option<GatewayEvent> {
+    events.next().await
+}
+
+fn created_id(event: Option<GatewayEvent>) -> MessageId {
+    match event {
+        Some(GatewayEvent::Message(MessageEvent::Created(message))) => message.id,
+        _ => panic!("expected a created message"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn identifies_then_heartbeats_with_the_last_sequence() {
+    bounded(async {
+        let (mut server, _gateway, _events) = Server::start().await;
+        let (mut peer, identify) = server.greet(1_000).await;
+        let hello_at = Instant::now();
+        assert_eq!(identify["op"], 2);
+        assert_eq!(identify["d"]["token"], TOKEN);
+        assert_eq!(identify["d"]["properties"]["e2ee_capable"], true);
+
+        peer.ready(5, "s1");
+        assert_eq!(peer.recv().await, json!({"op": 1, "d": 5}));
+        assert_eq!(hello_at.elapsed(), SECOND);
+        peer.send(json!({"op": 11}));
+        peer.dispatch(6, "PRESENCE_UPDATE", json!({}));
+        assert_eq!(peer.recv().await, json!({"op": 1, "d": 6}));
+        assert_eq!(hello_at.elapsed(), 2 * SECOND);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_server_can_ask_for_a_heartbeat_at_once() {
+    bounded(async {
+        let (mut server, _gateway, _events) = Server::start().await;
+        let (mut peer, _) = server.greet(QUIET).await;
+        peer.ready(2, "s1");
+        peer.send(json!({"op": 1}));
+        assert_eq!(peer.recv().await, json!({"op": 1, "d": 2}));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_heartbeat_reconnects_and_resumes() {
+    bounded(async {
+        let (mut server, _gateway, _events) = Server::start().await;
+        let (mut peer, _) = server.greet(1_000).await;
+        let hello_at = Instant::now();
+        peer.ready(3, "s1");
+        assert_eq!(peer.recv().await["op"], 1);
+
+        // The second beat finds the first unanswered, and a session that
+        // started waits the shortest backoff.
+        let (_peer, resume) = server.greet(QUIET).await;
+        assert_eq!(hello_at.elapsed(), 3 * SECOND);
+        assert_eq!(
+            resume,
+            json!({"op": 6, "d": {"token": TOKEN, "session_id": "s1", "seq": 3}})
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_request_resumes() {
+    bounded(async {
+        let (mut server, _gateway, _events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        peer.ready(4, "s1");
+        peer.send(json!({"op": 7}));
+        let (_peer, resume) = server.greet(QUIET).await;
+        assert_eq!(resume["op"], 6);
+        assert_eq!(resume["d"]["seq"], 4);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnects_back_off_exponentially_until_a_session_starts() {
+    bounded(async {
+        let (mut server, _gateway, _events) = Server::start().await;
+        let mut peer = server.accept().await;
+        let mut gaps = Vec::new();
+        for _ in 0..6 {
+            peer.close(1000);
+            let closed_at = Instant::now();
+            peer = server.accept().await;
+            gaps.push(closed_at.elapsed().as_secs());
+        }
+        assert_eq!(gaps, [1, 2, 4, 8, 16, 30]);
+
+        peer.hello(QUIET);
+        peer.recv().await;
+        peer.ready(1, "s1");
+        peer.close(1000);
+        let closed_at = Instant::now();
+        server.accept().await;
+        assert_eq!(closed_at.elapsed(), SECOND);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fatal_close_stops_the_gateway() {
+    bounded(async {
+        let (mut server, _gateway, mut events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        peer.close(4004);
+        assert!(next_event(&mut events).await.is_none());
+        // No connection attempt follows.
+        assert!(server.0.next().await.is_none());
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn other_closes_resume_and_session_closes_identify_anew() {
+    bounded(async {
+        let (mut server, _gateway, _events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        peer.ready(1, "s1");
+        peer.close(1001);
+
+        let (peer, resume) = server.greet(QUIET).await;
+        assert_eq!(resume["op"], 6);
+        peer.dispatch(2, "RESUMED", json!({}));
+        peer.close(4009);
+
+        let (_peer, identify) = server.greet(QUIET).await;
+        assert_eq!(identify["op"], 2);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_invalid_session_identifies_again_on_the_same_connection() {
+    bounded(async {
+        let (mut server, _gateway, _events) = Server::start().await;
+        let (mut peer, _) = server.greet(QUIET).await;
+        peer.ready(1, "s1");
+        peer.send(json!({"op": 9, "d": false}));
+        assert_eq!(peer.recv().await["op"], 2);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn malformed_events_are_skipped() {
+    bounded(async {
+        let (mut server, _gateway, mut events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        peer.dispatch(1, "MESSAGE_CREATE", json!({"id": "not a snowflake"}));
+        peer.dispatch(2, "MESSAGE_CREATE", message(7));
+        assert_eq!(created_id(next_event(&mut events).await), MessageId::new(7));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn commands_wait_until_the_session_starts() {
+    bounded(async {
+        let (mut server, gateway, _events) = Server::start().await;
+        gateway.focus_guild(GuildId::new(7));
+        let (mut peer, _) = server.greet(QUIET).await;
+        assert!(peer.silent_for(10 * SECOND).await);
+        peer.ready(1, "s1");
+        assert_eq!(
+            peer.recv().await,
+            json!({"op": 14, "d": {"subscriptions": {"7": {"active": true}}}})
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_consumer_stays_connected_and_loses_nothing() {
+    const MESSAGES: u64 = 2_000;
+    bounded(async {
+        let (mut server, _gateway, mut events) = Server::start().await;
+        let (mut peer, _) = server.greet(1_000).await;
+        for id in 1..=MESSAGES {
+            peer.dispatch(id, "MESSAGE_CREATE", message(id));
+        }
+        // Nobody reads events for half a minute of heartbeats.
+        for _ in 0..30 {
+            assert_eq!(peer.recv().await["op"], 1);
+            peer.send(json!({"op": 11}));
+        }
+        for id in 1..=MESSAGES {
+            assert_eq!(
+                created_id(next_event(&mut events).await),
+                MessageId::new(id)
+            );
+        }
+    })
+    .await;
+}

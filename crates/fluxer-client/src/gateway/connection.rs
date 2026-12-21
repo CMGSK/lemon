@@ -30,10 +30,72 @@ const FATAL_CLOSES: [u16; 4] = [4004, 4010, 4011, 4012];
 /// Close codes that end the session, so the next connection identifies anew.
 const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+/// Where each connection attempt goes.
+pub(super) enum Endpoint {
+    Url(String),
+    /// Hands the server end of each connection to a test, so paused tokio
+    /// time only moves once every task waits.
+    #[cfg(test)]
+    Memory(futures::channel::mpsc::UnboundedSender<tokio::io::DuplexStream>),
+}
+
+#[cfg_attr(
+    test,
+    expect(
+        clippy::large_enum_variant,
+        reason = "one socket per connection, and only tests build the small variant"
+    )
+)]
+enum Socket {
+    Network(WebSocketStream<MaybeTlsStream<TcpStream>>),
+    #[cfg(test)]
+    Memory(WebSocketStream<tokio::io::DuplexStream>),
+}
+
+impl Endpoint {
+    async fn open(&self) -> Result<Socket, Disconnect> {
+        let retry =
+            |error: tokio_tungstenite::tungstenite::Error| Disconnect::Retry(error.to_string());
+        match self {
+            Self::Url(url) => connect_async(url)
+                .await
+                .map(|(socket, _)| Socket::Network(socket))
+                .map_err(retry),
+            #[cfg(test)]
+            Self::Memory(server) => {
+                let (ours, theirs) = tokio::io::duplex(64 * 1024);
+                server
+                    .unbounded_send(theirs)
+                    .map_err(|_| Disconnect::Stop)?;
+                tokio_tungstenite::client_async("ws://memory", ours)
+                    .await
+                    .map(|(socket, _)| Socket::Memory(socket))
+                    .map_err(retry)
+            }
+        }
+    }
+}
+
+impl Socket {
+    async fn send(&mut self, frame: Frame) -> Result<(), tokio_tungstenite::tungstenite::Error> {
+        match self {
+            Self::Network(socket) => socket.send(frame).await,
+            #[cfg(test)]
+            Self::Memory(socket) => socket.send(frame).await,
+        }
+    }
+
+    async fn next(&mut self) -> Option<Result<Frame, tokio_tungstenite::tungstenite::Error>> {
+        match self {
+            Self::Network(socket) => socket.next().await,
+            #[cfg(test)]
+            Self::Memory(socket) => socket.next().await,
+        }
+    }
+}
 
 pub(super) struct Connection {
-    url: String,
+    endpoint: Endpoint,
     token: String,
     events: UnboundedSender<GatewayEvent>,
     resume: Option<String>,
@@ -60,9 +122,13 @@ enum Disconnect {
 }
 
 impl Connection {
-    pub(super) fn new(url: String, token: String, events: UnboundedSender<GatewayEvent>) -> Self {
+    pub(super) fn new(
+        endpoint: Endpoint,
+        token: String,
+        events: UnboundedSender<GatewayEvent>,
+    ) -> Self {
         Self {
-            url,
+            endpoint,
             token,
             events,
             resume: None,
@@ -101,9 +167,9 @@ impl Connection {
         backoff: &mut Duration,
     ) -> Disconnect {
         self.ready = false;
-        let mut socket = match connect_async(&self.url).await {
-            Ok((socket, _)) => socket,
-            Err(error) => return Disconnect::Retry(error.to_string()),
+        let mut socket = match self.endpoint.open().await {
+            Ok(socket) => socket,
+            Err(disconnect) => return disconnect,
         };
         let hello_text = match next_text(&mut socket).await {
             Ok(text) => text,

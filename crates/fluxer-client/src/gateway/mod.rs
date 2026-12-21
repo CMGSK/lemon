@@ -9,11 +9,13 @@ use tokio::task::JoinHandle;
 use fluxer_model::{ChannelId, GuildId, MemberRange};
 
 use super::Session;
-use connection::Connection;
+use connection::{Connection, Endpoint};
 
 mod connection;
 mod inbound;
 mod outbound;
+#[cfg(test)]
+mod tests;
 
 pub use inbound::{GatewayEvent, MessageEvent, VoiceServer};
 
@@ -64,13 +66,21 @@ impl Gateway {
         session: &Session,
         runtime: &tokio::runtime::Handle,
     ) -> (Self, UnboundedReceiver<GatewayEvent>) {
+        Self::start(
+            Endpoint::Url(format!("{}?v=1&encoding=json", session.gateway_url())),
+            session.token().to_owned(),
+            runtime,
+        )
+    }
+
+    fn start(
+        endpoint: Endpoint,
+        token: String,
+        runtime: &tokio::runtime::Handle,
+    ) -> (Self, UnboundedReceiver<GatewayEvent>) {
         let (events, received) = mpsc::unbounded();
         let (commands, command_requests) = mpsc::unbounded();
-        let connection = Connection::new(
-            format!("{}?v=1&encoding=json", session.gateway_url()),
-            session.token().to_owned(),
-            events,
-        );
+        let connection = Connection::new(endpoint, token, events);
         let task = runtime.spawn(connection.run(command_requests));
         let joins = AtomicU64::new(0);
         (
