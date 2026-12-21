@@ -21,7 +21,7 @@ pub(super) async fn run(
     mut pub_events: mpsc::UnboundedReceiver<PeerEvent>,
     mut sub_events: mpsc::UnboundedReceiver<PeerEvent>,
     event_tx: mpsc::UnboundedSender<RoomEvent>,
-    cancel: Arc<tokio::sync::Notify>,
+    cancel: CancellationToken,
 ) {
     let mut restoring: Option<futures::future::BoxFuture<'static, Result<()>>> = None;
     let mut policy = ReconnectPolicy::default();
@@ -30,7 +30,7 @@ pub(super) async fn run(
     loop {
         let reason = loop {
             tokio::select! {
-                _ = cancel.notified() => return,
+                _ = cancel.cancelled() => return,
                 result = async { restoring.as_mut().unwrap().await }, if restoring.is_some() => {
                     if let Err(error) = result {
                         break format!("media restoration failed: {error:#}");
@@ -136,7 +136,7 @@ pub(super) async fn run(
                                     }
                                     Action::Resume => {
                                         let resumed = tokio::select! {
-                                            _ = cancel.notified() => return,
+                                            _ = cancel.cancelled() => return,
                                             result = shared.resume() => result,
                                         };
                                         match resumed {
@@ -190,7 +190,7 @@ pub(super) async fn run(
         let mut reconnected = None;
         for backoff in delays {
             tokio::select! {
-                _ = cancel.notified() => return,
+                _ = cancel.cancelled() => return,
                 _ = tokio::time::sleep(backoff) => {}
             }
             let attempt = async {
@@ -201,7 +201,7 @@ pub(super) async fn run(
                 Ok::<_, anyhow::Error>((sig, join_resp, sig_ev, p, p_ev, s, s_ev))
             };
             tokio::select! {
-                _ = cancel.notified() => return,
+                _ = cancel.cancelled() => return,
                 result = attempt => match result {
                     Ok(session) => {
                         reconnected = Some(session);
@@ -229,7 +229,7 @@ pub(super) async fn run(
             subscriber: new_sub,
         };
         restoring = Some(tokio::select! {
-            _ = cancel.notified() => return,
+            _ = cancel.cancelled() => return,
             restore = shared.publisher.replace(next) => restore,
         });
         {

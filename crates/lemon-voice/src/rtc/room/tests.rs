@@ -401,3 +401,19 @@ pub(crate) async fn loopback_room() -> (LiveKitRoom, Server) {
     );
     (connected.unwrap().0, ws)
 }
+
+#[tokio::test]
+async fn dropping_the_room_without_closing_it_still_leaves() {
+    timeout(Duration::from_secs(5), async {
+        let (room, mut ws) = loopback_room().await;
+        drop(room);
+        // Pings may still be in flight; the socket must end after them.
+        while let Some(Ok(message)) = ws.next().await {
+            if message.is_close() {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the signaling socket stays open after the room is dropped");
+}

@@ -16,6 +16,7 @@ use str0m::format::Codec;
 use str0m::media::{Direction, MediaData, MediaKind, MediaTime, Mid};
 use str0m::stats::{MediaIngressStats, PeerStats};
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::e2ee::FrameCryptor;
 use super::peer::{AddedMediaInfo, EncodedFrame, PeerEvent, PeerRole, RtcPeer};
@@ -117,7 +118,10 @@ struct RoomShared {
 #[derive(Clone)]
 pub struct LiveKitRoom {
     shared: Arc<RoomShared>,
-    driver_cancel: Arc<tokio::sync::Notify>,
+    driver_cancel: CancellationToken,
+    /// Stops the driver when the last handle goes, so a room dropped without
+    /// `close` still leaves.
+    _driver: Arc<DropGuard>,
 }
 
 impl LiveKitRoom {
@@ -183,7 +187,7 @@ impl LiveKitRoom {
             participants: initial_participants,
         });
 
-        let driver_cancel = Arc::new(tokio::sync::Notify::new());
+        let driver_cancel = CancellationToken::new();
         tokio::spawn(driver::run(
             shared.clone(),
             signal_events,
@@ -196,6 +200,7 @@ impl LiveKitRoom {
         Ok((
             Self {
                 shared,
+                _driver: Arc::new(driver_cancel.clone().drop_guard()),
                 driver_cancel,
             },
             event_rx,
@@ -369,7 +374,7 @@ impl LiveKitRoom {
         self.shared.publisher.set_publisher_bwe(minimum, desired);
     }
     pub async fn close(&self) {
-        self.driver_cancel.notify_one();
+        self.driver_cancel.cancel();
         self.shared.publisher.negotiation.cancel();
         let st = self.shared.state.read().await;
         st.publisher.shutdown();
