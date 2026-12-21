@@ -83,11 +83,19 @@ impl DiskCache {
     }
 
     fn scan_existing(&self) -> io::Result<()> {
+        let ours = format!("{}-", std::process::id());
         let mut used = 0;
         for entry in fs::read_dir(&self.dir)? {
             let entry = entry?;
-            if entry.file_name().to_string_lossy().ends_with(".tmp") {
-                let _ = fs::remove_file(entry.path());
+            if let Some(writer) = entry.file_name().to_string_lossy().strip_suffix(".tmp") {
+                // One of ours is still being written.
+                if !writer
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|id| id.starts_with(&ours))
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
             } else if let Ok(meta) = entry.metadata() {
                 used += meta.len();
             }
@@ -278,6 +286,16 @@ mod tests {
         cache.put("third", &[0; 10]).unwrap();
         assert!(cache.get("read").is_some());
         assert_eq!(cache.get("unread"), None);
+    }
+
+    #[test]
+    fn the_opening_scan_leaves_files_still_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DiskCache::create(dir.path().into(), BUDGET).unwrap();
+        let writing = dir.path().join(format!("abc.{}-0.tmp", std::process::id()));
+        fs::write(&writing, b"half").unwrap();
+        cache.scan_existing().unwrap();
+        assert!(writing.exists());
     }
 
     #[test]
