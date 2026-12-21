@@ -59,7 +59,7 @@ use crate::lookahead::Lookahead;
 use crate::member_directory::MemberDirectory;
 use crate::prefetch::{Intent, Pointing};
 use crate::remembered::Remembered;
-use crate::runtime::spawn_request;
+use crate::runtime::{RUNTIME, spawn_cancellable, spawn_request};
 use crate::settings::{AppSettings, LastChat};
 use crate::voice::{CallEvent, VoiceCall};
 
@@ -302,8 +302,7 @@ impl MainView {
             Self::paste_when_unfocused(window, cx),
         ];
 
-        let (gateway, mut events) =
-            Gateway::connect(&auth.session, crate::runtime::RUNTIME.handle());
+        let (gateway, mut events) = Gateway::connect(&auth.session, RUNTIME.handle());
         let live = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
@@ -848,9 +847,7 @@ impl MainView {
         }
         let (session, guild) = (self.session.clone(), call.guild);
         call._moved = Some(cx.spawn(async move |this, cx| {
-            let loaded = crate::runtime::RUNTIME
-                .spawn(async move { session.channels(&guild).await })
-                .await;
+            let loaded = spawn_cancellable(async move { session.channels(&guild).await }).await;
             let Ok(Ok(tree)) = loaded else {
                 return;
             };
@@ -895,9 +892,7 @@ impl MainView {
         cx.spawn(async move |this, cx| {
             loop {
                 let session = session.clone();
-                let result = crate::runtime::RUNTIME
-                    .spawn(async move { session.refresh_limits().await })
-                    .await;
+                let result = spawn_cancellable(async move { session.refresh_limits().await }).await;
                 if let Ok(Ok(limits)) = result
                     && this
                         .update(cx, |this, cx| {

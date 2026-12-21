@@ -42,7 +42,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 2. Hold the Tokio side in an `AbortOnDropHandle` (`tokio-util` is already a dependency). Done. Requests the server must see through use `spawn_mutation`, which keeps running after the view drops it. `GuildRoles::load` had the same leak and got the same fix.
 3. Replace the `MemCache` scan with an O(1) LRU. The entries go in an ordered map keyed by tick, with a key → tick index beside it, so the oldest entry is always the first one. Add a test that checks eviction order and the budget. Done with `hashlink::LinkedHashMap` instead, since an ordered map by tick would add a B-tree update to every hit. `hashlink` was already in the lockfile through sqlx.
 4. Split `runtime.rs` into the executor, the GPUI bridge, and the image client plus its memory cache. Done as two modules, not three. `runtime.rs` keeps the executor and the bridge, about 70 lines that change together. `image_client.rs` holds the image client and its memory cache.
-5. Make the gateway take a `tokio::runtime::Handle` instead of reading `RUNTIME`. That removes the `api → runtime` cycle.
+5. Make the gateway take a `tokio::runtime::Handle` instead of reading `RUNTIME`. That removes the `api → runtime` cycle. Done. The api tests build their own runtime.
 
 ## D4: headless client → `fluxer-client`
 
@@ -88,7 +88,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 | D0 | done | `docs: D0 audit and baselines` |
 | D1 | done | `build: D1 workspace foundation` |
 | D2 | done | `refactor: move wire models into fluxer-model`, `refactor: snowflake ids and permission bitflags` |
-| D3 | pending | |
+| D3 | done | `fix: cancel superseded requests`, `perf: O(1) eviction in the image memory cache`, `refactor: move the image client out of runtime.rs`, `refactor: the gateway runs on a runtime handle`, `fix: cancel the remaining superseded Tokio reads` |
 | D4 | pending | |
 | D5 | pending | |
 | D6 | pending | |

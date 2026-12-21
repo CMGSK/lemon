@@ -10,7 +10,7 @@ use image::ImageFormat;
 
 use super::preview_schedule::Schedule;
 use crate::api::{self, ChannelId, GuildId, Session, StreamKey};
-use crate::runtime::RUNTIME;
+use crate::runtime::{RUNTIME, spawn_cancellable};
 
 const REFRESH: Duration = Duration::from_secs(60);
 
@@ -82,8 +82,7 @@ impl StreamPreviews {
         cx.spawn(async move |this, cx| {
             let mut schedule = Schedule::new(REFRESH, Duration::ZERO);
             loop {
-                let fetched = RUNTIME
-                    .spawn(fetch(session.clone(), stream.clone()))
+                let fetched = spawn_cancellable(fetch(session.clone(), stream.clone()))
                     .await
                     .unwrap_or_else(|error| Err(error.into()));
                 // A failed fetch keeps the preview shown.

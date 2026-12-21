@@ -20,7 +20,7 @@ use crate::design::theme_import::{
     OpenVsxExtension, fetch_vsix_themes, import_theme_file, parse_json_themes, search_open_vsx,
 };
 use crate::design::tokens::{CustomTheme, Mode, Radius, Tokens};
-use crate::runtime::RUNTIME;
+use crate::runtime::{RUNTIME, spawn_cancellable};
 use crate::settings::AppSettings;
 
 const POPULAR: [&str; 4] = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
@@ -165,8 +165,7 @@ impl ThemeImporter {
                 cx.background_executor().timer(SEARCH_DEBOUNCE).await;
             }
             let query_for_req = query.clone();
-            let result = RUNTIME
-                .spawn(async move { search_open_vsx(&query_for_req).await })
+            let result = spawn_cancellable(async move { search_open_vsx(&query_for_req).await })
                 .await
                 .unwrap_or_else(|e| Err(anyhow::anyhow!("Search task failed: {e}")));
             let _ = this.update(cx, |this, cx| {
@@ -207,8 +206,10 @@ impl ThemeImporter {
         let key = ext_id.clone();
         let task = cx.spawn(async move |this, cx| {
             let source_id = ext_id.clone();
-            let result = RUNTIME
-                .spawn(async move { fetch_vsix_themes(&download_url, &source_id).await })
+            let result =
+                spawn_cancellable(
+                    async move { fetch_vsix_themes(&download_url, &source_id).await },
+                )
                 .await
                 .unwrap_or_else(|e| Err(anyhow::anyhow!("Download failed: {e}")));
             let _ = this.update(cx, |this, cx| {
