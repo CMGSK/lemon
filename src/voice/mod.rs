@@ -54,8 +54,6 @@ pub use nv12_frame::Nv12Frame;
 pub(crate) use nv12_frame::nv12_to_bgra;
 pub use playback::UserAudio;
 #[cfg(test)]
-pub(crate) use rtc::e2ee::FrameCryptor;
-#[cfg(test)]
 pub(crate) use screen_capture::{CpuConverter, PixelFormat, RgbImage};
 pub use screenshare::LiveStream;
 pub use self_view::SelfView;

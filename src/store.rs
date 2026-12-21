@@ -280,3 +280,29 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+mod bench {
+    use std::time::Instant;
+
+    use super::Store;
+    use crate::settings::Settings;
+
+    /// Saves default settings 50 times to an on-disk database.
+    #[test]
+    #[ignore]
+    fn settings_save_benchmark() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("bench.db");
+        let settings = Settings::default();
+        let sqlite_50_ms = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let store = Store::open_at(&db_path).await.unwrap();
+            let t = Instant::now();
+            for _ in 0..50 {
+                store.save_settings(&settings).await.unwrap();
+            }
+            t.elapsed().as_secs_f64() * 1e3
+        });
+        println!("BENCH {{\"sqlite_50_ms\":{sqlite_50_ms:.3}}}");
+    }
+}
