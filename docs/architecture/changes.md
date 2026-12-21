@@ -40,6 +40,7 @@ This file lists every bug fixed and every measured improvement that came out of 
 | UI | Hovering a button barely changed it in the dark theme, shadows showed through danger and disabled buttons in the light one, and the ring around a presence dot took the dot's color. The color mix kept the alpha of the bottom color. Commit `6f67dc1`. | `lemon-theme` tests in `tokens::layer`, and pictures of the Design system page in both themes |
 | UI | The code copy button, video controls, emoji sections and skin tone, the profile row in settings, the stats badge and "Show call" still ignored the keyboard. They now use the shared control. The copy button also changed width when it said "Copied". Commit `d05dfe3`. | `clicking_it_copies_the_code_and_it_keeps_its_size` |
 | UI | A thin line in the dot's own color ran around the ring of every presence dot. The dot was painted under its border, and its color came through at the smoothed outer edge. The ring is now a disc with the dot on top. Commit `6e23f71`. | pictures of the Design system page, zoomed in before and after |
+| UI | Going back to direct messages from a server always opened Friends. It now opens the direct message that was open last, or Friends if that was open last or the conversation was closed. A restart still starts from Friends. Commit `dfaad7c`. | `chat::live_tests::home_test::coming_back_to_direct_messages_opens_what_was_open_last` failed before the fix |
 
 ## Improvements
 
