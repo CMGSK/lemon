@@ -39,6 +39,7 @@ This file lists every bug fixed and every measured improvement that came out of 
 | UI | With the glass window on, the bar over a hidden spoiler was see-through, 30 % opaque in the dark theme, so the text under it could be made out. It is now solid. Commit `6f67dc1`. | `lemon-theme` test `a_spoiler_hides_its_text_on_a_glass_window` |
 | UI | Hovering a button barely changed it in the dark theme, shadows showed through danger and disabled buttons in the light one, and the ring around a presence dot took the dot's color. The color mix kept the alpha of the bottom color. Commit `6f67dc1`. | `lemon-theme` tests in `tokens::layer`, and pictures of the Design system page in both themes |
 | UI | The code copy button, video controls, emoji sections and skin tone, the profile row in settings, the stats badge and "Show call" still ignored the keyboard. They now use the shared control. The copy button also changed width when it said "Copied". Commit `d05dfe3`. | `clicking_it_copies_the_code_and_it_keeps_its_size` |
+| UI | A thin line in the dot's own color ran around the ring of every presence dot. The dot was painted under its border, and its color came through at the smoothed outer edge. The ring is now a disc with the dot on top. Commit `6e23f71`. | pictures of the Design system page, zoomed in before and after |
 
 ## Improvements
 
