@@ -10,7 +10,7 @@ use crate::chat::Author;
 use crate::members::profile_card::date_label;
 use crate::prefetch;
 use crate::widgets::loadable::Loadable;
-use crate::widgets::presence_avatar::presence_dot;
+use crate::widgets::presence_avatar::profile_presence_dot;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, Profile};
 use lemon_components::avatar::{AvatarSource, UserAvatar, corner};
@@ -26,7 +26,6 @@ const AVATAR_RING: f32 = 6.;
 const AVATAR_LEFT: f32 = 14.;
 const AVATAR_TOP: f32 = BANNER_HEIGHT - AVATAR / 2. - AVATAR_RING;
 const HEADER_HEIGHT: f32 = AVATAR_TOP + AVATAR + AVATAR_RING * 2.;
-const PRESENCE_DOT: f32 = 26.;
 
 pub(crate) struct ProfileSource {
     pub(crate) pending: prefetch::Pending<Arc<Profile>>,
@@ -158,11 +157,7 @@ fn header(user: &Author, own: &OwnProfile, cx: &App) -> impl IntoElement {
                 .playing(true)
                 .size(px(AVATAR)),
         )
-        .child(
-            presence_dot(own.presence, px(PRESENCE_DOT), cutout, cx)
-                .bottom(px(AVATAR_RING))
-                .right(px(AVATAR_RING)),
-        );
+        .child(profile_presence_dot(own.presence, AVATAR_RING, cutout, cx));
     div()
         .relative()
         .flex_none()

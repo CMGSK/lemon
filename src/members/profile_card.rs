@@ -16,7 +16,7 @@ use crate::members::profile_trigger::ProfileRequested;
 use crate::prefetch;
 use crate::shell::main_view::MainView;
 use crate::widgets::loadable::Loadable;
-use crate::widgets::presence_avatar::presence_dot;
+use crate::widgets::presence_avatar::profile_presence_dot;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, GuildRole, Profile, ProfileMember};
 use lemon_components::avatar::{AvatarSource, UserAvatar, corner};
@@ -37,7 +37,6 @@ const AVATAR_RING: f32 = 6.;
 const AVATAR_LEFT: f32 = 10.;
 const AVATAR_TOP: f32 = 55.;
 const HEADER_HEIGHT: f32 = AVATAR_TOP + AVATAR + AVATAR_RING * 2.;
-const PRESENCE_DOT: f32 = 26.;
 
 const GAP: Pixels = px(8.);
 const POP_STIFFNESS: f32 = 560.;
@@ -208,11 +207,11 @@ impl ProfileCard {
                     .rounded(corner(px(AVATAR + 2. * AVATAR_RING), cx))
                     .bg(cutout)
                     .child(avatar)
-                    .children(self.presence.map(|presence| {
-                        presence_dot(presence, px(PRESENCE_DOT), cutout, cx)
-                            .bottom(px(AVATAR_RING))
-                            .right(px(AVATAR_RING))
-                    })),
+                    .children(
+                        self.presence.map(|presence| {
+                            profile_presence_dot(presence, AVATAR_RING, cutout, cx)
+                        }),
+                    ),
             )
     }
 

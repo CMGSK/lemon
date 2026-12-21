@@ -45,7 +45,7 @@ impl RenderOnce for PresenceAvatar {
     }
 }
 
-pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> Div {
+fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> Div {
     let t = Tokens::get(cx);
     let color = match presence {
         Presence::Online => t.online,
@@ -63,4 +63,10 @@ pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> D
         .rounded_full()
         .bg(Hsla { a: 1., ..ring })
         .child(div().size_full().rounded_full().bg(color))
+}
+
+pub fn profile_presence_dot(presence: Presence, avatar_ring: f32, ring: Hsla, cx: &App) -> Div {
+    presence_dot(presence, px(30.), ring, cx)
+        .bottom(px(avatar_ring - 4.))
+        .right(px(avatar_ring - 4.))
 }
