@@ -9,6 +9,8 @@ use super::scrub_track::ScrubTrack;
 use super::theater::{Stage, Theater};
 use crate::media::player::{MediaPlayer, PlayerState, Sound};
 use lemon_components::control::{focusable, pressable};
+use lemon_components::glyph::IconSwap;
+use lemon_theme::motion;
 use lemon_theme::tokens::TextSize;
 
 const HEIGHT: Pixels = px(36.);
@@ -23,7 +25,8 @@ const ROOMY: Pixels = px(280.);
 pub struct ClipControls {
     stage: Stage,
     fit: Fit,
-    group: Option<SharedString>,
+    held: Entity<bool>,
+    shown: f32,
 }
 
 #[derive(IntoElement)]
@@ -57,17 +60,13 @@ impl Fit {
 }
 
 impl ClipControls {
-    pub fn new(stage: Stage, width: Pixels) -> Self {
+    pub fn new(stage: Stage, width: Pixels, held: Entity<bool>, shown: f32) -> Self {
         Self {
             stage,
             fit: Fit::across(width),
-            group: None,
+            held,
+            shown,
         }
-    }
-
-    pub fn on_hover_of(mut self, group: impl Into<SharedString>) -> Self {
-        self.group = Some(group.into());
-        self
     }
 }
 
@@ -79,12 +78,7 @@ impl ClipFailure {
 
 impl RenderOnce for ClipControls {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let held = window.use_keyed_state(
-            ElementId::NamedInteger("clip-held".into(), self.stage.player.entity_id().as_u64()),
-            cx,
-            |_, _| false,
-        );
-        let holding = *held.read(cx);
+        let held = self.held;
         let player = self.stage.player.read(cx);
         let progress = player.state().progress().unwrap_or_default();
         let running = matches!(
@@ -99,6 +93,24 @@ impl RenderOnce for ClipControls {
         };
         let time = self.fit.time(progress.position, duration);
         let loudness = if sound.muted { 0. } else { sound.level };
+
+        let clip = self.stage.player.entity_id().as_u64();
+        let mut swap = |name: &'static str, from, to, on| {
+            let key = ElementId::NamedInteger(name.into(), clip);
+            IconSwap::new(
+                from,
+                to,
+                motion::ease(key, on, motion::QUICK, window, cx),
+                px(16.),
+            )
+        };
+        let play_or_pause = swap("clip-toggle", IconName::Play, IconName::Pause, running);
+        let volume_or_none = swap(
+            "clip-mute",
+            loudness_icon(sound),
+            IconName::VolumeX,
+            !sound.audible(),
+        );
 
         let toggle = self.stage.player.clone();
         let mute = self.stage.player.clone();
@@ -130,7 +142,7 @@ impl RenderOnce for ClipControls {
             .child(control(
                 "mute",
                 if sound.audible() { "Mute" } else { "Unmute" },
-                volume_icon(sound),
+                volume_or_none,
                 move |cx| mute.update(cx, |player, cx| player.toggle_muted(cx)),
             ))
             .child(
@@ -167,11 +179,7 @@ impl RenderOnce for ClipControls {
             .child(control(
                 "toggle",
                 if running { "Pause" } else { "Play" },
-                if running {
-                    IconName::Pause
-                } else {
-                    IconName::Play
-                },
+                play_or_pause,
                 move |cx| toggle.update(cx, |player, cx| player.toggle(cx)),
             ))
             .when_some(time, |this, time| {
@@ -189,9 +197,8 @@ impl RenderOnce for ClipControls {
         div()
             .absolute()
             .inset_0()
-            .when_some(self.group.filter(|_| !holding), |this, group| {
-                this.invisible().group_hover(group, |this| this.visible())
-            })
+            .when(self.shown <= 0., |this| this.invisible())
+            .opacity(self.shown)
             .child(top)
             .child(bar)
     }
@@ -241,7 +248,7 @@ fn pill() -> Div {
 fn control(
     id: &'static str,
     label: &'static str,
-    icon: IconName,
+    icon: impl IntoElement,
     on_click: impl Fn(&mut App) + 'static,
 ) -> Stateful<Div> {
     let button = div()
@@ -256,11 +263,16 @@ fn control(
         .rounded_full()
         .cursor_pointer()
         .hover(|this| this.bg(white().opacity(0.16)))
-        .child(Icon::new(icon).size_4().text_color(white()));
+        .text_color(white())
+        .child(icon);
     pressable(
         focusable(button, Vec::new(), white()),
         Some(Box::new(move |_, _, cx| on_click(cx))),
     )
+}
+
+fn glyph(icon: IconName) -> Icon {
+    Icon::new(icon).size_4()
 }
 
 fn fullscreen(stage: Stage, cx: &App) -> Stateful<Div> {
@@ -268,12 +280,15 @@ fn fullscreen(stage: Stage, cx: &App) -> Stateful<Div> {
         true => control(
             "fullscreen",
             "Leave full screen",
-            IconName::Minimize,
+            glyph(IconName::Minimize),
             Theater::leave,
         ),
-        false => control("fullscreen", "Full screen", IconName::Maximize, move |cx| {
-            Theater::enter(stage.clone(), cx)
-        }),
+        false => control(
+            "fullscreen",
+            "Full screen",
+            glyph(IconName::Maximize),
+            move |cx| Theater::enter(stage.clone(), cx),
+        ),
     }
 }
 
@@ -281,7 +296,7 @@ fn open(page: SharedString) -> Stateful<Div> {
     control(
         "open",
         "Open in browser",
-        IconName::ExternalLink,
+        glyph(IconName::ExternalLink),
         move |cx| cx.open_url(&page),
     )
 }
@@ -310,11 +325,11 @@ fn track(
     )
 }
 
-fn volume_icon(sound: Sound) -> IconName {
-    match sound.audible() {
-        false => IconName::VolumeX,
-        true if sound.level < 0.5 => IconName::Volume1,
-        true => IconName::Volume2,
+fn loudness_icon(sound: Sound) -> IconName {
+    if sound.level < 0.5 {
+        IconName::Volume1
+    } else {
+        IconName::Volume2
     }
 }
 
