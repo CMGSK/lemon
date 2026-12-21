@@ -28,7 +28,7 @@ pub use stage::release_stage;
 use crate::runtime::spawn_request;
 use fluxer_client::{self as api, Authenticated, Client, LoginOutcome, TotpChallenge};
 use lemon_components::feedback::Notice;
-use lemon_components::overlay::Entrance;
+use lemon_components::overlay::Appear;
 use lemon_theme::brand;
 use lemon_theme::surface::sheet;
 use lemon_theme::tokens::{GUTTER, TextSize, Tokens};
@@ -58,7 +58,7 @@ pub struct LoginView {
     probe: Probe,
     probing: Option<Task<()>>,
     light: Rc<RefCell<Light>>,
-    entrance: Entrance,
+    appear: Appear,
     shakes: usize,
     leaving: Option<Instant>,
     _subscriptions: Vec<Subscription>,
@@ -145,7 +145,7 @@ impl LoginView {
             probe: Probe::Checking,
             probing: None,
             light: Rc::new(RefCell::new(Light::default())),
-            entrance: Entrance::new(ENTRANCE),
+            appear: Appear::new(ENTRANCE, cx),
             shakes: 0,
             leaving: None,
             _subscriptions,
@@ -235,7 +235,7 @@ impl LoginView {
                         }
                         Ok(LoginOutcome::TotpRequired(challenge)) => {
                             this.request = None;
-                            this.enter(Step::Code(challenge));
+                            this.enter(Step::Code(challenge), cx);
                             focus(&this.totp_code, window, cx);
                             cx.notify();
                         }
@@ -279,7 +279,7 @@ impl LoginView {
             Err(error) => {
                 if matches!(error, api::Error::NotAnInstance { .. }) {
                     self.probe = Probe::Unreachable;
-                    self.enter(Step::SignIn);
+                    self.enter(Step::SignIn, cx);
                     self.edit_instance(window, cx);
                 } else if matches!(self.step, Step::Code(_)) {
                     clear(&self.totp_code, window, cx);
@@ -311,13 +311,13 @@ impl LoginView {
         cx.notify();
     }
 
-    fn enter(&mut self, step: Step) {
+    fn enter(&mut self, step: Step, cx: &App) {
         self.step = step;
-        self.entrance = Entrance::new(ENTRANCE);
+        self.appear = Appear::new(ENTRANCE, cx);
     }
 
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.enter(Step::SignIn);
+        self.enter(Step::SignIn, cx);
         self.error = None;
         self.request = None;
         clear(&self.totp_code, window, cx);
@@ -380,7 +380,7 @@ fn focus<V>(input: &Entity<InputState>, window: &mut Window, cx: &mut Context<V>
 impl Render for LoginView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.request.is_some();
-        let entered = self.entrance.progress(window, cx);
+        let entered = self.appear.progress(window, cx);
         let shown = self.leaving.map_or(entered, |since| {
             window.request_animation_frame();
             1. - (since.elapsed().as_secs_f32() / LEAVE.as_secs_f32()).min(1.)

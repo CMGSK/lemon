@@ -22,9 +22,8 @@ use lemon_components::avatar::{AvatarSource, UserAvatar};
 use lemon_components::control::clickable;
 use lemon_components::emoji::EmojiGlyph;
 use lemon_components::field::TextField;
-use lemon_components::overlay::{Entrance, OverlayCloseRequested, close_on_escape};
+use lemon_components::overlay::{Appear, OverlayCloseRequested, Popup, close_on_escape};
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, raised};
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
@@ -59,7 +58,7 @@ pub(crate) struct EmojiPicker {
     server: Option<Server>,
     media: Media,
     _server_changed: Option<Subscription>,
-    entrance: Entrance,
+    appear: Appear,
     _search_changed: Subscription,
 }
 
@@ -69,7 +68,7 @@ impl EmojiPicker {
     pub(crate) fn new(
         beside: Bounds<Pixels>,
         on_pick: OnPick,
-        focus: FocusHandle,
+        Popup { focus, appear }: Popup,
         server: Option<Server>,
         media: Media,
         window: &mut Window,
@@ -112,7 +111,7 @@ impl EmojiPicker {
             server,
             media,
             _server_changed: server_changed,
-            entrance: Entrance::new(motion::STANDARD),
+            appear,
             _search_changed: search_changed,
         };
         this.rebuild(cx);
@@ -430,7 +429,7 @@ impl EmojiPicker {
 
 impl Render for EmojiPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.entrance.progress(window, cx);
+        let p = self.appear.progress(window, cx);
         let t = Tokens::get(cx);
         let width = RAIL + TILE * COLUMNS as f32 + GRID_PADDING * 2.;
         let card = raised(cx)
@@ -457,7 +456,8 @@ impl Render for EmojiPicker {
                     .child(self.render_rail(cx))
                     .child(self.render_grid(cx)),
             )
-            .child(self.render_footer(cx));
+            .child(self.render_footer(cx))
+            .children(self.appear.shield());
         Positioner::side(self.beside)
             .placement(Placement::Left)
             .align(Align::Start)

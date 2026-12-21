@@ -1,7 +1,5 @@
 mod emoji;
 
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -10,7 +8,7 @@ use crate::settings::overlay::layout;
 pub(crate) use emoji::{Access, EmojiPage};
 use lemon_components::avatar::{AvatarSource, UserAvatar};
 use lemon_components::nav::NavItem;
-use lemon_components::overlay::{Entrance, OverlayCloseRequested};
+use lemon_components::overlay::{Appear, OverlayCloseRequested};
 use lemon_theme::motion;
 use lemon_theme::motion::Glide;
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
@@ -25,19 +23,24 @@ pub(crate) struct CommunitySettings {
     community: Community,
     emoji: Entity<EmojiPage>,
     scroll: ScrollHandle,
-    entrance: Entrance,
+    appear: Appear,
 }
 
 impl EventEmitter<OverlayCloseRequested> for CommunitySettings {}
 
 impl CommunitySettings {
-    pub(crate) fn new(focus: FocusHandle, community: Community, emoji: Entity<EmojiPage>) -> Self {
+    pub(crate) fn new(
+        focus: FocusHandle,
+        community: Community,
+        emoji: Entity<EmojiPage>,
+        cx: &App,
+    ) -> Self {
         Self {
             focus,
             community,
             emoji,
             scroll: ScrollHandle::new(),
-            entrance: Entrance::new(Duration::from_millis(180)),
+            appear: Appear::new(motion::STANDARD, cx),
         }
     }
 
@@ -95,7 +98,7 @@ impl CommunitySettings {
 
 impl Render for CommunitySettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let entrance = self.entrance.progress(window, cx);
+        let entrance = self.appear.progress(window, cx);
         let shown =
             motion::presence("community-page", true, motion::STANDARD, window, cx).unwrap_or(1.);
         let header = layout::page_header("Emoji", None, cx);

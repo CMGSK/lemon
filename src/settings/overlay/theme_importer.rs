@@ -24,8 +24,9 @@ use lemon_components::dropzone::Dropzone;
 use lemon_components::feedback::{EmptyState, Loading, Note, Notice};
 use lemon_components::field::{TextArea, TextField};
 use lemon_components::glyph::Chevron;
-use lemon_components::overlay::Entrance;
+use lemon_components::overlay::Appear;
 use lemon_components::smooth_scroll::SmoothScroll;
+use lemon_theme::motion;
 use lemon_theme::tokens::{CustomTheme, Mode, Radius, TextSize, Tokens};
 use lemon_theme::tokens::{import_theme_file, parse_json_themes};
 
@@ -71,7 +72,7 @@ pub(super) struct ThemeImporter {
     variant_tasks: HashMap<String, Task<()>>,
     picking_files: bool,
     feedback: Option<Feedback>,
-    entrance: Entrance,
+    appear: Appear,
     _subscriptions: [Subscription; 3],
 }
 
@@ -129,9 +130,13 @@ impl ThemeImporter {
             variant_tasks: HashMap::new(),
             picking_files: false,
             feedback: None,
-            entrance: Entrance::new(Duration::from_millis(160)),
+            appear: Appear::new(motion::STANDARD, cx),
             _subscriptions: [search_sub, json_sub, settings_sub],
         }
+    }
+
+    pub(super) fn appear(&self) -> &Appear {
+        &self.appear
     }
 
     pub(super) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -656,7 +661,7 @@ impl ThemeImporter {
 
 impl Render for ThemeImporter {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.entrance.progress(window, cx);
+        let p = self.appear.progress(window, cx);
         let t = Tokens::get(cx);
         let hairline = t.hairline;
         let has_json = !self.json_input.read(cx).value().trim().is_empty();
@@ -714,6 +719,7 @@ impl Render for ThemeImporter {
             p,
             move |window, cx| dismiss(&(), window, cx),
         )
+        .closing(self.appear.leaving())
         .width(px(580.))
         .scroll(&self.modal_scroll)
         .on_files({

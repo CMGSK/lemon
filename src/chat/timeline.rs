@@ -36,6 +36,7 @@ pub struct Timeline {
 
 pub type Row = Slot<Entry>;
 
+#[derive(Clone)]
 pub struct Entry {
     pub author: Author,
     author_username: SharedString,

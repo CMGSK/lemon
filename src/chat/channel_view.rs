@@ -970,9 +970,8 @@ impl ChannelView {
         })
     }
 
-    pub fn preview(&self, id: &MessageId) -> Option<AnyElement> {
-        let entry = self.timeline.get(self.timeline.index_of(id)?)?;
-        Some(MessageRow::new(entry, false).into_any_element())
+    pub fn row(&self, id: &MessageId) -> Option<&Row> {
+        self.timeline.get(self.timeline.index_of(id)?)
     }
 
     fn jump_to(
@@ -1613,6 +1612,10 @@ mod tests {
             self.composer.update(cx, |composer, cx| {
                 composer.submit_for_test(text, path, window, cx)
             })
+        }
+
+        pub(crate) fn composer_focus_for_test(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
+            self.composer.read(cx).focus_for_test(cx)
         }
 
         pub(in crate::chat) fn deliveries_for_test(&self) -> Vec<&'static str> {

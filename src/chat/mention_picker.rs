@@ -7,8 +7,8 @@ use gpui_kit::*;
 use super::mention_query::heading;
 use super::mention_target::MentionTarget;
 use crate::widgets::presence_avatar::PresenceAvatar;
+use lemon_components::overlay::shield;
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::motion;
 use lemon_theme::surface::{capsule, raised};
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
@@ -16,15 +16,17 @@ type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct MentionPicker {
-    suggestions: Vec<MentionTarget>,
+    suggestions: Rc<[MentionTarget]>,
     selected: usize,
     scroll: ScrollHandle,
     on_pick: OnPick,
+    shown: f32,
+    leaving: bool,
 }
 
 impl MentionPicker {
     pub fn new(
-        suggestions: Vec<MentionTarget>,
+        suggestions: Rc<[MentionTarget]>,
         selected: usize,
         scroll: ScrollHandle,
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
@@ -34,14 +36,21 @@ impl MentionPicker {
             selected,
             scroll,
             on_pick: Rc::new(on_pick),
+            shown: 1.,
+            leaving: false,
         }
+    }
+
+    pub fn shown(mut self, shown: f32, leaving: bool) -> Self {
+        self.shown = shown;
+        self.leaving = leaving;
+        self
     }
 }
 
 impl RenderOnce for MentionPicker {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let shown =
-            motion::presence("mention-picker", true, motion::STANDARD, window, cx).unwrap_or(1.);
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shown = self.shown;
         let t = Tokens::get(cx);
         let (ink, faint, hover, hairline, ring) = (
             t.ink,
@@ -59,7 +68,8 @@ impl RenderOnce for MentionPicker {
             .collect();
         let rows = self
             .suggestions
-            .into_iter()
+            .iter()
+            .cloned()
             .enumerate()
             .map(|(index, target)| {
                 let on_pick = self.on_pick.clone();
@@ -149,6 +159,7 @@ impl RenderOnce for MentionPicker {
                     .track_scroll(&self.scroll)
                     .children(rows),
             ))
+            .children(self.leaving.then(shield))
     }
 }
 

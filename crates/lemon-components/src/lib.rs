@@ -17,6 +17,7 @@ pub mod nav;
 pub mod overlay;
 pub mod pane;
 pub mod picture;
+pub mod reveal;
 pub mod slider;
 pub mod smooth_scroll;
 pub mod text;

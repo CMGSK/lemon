@@ -7,6 +7,7 @@ use crate::call::{VoiceCall, VoiceSwitches};
 use crate::chat::Author;
 use crate::members::profile_trigger::{ProfileRequested, emit_from};
 use crate::shell::user_dock::UserDock;
+use lemon_components::reveal::reveal;
 use lemon_theme::motion;
 use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
@@ -17,7 +18,7 @@ pub struct Dock {
     _switches: Subscription,
 }
 
-const CALL_CARD_ROOM: f32 = 110.;
+const CALL_CARD_ROOM: Pixels = px(110.);
 
 struct DockedCall {
     panel: Entity<VoicePanel>,
@@ -86,15 +87,10 @@ impl Render for Dock {
             .flex()
             .flex_col()
             .when_some(self.call.as_ref().zip(shown), |dock, (docked, shown)| {
-                dock.child(
-                    div()
-                        .flex_none()
-                        .max_h(px(CALL_CARD_ROOM * shown))
-                        .overflow_hidden()
-                        .opacity(shown)
-                        .child(docked.panel.clone())
-                        .child(div().h(px(1.)).mx(px(10.)).bg(t.hairline)),
-                )
+                let card = div()
+                    .child(docked.panel.clone())
+                    .child(div().h(px(1.)).mx(px(10.)).bg(t.hairline));
+                dock.child(reveal(CALL_CARD_ROOM, shown, card))
             })
             .child(UserDock::new(
                 self.me.clone(),

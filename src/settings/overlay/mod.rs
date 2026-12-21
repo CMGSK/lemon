@@ -16,8 +16,6 @@ mod theme_importer;
 mod theme_picker;
 mod voice;
 
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon, h_flex,
@@ -37,7 +35,7 @@ use lemon_components::control::clickable;
 use lemon_components::feedback::EmptyState;
 use lemon_components::field::TextField;
 use lemon_components::nav::NavItem;
-use lemon_components::overlay::{Entrance, OverlayCloseRequested};
+use lemon_components::overlay::{Appear, Leaving, OverlayCloseRequested};
 use lemon_theme::motion;
 use lemon_theme::motion::Glide;
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
@@ -117,10 +115,11 @@ pub(crate) struct SettingsOverlay {
     search: Entity<InputState>,
     mic_test: Entity<MicTestControl>,
     scroll: ScrollHandle,
-    entrance: Entrance,
+    appear: Appear,
     theme_picker: Entity<ThemePicker>,
     importer: Option<Entity<ThemeImporter>>,
     importer_sub: Option<Subscription>,
+    importer_leaving: Leaving,
     _subscriptions: [Subscription; 3],
 }
 
@@ -168,10 +167,11 @@ impl SettingsOverlay {
             search,
             mic_test,
             scroll: ScrollHandle::new(),
-            entrance: Entrance::new(Duration::from_millis(180)),
+            appear: Appear::new(motion::STANDARD, cx),
             theme_picker,
             importer: None,
             importer_sub: None,
+            importer_leaving: Leaving::default(),
             _subscriptions: subscriptions,
         };
         if let Some(ProfileSource {
@@ -200,8 +200,16 @@ impl SettingsOverlay {
             &importer,
             window,
             |this, _, _: &ThemeImporterClosed, window, cx| {
-                this.importer = None;
                 this.importer_sub = None;
+                if let Some(importer) = this.importer.take() {
+                    let appear = importer.read(cx).appear().clone();
+                    this.importer_leaving.play(
+                        importer.into(),
+                        &appear,
+                        |this| &mut this.importer_leaving,
+                        cx,
+                    );
+                }
                 window.focus(&this.focus, cx);
                 cx.notify();
             },
@@ -387,11 +395,16 @@ impl SettingsOverlay {
 
 impl Render for SettingsOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let entrance = self.entrance.progress(window, cx);
+        let entrance = self.appear.progress(window, cx);
         let query = self.search.read(cx).value().trim().to_ascii_lowercase();
         let frame = div()
             .id("settings-overlay")
             .track_focus(&self.focus)
+            .children(
+                self.importer_leaving
+                    .view()
+                    .map(|importer| deferred(importer).with_priority(2)),
+            )
             .children(
                 self.importer
                     .clone()

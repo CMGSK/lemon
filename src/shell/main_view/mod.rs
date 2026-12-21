@@ -54,8 +54,7 @@ use fluxer_model::{
 };
 use lemon_components::button::IconButton;
 use lemon_components::emoji;
-use lemon_components::overlay::OverlayCloseRequested;
-use lemon_components::overlay::{PageCover, PageCovered};
+use lemon_components::overlay::{Appear, Leaving, PageCover, PageCovered};
 use lemon_components::pane::PaneHeader;
 use lemon_components::window::pressed_unhandled;
 use lemon_state::Presence;
@@ -63,6 +62,10 @@ use lemon_theme::motion;
 use lemon_theme::surface::sheet;
 use lemon_theme::tokens::GUTTER;
 use lemon_theme::window_chrome::drag_region;
+
+mod overlays;
+
+use overlays::OpenOverlay;
 
 const KEPT_CHATS: usize = 8;
 const KEPT_GUILDS: usize = 2;
@@ -97,6 +100,7 @@ pub struct MainView {
     member_drawer: Entity<MemberDrawer>,
     members_open: bool,
     overlay: Option<OpenOverlay>,
+    leaving: Leaving,
     page_cover: Option<PageCover>,
     active_profile: Option<(Entity<ProfileCard>, UserId, Bounds<Pixels>)>,
     suppressed_profile: Option<(UserId, Bounds<Pixels>, Instant)>,
@@ -138,13 +142,6 @@ enum Aim {
     Channel(ChannelId),
     Guild(GuildId),
     Profile(UserId),
-}
-
-struct OpenOverlay {
-    view: AnyView,
-    focus: FocusHandle,
-    previous_focus: Option<FocusHandle>,
-    _closed: Subscription,
 }
 
 struct Screening {
@@ -315,6 +312,7 @@ impl MainView {
             member_drawer: cx.new(|_| MemberDrawer::new(false)),
             members_open: AppSettings::get(cx).members_open,
             overlay: None,
+            leaving: Leaving::default(),
             page_cover: None,
             active_profile: None,
             suppressed_profile: None,
@@ -1299,8 +1297,9 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let chat = chat.downgrade();
-        self.show_overlay(window, cx, |focus, _, _| {
-            DeleteConfirm::new(chat, request, focus)
+        let appear = Appear::new(motion::STANDARD, cx);
+        self.show_popup(appear, window, cx, |popup, _, _| {
+            DeleteConfirm::new(chat, request, popup)
         });
     }
 
@@ -1337,8 +1336,9 @@ impl MainView {
                 .ok();
             },
         );
-        if let Some(picker) = self.show_overlay(window, cx, |focus, window, cx| {
-            EmojiPicker::new(request.beside, on_pick, focus, server, media, window, cx)
+        let appear = Appear::new(motion::STANDARD, cx);
+        if let Some(picker) = self.show_popup(appear, window, cx, |popup, window, cx| {
+            EmojiPicker::new(request.beside, on_pick, popup, server, media, window, cx)
         }) {
             self.active_picker = Some((picker, request.beside));
         }
@@ -1376,9 +1376,10 @@ impl MainView {
             .and_then(|members| members.view.read(cx).presence(&request.user.id))
             .or_else(|| self.friends.read(cx).presence(&request.user.id))
             .or_else(|| (request.user.id == self.me.id).then_some(Presence::Online));
-        if let Some(card) = self.show_overlay(window, cx, |focus, _, cx| {
+        let appear = Appear::shown(motion::STANDARD, cx);
+        if let Some(card) = self.show_popup(appear, window, cx, |popup, _, cx| {
             let request = request.clone();
-            ProfileCard::new(request, profile, media, guild, focus, cx).presence(presence)
+            ProfileCard::new(request, profile, media, guild, popup, cx).presence(presence)
         }) {
             self.active_profile = Some((card, request.user.id, request.beside));
         }
@@ -1434,8 +1435,8 @@ impl MainView {
         let access = Access { create, manage };
         let emoji = cx.new(|cx| EmojiPage::new(emotes, session, me, access, limits, window, cx));
         if self
-            .show_overlay(window, cx, |focus, _, _| {
-                CommunitySettings::new(focus, community, emoji)
+            .show_overlay(window, cx, |focus, _, cx| {
+                CommunitySettings::new(focus, community, emoji, cx)
             })
             .is_some()
         {
@@ -1506,61 +1507,6 @@ impl MainView {
         });
     }
 
-    fn show_overlay<T: Render + EventEmitter<OverlayCloseRequested>>(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        build: impl FnOnce(FocusHandle, &mut Window, &mut Context<T>) -> T,
-    ) -> Option<Entity<T>> {
-        if self.overlay.is_some() {
-            return None;
-        }
-        let previous_focus = window.focused(cx);
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        let view = cx.new(|cx| build(focus.clone(), window, cx));
-        let closed = cx.subscribe_in(
-            &view,
-            window,
-            |this, _, _: &OverlayCloseRequested, window, cx| this.close_overlay(window, cx),
-        );
-        self.overlay = Some(OpenOverlay {
-            view: view.clone().into(),
-            focus,
-            previous_focus,
-            _closed: closed,
-        });
-        cx.notify();
-        Some(view)
-    }
-
-    fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(overlay) = self.overlay.take() else {
-            return;
-        };
-        if let Some(cover) = &mut self.page_cover {
-            cover.uncover(Instant::now(), cx.reduce_motion());
-        }
-        if let Some((card, user_id, beside)) = self.active_profile.take()
-            && card.read(cx).dismissed_on_trigger()
-        {
-            self.suppressed_profile = Some((user_id, beside, Instant::now()));
-        }
-        if let Some((picker, beside)) = self.active_picker.take()
-            && picker.read(cx).dismissed_on_trigger()
-        {
-            self.suppressed_picker = Some((beside, Instant::now()));
-        }
-        let taken = window
-            .focused(cx)
-            .is_some_and(|focused| !overlay.focus.contains(&focused, window));
-        match &overlay.previous_focus {
-            _ if taken => {}
-            Some(previous) => previous.focus(window, cx),
-            None => window.blur(cx),
-        }
-        cx.notify();
-    }
     fn app_shown(&mut self, window: &mut Window, cx: &mut App) -> f32 {
         let (now, reduce_motion) = (Instant::now(), cx.reduce_motion());
         if self
@@ -1695,6 +1641,7 @@ impl Render for MainView {
                     )
                     .children(self.call.as_ref().map(|call| call.pip.clone())),
             )
+            .children(self.leaving.view())
             .children(self.overlay.as_ref().map(|overlay| overlay.view.clone()))
             .children(
                 self.flood
@@ -1715,7 +1662,8 @@ mod tests {
     use fluxer_model::RoleId;
 
     use super::{
-        App, ChannelSelected, ChannelView, Context, Entity, GatewayEvent, GuildRail, MainView,
+        App, ChannelSelected, ChannelView, Context, Entity, FocusHandle, GatewayEvent, GuildRail,
+        MainView, Window,
     };
 
     impl MainView {
@@ -1751,6 +1699,25 @@ mod tests {
         pub(crate) fn open_role_for_test(&self, role: RoleId, cx: &App) -> Option<String> {
             let roles = self.roles.as_ref()?.read(cx).roles();
             roles.get(role).map(|role| role.name.clone())
+        }
+
+        pub(crate) fn overlays_for_test(&self) -> (bool, bool) {
+            (self.overlay.is_some(), self.leaving.view().is_some())
+        }
+
+        pub(crate) fn close_overlay_for_test(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            self.close_overlay(window, cx);
+        }
+
+        pub(crate) fn composer_focus_for_test(&self, cx: &App) -> FocusHandle {
+            self.shown_chat()
+                .unwrap()
+                .read(cx)
+                .composer_focus_for_test(cx)
         }
 
         pub(crate) fn evict_cached_chats_for_test(&mut self) {

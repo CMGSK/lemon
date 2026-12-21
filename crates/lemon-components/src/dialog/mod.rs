@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::button::{Button, IconButton};
+use crate::overlay::shield;
 use crate::smooth_scroll::SmoothScroll;
 use lemon_theme::surface::raised;
 use lemon_theme::tokens::{TextSize, Tokens};
@@ -28,6 +29,7 @@ pub struct Dialog {
     width: Pixels,
     focus: FocusHandle,
     shown: f32,
+    closing: bool,
     scroll: Option<ScrollHandle>,
     children: Vec<AnyElement>,
     actions: Vec<Button>,
@@ -51,6 +53,7 @@ impl Dialog {
             width: px(440.),
             focus: focus.clone(),
             shown,
+            closing: false,
             scroll: None,
             children: Vec::new(),
             actions: Vec::new(),
@@ -62,6 +65,11 @@ impl Dialog {
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    pub fn closing(mut self, closing: bool) -> Self {
+        self.closing = closing;
         self
     }
 
@@ -194,6 +202,7 @@ impl RenderOnce for Dialog {
             .child(header)
             .child(body)
             .children(footer)
+            .children(self.closing.then(shield))
             .focus_trap((self.id, 4usize), &self.focus);
         let (focus, on_confirm) = (self.focus.clone(), self.on_confirm);
         div()
@@ -225,8 +234,11 @@ impl RenderOnce for Dialog {
                     .absolute()
                     .inset_0()
                     .bg(scrim)
-                    .occlude()
-                    .on_click(move |_, window, cx| dismiss(window, cx)),
+                    .when(!self.closing, |scrim| {
+                        scrim
+                            .occlude()
+                            .on_click(move |_, window, cx| dismiss(window, cx))
+                    }),
             )
             .child(card)
     }

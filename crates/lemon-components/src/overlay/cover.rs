@@ -1,8 +1,8 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::Global;
 
-const FADE: Duration = Duration::from_millis(180);
+use lemon_theme::motion::{Ramp, STANDARD};
 
 #[derive(Clone, Copy, Default)]
 pub struct PageCovered(pub bool);
@@ -10,35 +10,29 @@ pub struct PageCovered(pub bool);
 impl Global for PageCovered {}
 
 pub struct PageCover {
-    since: Instant,
-    from: f32,
+    ramp: Ramp,
     covering: bool,
 }
 
 impl PageCover {
     pub fn cover(now: Instant) -> Self {
         Self {
-            since: now,
-            from: 1.,
+            ramp: Ramp::new(1., 0., STANDARD, now),
             covering: true,
         }
     }
 
     pub fn uncover(&mut self, now: Instant, reduce_motion: bool) {
-        self.from = self.app_shown(now, reduce_motion);
-        self.since = now;
+        let from = self.app_shown(now, reduce_motion);
+        self.ramp = Ramp::new(from, 1., STANDARD, now);
         self.covering = false;
     }
 
     pub fn app_shown(&self, now: Instant, reduce_motion: bool) -> f32 {
-        let target = if self.covering { 0. } else { 1. };
         if reduce_motion {
-            return target;
+            return if self.covering { 0. } else { 1. };
         }
-        let t = (now.saturating_duration_since(self.since).as_secs_f32() / FADE.as_secs_f32())
-            .clamp(0., 1.);
-        let eased = 1. - (1. - t).powi(3);
-        self.from + (target - self.from) * eased
+        self.ramp.at(now)
     }
 
     pub fn lifted(&self, now: Instant, reduce_motion: bool) -> bool {
@@ -64,22 +58,22 @@ mod tests {
         let start = Instant::now();
         let cover = PageCover::cover(start);
         assert_eq!(cover.app_shown(start, false), 1.);
-        let mid = cover.app_shown(start + FADE / 2, false);
+        let mid = cover.app_shown(start + STANDARD / 2, false);
         assert!(mid > 0. && mid < 1.);
-        assert_eq!(cover.app_shown(start + FADE, false), 0.);
-        assert!(!cover.moving(start + FADE, false));
+        assert_eq!(cover.app_shown(start + STANDARD, false), 0.);
+        assert!(!cover.moving(start + STANDARD, false));
     }
 
     #[test]
     fn uncovering_midway_turns_back_from_where_it_was() {
         let start = Instant::now();
         let mut cover = PageCover::cover(start);
-        let turn = start + FADE / 2;
+        let turn = start + STANDARD / 2;
         let there = cover.app_shown(turn, false);
         cover.uncover(turn, false);
         assert_eq!(cover.app_shown(turn, false), there);
         assert!(!cover.lifted(turn, false));
-        assert!(cover.lifted(turn + FADE, false));
+        assert!(cover.lifted(turn + STANDARD, false));
     }
 
     #[test]

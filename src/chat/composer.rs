@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -32,8 +33,13 @@ use fluxer_client::AttachmentUpload;
 use fluxer_model::{AttachmentLimits, MessageId, PermissionOverwrite, ReplyTo};
 use lemon_components::button::{Button, IconButton};
 use lemon_components::feedback::Note;
+use lemon_components::reveal::reveal;
 use lemon_components::text::EmojiText;
+use lemon_theme::motion;
 use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Radius, TextSize, Tokens};
+
+const REPLY_ROOM: Pixels = px(35.);
+const ERROR_ROOM: Pixels = px(28.);
 
 pub struct Composer {
     input: Entity<TextareaState>,
@@ -53,6 +59,7 @@ pub struct Composer {
     _input_events: Subscription,
 }
 
+#[derive(Clone)]
 pub struct Replying {
     pub id: MessageId,
     pub author: SharedString,
@@ -876,7 +883,27 @@ impl Composer {
 }
 
 impl Render for Composer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let reply = motion::linger(
+            "composer-reply",
+            self.reply.clone(),
+            motion::STANDARD,
+            window,
+            cx,
+        );
+        let error = motion::linger(
+            "composer-error",
+            self.attachment_error.clone(),
+            motion::STANDARD,
+            window,
+            cx,
+        );
+        let suggestions = self.open_mentions(cx).map(|mentions| {
+            let completion = mentions.completion.read(cx);
+            let suggestions: Rc<[_]> = completion.suggestions().into();
+            (suggestions, completion.selected(), mentions.scroll.clone())
+        });
+        let mentions = motion::linger("composer-mentions", suggestions, motion::QUICK, window, cx);
         if !cx.has_active_drag() {
             self.files_dragged = false;
         }
@@ -898,12 +925,14 @@ impl Render for Composer {
         }
         let bar = t.bar();
         let card_r = t.radius_within(Radius::Sheet, GUTTER);
-        let emoji_bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+        let emoji_bounds = Rc::new(std::cell::Cell::new(Bounds::default()));
         let measure_emoji = emoji_bounds.clone();
         let input = InputGroup::new("composer-input")
             .large()
             .rounded(card_r)
-            .when(self.reply.is_some(), |input| input.rounded_t_none())
+            .when_some(reply.as_ref(), |input, reply| {
+                input.rounded_t(card_r * (1. - reply.amount))
+            })
             .border_0()
             .focus_ring(false)
             .min_h(px(BAR_HEIGHT))
@@ -950,18 +979,14 @@ impl Render for Composer {
                     ),
             )
             .when(show_tray, |input| input.addon(self.render_attachments()));
-        let picker = self.open_mentions(cx).map(|mentions| {
-            let completion = mentions.completion.read(cx);
+        let picker = mentions.map(|mentions| {
+            let (suggestions, selected, scroll) = mentions.value.clone();
             let view = cx.entity().downgrade();
-            MentionPicker::new(
-                completion.suggestions().to_vec(),
-                completion.selected(),
-                mentions.scroll.clone(),
-                move |index, window, cx| {
-                    view.update(cx, |this, cx| this.accept_mention(index, window, cx))
-                        .ok();
-                },
-            )
+            MentionPicker::new(suggestions, selected, scroll, move |index, window, cx| {
+                view.update(cx, |this, cx| this.accept_mention(index, window, cx))
+                    .ok();
+            })
+            .shown(mentions.amount, mentions.leaving)
         });
         let input = div()
             .relative()
@@ -996,7 +1021,6 @@ impl Render for Composer {
             .w_full()
             .px(px(GUTTER))
             .pb(px(GUTTER))
-            .gap_1()
             .on_drag_move(
                 cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
                     if !std::mem::replace(&mut this.files_dragged, true) {
@@ -1006,16 +1030,17 @@ impl Render for Composer {
             )
             .child(
                 v_flex()
-                    .children(
-                        self.reply
-                            .as_ref()
-                            .map(|reply| self.render_reply(reply, cx)),
-                    )
+                    .children(reply.map(|reply| {
+                        let bar = self.render_reply(&reply.value, cx);
+                        reveal(REPLY_ROOM, reply.amount, bar)
+                            .debug_selector(|| "composer-reply".into())
+                    }))
                     .child(input),
             )
-            .when_some(self.attachment_error.clone(), |this, error| {
-                this.child(Note::error(error))
-            })
+            .children(error.map(|error| {
+                let note = div().pt(px(4.)).child(Note::error(error.value));
+                reveal(ERROR_ROOM, error.amount, note)
+            }))
     }
 }
 
@@ -1178,6 +1203,10 @@ mod tests {
     use std::path::Path;
 
     impl Composer {
+        pub(in crate::chat) fn focus_for_test(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
+            gpui_kit::Focusable::focus_handle(self.input.read(cx), cx)
+        }
+
         pub(in crate::chat) fn submit_for_test(
             &mut self,
             text: &str,
@@ -1337,5 +1366,85 @@ mod quote_tests {
             let focused = composer.read(cx).input.read(cx).focus_handle(cx);
             assert!(focused.is_focused(window));
         });
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use gpui_kit::base::Root;
+    use gpui_kit::{AppContext as _, Bounds, Entity, Pixels, TestAppContext, VisualTestContext};
+
+    use super::{Composer, REPLY_ROOM, Replying};
+    use crate::settings::AppSettings;
+    use fluxer_model::{AttachmentLimits, MessageId};
+    use lemon_theme::motion;
+
+    fn composer(cx: &mut TestAppContext) -> (Entity<Composer>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            AppSettings::default().install(cx);
+        });
+        let mut composer = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view =
+                cx.new(|cx| Composer::new("Message", AttachmentLimits::default(), window, cx));
+            composer = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        (composer.unwrap(), cx)
+    }
+
+    fn reply(composer: &Entity<Composer>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let replying = Replying {
+                    id: MessageId::new(1),
+                    author: "kit".into(),
+                    mention: Some(true),
+                };
+                composer.reply_to(replying, window, cx);
+            })
+        });
+    }
+
+    fn bar(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.debug_bounds("composer-reply")
+    }
+
+    #[gpui_kit::test]
+    fn the_reply_bar_opens_and_closes_over_its_whole_height(cx: &mut TestAppContext) {
+        let (composer, cx) = composer(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        assert!(bar(cx).is_none());
+        reply(&composer, cx);
+        assert_eq!(bar(cx).unwrap().size.height, gpui_kit::px(0.));
+        cx.executor().advance_clock(motion::STANDARD);
+        assert_eq!(bar(cx).unwrap().size.height, REPLY_ROOM);
+
+        composer.update(cx, |composer, cx| composer.set_reply(None, cx));
+        bar(cx);
+        cx.executor()
+            .advance_clock(motion::leaving(motion::STANDARD) / 2);
+        let height = bar(cx).unwrap().size.height;
+        assert!(height > gpui_kit::px(0.) && height < REPLY_ROOM);
+        cx.executor().advance_clock(motion::STANDARD);
+        assert!(bar(cx).is_none());
+        bar(cx);
+        let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(asked, 0);
+    }
+
+    #[gpui_kit::test]
+    fn without_animations_the_reply_bar_comes_and_goes_at_once(cx: &mut TestAppContext) {
+        let (composer, cx) = composer(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        reply(&composer, cx);
+        assert_eq!(bar(cx).unwrap().size.height, REPLY_ROOM);
+        composer.update(cx, |composer, cx| composer.set_reply(None, cx));
+        assert!(bar(cx).is_none());
     }
 }

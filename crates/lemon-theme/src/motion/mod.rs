@@ -4,9 +4,13 @@ use gpui_kit::base::motion::{Presence, ReducedMotion, Transition, transition};
 use gpui_kit::*;
 
 mod glide;
+mod linger;
+mod ramp;
 mod zoom;
 
 pub use glide::Glide;
+pub use linger::{Lingering, linger};
+pub use ramp::Ramp;
 pub use zoom::{Pose, Shape, Zoom};
 
 pub const QUICK: Duration = Duration::from_millis(120);
@@ -14,6 +18,14 @@ pub const STANDARD: Duration = Duration::from_millis(180);
 pub const EXPRESSIVE: Duration = Duration::from_millis(240);
 
 pub type OnHover = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+
+pub fn leaving(duration: Duration) -> Duration {
+    duration * 2 / 3
+}
+
+pub fn ease_out(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
 
 pub fn ease(
     key: impl Into<ElementId>,
@@ -54,6 +66,7 @@ pub fn presence(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<f32> {
+    let duration = if present { duration } else { leaving(duration) };
     let sample = Presence::new(key.into(), present)
         .transition(Transition::new(duration))
         .sample(window, cx);
@@ -61,8 +74,7 @@ pub fn presence(
 }
 
 pub fn since(start: Instant, duration: Duration, window: &mut Window, cx: &App) -> f32 {
-    let linear = progress(start, duration, window, cx);
-    1. - (1. - linear).powi(3)
+    ease_out(progress(start, duration, window, cx))
 }
 
 pub fn progress(start: Instant, duration: Duration, window: &mut Window, cx: &App) -> f32 {

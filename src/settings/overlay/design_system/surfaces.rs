@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
@@ -14,8 +12,8 @@ use lemon_components::control::Tone;
 use lemon_components::dialog::Dialog;
 use lemon_components::dropzone::Dropzone;
 use lemon_components::nav::NavItem;
-use lemon_components::overlay::Entrance;
 use lemon_components::slider::PercentSlider;
+use lemon_theme::motion;
 use lemon_theme::motion::Glide;
 use lemon_theme::tokens::{Radius, Tokens};
 
@@ -28,7 +26,7 @@ pub(super) const GROUP: Group = Group {
 struct Shown {
     focus: FocusHandle,
     before: Option<FocusHandle>,
-    entrance: Entrance,
+    open: bool,
 }
 
 fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -124,7 +122,7 @@ fn dialog(window: &mut Window, cx: &mut App) -> AnyElement {
                 *shown = Some(Shown {
                     focus,
                     before,
-                    entrance: Entrance::new(Duration::from_millis(160)),
+                    open: true,
                 });
                 cx.notify();
             });
@@ -135,42 +133,48 @@ fn dialog(window: &mut Window, cx: &mut App) -> AnyElement {
         move |window: &mut Window, cx: &mut App| {
             let before = shown.update(cx, |shown, cx| {
                 cx.notify();
-                shown.take().and_then(|shown| shown.before)
+                let shown = shown.as_mut()?;
+                shown.open = false;
+                shown.before.take()
             });
             if let Some(before) = before {
                 window.focus(&before, cx);
             }
         }
     };
-    let overlay = shown.update(cx, |shown, cx| {
-        let shown = shown.as_mut()?;
-        let progress = shown.entrance.progress(window, cx);
+    let (focus, closing) = match shown.read(cx) {
+        Some(shown) => (Some(shown.focus.clone()), !shown.open),
+        None => (None, true),
+    };
+    let progress = motion::presence(
+        "design-dialog-shown",
+        !closing,
+        motion::STANDARD,
+        window,
+        cx,
+    );
+    let overlay = focus.zip(progress).map(|(focus, progress)| {
         let (cancel, confirm) = (close.clone(), close.clone());
-        let dialog = Dialog::new(
-            "design-dialog",
-            "Delete Message",
-            &shown.focus,
-            progress,
-            close,
-        )
-        .description("Delete this message? Can't be undone.")
-        .action(
-            Button::new("design-dialog-cancel", "Cancel")
-                .on_click(move |_, window, cx| cancel(window, cx)),
-        )
-        .action(
-            Button::new("design-dialog-confirm", "Delete")
-                .icon(IconName::Trash)
-                .danger()
-                .on_click(move |_, window, cx| confirm(window, cx)),
-        );
+        let dialog = Dialog::new("design-dialog", "Delete Message", &focus, progress, close)
+            .closing(closing)
+            .description("Delete this message? Can't be undone.")
+            .action(
+                Button::new("design-dialog-cancel", "Cancel")
+                    .on_click(move |_, window, cx| cancel(window, cx)),
+            )
+            .action(
+                Button::new("design-dialog-confirm", "Delete")
+                    .icon(IconName::Trash)
+                    .danger()
+                    .on_click(move |_, window, cx| confirm(window, cx)),
+            );
         let viewport = window.viewport_size();
         let cover = div()
             .relative()
             .w(viewport.width)
             .h(viewport.height)
             .child(dialog);
-        Some(deferred(anchored().position(Point::default()).child(cover)).with_priority(2))
+        deferred(anchored().position(Point::default()).child(cover)).with_priority(2)
     });
     Example::new("Dialog")
         .note("Escape closes it, Tab stays inside.")

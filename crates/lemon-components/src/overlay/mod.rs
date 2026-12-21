@@ -1,43 +1,18 @@
-use std::time::{Duration, Instant};
-
 use gpui_kit::*;
 
+mod appear;
 mod cover;
 
+pub use appear::{Appear, Leaving, Popup};
 pub use cover::{PageCover, PageCovered};
+
+#[cfg(test)]
+mod tests;
 
 pub struct OverlayCloseRequested;
 
-pub struct Entrance {
-    started: Instant,
-    duration: Duration,
-    done: bool,
-}
-
-impl Entrance {
-    pub fn new(duration: Duration) -> Self {
-        Self {
-            started: Instant::now(),
-            duration,
-            done: false,
-        }
-    }
-
-    pub fn progress(&mut self, window: &mut Window, cx: &App) -> f32 {
-        if self.done || cx.reduce_motion() {
-            self.done = true;
-            return 1.;
-        }
-        let t = (self.started.elapsed().as_secs_f32() / self.duration.as_secs_f32()).clamp(0., 1.);
-        if t >= 1. {
-            self.done = true;
-            1.
-        } else {
-            window.request_animation_frame();
-            let inv = 1. - t;
-            1. - inv * inv * inv
-        }
-    }
+pub fn shield() -> Div {
+    div().absolute().inset_0().occlude()
 }
 
 pub fn dismiss_listener<E: ?Sized, T: EventEmitter<OverlayCloseRequested>>(

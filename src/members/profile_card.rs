@@ -22,7 +22,7 @@ use fluxer_model::{GuildId, GuildRole, Profile, ProfileMember};
 use lemon_components::avatar::{AvatarSource, UserAvatar, corner};
 use lemon_components::button::IconButton;
 use lemon_components::markup::inline;
-use lemon_components::overlay::{OverlayCloseRequested, close_on_escape};
+use lemon_components::overlay::{Appear, OverlayCloseRequested, Popup, close_on_escape};
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_components::text::EmojiText;
 use lemon_state::Presence;
@@ -51,6 +51,7 @@ pub(crate) struct ProfileCard {
     banner: Option<AvatarSource>,
     roles: Option<Entity<GuildRoles>>,
     focus: FocusHandle,
+    appear: Appear,
     scroll: ScrollHandle,
     progress: f32,
     velocity: f32,
@@ -68,7 +69,7 @@ impl ProfileCard {
         profile: prefetch::Pending<Arc<Profile>>,
         media: Media,
         guild: Option<(GuildId, Entity<GuildRoles>)>,
-        focus: FocusHandle,
+        Popup { focus, appear }: Popup,
         cx: &mut Context<Self>,
     ) -> Self {
         let ProfileRequested {
@@ -92,6 +93,7 @@ impl ProfileCard {
             _roles_loaded: roles_loaded,
             roles,
             focus,
+            appear,
             scroll: ScrollHandle::new(),
             progress: if cx.reduce_motion() { 1. } else { 0. },
             velocity: 0.,
@@ -368,7 +370,7 @@ impl ProfileCard {
 
 impl Render for ProfileCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.advance_pop(window, cx);
+        let p = self.advance_pop(window, cx) * self.appear.progress(window, cx);
         let t = Tokens::get(cx);
         let viewport = window.viewport_size();
         let height = px(MAX_HEIGHT).min(viewport.height - GAP * 2.);
@@ -434,7 +436,8 @@ impl Render for ProfileCard {
                     .gap(px(12.))
                     .child(self.render_names(cx))
                     .child(self.render_details(cx)),
-            ));
+            ))
+            .children(self.appear.shield());
         Positioner::side(self.beside)
             .placement(self.placement)
             .align(Align::Start)

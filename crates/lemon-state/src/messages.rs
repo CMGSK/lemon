@@ -49,6 +49,7 @@ pub enum Change {
     Moved { from: usize, to: usize },
 }
 
+#[derive(Clone)]
 pub struct Slot<T> {
     pub delivery: Delivery,
     author: UserId,

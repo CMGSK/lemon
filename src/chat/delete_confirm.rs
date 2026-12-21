@@ -1,14 +1,14 @@
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::*;
 
+use super::message_row::MessageRow;
+use super::timeline::Row;
 use crate::chat::{ChannelView, DeleteRequested};
 use fluxer_model::MessageId;
 use lemon_components::button::Button;
 use lemon_components::dialog::Dialog;
 use lemon_components::feedback::{Note, Notice};
-use lemon_components::overlay::{Entrance, OverlayCloseRequested};
+use lemon_components::overlay::{Appear, OverlayCloseRequested, Popup};
 use lemon_theme::tokens::{Radius, Tokens};
 
 const PREVIEW_HEIGHT: Pixels = px(320.);
@@ -17,7 +17,8 @@ pub(crate) struct DeleteConfirm {
     channel: WeakEntity<ChannelView>,
     message: MessageId,
     focus: FocusHandle,
-    entrance: Entrance,
+    appear: Appear,
+    row: Option<Row>,
     error: Option<SharedString>,
     deleting: Option<Task<()>>,
 }
@@ -28,13 +29,14 @@ impl DeleteConfirm {
     pub(crate) fn new(
         channel: WeakEntity<ChannelView>,
         request: &DeleteRequested,
-        focus: FocusHandle,
+        Popup { focus, appear }: Popup,
     ) -> Self {
         Self {
             channel,
             message: request.message,
             focus,
-            entrance: Entrance::new(Duration::from_millis(160)),
+            appear,
+            row: None,
             error: request.error.clone(),
             deleting: None,
         }
@@ -67,12 +69,14 @@ impl DeleteConfirm {
 
 impl Render for DeleteConfirm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.entrance.progress(window, cx);
-        let preview = self
+        let p = self.appear.progress(window, cx);
+        let row = self
             .channel
             .upgrade()
-            .and_then(|channel| channel.read(cx).preview(&self.message));
-        if preview.is_none() && self.deleting.is_none() {
+            .and_then(|channel| channel.read(cx).row(&self.message).cloned());
+        if row.is_some() {
+            self.row = row;
+        } else if self.deleting.is_none() {
             cx.defer_in(window, |_, _, cx| cx.emit(OverlayCloseRequested));
         }
         let t = Tokens::get(cx);
@@ -86,8 +90,9 @@ impl Render for DeleteConfirm {
                 this.update(cx, |_, cx| cx.emit(OverlayCloseRequested)).ok();
             },
         )
+        .closing(self.appear.leaving())
         .description("Delete this message? Can't be undone.")
-        .children(preview.map(|preview| {
+        .children(self.row.as_ref().map(|row| {
             div()
                 .w_full()
                 .max_h(PREVIEW_HEIGHT)
@@ -96,7 +101,7 @@ impl Render for DeleteConfirm {
                 .rounded(t.radius(Radius::Control))
                 .bg(t.well)
                 .shadow(vec![t.edge()])
-                .child(preview)
+                .child(MessageRow::new(row, false))
         }))
         .children(
             self.error
