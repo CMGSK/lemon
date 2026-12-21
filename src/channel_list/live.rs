@@ -6,6 +6,7 @@ use gpui_kit::Context;
 
 use super::ChannelList;
 use crate::prefetch::{self, Pending};
+use crate::shell::guild_rail::GuildSelected;
 use crate::widgets::loadable::Loadable;
 use fluxer_model::{ChannelChange, ChannelTree, GuildId};
 
@@ -45,6 +46,15 @@ impl ChannelList {
         if let Some(guild) = &mut self.guild {
             guild._load = load;
         }
+    }
+
+    pub(crate) fn guild_changed(&mut self, changed: &GuildSelected, cx: &mut Context<Self>) {
+        let Some(guild) = self.guild.as_mut().filter(|guild| guild.id == changed.id) else {
+            return;
+        };
+        guild.name = changed.name.clone();
+        guild.banner = changed.banner.clone();
+        cx.notify();
     }
 
     pub(crate) fn channels_changed(

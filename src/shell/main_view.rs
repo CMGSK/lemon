@@ -44,7 +44,7 @@ use crate::runtime::{RUNTIME, spawn_cancellable, spawn_request};
 use crate::settings::overlay::{Page, ProfileSource, SettingsDoor, SettingsOverlay};
 use crate::settings::{AppSettings, LastChat};
 use crate::shell::dock::{Dock, SettingsRequested};
-use crate::shell::guild_rail::{GuildRail, GuildSelected, HomeSelected};
+use crate::shell::guild_rail::{GuildChanged, GuildRail, GuildSelected, HomeSelected};
 use crate::shell::sidebar_resize::{self, SidebarDrag};
 use crate::stream::pip::{ExpandPip, StreamPip};
 use fluxer_client::{Authenticated, Gateway, GatewayEvent, MessageEvent, Session};
@@ -131,7 +131,7 @@ pub struct MainView {
     /// again. Starts with the chat open when the app last closed.
     last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 18],
+    _subscriptions: [Subscription; 19],
     emoji_permissions_changed: Option<Subscription>,
 }
 
@@ -219,8 +219,7 @@ impl MainView {
             drop(lookahead.tree(guild));
             drop(lookahead.newest(channel));
         }
-        let servers =
-            cx.new(|cx| GuildRail::new(auth.session.clone(), preferred_guild, window, cx));
+        let servers = cx.new(|cx| GuildRail::new(auth.session.clone(), preferred_guild, cx));
         let voice = cx.new(|_| VoiceMembers::new(me.clone()));
         let directory = cx.new(|_| MemberDirectory::new(auth.session.media().clone()));
         let channels =
@@ -251,6 +250,9 @@ impl MainView {
                 window,
                 |this, _, guild: &GuildSelected, window, cx| this.select_guild(guild, window, cx),
             ),
+            cx.subscribe(&servers, |this, _, GuildChanged(guild), cx| {
+                this.open_guild_changed(guild, cx)
+            }),
             cx.subscribe_in(&servers, window, |this, _, _: &HomeSelected, window, cx| {
                 this.show_home(window, cx)
             }),
@@ -440,6 +442,14 @@ impl MainView {
         self.channels.update(cx, |channels, cx| {
             channels.show_guild(guild, tree, stale, restore, cx)
         });
+        cx.notify();
+    }
+
+    fn open_guild_changed(&mut self, guild: &GuildSelected, cx: &mut Context<Self>) {
+        self.guild = Some(guild.clone());
+        self.channels
+            .update(cx, |channels, cx| channels.guild_changed(guild, cx));
+        self.sync_emote_menu(cx);
         cx.notify();
     }
 
@@ -939,6 +949,7 @@ impl MainView {
     /// Fetches what the open chat and server missed while no session was live.
     /// The others catch up when they are shown again.
     fn catch_up(&mut self, cx: &mut Context<Self>) {
+        self.servers.update(cx, |rail, cx| rail.catch_up(cx));
         self.lookahead.outdate_trees();
         if let Some(guild) = &self.guild {
             let (tree, _) = self.lookahead.tree(&guild.id);
@@ -1032,7 +1043,11 @@ impl MainView {
                 }
             }
             GatewayEvent::GuildFeatures(guild) => {
+                self.servers.update(cx, |rail, cx| rail.refresh(cx));
                 self.guild_features_changed(guild.id, guild.features, cx)
+            }
+            GatewayEvent::GuildRemoved(guild) => {
+                self.servers.update(cx, |rail, cx| rail.remove(&guild, cx));
             }
             GatewayEvent::GuildEmojis(update) => {
                 if let Some(emotes) = &self.emotes
@@ -1113,6 +1128,8 @@ impl MainView {
                 }
             }
             GatewayEvent::GuildVoiceStates(guild) => {
+                self.servers
+                    .update(cx, |rail, cx| rail.announce(guild.id, cx));
                 if let Some(emotes) = &self.emotes
                     && emotes.read(cx).id == guild.id
                     && let Some(emojis) = guild.emojis
@@ -1711,7 +1728,7 @@ fn empty_pane() -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChannelSelected, ChannelView, Context, Entity, GatewayEvent, MainView};
+    use super::{ChannelSelected, ChannelView, Context, Entity, GatewayEvent, GuildRail, MainView};
 
     impl MainView {
         pub(crate) fn select_channel_for_test(
@@ -1728,6 +1745,14 @@ mod tests {
 
         pub(crate) fn active_chat_for_test(&self) -> Option<&Entity<ChannelView>> {
             self.shown_chat()
+        }
+
+        pub(crate) fn servers_for_test(&self) -> &Entity<GuildRail> {
+            &self.servers
+        }
+
+        pub(crate) fn open_guild_for_test(&self) -> Option<&str> {
+            self.guild.as_ref().map(|guild| guild.name.as_ref())
         }
 
         pub(crate) fn evict_cached_chats_for_test(&mut self) {

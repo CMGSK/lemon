@@ -31,13 +31,15 @@ pub(super) struct Fixture {
     pub(super) main: Entity<MainView>,
     pub(super) posts: mpsc::UnboundedReceiver<Post>,
     pub(super) history: History,
+    pub(super) guilds: Guilds,
 }
 
 /// Runs `scenario` in a fresh app, failing it after ten seconds.
 pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Result<()> + 'static) {
     let (sender, posts) = mpsc::unbounded_channel();
     let history = History::default();
-    let served = history.clone();
+    let guilds = Guilds::default();
+    let served = (history.clone(), guilds.clone());
     let (auth, server) = RUNTIME.block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -71,6 +73,7 @@ pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Res
                     main,
                     posts,
                     history,
+                    guilds,
                 };
                 let scenario = scenario(&mut fixture, cx);
                 let outcome = match futures::future::select(
@@ -205,16 +208,30 @@ impl History {
     }
 }
 
+/// The servers the account is in, as the server lists them.
+#[derive(Clone, Default)]
+pub(super) struct Guilds(Arc<Mutex<Vec<Value>>>);
+
+impl Guilds {
+    pub(super) fn set(&self, guilds: Vec<Value>) {
+        *self.0.lock().unwrap() = guilds;
+    }
+
+    fn list(&self) -> Vec<Value> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
 async fn serve(
     listener: TcpListener,
     origin: String,
     posts: mpsc::UnboundedSender<Post>,
-    history: History,
+    state: (History, Guilds),
 ) {
     while let Ok((socket, _)) = listener.accept().await {
-        let (origin, posts, history) = (origin.clone(), posts.clone(), history.clone());
+        let (origin, posts, state) = (origin.clone(), posts.clone(), state.clone());
         RUNTIME.spawn(async move {
-            handle_request(socket, &origin, &posts, &history).await.ok();
+            handle_request(socket, &origin, &posts, &state).await.ok();
         });
     }
 }
@@ -223,7 +240,7 @@ async fn handle_request(
     socket: TcpStream,
     origin: &str,
     posts: &mpsc::UnboundedSender<Post>,
-    history: &History,
+    (history, guilds): &(History, Guilds),
 ) -> Result<()> {
     let mut socket = BufReader::new(socket);
     let mut line = String::new();
@@ -258,7 +275,7 @@ async fn handle_request(
             json!({"api_code_version":1, "endpoints":{"api":origin, "media":origin, "gateway":origin}}),
         ),
         ("GET", "/v1/users/@me", _) => (200, json!({"id":"1","username":"fixture"})),
-        ("GET", "/v1/users/@me/guilds", _) => (200, json!([])),
+        ("GET", "/v1/users/@me/guilds", _) => (200, Value::Array(guilds.list())),
         ("GET", _, Some(channel)) => (200, Value::Array(history.newest_first(channel))),
         ("POST", _, Some(channel)) => {
             let mut body = vec![0; length];

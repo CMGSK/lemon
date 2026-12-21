@@ -375,6 +375,21 @@ async fn channel_events_say_whose_channels_changed() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_outage_does_not_remove_a_guild() {
+    bounded(async {
+        let (mut server, _gateway, mut events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        peer.dispatch(1, "GUILD_DELETE", json!({"id": "5", "unavailable": true}));
+        peer.dispatch(2, "GUILD_DELETE", json!({"id": "6"}));
+        assert!(matches!(
+            next_event(&mut events).await,
+            Some(GatewayEvent::GuildRemoved(guild)) if guild == GuildId::new(6)
+        ));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_ready_snapshot_reaches_the_app_and_its_session_resumes() {
     let ready: Value = serde_json::from_str(include_str!("../../tests/fixtures/ready.json"))
         .expect("the fixture is JSON");

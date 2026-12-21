@@ -18,8 +18,9 @@ use fluxer_model::{
 };
 
 use super::inbound::{
-    ChannelBatch, Deleted, GatewayEvent, Hello, MessageEvent, Payload, PresenceBatch, ReadyPayload,
-    Refusal, Removed, RemovedChannel, SocialReady, VoiceServer, channel_changed, reacted,
+    ChannelBatch, Deleted, GatewayEvent, Hello, LostGuild, MessageEvent, Payload, PresenceBatch,
+    ReadyPayload, Refusal, Removed, RemovedChannel, SocialReady, VoiceServer, channel_changed,
+    reacted,
 };
 use super::outbound::{focus, leave, member_list_subscription, request_members, voice_state};
 use super::wanted::{Command, Wanted};
@@ -451,6 +452,11 @@ impl Connection {
                 serde_json::from_str(raw_d).map(GatewayEvent::GuildEmojis)
             }
             Some("GUILD_UPDATE") => serde_json::from_str(raw_d).map(GatewayEvent::GuildFeatures),
+            Some("GUILD_DELETE") => match serde_json::from_str::<LostGuild>(raw_d) {
+                // Down for now: a GUILD_CREATE follows once it is back.
+                Ok(guild) if guild.unavailable == Some(true) => return Ok(()),
+                guild => guild.map(|guild| GatewayEvent::GuildRemoved(guild.id)),
+            },
             Some("MESSAGE_CREATE") => serde_json::from_str(raw_d)
                 .map(|message| GatewayEvent::Message(MessageEvent::Created(message))),
             Some("MESSAGE_UPDATE") => serde_json::from_str(raw_d)

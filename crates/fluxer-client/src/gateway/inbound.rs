@@ -15,6 +15,8 @@ pub enum GatewayEvent {
     SessionStarted,
     UserTraits(UserTraits),
     GuildFeatures(GuildFeatures),
+    /// The account left a guild, or the guild was deleted.
+    GuildRemoved(GuildId),
     GuildEmojis(GuildEmojisUpdate),
     Message(MessageEvent),
     SocialReady(SocialReady),
@@ -182,6 +184,13 @@ pub struct UserTraits {
 pub struct GuildFeatures {
     pub id: GuildId,
     pub features: Option<Vec<String>>,
+}
+
+/// A guild the session lost, for good or for the length of an outage.
+#[derive(Deserialize)]
+pub(super) struct LostGuild {
+    pub(super) id: GuildId,
+    pub(super) unavailable: Option<bool>,
 }
 
 /// A guild snapshot in READY or GUILD_CREATE.

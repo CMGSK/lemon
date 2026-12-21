@@ -1,4 +1,5 @@
 mod guild_button;
+mod live;
 
 use std::sync::Arc;
 
@@ -6,7 +7,6 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
 use crate::prefetch::Pointing;
-use crate::runtime::spawn_request;
 use crate::widgets::loadable::Loadable;
 use fluxer_client::{Media, Session};
 use fluxer_model::{Guild, GuildId, Permissions, UserId};
@@ -18,13 +18,18 @@ use lemon_theme::tokens::hue;
 use lemon_theme::window_chrome::drag_region;
 
 pub struct GuildRail {
+    session: Session,
     guilds: Loadable<Vec<GuildSelected>>,
     open: Option<Open>,
+    /// The server to open first.
+    preferred: Option<GuildId>,
     scroll: ScrollHandle,
-    _load: Task<()>,
+    /// Unknown servers the gateway described while `load` runs.
+    announced: Option<Vec<GuildId>>,
+    load: Task<()>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct GuildSelected {
     pub id: GuildId,
     pub features: Arc<[String]>,
@@ -36,6 +41,11 @@ pub struct GuildSelected {
 }
 
 impl EventEmitter<GuildSelected> for GuildRail {}
+
+/// The open server was renamed or otherwise changed.
+pub struct GuildChanged(pub GuildSelected);
+
+impl EventEmitter<GuildChanged> for GuildRail {}
 
 /// The lemon was clicked: show friends and direct messages.
 pub struct HomeSelected;
@@ -52,40 +62,18 @@ enum Open {
 impl EventEmitter<Pointing<GuildId>> for GuildRail {}
 
 impl GuildRail {
-    pub fn new(
-        session: Session,
-        preferred: Option<GuildId>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let media = session.media().clone();
-        let load = spawn_request(
-            window,
-            cx,
-            async move { session.guilds().await },
-            move |this, result, _, cx| {
-                let guilds = result.map(|guilds| {
-                    guilds
-                        .iter()
-                        .map(|guild| GuildSelected::new(guild, &media))
-                        .collect::<Vec<_>>()
-                });
-                this.guilds = guilds.into();
-                if this.open.is_none()
-                    && let Loadable::Loaded(guilds) = &this.guilds
-                    && let Some(initial) = pick_initial_guild(guilds, preferred.as_ref()).cloned()
-                {
-                    this.select(initial, cx);
-                }
-                cx.notify();
-            },
-        );
-        Self {
+    pub fn new(session: Session, preferred: Option<GuildId>, cx: &mut Context<Self>) -> Self {
+        let mut rail = Self {
+            session,
             guilds: Loadable::Loading,
             open: None,
+            preferred,
             scroll: ScrollHandle::new(),
-            _load: load,
-        }
+            announced: None,
+            load: Task::ready(()),
+        };
+        rail.refresh(cx);
+        rail
     }
 
     fn select(&mut self, guild: GuildSelected, cx: &mut Context<Self>) {
@@ -227,8 +215,20 @@ fn pick_initial_guild<'a>(
 mod tests {
     use std::sync::Arc;
 
-    use super::{GuildSelected, pick_initial_guild};
+    use super::{GuildRail, GuildSelected, pick_initial_guild};
+    use crate::widgets::loadable::Loadable;
     use fluxer_model::GuildId;
+
+    impl GuildRail {
+        pub(crate) fn names_for_test(&self) -> Vec<&str> {
+            match &self.guilds {
+                Loadable::Loaded(guilds) => {
+                    guilds.iter().map(|guild| guild.name.as_ref()).collect()
+                }
+                _ => Vec::new(),
+            }
+        }
+    }
 
     fn guild(id: u64) -> GuildSelected {
         GuildSelected {

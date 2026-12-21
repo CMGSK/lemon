@@ -1,0 +1,92 @@
+//! The server rail as servers are joined, renamed and left elsewhere.
+
+use std::time::Duration;
+
+use fluxer_client::GatewayEvent;
+use fluxer_model::GuildId;
+use gpui_kit::{AsyncApp, Entity};
+use serde_json::{Value, json};
+
+use super::app::run;
+use crate::shell::main_view::MainView;
+
+fn apply(event: GatewayEvent, main: &Entity<MainView>, cx: &mut AsyncApp) {
+    cx.update(|cx| main.update(cx, |main, cx| main.apply_live_for_test(event, cx)));
+}
+
+fn described(id: &str) -> GatewayEvent {
+    GatewayEvent::GuildVoiceStates(serde_json::from_value(json!({"id": id})).unwrap())
+}
+
+fn updated(id: &str) -> GatewayEvent {
+    GatewayEvent::GuildFeatures(serde_json::from_value(json!({"id": id})).unwrap())
+}
+
+fn guild(id: &str, name: &str) -> Value {
+    json!({"id": id, "name": name})
+}
+
+/// Waits for the rail to list `rail` with `open` as the open server.
+async fn wait_for_servers(
+    rail: &[&str],
+    open: Option<&str>,
+    main: &Entity<MainView>,
+    cx: &mut AsyncApp,
+) {
+    let mut seen = (Vec::new(), None);
+    for _ in 0..100 {
+        seen = cx.update(|cx| {
+            let main = main.read(cx);
+            let names = main.servers_for_test().read(cx).names_for_test();
+            (
+                names.into_iter().map(str::to_owned).collect(),
+                main.open_guild_for_test().map(str::to_owned),
+            )
+        });
+        if seen.0 == rail && seen.1.as_deref() == open {
+            return;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+    panic!("expected {rail:?} with {open:?} open, got {seen:?}");
+}
+
+#[test]
+fn the_rail_follows_servers_joined_renamed_and_left() {
+    run(async |fixture, cx| {
+        let main = &fixture.main;
+
+        fixture.guilds.set(vec![guild("1", "Grove")]);
+        apply(described("1"), main, cx);
+        wait_for_servers(&["Grove"], Some("Grove"), main, cx).await;
+
+        fixture
+            .guilds
+            .set(vec![guild("1", "Orchard"), guild("2", "Pier")]);
+        apply(updated("1"), main, cx);
+        wait_for_servers(&["Orchard", "Pier"], Some("Orchard"), main, cx).await;
+
+        apply(GatewayEvent::GuildRemoved(GuildId::new(2)), main, cx);
+        wait_for_servers(&["Orchard"], Some("Orchard"), main, cx).await;
+        apply(GatewayEvent::GuildRemoved(GuildId::new(1)), main, cx);
+        wait_for_servers(&[], None, main, cx).await;
+        Ok(())
+    });
+}
+
+#[test]
+fn a_new_session_finds_servers_joined_and_left_while_offline() {
+    run(async |fixture, cx| {
+        let main = &fixture.main;
+        fixture.guilds.set(vec![guild("1", "Grove")]);
+        apply(described("1"), main, cx);
+        wait_for_servers(&["Grove"], Some("Grove"), main, cx).await;
+
+        fixture.guilds.set(vec![guild("2", "Pier")]);
+        apply(GatewayEvent::SessionStarted, main, cx);
+        wait_for_servers(&["Pier"], None, main, cx).await;
+        Ok(())
+    });
+}
