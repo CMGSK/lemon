@@ -2,6 +2,10 @@ use gpui_kit::*;
 
 use lemon_theme::tokens::{Tokens, hue};
 
+mod tint;
+
+pub use tint::avatar_tint;
+
 /// The corner radius of an avatar `size` across, driven by [`AvatarShape`]
 /// independently of `corner_radius`. Rings drawn around an avatar use it too,
 /// at their own size, so they follow the same curve.
@@ -101,7 +105,7 @@ impl RenderOnce for UserAvatar {
             .playing
             .then_some(source.animated)
             .flatten()
-            .and_then(|url| super::animated_image::frame("avatar".into(), &url, window, cx)?.ok())
+            .and_then(|url| crate::picture::frame("avatar".into(), &url, window, cx)?.ok())
             .map(|frame| {
                 picture(frame.into())
                     .id("avatar-playing")

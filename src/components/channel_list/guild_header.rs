@@ -9,7 +9,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::components::context_menu::style;
-use lemon_components::emoji_text::EmojiText;
+use lemon_components::text::EmojiText;
 use lemon_theme::motion;
 use lemon_theme::tokens::{HEADER_HEIGHT, Tokens};
 use lemon_theme::window_chrome::drag_region;

@@ -9,7 +9,7 @@ use gpui_kit::*;
 use super::{EmojiPage, Source};
 use crate::components::settings_overlay::layout::section;
 use crate::components::seven_tv::{Emote, Sort};
-use lemon_components::animated_image;
+use lemon_components::picture;
 use lemon_theme::controls::button;
 use lemon_theme::controls::segmented;
 use lemon_theme::surface::Tip as _;
@@ -295,7 +295,7 @@ pub(super) fn emote_image(
         .then(|| emote.animation())
         .flatten()
         .filter(|_| !cx.reduce_motion())
-        .and_then(|url| animated_image::frame(key, &SharedString::from(url), window, cx))
+        .and_then(|url| picture::frame(key, &SharedString::from(url), window, cx))
         .and_then(Result::ok);
     frame
         .map(ImageSource::from)

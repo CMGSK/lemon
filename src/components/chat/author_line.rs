@@ -6,7 +6,7 @@ use gpui_kit::*;
 use super::timeline::Author;
 use crate::components::context_menu::UserMenu;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
-use lemon_components::emoji_text::EmojiText;
+use lemon_components::text::EmojiText;
 use lemon_theme::tokens::Tokens;
 
 const LINE_HEIGHT: Pixels = px(22.);

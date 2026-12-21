@@ -53,10 +53,10 @@ use fluxer_model::{
     RelationshipKind, UserId,
 };
 use lemon_components::emoji;
-use lemon_components::modal_overlay::OverlayCloseRequested;
-use lemon_components::page_cover::{PageCover, PageCovered};
-use lemon_components::pane_header::{PaneHeader, tool_button};
-use lemon_components::unhandled_shortcut::pressed_unhandled;
+use lemon_components::overlay::OverlayCloseRequested;
+use lemon_components::overlay::{PageCover, PageCovered};
+use lemon_components::pane::{PaneHeader, tool_button};
+use lemon_components::window::pressed_unhandled;
 use lemon_state::Presence;
 use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, sheet};
@@ -1605,7 +1605,7 @@ impl Render for MainView {
                     // Floating Picture-in-Picture stream, draggable across the entire window.
                     .children(self.call.as_ref().map(|call| call.pip.clone())),
             )
-            // Each overlay already defers itself via `modal_overlay::render`.
+            // Each overlay already defers itself via `overlay::render`.
             .children(self.overlay.as_ref().map(|overlay| overlay.view.clone()))
             .children(
                 self.flood

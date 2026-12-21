@@ -5,6 +5,7 @@ mod cdn;
 mod font;
 mod glyph;
 mod pixels;
+mod raster;
 mod segment;
 mod store;
 
@@ -12,7 +13,8 @@ use gpui_kit::{App, Global};
 
 pub use cdn::{Svg, image as svg, set_cdn};
 pub use font::EmojiFont;
-pub use glyph::Metrics;
+pub use glyph::EmojiGlyph;
+pub use raster::Metrics;
 pub use segment::{Segment, may_contain_emoji, message_segments, segments};
 pub use store::init;
 pub use store::{image, metrics, metrics_epoch, metrics_for_size};

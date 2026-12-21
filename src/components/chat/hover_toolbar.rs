@@ -15,7 +15,7 @@ use crate::components::context_menu::DeleteHandler;
 use crate::components::emoji_picker::recents;
 use crate::components::react_actions::ReactActions;
 use fluxer_model::ReactionEmoji;
-use lemon_components::emoji_glyph::EmojiGlyph;
+use lemon_components::emoji::EmojiGlyph;
 use lemon_theme::surface::{Tip as _, icon_button_sized, plain_button_sized, press_guard, raised};
 use lemon_theme::tokens::{Radius, Tokens};
 

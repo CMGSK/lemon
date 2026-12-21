@@ -11,7 +11,7 @@ use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
 use crate::runtime::{RUNTIME, spawn_request};
 use crate::settings::AppSettings;
 use fluxer_client::{Authenticated, Session};
-use lemon_components::emoji_text::copy_when_unfocused;
+use lemon_components::text::copy_when_unfocused;
 use lemon_storage::Store;
 use lemon_theme::tokens::Tokens;
 use lemon_theme::window_chrome::drag_region;

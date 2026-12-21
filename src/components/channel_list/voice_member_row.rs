@@ -9,8 +9,8 @@ use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::voice_members::VoiceMember;
 use crate::settings::AppSettings;
 use crate::voice::SpeakingState;
-use lemon_components::emoji_text::EmojiText;
-use lemon_components::user_avatar::{UserAvatar, corner};
+use lemon_components::avatar::{UserAvatar, corner};
+use lemon_components::text::EmojiText;
 use lemon_theme::tokens::{Radius, Tokens};
 
 const AVATAR: f32 = 20.;

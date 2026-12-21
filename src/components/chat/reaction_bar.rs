@@ -19,7 +19,7 @@ use super::reactions::{Bump, Chip, LEAVE, Leaving, Reactions};
 use crate::components::react_actions::ReactActions;
 use fluxer_client::Media;
 use fluxer_model::ReactionEmoji;
-use lemon_components::emoji_glyph::EmojiGlyph;
+use lemon_components::emoji::EmojiGlyph;
 use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, press_guard};
 use lemon_theme::tokens::Tokens;

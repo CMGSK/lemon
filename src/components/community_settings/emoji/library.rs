@@ -9,7 +9,7 @@ use gpui_kit::*;
 use super::{EmojiPage, RowEdit};
 use crate::components::settings_overlay::layout::{field, section};
 use fluxer_model::GuildEmoji;
-use lemon_components::user_avatar::UserAvatar;
+use lemon_components::avatar::UserAvatar;
 use lemon_theme::controls::button;
 use lemon_theme::surface::{Tip as _, icon_button};
 use lemon_theme::tokens::{Radius, Tokens};

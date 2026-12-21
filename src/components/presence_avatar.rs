@@ -1,6 +1,6 @@
 use gpui_kit::*;
 
-use lemon_components::user_avatar::{AvatarSource, UserAvatar};
+use lemon_components::avatar::{AvatarSource, UserAvatar};
 use lemon_state::Presence;
 use lemon_theme::tokens::Tokens;
 

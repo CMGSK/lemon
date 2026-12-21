@@ -19,11 +19,11 @@ use crate::guild_roles::GuildRoles;
 use crate::prefetch;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, GuildRole, Profile, ProfileMember};
-use lemon_components::emoji_text::EmojiText;
+use lemon_components::avatar::{AvatarSource, UserAvatar, corner};
 use lemon_components::markup::inline;
-use lemon_components::modal_overlay::{OverlayCloseRequested, close_on_escape};
+use lemon_components::overlay::{OverlayCloseRequested, close_on_escape};
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_components::user_avatar::{AvatarSource, UserAvatar, corner};
+use lemon_components::text::EmojiText;
 use lemon_state::Presence;
 use lemon_theme::surface::{Tip as _, icon_button, raised};
 use lemon_theme::tokens::{Radius, Tokens};
@@ -198,7 +198,7 @@ impl ProfileCard {
                             banner
                                 .animated
                                 .and_then(|url| {
-                                    lemon_components::animated_image::frame(
+                                    lemon_components::picture::frame(
                                         "banner".into(),
                                         &url,
                                         window,

@@ -2,6 +2,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
+mod cover;
+
+pub use cover::{PageCover, PageCovered};
+
 /// Generic event for closing an overlayed window
 pub struct OverlayCloseRequested;
 

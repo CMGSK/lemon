@@ -3,6 +3,7 @@ mod bench;
 mod copied;
 mod highlights;
 mod layout;
+mod link_color;
 mod paint;
 mod pill;
 mod selectable;
@@ -16,11 +17,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::emoji::{self, Segment};
-use crate::link_color::link_color;
 use crate::markup::{Rich, Span, SpanKind};
 use highlights::{Styles, highlights};
 use layout::{EmojiLayout, SPACE_STRS, SPACES, Sizing, TextMetrics, push_placeholder};
 use lemon_theme::tokens::Tokens;
+use link_color::link_color;
 use paint::{Draw, Placed, paint};
 use pill::{Pill, PillColors};
 use selectable::Selectable;
@@ -796,7 +797,7 @@ fn render_prepared(
                             Arc::new(image_id.clone().unwrap_or_else(|| "emoji".into())),
                             format!("custom-{}-{}", order.unwrap_or_default(), emoji.start).into(),
                         );
-                        super::animated_image::frame(key, &url, window, cx)
+                        crate::picture::frame(key, &url, window, cx)
                     } else {
                         window.use_asset::<ImgResourceLoader>(&Resource::Uri(url.into()), cx)
                     };

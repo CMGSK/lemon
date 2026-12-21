@@ -16,9 +16,9 @@ use crate::components::profile_card::date_label;
 use crate::prefetch;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, Profile};
-use lemon_components::emoji_text::EmojiText;
+use lemon_components::avatar::{AvatarSource, UserAvatar, corner};
 use lemon_components::markup::inline;
-use lemon_components::user_avatar::{AvatarSource, UserAvatar, corner};
+use lemon_components::text::EmojiText;
 use lemon_state::Presence;
 use lemon_theme::tokens::{Radius, Tokens};
 

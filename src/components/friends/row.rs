@@ -12,7 +12,7 @@ use crate::components::main_view::MainView;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use fluxer_model::RelationshipKind;
-use lemon_components::emoji_text::EmojiText;
+use lemon_components::text::EmojiText;
 use lemon_state::Presence;
 use lemon_theme::motion::HoverFade;
 use lemon_theme::surface::{Tip as _, icon_button};

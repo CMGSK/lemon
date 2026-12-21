@@ -11,7 +11,7 @@ use crate::components::stream_surface::stream_surface;
 use crate::video_surface::StreamSurface;
 use crate::voice::{CallState, StreamFrameChanged, VoiceCall};
 #[cfg(target_os = "linux")]
-use lemon_components::page_cover::PageCovered;
+use lemon_components::overlay::PageCovered;
 use lemon_video::Nv12Frame;
 use lemon_voice::{Frame, ParticipantIdentity, StreamViewer};
 

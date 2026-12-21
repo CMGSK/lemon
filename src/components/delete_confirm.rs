@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use crate::components::chat::{ChannelView, DeleteRequested};
 use fluxer_model::MessageId;
-use lemon_components::modal_overlay::{self, Entrance, OverlayCloseRequested};
+use lemon_components::overlay::{self, Entrance, OverlayCloseRequested};
 use lemon_theme::controls::button;
 use lemon_theme::surface::raised;
 use lemon_theme::tokens::{Radius, Tokens};
@@ -145,7 +145,7 @@ impl Render for DeleteConfirm {
                             .gap(px(8.))
                             .child(
                                 button::raised("delete-cancel", "Cancel", cx)
-                                    .on_click(modal_overlay::dismiss_listener(cx)),
+                                    .on_click(overlay::dismiss_listener(cx)),
                             )
                             .child(delete),
                     ),
@@ -159,7 +159,7 @@ impl Render for DeleteConfirm {
                     this.delete(cx);
                 }
             }));
-        let backdrop = modal_overlay::backdrop("delete-backdrop", cx);
-        modal_overlay::render(frame, backdrop, card, cx)
+        let backdrop = overlay::backdrop("delete-backdrop", cx);
+        overlay::render(frame, backdrop, card, cx)
     }
 }

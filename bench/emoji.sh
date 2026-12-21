@@ -21,7 +21,7 @@ binary=$(cargo test --release --locked -p lemon-components --lib --no-run --mess
 digest=$(sha256sum "$binary" | cut -d' ' -f1)
 
 for ((i = 1; i <= repeats; i++)); do
-  line=$("$binary" --ignored --nocapture emoji_text::bench | grep '^BENCH ' | cut -c7-)
+  line=$("$binary" --ignored --nocapture text::bench | grep '^BENCH ' | cut -c7-)
   if [[ -z $line ]]; then
     echo "run $i: failed" >&2
     exit 1

@@ -5,7 +5,7 @@ use super::gif_badge::gif_badge;
 use super::image_preview::{ImagePreviewHandler, previewable};
 use super::picture::Picture;
 use crate::components::context_menu::{MessageActions, image_menu};
-use lemon_components::animated_image;
+use lemon_components::picture;
 use lemon_theme::tokens::{Radius, Tokens};
 
 /// A picture in the box it was sized for, animating while `playing`.
@@ -101,7 +101,7 @@ impl RenderOnce for PictureFrame {
         let thumbnail: Option<ImageSource> =
             if self.picture.animated && self.picture.request.is_none() {
                 let key = (self.id.clone(), "still").into();
-                animated_image::still(key, &still, window, cx)
+                picture::still(key, &still, window, cx)
                     .and_then(Result::ok)
                     .map(Into::into)
             } else {
@@ -120,7 +120,7 @@ impl RenderOnce for PictureFrame {
         // The animation plays over the still, which shows through while it
         // loads: `img` draws nothing for its first moments.
         let playing = animated
-            .and_then(|url| animated_image::frame(self.id, &url, window, cx)?.ok())
+            .and_then(|url| picture::frame(self.id, &url, window, cx)?.ok())
             .map(|frame| image(frame.into()).id("playing").absolute().inset_0());
         let preview = still.clone();
         let original = full

@@ -6,7 +6,7 @@ use swash::scale::ScaleContext;
 use swash::shape::ShapeContext;
 
 use super::font::EmojiFont;
-use super::glyph::{Glyph, Metrics};
+use super::raster::{Glyph, Metrics};
 use super::schedule_refresh;
 
 /// Maximum distinct system-font emoji kept in memory (and GPU atlas tiles).

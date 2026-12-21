@@ -4,7 +4,7 @@ use gpui_kit::*;
 
 use crate::components::chat::{Stage, Theater, WatchedClip};
 use crate::media_player::FrameCanvas;
-use lemon_components::modal_overlay::{self, OverlayCloseRequested};
+use lemon_components::overlay::{self, OverlayCloseRequested};
 
 /// Debounce window before re-negotiating GStreamer scaling caps during an
 /// interactive window resize drag. GPUI scales the live frame on the GPU in
@@ -78,14 +78,14 @@ impl VideoOverlay {
 impl Render for VideoOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fitted = self.fit(window, cx);
-        let backdrop = modal_overlay::backdrop("video-backdrop", cx).bg(black());
+        let backdrop = overlay::backdrop("video-backdrop", cx).bg(black());
         let clip = div().id("video-content").occlude().child(WatchedClip::new(
             "video",
             self.stage.clone(),
             fitted,
             self.canvas.clone(),
         ));
-        modal_overlay::render(
+        overlay::render(
             div().id("video-overlay").track_focus(&self.focus),
             backdrop,
             clip,

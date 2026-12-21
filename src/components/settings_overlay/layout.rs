@@ -10,7 +10,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::{CONTENT_MAX_WIDTH, FIELD_WIDTH, SIDEBAR_WIDTH};
-use lemon_components::modal_overlay::{self, OverlayCloseRequested};
+use lemon_components::overlay::{self, OverlayCloseRequested};
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::motion::Glide;
 use lemon_theme::surface::{Tip as _, icon_button, sheet};
@@ -209,7 +209,7 @@ pub(in crate::components) fn back_to_chats<V: EventEmitter<OverlayCloseRequested
         .text_color(t.ink_muted)
         .cursor_pointer()
         .hover(move |s| s.bg(hover).text_color(ink))
-        .on_click(modal_overlay::dismiss_listener(cx))
+        .on_click(overlay::dismiss_listener(cx))
         .child(Icon::new(IconName::ArrowLeft).size(px(15.)).flex_none())
         .child(div().flex_1().child("Back to chats"))
         .child(
@@ -268,7 +268,7 @@ pub(in crate::components) fn window_page<V: EventEmitter<OverlayCloseRequested>>
                 .child(content),
         )
         .focus_trap((id, 2usize), focus);
-    modal_overlay::render(frame, backdrop, pane, cx)
+    overlay::render(frame, backdrop, pane, cx)
 }
 
 /// The sidebar column of a [`window_page`].

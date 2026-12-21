@@ -9,8 +9,8 @@ use gpui_kit::*;
 
 use crate::components::chat::ImagePreview;
 use crate::image_lru::ImageLru;
-use lemon_components::image_fit::{self, Placement};
-use lemon_components::modal_overlay::OverlayCloseRequested;
+use lemon_components::overlay::OverlayCloseRequested;
+use lemon_components::picture::{self, Placement};
 use lemon_theme::motion::{Shape, Zoom};
 use lemon_theme::tokens::{Radius, Tokens};
 
@@ -84,7 +84,7 @@ impl ImagePreviewOverlay {
         }
         self.zoomed = !self.zoomed;
         self.pan_offset = if self.zoomed {
-            image_fit::magnify_at(self.natural, window.viewport_size(), pointer)
+            picture::magnify_at(self.natural, window.viewport_size(), pointer)
         } else {
             Point::default()
         };
@@ -154,7 +154,7 @@ impl Render for ImagePreviewOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.step(window, cx);
         let decoded = if self.image.animated {
-            lemon_components::animated_image::frame(
+            lemon_components::picture::frame(
                 "preview".into(),
                 &self.image.full_size_url,
                 window,
@@ -179,7 +179,7 @@ impl Render for ImagePreviewOverlay {
             bounds,
             pan,
             pan_limit,
-        } = image_fit::place(
+        } = picture::place(
             self.natural,
             window.viewport_size(),
             self.zoomed,

@@ -9,9 +9,9 @@ use gpui_kit::*;
 
 use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use fluxer_model::ChannelId;
-use lemon_components::aurora::Aurora;
-use lemon_components::pane_header::PaneHeader;
-use lemon_components::user_avatar::UserAvatar;
+use lemon_components::avatar::UserAvatar;
+use lemon_components::pane::Aurora;
+use lemon_components::pane::PaneHeader;
 use lemon_theme::controls::button;
 use lemon_theme::tokens::Tokens;
 use lemon_theme::window_chrome::drag_region;

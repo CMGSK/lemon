@@ -1,167 +1,127 @@
-use image::imageops::{self, FilterType};
-use image::{Rgba32FImage, RgbaImage};
-use swash::FontRef;
-use swash::scale::{ScaleContext, StrikeWith};
-use swash::shape::ShapeContext;
+//! One emoji drawn on its own, at any size: the CDN image of a unicode emoji
+//! (the color font's glyph while it has none), or a custom emoji's picture.
+//! It can grow past its box, for a pop, without resizing what holds it.
 
-use super::pixels;
+use gpui_kit::*;
 
-/// Where an emoji's bitmap sits, in ems of the size it's drawn at, so it
-/// lines up like a fallback-font glyph does in the browser.
-#[derive(Clone, Copy, Debug)]
-pub struct Metrics {
-    pub advance: f32,
-    /// Bitmap offset from the pen position.
-    pub left: f32,
-    /// Bitmap top above the baseline.
-    pub top: f32,
-    pub width: f32,
-    pub height: f32,
+use crate::emoji::{self, Svg};
+
+#[derive(IntoElement)]
+pub struct EmojiGlyph {
+    emoji: SharedString,
+    /// A custom emoji's image, drawn instead of `emoji`.
+    picture: Option<SharedString>,
+    size: Pixels,
+    scale: f32,
+    /// The largest `scale` it will be drawn at, which it rasterizes for once
+    /// so a running pop never rasterizes again.
+    headroom: f32,
 }
 
-/// One emoji from the font's largest color bitmap strike.
-pub struct Glyph {
-    pub metrics: Metrics,
-    pixels: RgbaImage,
-}
-
-impl Glyph {
-    pub fn load(
-        font: FontRef,
-        shaper: &mut ShapeContext,
-        scaler: &mut ScaleContext,
-        emoji: &str,
-    ) -> Option<Self> {
-        let id = single_glyph(font, shaper, emoji)?;
-        let ppem = f32::from(font.color_strikes().find_by_largest_ppem(id)?.ppem());
-        let image = scaler
-            .builder(font)
-            .build()
-            .scale_color_bitmap(id, StrikeWith::LargestSize)?;
-        let placement = image.placement;
-        let pixels = RgbaImage::from_raw(placement.width, placement.height, image.data)?;
-        let metrics = Metrics {
-            advance: font.glyph_metrics(&[]).scale(1.0).advance_width(id),
-            left: placement.left as f32 / ppem,
-            top: placement.top as f32 / ppem,
-            width: placement.width as f32 / ppem,
-            height: placement.height as f32 / ppem,
-        };
-        Some(Self { metrics, pixels })
-    }
-
-    /// Straight-alpha BGRA pixels, the layout `RenderImage` expects. Resizes
-    /// with premultiplied alpha so the transparent edge doesn't darken it.
-    pub fn rasterize(&self, width: u32, height: u32) -> RgbaImage {
-        let width = width.max(1);
-        let height = height.max(1);
-        let (src_w, src_h) = self.pixels.dimensions();
-        let mut premultiplied_buf = Vec::with_capacity((src_w * src_h * 4) as usize);
-        let (src_pixels, _) = self.pixels.as_raw().as_chunks::<4>();
-        const INV_255: f32 = 1.0 / 255.0;
-        for &[r, g, b, a] in src_pixels {
-            if a == 0 {
-                premultiplied_buf.extend_from_slice(&[0.0, 0.0, 0.0, 0.0]);
-            } else if a == 255 {
-                premultiplied_buf.extend_from_slice(&[
-                    f32::from(r) * INV_255,
-                    f32::from(g) * INV_255,
-                    f32::from(b) * INV_255,
-                    1.0,
-                ]);
-            } else {
-                let af = f32::from(a) * INV_255;
-                let scale = af * INV_255;
-                premultiplied_buf.extend_from_slice(&[
-                    f32::from(r) * scale,
-                    f32::from(g) * scale,
-                    f32::from(b) * scale,
-                    af,
-                ]);
-            }
+impl EmojiGlyph {
+    pub fn new(emoji: impl Into<SharedString>, size: Pixels) -> Self {
+        Self {
+            emoji: emoji.into(),
+            picture: None,
+            size,
+            scale: 1.,
+            headroom: 1.,
         }
-        let premultiplied = Rgba32FImage::from_raw(src_w, src_h, premultiplied_buf)
-            .expect("premultiplied buffer matches source dimensions");
-        let resized = imageops::resize(&premultiplied, width, height, FilterType::CatmullRom);
-        pixels::bgra(width, height, resized.pixels().map(|pixel| pixel.0))
+    }
+
+    pub fn picture(mut self, url: Option<impl Into<SharedString>>) -> Self {
+        self.picture = url.map(Into::into);
+        self
+    }
+
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    pub fn headroom(mut self, headroom: f32) -> Self {
+        self.headroom = headroom;
+        self
     }
 }
 
-/// Flags, skin tones, keycaps, and ZWJ sequences shape to one ligature
-/// glyph; a sequence the font lacks shapes to several. The font maps no
-/// variation selector, which would split a keycap, so drop it as browsers do.
-fn single_glyph(font: FontRef, shaper: &mut ShapeContext, emoji: &str) -> Option<u16> {
-    let mut shaper = shaper.builder(font).build();
-    shaper.add_str(&emoji.replace('\u{FE0F}', ""));
-    let mut glyphs = Vec::new();
-    shaper.shape_with(|cluster| glyphs.extend(cluster.glyphs.iter().map(|glyph| glyph.id)));
-    match glyphs[..] {
-        [id] if id != 0 => Some(id),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::emoji::font::EmojiFont;
-
-    fn load(font: &EmojiFont, emoji: &str) -> Option<Glyph> {
-        font.with_font(|face| {
-            Glyph::load(
-                face,
-                &mut ShapeContext::new(),
-                &mut ScaleContext::new(),
-                emoji,
-            )
-        })
-    }
-
-    #[test]
-    fn loads_emoji_sequences_from_the_system_font() {
-        let Some(font) = EmojiFont::find() else {
-            eprintln!("Noto Color Emoji isn't installed; skipping");
-            return;
-        };
-        for emoji in [
-            "😳",
-            "💻",
-            "🇯🇵",
-            "👍🏽",
-            "❤\u{FE0F}",
-            "☺\u{FE0F}",
-            "👨\u{200D}👩\u{200D}👧",
-            "🏳\u{FE0F}\u{200D}🌈",
-            "1\u{FE0F}\u{20E3}",
-        ] {
-            let glyph = load(&font, emoji).unwrap_or_else(|| panic!("{emoji:?} didn't load"));
-            let metrics = glyph.metrics;
-            assert!(
-                (1.0..1.5).contains(&metrics.advance),
-                "{emoji:?} {metrics:?}"
-            );
-            assert!(
-                metrics.top > 0.5 && metrics.top < metrics.height,
-                "{emoji:?} {metrics:?}"
-            );
+impl RenderOnce for EmojiGlyph {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            emoji,
+            picture,
+            size,
+            scale,
+            headroom,
+        } = self;
+        let shown = size * scale;
+        let frame = div()
+            .size(size)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center();
+        match picture {
+            Some(url) => frame
+                .child(
+                    img(url.clone())
+                        .id(url)
+                        .size(shown)
+                        .flex_none()
+                        .object_fit(ObjectFit::Contain),
+                )
+                .into_any_element(),
+            None => frame
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, cx| {
+                            paint(&emoji, bounds, scale, headroom, window, cx)
+                        },
+                    )
+                    .size(size),
+                )
+                .into_any_element(),
         }
-        assert!(load(&font, "a").is_none());
     }
+}
 
-    #[test]
-    fn rasterizes_in_color_with_a_clear_corner() {
-        let Some(font) = EmojiFont::find() else {
-            eprintln!("Noto Color Emoji isn't installed; skipping");
-            return;
-        };
-        let bgra = load(&font, "😳").unwrap().rasterize(20, 19);
-        assert_eq!(bgra.dimensions(), (20, 19));
-        let [b, g, r, a] = bgra.get_pixel(10, 3).0;
-        assert!(
-            r > 200 && g > 150 && b < 100 && a == 255,
-            "{:?}",
-            [b, g, r, a]
-        );
-        assert_eq!(bgra.get_pixel(0, 0).0[3], 0);
+fn paint(
+    emoji: &str,
+    bounds: Bounds<Pixels>,
+    scale: f32,
+    headroom: f32,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let factor = window.scale_factor();
+    let side = f32::from(bounds.size.width);
+    let raster = (side * headroom.max(scale) * factor).round();
+    if raster < 1. {
+        return;
     }
+    let shown = side * scale;
+    let square = Bounds::centered_at(bounds.center(), size(px(shown), px(shown)));
+    match emoji::svg(emoji, raster as u32, cx) {
+        Svg::Ready(image) => draw(window, square, image),
+        Svg::Loading => {}
+        Svg::Missing => {
+            let Some(metrics) = emoji::metrics(emoji, cx) else {
+                return;
+            };
+            let ratio = metrics.height / metrics.width;
+            let height = (raster * ratio).round();
+            let Some(image) = emoji::image(emoji, raster as u32, height as u32, cx) else {
+                return;
+            };
+            let glyph = Bounds::centered_at(bounds.center(), size(px(shown), px(shown * ratio)));
+            draw(window, glyph, image);
+        }
+    }
+}
+
+fn draw(window: &mut Window, bounds: Bounds<Pixels>, image: std::sync::Arc<RenderImage>) {
+    window
+        .paint_image(bounds, bounds, Corners::default(), image, 0, false)
+        .ok();
 }

@@ -15,9 +15,9 @@ use gpui_kit::*;
 use crate::components::server_emotes::GuildEmotes;
 use code_box::CodeBox;
 use fluxer_client::Media;
-use lemon_components::emoji_text::{EmojiText, EmojiUrl, RevealHandler};
 use lemon_components::markup::document::{AlertKind, Align, Block, Item};
 use lemon_components::markup::{Document, Rich, highlight};
+use lemon_components::text::{EmojiText, EmojiUrl, RevealHandler};
 use lemon_theme::tokens::{Radius, Tokens};
 use spoilers::Spoilers;
 

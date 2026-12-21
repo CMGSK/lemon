@@ -15,7 +15,7 @@ use gpui_kit::*;
 use super::open_vsx::{OpenVsxExtension, fetch_vsix_themes, search_open_vsx};
 use crate::runtime::{RUNTIME, spawn_cancellable};
 use crate::settings::AppSettings;
-use lemon_components::modal_overlay::Entrance;
+use lemon_components::overlay::Entrance;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::controls::button;
 use lemon_theme::surface::{Tip as _, icon_button, raised as raised_surface};

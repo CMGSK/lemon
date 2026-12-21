@@ -10,7 +10,7 @@ use super::style::{card, row};
 use crate::components::emoji_picker::recents;
 use crate::components::react_actions::ReactActions;
 use fluxer_model::ReactionEmoji;
-use lemon_components::emoji_glyph::EmojiGlyph;
+use lemon_components::emoji::EmojiGlyph;
 use lemon_theme::tokens::{Radius, Tokens};
 
 /// Emoji the menu offers in its top row.

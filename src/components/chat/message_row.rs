@@ -23,8 +23,8 @@ use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::components::react_actions::ReactActions;
 use crate::components::{ClickHandler, HoverHandler};
 use fluxer_client::Media;
-use lemon_components::emoji_text::EmojiText;
-use lemon_components::user_avatar::{self, UserAvatar};
+use lemon_components::avatar::{self, UserAvatar};
+use lemon_components::text::EmojiText;
 use lemon_theme::controls::button;
 use lemon_theme::motion;
 use lemon_theme::tokens::{Radius, Tokens};
@@ -540,7 +540,7 @@ fn missing(reason: &'static str, cx: &App) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(user_avatar::corner(size, cx))
+                .rounded(avatar::corner(size, cx))
                 .bg(t.well)
                 .shadow(vec![t.edge()])
                 .child(

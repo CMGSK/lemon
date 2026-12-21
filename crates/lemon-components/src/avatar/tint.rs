@@ -2,7 +2,7 @@ use std::future::Future;
 
 use gpui_kit::{App, Asset, Hsla, ImageAssetLoader, Resource, Rgba, SharedString, Window};
 
-use crate::user_avatar::AvatarSource;
+use super::AvatarSource;
 use lemon_theme::tokens::{Tokens, hue};
 
 /// Pixels looked at per picture, spread evenly across it.
