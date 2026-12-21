@@ -4,6 +4,7 @@
 use bytes::Bytes;
 use gstreamer as gst;
 
+use super::frame_buffers::FrameBuffers;
 use crate::settings::Resolution;
 
 /// 32-bit RGB pixel formats supported by the screen capturer.
@@ -115,6 +116,7 @@ impl CapturedFrame {
 
 #[derive(Default)]
 pub struct CpuConverter {
+    buffers: FrameBuffers,
     x_map_dims: (usize, usize),
     x_map: Vec<usize>,
     #[cfg(target_arch = "x86_64")]
@@ -149,16 +151,7 @@ impl CpuConverter {
 
         let y_len = out_w_us * out_h_us;
         let uv_len = out_w_us * (out_h_us / 2);
-        let total = y_len + uv_len;
-        // Skip zero-initializing the multi-megabyte NV12 frame; every byte is
-        // overwritten below (out_w and out_h are guaranteed even by `Resolution::fit`).
-        let mut nv12 = Vec::with_capacity(total);
-        // SAFETY: `total <= capacity`, and every element in `0..total` is
-        // written below before `nv12` is returned.
-        #[allow(clippy::uninit_vec)]
-        unsafe {
-            nv12.set_len(total);
-        }
+        let mut nv12 = self.buffers.take(y_len + uv_len);
         let (y_dst, uv_dst) = nv12.split_at_mut(y_len);
 
         if out_w_us == in_w_us && out_h_us == in_h_us {
@@ -238,7 +231,7 @@ impl CpuConverter {
         Some(CapturedFrame {
             width: out_w,
             height: out_h,
-            data: FrameData::Cpu(Bytes::from(nv12)),
+            data: FrameData::Cpu(nv12.freeze()),
         })
     }
 }

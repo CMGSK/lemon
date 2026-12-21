@@ -5,6 +5,7 @@ mod cpu;
 mod desktop;
 #[cfg(target_os = "linux")]
 mod formats;
+mod frame_buffers;
 #[cfg(target_os = "linux")]
 mod gpu;
 #[cfg(target_os = "linux")]
