@@ -208,6 +208,48 @@ D5 did not touch the markup parser, the pixel conversion or the LRU. `markup_adv
 
 D5 did not change how views invalidate. `ChannelView` still notifies once for each change the log reports, and the friends entity still notifies once per event, or not at all when a presence update changes nothing, as before. Renders per event in the real views therefore move to D7, where the views themselves change.
 
+### Startup and disk cache after D6
+
+`bench/startup.sh`, medians of 5, release build. Before is `2feed3a`, the last commit before D6, with the put and rewrite timers copied into its benchmark. After is `4f4798a`. Each was built in its own target directory. Raw runs: [`benchmarks/d6/`](benchmarks/d6/).
+
+| Field | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `disk_cache_open_ms` (5 000 files) | 0.475 | 0.036 | −92.4 % |
+| `disk_cache_get_5k_ms` | 23.52 | 23.22 | −1.3 % |
+| `disk_cache_put_5k_ms` | 116.32 | 122.85 | +5.6 % |
+| `disk_cache_rewrite_5k_ms` | 160.66 | 165.71 | +3.1 % |
+| `fonts_init_ms` | 0.07 | 0.07 | 0 % |
+| `emoji_font_find_ms` | 0.05 | 0.05 | 0 % |
+
+The drop in `disk_cache_open_ms` does not make startup faster. Before, opening the cache handed its scan to `RUNTIME.spawn_blocking`, and that was the first use of the lazily built Tokio runtime, so the timer included building it. Built on its own, the runtime took 0.476 ms (median of 5, range 0.372 to 0.518), which accounts for the whole drop. The app builds the runtime a moment later anyway. A put now reads the size of the file it replaces, which costs about 1.3 µs of the 25 µs a put takes. `disk_cache_put_5k_ms` ranged from 116.2 to 141.7 ms before and from 122.2 to 148.6 ms after, and the first run of each was the slow one.
+
+### Gateway, WebRTC, SQLite after D6
+
+`bench/gateway_webrtc.sh`, medians of 5, same two builds. The after runs are marked `-dirty` because docs were being edited while they ran. No source file differed.
+
+| Field | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `ready_10_ms` | 7.425 | 7.575 | +2.0 % |
+| `ignored_10k_ms` | 2.633 | 2.711 | +3.0 % |
+| `messages_5k_ms` | 3.831 | 3.744 | −2.3 % |
+| `e2ee_h264_1k_ms` | 31.991 | 32.335 | +1.1 % |
+| `e2ee_av1_1k_ms` | 11.837 | 12.394 | +4.7 % |
+| `track_sid_1m_ms` | 2.737 | 2.897 | +5.8 % |
+| `sqlite_50_ms` | 1.755 | 1.795 | +2.3 % |
+
+D6 changed none of this code except where the settings benchmark gets its store from. Each field's ranges overlap before and after. For example, `e2ee_av1_1k_ms` ran 11.81 to 12.26 ms before and 11.74 to 12.94 ms after, and `sqlite_50_ms` ran 1.710 to 1.883 ms before and 1.710 to 1.920 ms after.
+
+### Incremental rebuild after the storage split (D6)
+
+The D2 method: an edit to `store.rs`, then `cargo build --bin lemon`. Before, the file was `src/store.rs` on `2feed3a`. After, it is `crates/lemon-storage/src/store.rs`. The body edit swaps `.bind(&session.instance)` for `.bind(session.instance.as_str())` in `save_session`. Each figure is the median of six rebuilds: three edits and three reverts. Raw timings: [`benchmarks/d6/`](benchmarks/d6/).
+
+| Edit | Before | After |
+| --- | ---: | ---: |
+| function body in `store.rs` | 11.49 s | 12.86 s |
+| `const` appended to `store.rs` | 3.37 s | 3.65 s |
+
+The split saves nothing here. `cargo build --timings` on one body edit after D6 gave `lemon-storage` 0.08 s and the `lemon` binary 12.17 s of the 12.53 s total, so an edit to storage still rebuilds the binary. The `const` edit costs about 0.3 s more, about what D2 found an extra crate costs. The body edit ranges overlap: 11.08 to 13.88 s before, 11.61 to 15.44 s after. Why this body edit costs the binary about 12 s, against 3.6 s for the D2 model edit, was not traced.
+
 ## Gaps
 
 These measurements are still missing. Each will be filled in by the milestone that owns the code:

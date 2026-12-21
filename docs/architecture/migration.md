@@ -60,9 +60,9 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 
 ## D6: persistence and assets → `lemon-storage`
 
-1. Move `store.rs`, the migrations and `disk_cache.rs`. `Store` takes and returns settings as `serde_json::Value`, or generically, so storage stops depending on the settings types.
-2. Secure credentials. Write a migration test first: a database with a plaintext token gets its token moved to the keyring and the column cleared, and the user stays signed in. Then add an `oo7` backend with a logged fallback for systems without a Secret Service.
-3. Fix the disk cache accounting so an overwrite subtracts the old file's size. Write the regression test first. Move eviction off the calling thread.
+1. Move `store.rs`, the migrations and `disk_cache.rs`. `Store` takes and returns settings as `serde_json::Value`, or generically, so storage stops depending on the settings types. Done, generically: `settings::<T>()` and `save_settings(&impl Serialize)`. The store tests run against SQLite files in a tempdir, including a database migrated from before the settings table existed. The full `Settings` round trip and the benchmark that saves it stay in the binary beside the type.
+2. Secure credentials. Write a migration test first: a database with a plaintext token gets its token moved to the keyring and the column cleared, and the user stays signed in. Then add an `oo7` backend with a logged fallback for systems without a Secret Service. Deferred by the user: the token stays in SQLite as it is.
+3. Fix the disk cache accounting so an overwrite subtracts the old file's size. Write the regression test first. Move eviction off the calling thread. The fix is done, and its test failed before it. Eviction stays where it is: its only caller, the image client, already runs `put` on Tokio's blocking pool without awaiting it, so a scan never holds up the UI or a response. The cache's opening scan now runs on a thread of its own instead of the app runtime, so the crate needs no executor.
 
 ## D7: UI, components, theme
 
@@ -91,7 +91,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 | D3 | done | `fix: cancel superseded requests`, `perf: O(1) eviction in the image memory cache`, `refactor: move the image client out of runtime.rs`, `refactor: the gateway runs on a runtime handle`, `fix: cancel the remaining superseded Tokio reads` |
 | D4 | done | `refactor: move the API and gateway client into crates/fluxer-client`, `refactor: split the gateway into handle, connection, inbound and outbound modules`, `test: characterize the gateway connection against an in-memory server`, `fix: the gateway bounds its events and collapses stale commands`, `test: a sanitized READY snapshot reaches the app and its session resumes` |
 | D5 | done | `refactor: message order and send identity move to lemon-state`, `fix: messages keep id order, deletes win and edits never go back`, `bench: the timeline under live traffic, and prepend in scrollback order`, `refactor: the friends list and presence move to lemon-state` |
-| D6 | pending | |
+| D6 | done, without credentials | `fix: a rewritten disk cache entry no longer counts twice`, `refactor: the store, migrations and disk cache move to lemon-storage`, `bench: time disk cache puts and rewrites in the startup bench` |
 | D7 | pending | |
 | D8 | pending | |
 | D9 | pending | |

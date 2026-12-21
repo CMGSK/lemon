@@ -72,14 +72,14 @@ Each finding was checked against the code. The ✔ mark means the preliminary re
 
 ### Storage (`src/store.rs`, `src/auth.rs`)
 
-- ✔ **Plaintext token.** `session(instance, token)` holds the bearer token in clear text in `~/.config/lemon/lemon.db` (`store.rs:35`, `migrations/20261202120000_session.sql`). The directory mode is 0700, but backups, sync tools and other processes running as the same user can still read it.
-- ✔ **Coupling.** `Store` owns session, settings and the schema. Its tests import design tokens, link rewriting, settings and voice types. `store.rs:73` carries `// TODO handle multiple ID's`.
+- ✔ **Plaintext token.** `session(instance, token)` holds the bearer token in clear text in `~/.config/lemon/lemon.db` (`store.rs:35`, `migrations/20261202120000_session.sql`). The directory mode is 0700, but backups, sync tools and other processes running as the same user can still read it. Unchanged in D6: the user deferred moving it to a keyring.
+- ✔ **Coupling.** `Store` owns session, settings and the schema. Its tests import design tokens, link rewriting, settings and voice types. `store.rs:73` carries `// TODO handle multiple ID's`. Resolved in D6: `Store` lives in `crates/lemon-storage`, takes settings as any serde type, and its tests use their own types.
 - Settings are one JSON blob with a `json_valid` check. That is fine and stays.
 
 ### Disk cache (`src/disk_cache.rs`)
 
-- **Overwrite accounting drift (bug).** `put` (`disk_cache.rs:107-129`) adds `bytes.len()` to `used` even when the key already exists and its file is replaced. `used` then runs ahead of the real size, and an eviction scan of the whole directory starts early. `evict` resets `used` to the real total, so the drift heals itself and nothing is lost. The cost is extra full-directory scans on the calling thread.
-- Eviction runs a synchronous `read_dir` and sort on whichever thread hits the budget.
+- **Overwrite accounting drift (bug).** `put` (`disk_cache.rs:107-129`) adds `bytes.len()` to `used` even when the key already exists and its file is replaced. `used` then runs ahead of the real size, and an eviction scan of the whole directory starts early. `evict` resets `used` to the real total, so the drift heals itself. The cost is extra full-directory scans, and, as D6 found, lost files: once the real size sits between 90 % of the budget and the budget, the early scan deletes images to reach 90 %. Fixed in D6.
+- Eviction runs a synchronous `read_dir` and sort on whichever thread hits the budget. Checked in D6: the only caller, the image client, runs `put` on Tokio's blocking pool and does not await it, so the scan never blocks the UI or a response. It stays.
 - The cache is capped at 1 GiB with no user setting.
 
 ### Image LRU (`src/image_lru.rs`)
@@ -96,7 +96,7 @@ Each finding was checked against the code. The ✔ mark means the preliminary re
 
 - There are 571 tests: 550 `#[test]` and 22 GPUI tests. Another 38 are `#[ignore]` (benchmarks, live and hardware). Under nextest the suite takes 11.2 s.
 - One test dominates the time. `voice::rtc::room::tests::missing_track_ack_keeps_subscriptions_and_allows_microphone_retry` takes 10.1 s because it waits on real time. It should use paused Tokio time.
-- The `store` and `api::gateway` tests reach into `settings`, `voice` and `design`. That is test-only coupling, and it has to go before those modules can move into their own crates.
+- The `store` and `api::gateway` tests reach into `settings`, `voice` and `design`. That is test-only coupling, and it has to go before those modules can move into their own crates. The `store` part is gone in D6.
 
 ## Application state (D5 inventory)
 
