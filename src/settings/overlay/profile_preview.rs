@@ -26,7 +26,7 @@ const AVATAR_RING: f32 = 6.;
 const AVATAR_LEFT: f32 = 14.;
 const AVATAR_TOP: f32 = BANNER_HEIGHT - AVATAR / 2. - AVATAR_RING;
 const HEADER_HEIGHT: f32 = AVATAR_TOP + AVATAR + AVATAR_RING * 2.;
-const PRESENCE_DOT: f32 = 22.;
+const PRESENCE_DOT: f32 = 26.;
 
 pub(crate) struct ProfileSource {
     pub(crate) pending: prefetch::Pending<Arc<Profile>>,

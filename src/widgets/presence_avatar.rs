@@ -38,9 +38,9 @@ impl RenderOnce for PresenceAvatar {
             .flex_none()
             .child(UserAvatar::new(self.name, self.source).size(self.size))
             .child(
-                presence_dot(self.presence, (self.size * 0.4).max(px(8.)), self.ring, cx)
-                    .bottom(px(-2.))
-                    .right(px(-2.)),
+                presence_dot(self.presence, self.size * 0.46, self.ring, cx)
+                    .bottom(px(-3.))
+                    .right(px(-3.)),
             )
     }
 }
@@ -59,7 +59,7 @@ pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> D
         .bottom_0()
         .right_0()
         .size(size)
-        .p((size * 0.2).round())
+        .p((size * 0.16).round())
         .rounded_full()
         .bg(Hsla { a: 1., ..ring })
         .child(div().size_full().rounded_full().bg(color))

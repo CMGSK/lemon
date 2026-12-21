@@ -37,7 +37,7 @@ const AVATAR_RING: f32 = 6.;
 const AVATAR_LEFT: f32 = 10.;
 const AVATAR_TOP: f32 = 55.;
 const HEADER_HEIGHT: f32 = AVATAR_TOP + AVATAR + AVATAR_RING * 2.;
-const PRESENCE_DOT: f32 = 22.;
+const PRESENCE_DOT: f32 = 26.;
 
 const GAP: Pixels = px(8.);
 const POP_STIFFNESS: f32 = 560.;
