@@ -1,0 +1,65 @@
+//! A guild's channels, roles and emoji.
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use reqwest::Method;
+use serde_json::json;
+
+use fluxer_model::{ChannelTree, Guild, GuildEmoji, GuildId, GuildRole};
+
+use super::Session;
+use crate::Result;
+
+impl Session {
+    pub async fn guilds(&self) -> Result<Vec<Guild>> {
+        self.get("/users/@me/guilds?limit=200").await
+    }
+
+    pub async fn guild_emojis(&self, guild: &GuildId) -> Result<Vec<GuildEmoji>> {
+        self.get(&format!("/guilds/{}/emojis", guild)).await
+    }
+
+    pub async fn create_guild_emoji(
+        &self,
+        guild: &GuildId,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<GuildEmoji> {
+        let path = format!("/guilds/{}/emojis", guild);
+        let image = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
+        self.send(
+            self.request(Method::POST, &path)
+                .json(&json!({ "name": name, "image": image })),
+        )
+        .await
+    }
+
+    pub async fn rename_guild_emoji(
+        &self,
+        guild: &GuildId,
+        id: &str,
+        name: &str,
+    ) -> Result<GuildEmoji> {
+        let path = format!("/guilds/{}/emojis/{id}", guild);
+        self.send(
+            self.request(Method::PATCH, &path)
+                .json(&json!({ "name": name })),
+        )
+        .await
+    }
+
+    pub async fn delete_guild_emoji(&self, guild: &GuildId, id: &str) -> Result<()> {
+        let path = format!("/guilds/{}/emojis/{id}", guild);
+        self.send_expecting_nothing(self.request(Method::DELETE, &path))
+            .await
+    }
+
+    pub async fn channels(&self, guild: &GuildId) -> Result<ChannelTree> {
+        let channels = self.get(&format!("/guilds/{}/channels", guild)).await?;
+        Ok(ChannelTree::new(channels))
+    }
+
+    pub async fn roles(&self, guild: &GuildId) -> Result<Vec<GuildRole>> {
+        self.get(&format!("/guilds/{}/roles", guild)).await
+    }
+}

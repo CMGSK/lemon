@@ -8,7 +8,7 @@ use tokio::task::JoinHandle;
 
 use fluxer_model::{ChannelId, GuildId, MemberRange};
 
-use super::Session;
+use crate::Session;
 use connection::{Connection, Endpoint};
 use wanted::{Search, Wanted};
 

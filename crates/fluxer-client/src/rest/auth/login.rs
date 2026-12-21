@@ -3,32 +3,32 @@ use serde::{Deserialize, Serialize};
 use fluxer_model::User;
 
 #[derive(Debug, Serialize)]
-pub(crate) struct LoginRequest<'a> {
+pub(super) struct LoginRequest<'a> {
     pub login: &'a str,
     pub password: &'a str,
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct TotpRequest<'a> {
+pub(super) struct TotpRequest<'a> {
     pub code: &'a str,
     pub ticket: &'a str,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-pub(crate) enum LoginResponse {
+pub(super) enum LoginResponse {
     Mfa(MfaRequired),
     Token(TokenResponse),
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct MfaRequired {
+pub(super) struct MfaRequired {
     pub ticket: String,
     pub totp: bool,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct TokenResponse {
+pub(super) struct TokenResponse {
     pub token: String,
     pub user: User,
 }

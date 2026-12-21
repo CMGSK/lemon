@@ -11,7 +11,7 @@ pub enum CaptchaError {
     Interrupted(#[from] tokio::task::JoinError),
 }
 
-pub async fn solve(challenge: Challenge) -> Result<String, CaptchaError> {
+pub(super) async fn solve(challenge: Challenge) -> Result<String, CaptchaError> {
     tokio::task::spawn_blocking(move || solve_blocking(challenge)).await?
 }
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use super::CaptchaError;
+use crate::CaptchaError;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
