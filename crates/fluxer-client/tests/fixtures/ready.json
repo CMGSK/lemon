@@ -1,0 +1,45 @@
+{
+  "v": 1,
+  "session_id": "s-ready-1",
+  "user": {"id": "1453800000000000007", "username": "ari", "global_name": "Ari", "verified": true},
+  "guilds": [
+    {
+      "id": "1453600000000000001",
+      "properties": {"name": "Lemon Grove", "owner_id": "1453800000000000007", "features": ["ANIMATED_ICON"]},
+      "roles": [
+        {"id": "1453600000000000001", "name": "@everyone", "color": 0, "position": 0, "permissions": "1024"},
+        {"id": "1453700000000000003", "name": "zest", "color": 16776960, "position": 1, "permissions": "not a number"}
+      ],
+      "members": [
+        {"user": {"id": "1453800000000000007", "username": "ari"}, "nick": "ari in grove", "roles": ["1453700000000000003"]},
+        {"user": "not a user"},
+        {"user": {"id": "1453800000000000008", "username": "kit"}}
+      ],
+      "presences": [
+        {"user": {"id": "1453800000000000008"}, "status": "dnd"}
+      ],
+      "voice_states": [
+        {"guild_id": "1453600000000000001", "channel_id": "1453900000000000030",
+         "user_id": "1453800000000000008", "connection_id": "c-8", "session_id": "s-8",
+         "mute": false, "deaf": false, "self_mute": true, "self_deaf": false,
+         "self_video": false, "self_stream": false}
+      ],
+      "emojis": [{"id": "1454000000000000001", "name": "lemon", "animated": false}]
+    },
+    {"id": "1453600000000000002", "unavailable": true}
+  ],
+  "relationships": [
+    {"id": "1453800000000000008", "type": 1, "user": {"id": "1453800000000000008", "username": "kit"}},
+    {"id": "1453800000000000009", "type": 3}
+  ],
+  "users": [{"id": "1453800000000000009", "username": "wren"}],
+  "presences": [{"user": {"id": "1453800000000000008"}, "status": "idle"}],
+  "private_channels": [
+    {"id": "1453900000000000100", "type": 1,
+     "recipients": [{"id": "1453800000000000008", "username": "kit"}],
+     "last_message_id": "1453912345678901250"}
+  ],
+  "read_states": [{"id": "1453900000000000100", "last_message_id": "1453912345678901250", "mention_count": 0}],
+  "user_settings": {"theme": "dark", "locale": "en-US"},
+  "guild_experiments": []
+}

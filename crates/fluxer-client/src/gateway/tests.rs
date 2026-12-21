@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
-use fluxer_model::{ChannelId, GuildId, MessageId};
+use fluxer_model::{ChannelId, GuildId, MessageId, UserId};
 
 use super::connection::Endpoint;
 use super::{Gateway, GatewayEvent, MessageEvent};
@@ -302,6 +302,75 @@ async fn malformed_events_are_skipped() {
         peer.dispatch(1, "MESSAGE_CREATE", json!({"id": "not a snowflake"}));
         peer.dispatch(2, "MESSAGE_CREATE", message(7));
         assert_eq!(created_id(next_event(&mut events).await), MessageId::new(7));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ready_snapshot_reaches_the_app_and_its_session_resumes() {
+    let ready: Value = serde_json::from_str(include_str!("../../tests/fixtures/ready.json"))
+        .expect("the fixture is JSON");
+    bounded(async {
+        let (mut server, _gateway, mut events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        peer.dispatch(1, "READY", ready);
+
+        let Some(GatewayEvent::UserTraits(user)) = next_event(&mut events).await else {
+            panic!("READY starts with the account");
+        };
+        assert_eq!(user.id, UserId::new(1_453_800_000_000_000_007));
+        // READY is the whole account, so missing traits mean none.
+        assert_eq!(user.traits, Some(Vec::new()));
+
+        let Some(GatewayEvent::GuildVoiceStates(grove)) = next_event(&mut events).await else {
+            panic!("then each guild");
+        };
+        assert_eq!(grove.id, GuildId::new(1_453_600_000_000_000_001));
+        let owner = grove
+            .properties
+            .as_ref()
+            .and_then(|properties| properties.owner_id);
+        assert_eq!(owner, Some(user.id));
+        let members: Vec<_> = grove.members.iter().map(|member| member.user.id).collect();
+        assert_eq!(
+            members,
+            [
+                UserId::new(1_453_800_000_000_000_007),
+                UserId::new(1_453_800_000_000_000_008)
+            ],
+            "the malformed member is skipped, not the guild"
+        );
+        assert_eq!(grove.presences[0].status.as_deref(), Some("dnd"));
+        assert_eq!(grove.voice_states[0].connection_id.as_deref(), Some("c-8"));
+        assert_eq!(grove.roles.len(), 2);
+        assert_eq!(grove.emojis.as_ref().map(Vec::len), Some(1));
+
+        let Some(GatewayEvent::GuildVoiceStates(unavailable)) = next_event(&mut events).await
+        else {
+            panic!("an unavailable guild still arrives");
+        };
+        assert_eq!(unavailable.id, GuildId::new(1_453_600_000_000_000_002));
+        assert!(unavailable.members.is_empty());
+
+        let Some(GatewayEvent::SocialReady(social)) = next_event(&mut events).await else {
+            panic!("then friends and direct messages");
+        };
+        assert_eq!(social.relationships.map(|all| all.len()), Some(2));
+        assert_eq!(social.users[0].id, UserId::new(1_453_800_000_000_000_009));
+        assert_eq!(social.presences[0].status.as_deref(), Some("idle"));
+        let channels = social
+            .private_channels
+            .expect("READY lists direct messages");
+        assert_eq!(
+            channels[0].last_message_id,
+            Some(MessageId::new(1_453_912_345_678_901_250))
+        );
+
+        peer.close(1001);
+        let (_peer, resume) = server.greet(QUIET).await;
+        assert_eq!(resume["op"], 6);
+        assert_eq!(resume["d"]["session_id"], "s-ready-1");
+        assert_eq!(resume["d"]["seq"], 1);
     })
     .await;
 }
