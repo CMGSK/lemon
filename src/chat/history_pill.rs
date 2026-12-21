@@ -2,7 +2,7 @@ use gpui_kit::component::{Sizable as _, h_flex, spinner::Spinner};
 use gpui_kit::*;
 
 use lemon_theme::motion;
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 pub(super) struct HistoryPill {
     shown: bool,
@@ -45,7 +45,7 @@ impl Render for HistoryPill {
                     .rounded_full()
                     .bg(t.raised)
                     .shadow(t.float_shadow())
-                    .text_xs()
+                    .text_size(TextSize::Caption)
                     .text_color(t.ink_muted)
                     .child(Spinner::new().xsmall())
                     .child("Loading older messages…"),

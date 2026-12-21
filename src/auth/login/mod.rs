@@ -31,7 +31,7 @@ use lemon_components::feedback::Notice;
 use lemon_components::overlay::Entrance;
 use lemon_theme::brand;
 use lemon_theme::surface::sheet;
-use lemon_theme::tokens::{GUTTER, Tokens};
+use lemon_theme::tokens::{GUTTER, TextSize, Tokens};
 use light::Light;
 use probe::Probe;
 use shading::Lemon;
@@ -398,7 +398,7 @@ impl Render for LoginView {
             .child(brand::mark(28., 9., IconName::Citrus, cx))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(TextSize::Title)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink)
                     .child("Lemon"),
@@ -411,14 +411,14 @@ impl Render for LoginView {
                 .mb(px(6.))
                 .child(
                     div()
-                        .text_size(px(24.))
+                        .text_size(TextSize::Display)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(ink)
                         .child("Welcome back"),
                 )
                 .child(
                     div()
-                        .text_size(px(13.5))
+                        .text_size(TextSize::Label)
                         .text_color(muted)
                         .child("Sign in to your server to continue."),
                 )

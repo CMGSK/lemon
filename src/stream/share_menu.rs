@@ -11,7 +11,7 @@ use crate::stream::share_caps::{Caps, DisplayCaps};
 use lemon_components::button::Button;
 use lemon_components::card::section_label;
 use lemon_theme::surface::raised;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use lemon_video::StreamQuality;
 
 const WIDTH: f32 = 308.;
@@ -66,7 +66,7 @@ fn content(
             .pt(px(6.))
             .border_t_1()
             .border_color(hairline)
-            .text_size(px(11.5))
+            .text_size(TextSize::Caption)
             .text_color(faint)
             .children(notes)
     });
@@ -79,7 +79,7 @@ fn content(
         .h(px(30.))
         .px(px(8.))
         .rounded(control)
-        .text_size(px(12.5))
+        .text_size(TextSize::Body)
         .font_weight(FontWeight::MEDIUM)
         .text_color(muted)
         .cursor_pointer()
@@ -162,7 +162,7 @@ fn header(
                 .min_w_0()
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(12.))
+                .text_size(TextSize::Caption)
                 .text_color(faint)
                 .child(
                     div()
@@ -184,7 +184,7 @@ fn header(
             .flex_1()
             .min_w_0()
             .items_center()
-            .text_size(px(12.5))
+            .text_size(TextSize::Body)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(ink)
             .child("Screen share"),

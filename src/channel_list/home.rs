@@ -7,7 +7,7 @@ use super::channel_row::HOME_ROW_HEIGHT;
 use super::guild_header::GuildHeader;
 use crate::widgets::ClickHandler;
 use lemon_theme::surface::capsule;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 #[derive(IntoElement)]
 pub(super) struct HomeSidebar {
@@ -35,7 +35,7 @@ impl RenderOnce for HomeSidebar {
             .child(Icon::new(IconName::Users).size(px(18.)).flex_none())
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(TextSize::Title)
                     .line_height(px(22.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Friends"),
@@ -45,14 +45,14 @@ impl RenderOnce for HomeSidebar {
             .px(px(16.))
             .pt(px(16.))
             .pb(px(4.))
-            .text_size(px(12.))
+            .text_size(TextSize::Caption)
             .line_height(px(18.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.ink_faint)
             .child("Direct messages");
         let empty = div()
             .px(px(16.))
-            .text_size(px(13.))
+            .text_size(TextSize::Body)
             .text_color(t.ink_faint)
             .child("None yet.");
         div()

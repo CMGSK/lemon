@@ -54,6 +54,8 @@ mod tray_physics;
 mod watched_clip;
 mod zoom_origin;
 
+pub(crate) const BODY_TEXT: gpui_kit::Pixels = gpui_kit::px(14.5);
+
 pub use channel_view::{
     ChannelView, DeleteRequested, LemonWish, NewestPage, ReactionPickRequested, Typed, newest_page,
 };

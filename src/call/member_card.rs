@@ -18,7 +18,7 @@ use lemon_components::button::Button;
 use lemon_components::text::EmojiText;
 use lemon_components::window::WindowFocus;
 use lemon_theme::motion;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use lemon_voice::ParticipantIdentity;
 
 pub const ASPECT_RATIO: f32 = 16. / 9.;
@@ -298,7 +298,7 @@ impl RenderOnce for VoiceMemberCard {
             .bg(t.raised.opacity(0.84))
             .text_color(t.ink)
             .shadow(vec![t.edge()])
-            .text_xs()
+            .text_size(TextSize::Caption)
             .font_medium()
             .child(
                 div()
@@ -394,13 +394,13 @@ fn paused_notice(ink: Hsla) -> Div {
         .child(
             div()
                 .mt_2()
-                .text_lg()
+                .text_size(TextSize::Heading)
                 .font_bold()
                 .child("Preview paused to save resources"),
         )
         .child(
             div()
-                .text_sm()
+                .text_size(TextSize::Label)
                 .text_color(ink.opacity(0.8))
                 .child("Your stream is still live"),
         )

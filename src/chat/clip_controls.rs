@@ -8,6 +8,7 @@ use gpui_kit::*;
 use super::scrub_track::ScrubTrack;
 use super::theater::{Stage, Theater};
 use crate::media::player::{MediaPlayer, PlayerState, Sound};
+use lemon_theme::tokens::TextSize;
 
 const HEIGHT: Pixels = px(36.);
 const BUTTON: Pixels = px(28.);
@@ -213,7 +214,7 @@ fn glass() -> Div {
         .border_1()
         .border_color(white().opacity(0.14))
         .shadow_lg()
-        .text_xs()
+        .text_size(TextSize::Caption)
         .text_color(white())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }

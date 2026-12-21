@@ -27,7 +27,7 @@ use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_components::text::EmojiText;
 use lemon_state::Presence;
 use lemon_theme::surface::raised;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 const WIDTH: f32 = 300.;
 const MAX_HEIGHT: f32 = 520.;
@@ -233,7 +233,7 @@ impl ProfileCard {
                 div()
                     .w_full()
                     .truncate()
-                    .text_size(px(18.))
+                    .text_size(TextSize::Heading)
                     .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink)
@@ -241,13 +241,13 @@ impl ProfileCard {
             )
             .children(profile.map(|profile| {
                 div()
-                    .text_size(px(13.))
+                    .text_size(TextSize::Body)
                     .text_color(muted)
                     .child(profile.user.username.clone())
             }))
             .children(profile.and_then(Profile::pronouns).map(|pronouns| {
                 div()
-                    .text_size(px(12.5))
+                    .text_size(TextSize::Body)
                     .text_color(faint)
                     .child(pronouns.to_owned())
             }))
@@ -271,14 +271,14 @@ impl ProfileCard {
                 )
                 .into_any_element(),
             Loadable::Failed(error) => div()
-                .text_size(px(13.))
+                .text_size(TextSize::Body)
                 .text_color(t.danger)
                 .child(format!("Couldn't load their profile. {error}"))
                 .into_any_element(),
             Loadable::Loaded(profile) => {
                 let bio = profile.bio().map(|bio| {
                     div()
-                        .text_size(px(13.5))
+                        .text_size(TextSize::Label)
                         .line_height(relative(1.45))
                         .text_color(t.ink.opacity(0.9))
                         .child(EmojiText::rich("bio", inline(bio)))
@@ -313,7 +313,7 @@ impl ProfileCard {
                 Some(
                     section(title, cx).child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(TextSize::Body)
                             .text_color(t.ink)
                             .child(date_label(date)),
                     ),
@@ -349,7 +349,7 @@ impl ProfileCard {
                 .rounded(pill_r)
                 .bg(well)
                 .shadow(vec![edge.clone()])
-                .text_size(px(12.))
+                .text_size(TextSize::Caption)
                 .text_color(ink)
                 .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
                 .child(
@@ -448,7 +448,7 @@ impl Render for ProfileCard {
 fn section(title: &'static str, cx: &App) -> Div {
     v_flex().gap(px(4.)).child(
         div()
-            .text_size(px(11.5))
+            .text_size(TextSize::Caption)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(Tokens::get(cx).ink_faint)
             .child(title),

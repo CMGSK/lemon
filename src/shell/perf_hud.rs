@@ -7,7 +7,7 @@ use gpui_kit::*;
 
 use lemon_components::button::IconButton;
 use lemon_theme::surface::raised;
-use lemon_theme::tokens::{GUTTER, Radius, Tokens};
+use lemon_theme::tokens::{GUTTER, Radius, TextSize, Tokens};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const HISTORY_BARS: usize = 48;
@@ -169,7 +169,7 @@ impl Render for PerfHud {
             h_flex()
                 .justify_between()
                 .gap(px(12.))
-                .text_size(px(11.5))
+                .text_size(TextSize::Caption)
                 .child(div().text_color(t.ink_faint).child(label))
                 .child(
                     div()
@@ -253,7 +253,7 @@ impl Render for PerfHud {
                             .child(
                                 div()
                                     .font_family(mono.clone())
-                                    .text_size(px(14.))
+                                    .text_size(TextSize::Label)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(fps_color)
                                     .child(fps_text),
@@ -261,7 +261,7 @@ impl Render for PerfHud {
                             .child(
                                 div()
                                     .font_family(mono.clone())
-                                    .text_size(px(11.))
+                                    .text_size(TextSize::Micro)
                                     .text_color(t.ink_faint)
                                     .child(self.frame_count.clone()),
                             ),

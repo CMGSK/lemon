@@ -25,7 +25,7 @@ use lemon_components::feedback::{EmptyState, Loading, Note, Notice};
 use lemon_components::field::{TextArea, TextField};
 use lemon_components::overlay::Entrance;
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::tokens::{CustomTheme, Mode, Radius, Tokens};
+use lemon_theme::tokens::{CustomTheme, Mode, Radius, TextSize, Tokens};
 use lemon_theme::tokens::{import_theme_file, parse_json_themes};
 
 const POPULAR: [&str; 4] = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
@@ -452,7 +452,7 @@ impl ThemeImporter {
                                                     div()
                                                         .min_w_0()
                                                         .truncate()
-                                                        .text_size(px(13.))
+                                                        .text_size(TextSize::Body)
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(ink)
                                                         .child(ext.display_name.clone()),
@@ -460,7 +460,7 @@ impl ThemeImporter {
                                                 .child(
                                                     div()
                                                         .flex_none()
-                                                        .text_size(px(11.))
+                                                        .text_size(TextSize::Micro)
                                                         .text_color(faint)
                                                         .child(format!(
                                                             "{} · {}",
@@ -474,7 +474,7 @@ impl ThemeImporter {
                                                 div()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(11.5))
+                                                    .text_size(TextSize::Caption)
                                                     .text_color(muted)
                                                     .child(ext.description.clone()),
                                             )
@@ -510,7 +510,7 @@ impl ThemeImporter {
                                                 .items_center()
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(TextSize::Micro)
                                                         .text_color(faint)
                                                         .child(format!("{count} variants")),
                                                 )
@@ -589,7 +589,7 @@ impl ThemeImporter {
                                                     .flex_1()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(12.5))
+                                                    .text_size(TextSize::Body)
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(ink)
                                                     .child(theme.name.clone()),

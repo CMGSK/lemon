@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use crate::widgets::{ClickHandler, HoverHandler};
 use lemon_theme::brand;
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 pub const TILE: f32 = 42.;
 pub const RADIUS: f32 = 13.;
@@ -81,7 +81,7 @@ impl RenderOnce for GuildButton {
                             .items_center()
                             .justify_center()
                             .bg(fill)
-                            .text_size(px(14.))
+                            .text_size(TextSize::Label)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(ink)
                             .child(initials(&self.name))

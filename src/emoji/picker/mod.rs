@@ -25,7 +25,7 @@ use lemon_components::overlay::{Entrance, OverlayCloseRequested, close_on_escape
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, raised};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 const TILE: Pixels = px(36.);
 const GLYPH: Pixels = px(24.);
@@ -281,7 +281,7 @@ impl EmojiPicker {
                 .pb(px(4.))
                 .flex()
                 .items_end()
-                .text_size(px(11.5))
+                .text_size(TextSize::Caption)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink_faint)
                 .child(self.sections[*section].title.clone())
@@ -328,7 +328,7 @@ impl EmojiPicker {
                 .gap(px(6.))
                 .text_color(t.ink_faint)
                 .child(Icon::new(IconName::FaceSlightlySmiling).size(px(28.)))
-                .child(div().text_size(px(13.)).child("No emoji match"))
+                .child(div().text_size(TextSize::Body).child("No emoji match"))
                 .into_any_element();
         }
         let view = cx.entity();
@@ -386,7 +386,7 @@ impl EmojiPicker {
             .map(|el| match &self.hovered {
                 Some(tile @ Tile::Custom(emoji)) => el.child(self.glyph(tile, px(28.))).child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(TextSize::Body)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.ink)
                         .truncate()
@@ -399,7 +399,7 @@ impl EmojiPicker {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(TextSize::Body)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.ink)
                                     .truncate()
@@ -408,7 +408,7 @@ impl EmojiPicker {
                             .when_some(names.first(), |el, code| {
                                 el.child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(TextSize::Caption)
                                         .text_color(t.ink_muted)
                                         .truncate()
                                         .child(format!(":{code}:")),
@@ -418,7 +418,7 @@ impl EmojiPicker {
                 }
                 None => el.child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(TextSize::Body)
                         .text_color(t.ink_faint)
                         .child("Pick an emoji"),
                 ),

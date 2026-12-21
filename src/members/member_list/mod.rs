@@ -22,7 +22,7 @@ use lemon_components::feedback::Note;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_components::text::EmojiText;
 use lemon_state::Presence;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 const ROW_HEIGHT: f32 = 44.;
 const AVATAR: f32 = 32.;
@@ -249,7 +249,7 @@ impl MemberListView {
                     .items_end()
                     .px(px(16.))
                     .pb(px(6.))
-                    .text_size(px(11.5))
+                    .text_size(TextSize::Caption)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.ink_faint)
                     .child(
@@ -299,7 +299,7 @@ impl MemberListView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(14.5))
+                    .text_size(TextSize::Label)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(name_color)
                     .child(EmojiText::new(member.user.name.clone())),
@@ -330,7 +330,7 @@ impl Render for MemberListView {
             Some(channel) if channel.list.member_count.is_some() => div()
                 .px(px(16.))
                 .py_2()
-                .text_sm()
+                .text_size(TextSize::Label)
                 .text_color(muted)
                 .child("No members to display")
                 .into_any_element(),

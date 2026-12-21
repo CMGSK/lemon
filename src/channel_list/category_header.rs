@@ -5,7 +5,7 @@ use gpui_kit::*;
 use crate::widgets::ClickHandler;
 use lemon_components::text::EmojiText;
 use lemon_theme::motion;
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 #[derive(IntoElement)]
 pub struct CategoryHeader {
@@ -57,7 +57,7 @@ impl RenderOnce for CategoryHeader {
                 .flex()
                 .items_center()
                 .justify_between()
-                .text_size(px(12.))
+                .text_size(TextSize::Caption)
                 .line_height(px(18.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink_faint)

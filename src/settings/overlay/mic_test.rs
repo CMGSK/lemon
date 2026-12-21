@@ -10,7 +10,7 @@ use crate::settings::AppSettings;
 use lemon_components::button::Button;
 use lemon_components::card::SettingRow;
 use lemon_components::feedback::Note;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use lemon_voice::{MicTest, MicTrace};
 
 const DEVICE_GRACE: Duration = Duration::from_millis(900);
@@ -250,7 +250,7 @@ fn legend(t: &Tokens) -> Div {
         .flex_none()
         .gap(px(12.))
         .items_center()
-        .text_size(px(11.))
+        .text_size(TextSize::Micro)
         .text_color(t.ink_faint)
         .child(entry(colors.voice, "Your voice"))
         .child(entry(colors.removed, "Removed noise"))

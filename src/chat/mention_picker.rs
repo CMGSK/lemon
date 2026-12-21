@@ -10,7 +10,7 @@ use crate::widgets::presence_avatar::PresenceAvatar;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::motion;
 use lemon_theme::surface::{capsule, raised};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -90,7 +90,7 @@ impl RenderOnce for MentionPicker {
                         div()
                             .min_w(px(80.))
                             .truncate()
-                            .text_size(px(13.5))
+                            .text_size(TextSize::Label)
                             .font_weight(if selected {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -106,7 +106,7 @@ impl RenderOnce for MentionPicker {
                             .ml_4()
                             .truncate()
                             .text_right()
-                            .text_size(px(12.))
+                            .text_size(TextSize::Caption)
                             .text_color(faint)
                             .child(description(&target)),
                     );
@@ -134,7 +134,7 @@ impl RenderOnce for MentionPicker {
                 div()
                     .px(px(14.))
                     .py(px(2.))
-                    .text_size(px(11.5))
+                    .text_size(TextSize::Caption)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(faint)
                     .child(heading),

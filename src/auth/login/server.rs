@@ -4,7 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::probe::{Probe, Signal};
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 use lemon_theme::{brand, tokens::hue};
 
 const TILE: f32 = 42.;
@@ -32,7 +32,7 @@ pub(super) fn header(host: &str, probe: &Probe, change: Option<impl IntoElement>
         .gap(px(6.))
         .min_w_0()
         .font_family(cx.theme().mono_font_family.clone())
-        .text_xs()
+        .text_size(TextSize::Caption)
         .text_color(t.ink_muted)
         .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
         .when_some(name.as_ref(), |status, _| {
@@ -59,7 +59,7 @@ pub(super) fn header(host: &str, probe: &Probe, change: Option<impl IntoElement>
                 .child(
                     div()
                         .truncate()
-                        .text_base()
+                        .text_size(TextSize::Title)
                         .font_semibold()
                         .child(name.unwrap_or_else(|| host.to_owned())),
                 )
@@ -86,7 +86,7 @@ fn tile(host: &str, probe: &Probe, cx: &App) -> AnyElement {
                 .items_center()
                 .justify_center()
                 .bg(fill)
-                .text_size(px(15.))
+                .text_size(TextSize::Title)
                 .font_semibold()
                 .text_color(ink)
                 .child(initial(

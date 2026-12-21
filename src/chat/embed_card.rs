@@ -5,6 +5,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::BODY_TEXT;
 use super::embed::{Byline, Card, Field, Footer, Site};
 use super::embed_media::EmbedMedia;
 use super::hover_link::HoverLink;
@@ -13,7 +14,7 @@ use super::picture_frame::PictureFrame;
 use crate::chat::markdown::Markdown;
 use crate::context_menu::MessageActions;
 use lemon_components::text::EmojiText;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 const MAX_WIDTH: Pixels = px(432.);
 const PADDING: Pixels = px(12.);
@@ -72,7 +73,7 @@ impl RenderOnce for EmbedCard {
             .when(!card.description.blocks.is_empty(), |this| {
                 this.child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(TextSize::Body)
                         .line_height(relative(1.45))
                         .text_color(t.ink_muted)
                         .child(Markdown::prose("description", card.description.clone())),
@@ -132,7 +133,7 @@ fn render_site(site: &Site, card_url: Option<&SharedString>, cx: &App) -> AnyEle
             .id("site")
             .gap(px(6.))
             .items_center()
-            .text_size(px(11.5))
+            .text_size(TextSize::Caption)
             .text_color(if hovered { foreground } else { muted })
             .child(div().flex_1().min_w_0().truncate().child(name.clone()))
             .when(linked, |this| {
@@ -163,7 +164,7 @@ fn render_author(author: &Byline, cx: &App) -> AnyElement {
             .id("author")
             .gap_2()
             .items_center()
-            .text_size(px(13.))
+            .text_size(TextSize::Body)
             .font_weight(FontWeight::MEDIUM)
             .text_color(ink)
             .when(hovered, |this| this.underline())
@@ -191,7 +192,7 @@ fn render_title(title: SharedString, url: Option<SharedString>, cx: &App) -> Any
     let look = move |hovered: bool| {
         div()
             .id("title")
-            .text_size(px(14.5))
+            .text_size(BODY_TEXT)
             .line_height(relative(1.35))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(ink)
@@ -224,14 +225,14 @@ fn render_fields(rows: &[Vec<Field>], cx: &App) -> impl IntoElement {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(TextSize::Caption)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(label)
                                 .child(EmojiText::rich(("field-name", id), field.name.clone())),
                         )
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(TextSize::Label)
                                 .text_color(value)
                                 .child(EmojiText::rich(("field-value", id), field.value.clone())),
                         )
@@ -250,7 +251,7 @@ fn render_footer(footer: &Footer, cx: &App) -> impl IntoElement {
     h_flex()
         .gap_2()
         .items_center()
-        .text_size(px(11.5))
+        .text_size(TextSize::Caption)
         .text_color(faint)
         .children(footer.icon.as_ref().map(|icon| {
             PictureFrame::new("footer-icon", icon.clone())

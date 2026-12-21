@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::tray_physics::{Pose, TILE};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 pub(super) type TrayBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 
@@ -69,7 +69,7 @@ fn drop_well(well: Well, cx: &App) -> Div {
         .when(well.hint, |well| {
             well.child(
                 div()
-                    .text_sm()
+                    .text_size(TextSize::Label)
                     .text_color(t.ink_muted)
                     .child("Drop to attach"),
             )

@@ -6,7 +6,7 @@ use super::image_preview::{ImagePreviewHandler, previewable};
 use super::picture::Picture;
 use crate::context_menu::{MessageActions, image_menu};
 use lemon_components::picture;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 #[derive(IntoElement)]
 pub struct PictureFrame {
@@ -128,7 +128,7 @@ impl RenderOnce for PictureFrame {
                         .items_center()
                         .justify_center()
                         .p_2()
-                        .text_xs()
+                        .text_size(TextSize::Caption)
                         .text_color(muted)
                         .child(name.clone())
                         .into_any_element()

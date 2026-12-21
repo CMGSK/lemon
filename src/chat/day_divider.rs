@@ -1,7 +1,7 @@
 use gpui_kit::*;
 
 use lemon_theme::surface::capsule;
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 #[derive(IntoElement)]
 pub struct DayDivider {
@@ -38,7 +38,7 @@ impl RenderOnce for DayDivider {
                     .px(px(10.))
                     .py(px(3.))
                     .rounded_full()
-                    .text_size(px(11.5))
+                    .text_size(TextSize::Caption)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.ink_muted)
                     .child(self.label),

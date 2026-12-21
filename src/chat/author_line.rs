@@ -3,15 +3,16 @@ use std::collections::HashMap;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
+use super::BODY_TEXT;
 use super::timeline::Author;
 use crate::context_menu::UserMenu;
 use crate::members::profile_trigger::{ProfileHandler, opens_profile};
 use lemon_components::text::EmojiText;
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 const LINE_HEIGHT: Pixels = px(22.);
-const NAME_SIZE: Pixels = px(14.5);
-const TIME_SIZE: Pixels = px(11.5);
+const NAME_SIZE: Pixels = BODY_TEXT;
+const TIME_SIZE: Pixels = TextSize::Caption.px();
 
 #[derive(Default)]
 struct BaselineShiftCache {

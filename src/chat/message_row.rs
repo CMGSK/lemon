@@ -6,6 +6,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::BODY_TEXT;
 use super::author_line::AuthorLine;
 use super::clip_frame::ClipFrame;
 use super::embed::EmbedView;
@@ -28,13 +29,12 @@ use lemon_components::button::Button;
 use lemon_components::feedback::Note;
 use lemon_components::text::EmojiText;
 use lemon_theme::motion;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 const AVATAR: f32 = 36.;
 const PAD_X: f32 = 16.;
 const GAP: f32 = 12.;
 const REPLY_HEIGHT: f32 = 18.;
-const REPLY_TEXT: f32 = 13.;
 const REPLY_AVATAR: f32 = 16.;
 const REPLY_SPACING: f32 = 4.;
 const SPINE_WIDTH: f32 = 2.;
@@ -229,7 +229,7 @@ impl RenderOnce for MessageRow {
             if self.continues_group {
                 return gutter
                     .pt(px(4.))
-                    .text_size(px(10.5))
+                    .text_size(TextSize::Micro)
                     .text_color(faint)
                     .opacity(if highlighted { 1. } else { 0. })
                     .child(self.time.clone());
@@ -252,7 +252,7 @@ impl RenderOnce for MessageRow {
 
         let header = AuthorLine::new(self.author, self.time).on_profile(self.on_profile.clone());
 
-        let body_text = || div().text_size(px(14.5)).line_height(relative(1.4));
+        let body_text = || div().text_size(BODY_TEXT).line_height(relative(1.4));
         let body = self.body.map(|body| match body {
             Body::Text(content) => body_text()
                 .text_color(match self.status {
@@ -433,7 +433,7 @@ fn render_reply(
         .mb(px(REPLY_SPACING))
         .pl(px(AVATAR + GAP))
         .gap(px(4.))
-        .text_size(px(REPLY_TEXT))
+        .text_size(TextSize::Body)
         .line_height(px(REPLY_HEIGHT))
         .text_color(t.ink_muted)
         .child(spine);
@@ -540,10 +540,15 @@ fn render_file(
         .bg(t.well)
         .shadow(vec![t.edge()])
         .child(Icon::new(IconName::File).text_color(t.ink_faint))
-        .child(div().text_size(px(13.)).text_color(t.ink).child(name))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(TextSize::Body)
+                .text_color(t.ink)
+                .child(name),
+        )
+        .child(
+            div()
+                .text_size(TextSize::Caption)
                 .text_color(t.ink_faint)
                 .child(size),
         )

@@ -4,7 +4,7 @@ use gpui_kit::*;
 
 use super::stage::{Lamp, stage};
 use lemon_theme::brand;
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 pub fn splash(cx: &App) -> impl IntoElement {
     let t = Tokens::get(cx);
@@ -28,10 +28,15 @@ pub fn splash(cx: &App) -> impl IntoElement {
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(div().text_2xl().font_semibold().child("Welcome back"))
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(TextSize::Display)
+                                .font_semibold()
+                                .child("Welcome back"),
+                        )
+                        .child(
+                            div()
+                                .text_size(TextSize::Label)
                                 .text_color(t.ink_muted)
                                 .child("Signing you in…"),
                         ),

@@ -36,7 +36,7 @@ use lemon_components::nav::NavItem;
 use lemon_components::overlay::{Entrance, OverlayCloseRequested};
 use lemon_theme::motion;
 use lemon_theme::motion::Glide;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use mic_test::MicTestControl;
 use profile_preview::OwnProfile;
 pub(crate) use profile_preview::ProfileSource;
@@ -266,7 +266,7 @@ impl SettingsOverlay {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(TextSize::Label)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(ink)
                             .child(self.user.name.clone()),
@@ -275,7 +275,7 @@ impl SettingsOverlay {
                         h_flex()
                             .gap(px(5.))
                             .items_center()
-                            .text_size(px(12.))
+                            .text_size(TextSize::Caption)
                             .text_color(faint)
                             .child(Icon::new(IconName::Pencil).size(px(11.)))
                             .child("Edit your profile"),
@@ -357,7 +357,7 @@ impl SettingsOverlay {
                     items.push(
                         div()
                             .pt(px(6.))
-                            .text_size(px(14.))
+                            .text_size(TextSize::Label)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(ink)
                             .child(page.title())

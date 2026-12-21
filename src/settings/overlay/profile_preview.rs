@@ -17,7 +17,7 @@ use lemon_components::avatar::{AvatarSource, UserAvatar, corner};
 use lemon_components::markup::inline;
 use lemon_components::text::EmojiText;
 use lemon_state::Presence;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 pub(super) const WIDTH: Pixels = px(300.);
 const BANNER_HEIGHT: f32 = 108.;
@@ -188,7 +188,7 @@ fn body(user: &Author, own: &OwnProfile, cx: &App) -> impl IntoElement {
             div()
                 .w_full()
                 .truncate()
-                .text_size(px(20.))
+                .text_size(TextSize::Display)
                 .line_height(px(26.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink)
@@ -198,7 +198,7 @@ fn body(user: &Author, own: &OwnProfile, cx: &App) -> impl IntoElement {
             names.child(
                 div()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(TextSize::Body)
                     .text_color(t.ink_muted)
                     .child(subtitle.join(" · ")),
             )
@@ -217,14 +217,14 @@ fn body(user: &Author, own: &OwnProfile, cx: &App) -> impl IntoElement {
             .child(Skeleton::new().h(px(12.)).rounded(t.radius(Radius::Chip)))
             .into_any_element(),
         Some(Loadable::Failed(error)) => div()
-            .text_size(px(12.5))
+            .text_size(TextSize::Body)
             .text_color(t.danger)
             .child(format!("Couldn't load your profile. {error}"))
             .into_any_element(),
         Some(Loadable::Loaded(profile)) => {
             let bio = profile.bio().map(|bio| {
                 div()
-                    .text_size(px(13.5))
+                    .text_size(TextSize::Label)
                     .line_height(relative(1.45))
                     .text_color(t.ink.opacity(0.9))
                     .child(EmojiText::rich("own-bio", inline(bio)))
@@ -262,7 +262,7 @@ fn status(presence: Presence, cx: &App) -> impl IntoElement {
         .pt(px(2.))
         .gap(px(6.))
         .items_center()
-        .text_size(px(12.5))
+        .text_size(TextSize::Body)
         .text_color(t.ink_muted)
         .child(div().size(px(7.)).rounded_full().bg(color))
         .child(label)
@@ -280,7 +280,7 @@ fn dates(joined: Option<Timestamp>, created: Option<Timestamp>, cx: &App) -> imp
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(TextSize::Caption)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.ink_faint)
                             .child(title),
@@ -289,7 +289,7 @@ fn dates(joined: Option<Timestamp>, created: Option<Timestamp>, cx: &App) -> imp
                         h_flex()
                             .gap(px(6.))
                             .items_center()
-                            .text_size(px(13.))
+                            .text_size(TextSize::Body)
                             .text_color(t.ink)
                             .child(
                                 Icon::new(IconName::Calendar)
@@ -313,7 +313,7 @@ fn message_button(cx: &App) -> impl IntoElement {
         .rounded(t.radius(Radius::Control))
         .bg(t.accent)
         .shadow(vec![t.bevel()])
-        .text_size(px(13.5))
+        .text_size(TextSize::Label)
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.accent_ink)
         .child(Icon::new(IconName::MessageCircle).size(px(15.)))

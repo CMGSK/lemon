@@ -6,7 +6,7 @@ use gpui_kit::*;
 use super::{
     StatsHistory, UNKNOWN, card as well, card_header, fps_bar_color, fps_scale, sparkline,
 };
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 use lemon_voice::VideoStats;
 
 const STAGE_SLOTS: usize = 14;
@@ -126,7 +126,7 @@ pub(super) fn card(
         .items_baseline()
         .gap(px(5.))
         .min_w_0()
-        .text_size(px(16.))
+        .text_size(TextSize::Title)
         .line_height(px(20.))
         .font_family(mono.clone())
         .font_weight(FontWeight::SEMIBOLD)
@@ -141,7 +141,7 @@ pub(super) fn card(
         .child(fps_text(shown))
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(TextSize::Micro)
                 .font_weight(FontWeight::NORMAL)
                 .text_color(t.ink_muted)
                 .child("fps"),
@@ -177,7 +177,7 @@ pub(super) fn card(
                     h_flex()
                         .justify_between()
                         .gap(px(4.))
-                        .text_size(px(9.5))
+                        .text_size(TextSize::Micro)
                         .child(div().text_color(t.ink_faint).child(stage.label))
                         .child(
                             div().font_family(mono.clone()).text_color(age_color).child(
@@ -207,7 +207,7 @@ fn status_pill(status: StageHealth, mono: SharedString, t: &Tokens) -> Div {
         .child(div().size(px(5.)).rounded_full().bg(color))
         .child(
             div()
-                .text_size(px(9.5))
+                .text_size(TextSize::Micro)
                 .font_family(mono)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)

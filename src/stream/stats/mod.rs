@@ -10,7 +10,7 @@ use lemon_components::button::IconButton;
 use lemon_components::control::Tone;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::surface::{Tip as _, raised};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use lemon_voice::TrackSid;
 use lemon_voice::{StreamStats, VideoStats};
 
@@ -246,7 +246,7 @@ pub fn badge(
             "Show stats for nerds"
         })
         .on_click(on_toggle)
-        .text_size(px(11.5))
+        .text_size(TextSize::Caption)
         .font_family(mono)
         .child(Icon::new(icon).xsmall().text_color(color))
         .child(
@@ -488,7 +488,7 @@ pub fn panel(
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(TextSize::Body)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(ink)
                                 .child("Stats for nerds"),
@@ -497,7 +497,7 @@ pub fn panel(
                             row.child(
                                 div()
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(TextSize::Caption)
                                     .text_color(faint)
                                     .child(format!("· {streamer}")),
                             )
@@ -538,7 +538,7 @@ pub fn panel(
                         .child(
                             div()
                                 .pb(px(2.))
-                                .text_size(px(10.5))
+                                .text_size(TextSize::Micro)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(faint)
                                 .child(group.title),
@@ -547,7 +547,7 @@ pub fn panel(
                             h_flex()
                                 .justify_between()
                                 .gap(px(12.))
-                                .text_size(px(11.5))
+                                .text_size(TextSize::Caption)
                                 .child(div().flex_none().text_color(muted).child(label))
                                 .child(
                                     div()
@@ -604,7 +604,7 @@ fn metric_card(
         .child(
             div()
                 .truncate()
-                .text_size(px(16.))
+                .text_size(TextSize::Title)
                 .line_height(px(20.))
                 .font_family(mono)
                 .font_weight(FontWeight::SEMIBOLD)
@@ -634,7 +634,7 @@ fn card_header(title: &'static str, subtitle: String, mono: SharedString, cx: &A
         .gap(px(6.))
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(TextSize::Micro)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink_faint)
                 .child(title),
@@ -642,7 +642,7 @@ fn card_header(title: &'static str, subtitle: String, mono: SharedString, cx: &A
         .child(
             div()
                 .truncate()
-                .text_size(px(10.5))
+                .text_size(TextSize::Micro)
                 .font_family(mono)
                 .text_color(t.ink_muted)
                 .child(subtitle),
@@ -699,7 +699,7 @@ fn counter_chip(
         .shadow(vec![t.edge()])
         .child(
             div()
-                .text_size(px(10.))
+                .text_size(TextSize::Micro)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.ink_faint)
                 .child(label),
@@ -707,7 +707,7 @@ fn counter_chip(
         .child(
             div()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(TextSize::Caption)
                 .font_family(mono)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(value_color)

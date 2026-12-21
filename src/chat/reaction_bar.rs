@@ -16,7 +16,7 @@ use fluxer_model::ReactionEmoji;
 use lemon_components::emoji::EmojiGlyph;
 use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, press_guard};
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 pub(crate) const CHIP_HEIGHT: Pixels = px(26.);
 pub(crate) const GLYPH: Pixels = px(16.);
@@ -303,7 +303,7 @@ fn render_count(count: u32, roll: Option<(u32, f32)>, ink: Hsla) -> impl IntoEle
     div()
         .h(COUNT_LINE)
         .overflow_hidden()
-        .text_size(px(12.5))
+        .text_size(TextSize::Body)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink)
         .child(column)

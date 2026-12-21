@@ -5,7 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use lemon_theme::surface::capsule;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 pub(super) const DIGITS: usize = 6;
 const BOX_WIDTH: f32 = 44.;
@@ -48,7 +48,7 @@ pub(super) fn boxes(state: &Entity<InputState>, input: Input, window: &Window, c
                 }
             })
             .font_family(mono.clone())
-            .text_xl()
+            .text_size(TextSize::Display)
             .font_semibold()
             .children(digit.map(String::from))
     });

@@ -8,7 +8,7 @@ use fluxer_model::ChannelKind;
 use lemon_components::text::EmojiText;
 use lemon_theme::motion::Glide;
 use lemon_theme::motion::{self, HoverFade};
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 pub const ROW_HEIGHT: f32 = 32.;
 pub const ROW_GAP: f32 = 2.;
@@ -77,8 +77,8 @@ impl RenderOnce for ChannelRow {
         let (hover, ink) = (t.hover, t.ink);
         let selected = self.selected.is_some();
         let (height, text_size, line_height) = match self.kind {
-            ChannelKind::DirectMessage => (HOME_ROW_HEIGHT, 16., 22.),
-            _ => (ROW_HEIGHT, 15., 20.),
+            ChannelKind::DirectMessage => (HOME_ROW_HEIGHT, TextSize::Title, 22.),
+            _ => (ROW_HEIGHT, TextSize::Title, 20.),
         };
         let row = div()
             .id(self.id)
@@ -109,7 +109,7 @@ impl RenderOnce for ChannelRow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(text_size))
+                    .text_size(text_size)
                     .line_height(px(line_height))
                     .font_weight(if selected {
                         FontWeight::SEMIBOLD

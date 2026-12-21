@@ -11,7 +11,7 @@ use crate::members::profile_trigger::{ProfileHandler, opens_profile};
 use crate::settings::AppSettings;
 use lemon_components::avatar::{UserAvatar, corner};
 use lemon_components::text::EmojiText;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 const AVATAR: f32 = 20.;
 const OUTLINE: f32 = 2.;
@@ -88,7 +88,7 @@ impl RenderOnce for VoiceMemberRow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.5))
+                    .text_size(TextSize::Label)
                     .line_height(px(18.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(EmojiText::new(self.author.name.clone())),
@@ -128,7 +128,7 @@ impl RenderOnce for VoiceMemberRow {
                         .rounded_full()
                         .bg(danger)
                         .text_color(white())
-                        .text_size(px(10.))
+                        .text_size(TextSize::Micro)
                         .line_height(px(12.))
                         .font_weight(FontWeight::BOLD)
                         .child("LIVE"),

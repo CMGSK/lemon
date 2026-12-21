@@ -11,7 +11,7 @@ use gpui_kit::*;
 use crate::context_menu::style;
 use lemon_components::text::EmojiText;
 use lemon_theme::motion;
-use lemon_theme::tokens::{HEADER_HEIGHT, Tokens};
+use lemon_theme::tokens::{HEADER_HEIGHT, TextSize, Tokens};
 use lemon_theme::window_chrome::drag_region;
 
 const BANNER_HEIGHT: f32 = 96.;
@@ -62,7 +62,7 @@ impl RenderOnce for GuildHeader {
             .items_center()
             .justify_between()
             .gap_2()
-            .text_size(px(15.))
+            .text_size(TextSize::Title)
             .font_weight(FontWeight::SEMIBOLD)
             .child(
                 div()

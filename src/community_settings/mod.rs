@@ -13,7 +13,7 @@ use lemon_components::nav::NavItem;
 use lemon_components::overlay::{Entrance, OverlayCloseRequested};
 use lemon_theme::motion;
 use lemon_theme::motion::Glide;
-use lemon_theme::tokens::{Radius, Tokens};
+use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 pub(crate) struct Community {
     pub name: SharedString,
@@ -61,14 +61,14 @@ impl CommunitySettings {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(TextSize::Label)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(ink)
                             .child(self.community.name.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(TextSize::Caption)
                             .text_color(faint)
                             .child("Community settings"),
                     ),

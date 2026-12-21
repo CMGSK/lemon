@@ -13,8 +13,8 @@ use fluxer_model::{Guild, GuildId, Permissions, UserId};
 use guild_button::{Face, GuildButton};
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::Tokens;
 use lemon_theme::tokens::hue;
+use lemon_theme::tokens::{TextSize, Tokens};
 use lemon_theme::window_chrome::drag_region;
 
 pub struct GuildRail {
@@ -120,7 +120,7 @@ impl Render for GuildRail {
                 vec![
                     div()
                         .id("guilds-failed")
-                        .text_xs()
+                        .text_size(TextSize::Caption)
                         .text_color(Tokens::get(cx).danger)
                         .child("!")
                         .tip(error)

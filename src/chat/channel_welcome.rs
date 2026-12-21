@@ -2,7 +2,7 @@ use gpui_kit::*;
 
 use fluxer_model::ChannelKind;
 use lemon_components::text::EmojiText;
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{TextSize, Tokens};
 
 #[derive(IntoElement)]
 pub struct ChannelWelcome {
@@ -37,14 +37,14 @@ impl RenderOnce for ChannelWelcome {
             .pb_4()
             .child(
                 div()
-                    .text_size(px(24.))
+                    .text_size(TextSize::Display)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.ink)
                     .child(EmojiText::new(title)),
             )
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(TextSize::Label)
                     .text_color(t.ink_muted)
                     .child(EmojiText::new(welcome)),
             )
