@@ -1,8 +1,18 @@
 //! Fluxer's instance limit rules from discovery, and which of them apply to
 //! an account in a guild.
+
+mod account;
+mod attachment;
+mod share;
+mod voice_bitrate;
+
 use std::collections::HashMap;
 
 use serde::Deserialize;
+
+pub use account::{AccountLimits, CallLimits, EmojiLimits};
+pub use attachment::AttachmentLimits;
+pub use share::ShareLimits;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct LimitConfig {

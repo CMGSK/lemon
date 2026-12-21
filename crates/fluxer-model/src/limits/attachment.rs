@@ -1,5 +1,5 @@
 //! How many files a message may carry, and how large each may be.
-use crate::limits::MatchedRules;
+use super::MatchedRules;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AttachmentLimits {
@@ -18,7 +18,7 @@ impl Default for AttachmentLimits {
 }
 
 impl AttachmentLimits {
-    pub(super) fn from_rules(rules: &MatchedRules) -> Self {
+    pub(crate) fn from_rules(rules: &MatchedRules) -> Self {
         let defaults = Self::default();
         Self {
             max_file_size: rules.value("max_attachment_file_size", defaults.max_file_size as i64)

@@ -2,43 +2,32 @@
 //!
 //! Nothing here does I/O: every type is plain data parsed with serde.
 
-mod account_limits;
-mod attachment_limits;
-mod embed;
-mod guild_emoji;
+mod guild;
 mod id;
-mod identity;
+mod instance;
 mod lenient;
 mod limits;
-mod members;
-mod models;
-mod permissions;
-mod profile;
-mod reaction;
-mod share_limits;
-mod social;
-mod voice_bitrate;
+mod message;
+mod user;
+mod voice;
 
-pub use account_limits::{AccountLimits, CallLimits, EmojiLimits};
-pub use attachment_limits::AttachmentLimits;
-pub use embed::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
-pub use guild_emoji::{GuildEmoji, GuildEmojisUpdate, valid_name as valid_emoji_name};
+pub use guild::{
+    Category, Channel, ChannelKind, ChannelTree, ChunkPresence, Guild, GuildEmoji,
+    GuildEmojisUpdate, GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate,
+    MemberRange, MembersChunk, OverwriteTarget, PermissionOverwrite, Permissions, attach_presences,
+    valid_emoji_name,
+};
 pub use id::{ChannelId, GuildId, MessageId, RoleId, UserId};
-pub use identity::{Branding, Identity};
-pub use limits::LimitConfig;
-pub use members::{
-    ChunkPresence, GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate,
-    MemberRange, MembersChunk, attach_presences,
+pub use instance::{AppPublic, Branding, Endpoints, Identity, InstanceFeatures, WellKnown};
+pub use limits::{
+    AccountLimits, AttachmentLimits, CallLimits, EmojiLimits, LimitConfig, ShareLimits,
 };
-pub use models::{
-    Attachment, Channel, ChannelKind, ChannelTree, Endpoints, Guild, Message, MessageKind, ReplyTo,
-    StreamKey, User, VoiceState, WellKnown,
+pub use message::{
+    Attachment, ClearedReactions, Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia,
+    ManyReactions, Message, MessageKind, OneReaction, Reaction, ReactionChange, ReactionEmoji,
+    ReactionEvent, ReplyTo,
 };
-pub use permissions::{OverwriteTarget, PermissionOverwrite, Permissions};
-pub use profile::{Profile, ProfileBanner, ProfileMember};
-pub use reaction::{
-    ClearedReactions, ManyReactions, OneReaction, Reaction, ReactionChange, ReactionEmoji,
-    ReactionEvent,
+pub use user::{
+    Profile, ProfileBanner, ProfileMember, Relationship, RelationshipKind, User, UserPresence,
 };
-pub use share_limits::ShareLimits;
-pub use social::{Relationship, RelationshipKind, UserPresence};
+pub use voice::{StreamKey, VoiceState};

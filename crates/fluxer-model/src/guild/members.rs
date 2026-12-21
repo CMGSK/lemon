@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::permissions::Permissions;
+use super::Permissions;
 use crate::{ChannelId, GuildId, RoleId, User, UserId};
 
 /// Inclusive row indices, including group headers.

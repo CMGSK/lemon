@@ -1,5 +1,5 @@
 //! How large, fast and rich a screen share may be.
-use crate::limits::MatchedRules;
+use super::MatchedRules;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShareLimits {
@@ -9,7 +9,7 @@ pub struct ShareLimits {
 }
 
 impl ShareLimits {
-    pub(super) fn from_rules(rules: &MatchedRules) -> Self {
+    pub(crate) fn from_rules(rules: &MatchedRules) -> Self {
         let higher_quality = rules.value("feature_higher_video_quality", 0) > 0;
         Self {
             bitrate: rules

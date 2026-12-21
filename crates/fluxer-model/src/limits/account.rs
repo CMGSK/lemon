@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::LimitConfig;
+use super::voice_bitrate::voice_bitrate;
 use crate::AttachmentLimits;
 use crate::GuildId;
 use crate::ShareLimits;
-use crate::limits::LimitConfig;
-use crate::voice_bitrate::voice_bitrate;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallLimits {
