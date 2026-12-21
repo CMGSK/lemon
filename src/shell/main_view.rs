@@ -131,7 +131,7 @@ pub struct MainView {
     /// again. Starts with the chat open when the app last closed.
     last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 19],
+    _subscriptions: [Subscription; 18],
     emoji_permissions_changed: Option<Subscription>,
 }
 
@@ -237,7 +237,6 @@ impl MainView {
                     this.open_community_settings(window, cx);
                 },
             ),
-            cx.observe(&directory, |this, _, cx| this.sync_emote_menu(cx)),
             cx.observe(&friends, |this, _, cx| {
                 this.channels
                     .update(cx, |channels, cx| channels.refresh_presences(cx));
