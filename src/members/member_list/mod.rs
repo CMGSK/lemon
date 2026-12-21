@@ -293,7 +293,7 @@ impl MemberListView {
                 member.user.avatar.clone(),
                 member.presence,
                 px(AVATAR),
-                t.sheet.opacity(1.),
+                t.sheet,
             ))
             .child(
                 div()

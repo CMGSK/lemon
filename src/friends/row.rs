@@ -97,7 +97,7 @@ impl RenderOnce for FriendRow {
                 self.author.avatar.clone(),
                 self.presence,
                 px(AVATAR),
-                t.sheet.opacity(1.),
+                t.sheet,
             ))
             .child(
                 div()

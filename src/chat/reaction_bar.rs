@@ -16,7 +16,7 @@ use fluxer_model::ReactionEmoji;
 use lemon_components::emoji::EmojiGlyph;
 use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, press_guard};
-use lemon_theme::tokens::{TextSize, Tokens};
+use lemon_theme::tokens::{TextSize, Tokens, over};
 
 pub(crate) const CHIP_HEIGHT: Pixels = px(26.);
 pub(crate) const GLYPH: Pixels = px(16.);
@@ -164,7 +164,7 @@ fn render_chip(
     let hover_fill = if chip.me {
         accent.opacity(0.24)
     } else {
-        t.capsule.blend(t.hover)
+        over(t.capsule, t.hover)
     };
     let ring = accent.opacity(0.55 * tint);
     let count_ink = motion::mix(t.ink_muted, t.accent_text, tint);

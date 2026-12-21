@@ -603,7 +603,7 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
         code: well,
         timestamp: well,
         shown: well,
-        hidden: t.sheet.blend(t.ink_faint),
+        hidden: t.spoiler(),
     };
     SpanMetadata {
         pills: pills.into(),

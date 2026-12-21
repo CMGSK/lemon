@@ -4,11 +4,11 @@ use gpui_kit::component::{Icon, Selectable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{DISABLED, PRESSED};
+use super::{DISABLED, PRESSED, flat};
 use crate::control::{OnClick, Tone, focusable, pressable};
 use lemon_theme::motion;
 use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::{ControlSize, Radius, Tokens};
+use lemon_theme::tokens::{ControlSize, Radius, Tokens, over};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Look {
@@ -180,13 +180,13 @@ impl Paint {
             Look::Plain => plain,
             Look::Tile => Self {
                 fill: t.capsule,
-                hover: t.capsule.blend(t.hover),
+                hover: over(t.capsule, t.hover),
                 shadows: t.capsule_shadow(),
                 ..plain
             },
             Look::Floating => Self {
                 fill: t.raised,
-                hover: t.raised.blend(t.hover),
+                hover: over(t.raised, t.hover),
                 text: t.ink,
                 shadows: t.float_shadow(),
                 ..plain
@@ -208,8 +208,8 @@ impl Paint {
             ..color
         };
         Self {
-            fill: motion::mix(self.fill, color.opacity(0.16), by),
-            hover: motion::mix(self.hover, color.opacity(0.26), by),
+            fill: motion::mix(self.fill, over(self.fill, color.opacity(0.16)), by),
+            hover: motion::mix(self.hover, over(self.fill, color.opacity(0.26)), by),
             text: motion::mix(self.text, color, by),
             hover_text: motion::mix(t.ink, deep, by),
             ..self
@@ -226,6 +226,9 @@ impl RenderOnce for IconButton {
         let mut paint = Paint::of(self.look, self.tone, t);
         if let Some(by) = lit {
             paint = paint.lit(self.tone.unwrap_or_default().color(t), by, t);
+        }
+        if self.disabled {
+            paint.shadows = flat(paint.shadows, t);
         }
         if self.open || self.active {
             (paint.fill, paint.text) = (paint.hover, paint.hover_text);

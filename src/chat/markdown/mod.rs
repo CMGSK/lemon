@@ -116,7 +116,7 @@ impl Look {
             ink_muted: t.ink_muted,
             hairline: t.hairline,
             well: t.well,
-            hidden: t.sheet.blend(t.ink_faint),
+            hidden: t.spoiler(),
             control: t.radius(Radius::Control),
             chip: t.radius(Radius::Chip),
             mono,

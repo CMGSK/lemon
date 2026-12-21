@@ -7,7 +7,7 @@ use gpui_kit::*;
 use crate::control::{OnClick, focusable, pressable};
 use lemon_theme::motion;
 use lemon_theme::surface::Tip as _;
-use lemon_theme::tokens::{ControlSize, Palette, Radius, Tokens};
+use lemon_theme::tokens::{ControlSize, Palette, Radius, Tokens, over};
 
 mod icon;
 #[cfg(test)]
@@ -137,7 +137,7 @@ impl Paint {
         match look {
             Look::Secondary => Self {
                 fill: t.capsule,
-                hover: t.capsule.blend(t.hover),
+                hover: over(t.capsule, t.hover),
                 text: t.ink,
                 hover_text: t.ink,
                 shadows: t.capsule_shadow(),
@@ -145,15 +145,15 @@ impl Paint {
             },
             Look::Primary => Self {
                 fill: t.accent,
-                hover: t.accent.blend(t.accent_ink.opacity(0.08)),
+                hover: over(t.accent, t.accent_ink.opacity(0.08)),
                 text: t.accent_ink,
                 hover_text: t.accent_ink,
                 shadows: primary_shadow(t),
                 ring: t.accent_ink,
             },
             Look::Danger => Self {
-                fill: t.danger.opacity(0.14),
-                hover: t.danger.opacity(0.22),
+                fill: over(t.capsule, t.danger.opacity(0.14)),
+                hover: over(t.capsule, t.danger.opacity(0.22)),
                 text: t.danger,
                 hover_text: t.danger,
                 shadows: t.capsule_shadow(),
@@ -171,8 +171,8 @@ impl Paint {
     }
 
     fn lit(mut self, by: f32, t: &Tokens) -> Self {
-        self.fill = motion::mix(self.fill, t.accent_wash, by);
-        self.hover = motion::mix(self.hover, t.accent.opacity(0.26), by);
+        self.hover = motion::mix(self.hover, over(self.fill, t.accent.opacity(0.26)), by);
+        self.fill = motion::mix(self.fill, over(self.fill, t.accent_wash), by);
         self.text = motion::mix(self.text, t.accent_text, by);
         self.hover_text = motion::mix(self.hover_text, t.accent_text, by);
         self
@@ -186,10 +186,13 @@ impl RenderOnce for Button {
             .map(|on| motion::fade(self.id.clone(), on, motion::QUICK, window, cx));
         let t = Tokens::get(cx);
         let paint = Paint::of(self.look, t);
-        let paint = match lit {
+        let mut paint = match lit {
             Some(by) => paint.lit(by, t),
             None => paint,
         };
+        if self.disabled {
+            paint.shadows = flat(paint.shadows, t);
+        }
         let (size, live) = (self.size, !self.disabled && !self.busy);
         let (hover, hover_text) = (paint.hover, paint.hover_text);
         let selector = self.id.clone();
@@ -263,6 +266,13 @@ impl RenderOnce for Button {
             false => focusable(button, paint.shadows, paint.ring),
         };
         pressable(button, self.on_click.filter(|_| live))
+    }
+}
+
+fn flat(shadows: Vec<BoxShadow>, t: &Tokens) -> Vec<BoxShadow> {
+    match shadows.is_empty() {
+        true => shadows,
+        false => vec![t.edge()],
     }
 }
 

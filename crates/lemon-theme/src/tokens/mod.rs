@@ -3,10 +3,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod hue;
 mod import;
+mod layer;
 mod lemon;
 mod scale;
 
 pub use import::{extract_themes_from_vsix, import_theme_file, parse_json_themes};
+pub use layer::over;
 pub use scale::{ControlSize, TextSize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -329,6 +331,13 @@ impl Tokens {
         self.look.mode() == Mode::Dark
     }
 
+    pub fn spoiler(&self) -> Hsla {
+        Hsla {
+            a: 1.,
+            ..self.sheet.blend(self.ink_faint)
+        }
+    }
+
     pub fn offline(&self) -> Hsla {
         hsla(0., 0., if self.is_dark() { 0.55 } else { 0.45 }, 1.)
     }
@@ -641,6 +650,23 @@ mod tests {
         assert_eq!(tokens(0).radius_around(Radius::Control, 3.), px(0.));
         assert_eq!(tokens(100).radius(Radius::Control), px(9.));
         assert_eq!(tokens(150).radius(Radius::Sheet), px(27.));
+    }
+
+    #[test]
+    fn a_spoiler_hides_its_text_on_a_glass_window() {
+        for palette in [
+            Palette::Lemon,
+            Palette::Dark(DarkTheme::Default),
+            Palette::Light(LightTheme::Default),
+        ] {
+            let t = Tokens::new(Look {
+                palette,
+                glass: true,
+                corner_radius: 100,
+                avatar_shape: AvatarShape::default(),
+            });
+            assert_eq!(t.spoiler().a, 1.);
+        }
     }
 
     #[test]

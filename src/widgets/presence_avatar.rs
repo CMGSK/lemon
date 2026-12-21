@@ -60,6 +60,6 @@ pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> D
         .size(size)
         .rounded_full()
         .border(size * 0.2)
-        .border_color(ring)
+        .border_color(Hsla { a: 1., ..ring })
         .bg(color)
 }

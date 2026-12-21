@@ -409,7 +409,7 @@ impl ChannelList {
 
     fn render_home(&self, cx: &Context<Self>) -> HomeSidebar {
         let friends = Friends::shared(cx);
-        let ring = Tokens::get(cx).sheet.opacity(1.);
+        let ring = Tokens::get(cx).sheet;
         let rows = self
             .direct_messages
             .recent()
