@@ -1,5 +1,6 @@
 mod advanced;
 mod appearance;
+mod design_system;
 mod door;
 pub(crate) mod layout;
 mod links;
@@ -55,16 +56,18 @@ pub(crate) enum Page {
     ScreenShare,
     Links,
     Advanced,
+    DesignSystem,
 }
 
 impl Page {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Profile,
         Self::Appearance,
         Self::Voice,
         Self::ScreenShare,
         Self::Links,
         Self::Advanced,
+        Self::DesignSystem,
     ];
 
     fn title(self) -> &'static str {
@@ -75,6 +78,7 @@ impl Page {
             Self::ScreenShare => "Screen share",
             Self::Links => "Links",
             Self::Advanced => "Advanced",
+            Self::DesignSystem => "Design system",
         }
     }
 
@@ -86,6 +90,7 @@ impl Page {
             Self::ScreenShare => "The quality of the screen you share in calls.",
             Self::Links => "Send social links through embed-friendly hosts.",
             Self::Advanced => "Diagnostics for when something feels off.",
+            Self::DesignSystem => "Every control Lemon is built from, live.",
         }
     }
 
@@ -97,6 +102,7 @@ impl Page {
             Self::ScreenShare => IconName::ScreenShare,
             Self::Links => IconName::Link,
             Self::Advanced => IconName::Wrench,
+            Self::DesignSystem => IconName::Component,
         }
     }
 }
@@ -234,6 +240,7 @@ impl SettingsOverlay {
             Page::ScreenShare => screen_share::sections(query, window, cx),
             Page::Links => links::sections(query, window, cx),
             Page::Advanced => advanced::sections(query, cx),
+            Page::DesignSystem => design_system::sections(query, window, cx),
         }
     }
 
@@ -307,6 +314,8 @@ impl SettingsOverlay {
             nav_item(Page::ScreenShare, cx),
             nav_item(Page::Links, cx),
             nav_item(Page::Advanced, cx),
+            layout::nav_heading("Developer", cx).into_any_element(),
+            nav_item(Page::DesignSystem, cx),
         ];
         let chosen = query.is_empty().then_some(self.page as usize);
         let nav = glide.track(
