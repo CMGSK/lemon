@@ -10,6 +10,7 @@ mod upload;
 mod users;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
@@ -25,6 +26,10 @@ pub use messages::MessagePage;
 pub use upload::AttachmentUpload;
 
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a request may take, answer included, unless it says otherwise.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct Client {
@@ -49,7 +54,7 @@ pub struct Session {
 async fn discover(http: &reqwest::Client, origin: &str) -> Result<WellKnown> {
     let response = http
         .get(format!("{origin}/.well-known/fluxer"))
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(Duration::from_secs(15))
         .send()
         .await?;
     if let Ok(response) = response.error_for_status()
@@ -70,7 +75,10 @@ impl Client {
         } else {
             format!("https://{instance}")
         };
-        let http = reqwest::Client::builder().user_agent(USER_AGENT).build()?;
+        let http = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()?;
         let well_known = discover(&http, &origin).await?;
         let api = format!(
             "{}/v{}",
@@ -99,7 +107,9 @@ impl Client {
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        self.http.request(method, format!("{}{path}", self.api))
+        self.http
+            .request(method, format!("{}{path}", self.api))
+            .timeout(REQUEST_TIMEOUT)
     }
 
     fn session(&self, token: &str) -> Result<Session> {
@@ -180,7 +190,7 @@ impl Session {
     pub async fn logout(&self) -> Result<()> {
         let response = self
             .request(Method::POST, "/auth/logout")
-            .timeout(std::time::Duration::from_secs(5))
+            .timeout(Duration::from_secs(5))
             .send()
             .await?;
         if response.status().is_success() || response.status() == StatusCode::UNAUTHORIZED {
@@ -208,6 +218,7 @@ mod tests {
     use std::net::TcpListener;
 
     use serde_json::json;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
 
@@ -266,5 +277,40 @@ mod tests {
             );
         });
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_request_the_server_never_answers_fails() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let discovery = json!({
+            "api_code_version":1,
+            "endpoints":{"api":origin, "media":origin, "gateway":origin},
+        })
+        .to_string();
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{discovery}",
+            discovery.len()
+        );
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert_ne!(socket.read(&mut [0; 4096]).await.unwrap(), 0);
+            socket.write_all(answer.as_bytes()).await.unwrap();
+            // Every later connection opens and stays silent.
+            let mut silent = Vec::new();
+            loop {
+                silent.push(listener.accept().await.unwrap());
+            }
+        });
+        let client = Client::connect(&origin).await.unwrap();
+
+        // From here on, time jumps to the next deadline once all is quiet.
+        tokio::time::pause();
+        let hour = Duration::from_secs(3600);
+        let answer = tokio::time::timeout(hour, client.resume("local-test"))
+            .await
+            .expect("the request never gave up");
+        assert!(matches!(answer, Err(Error::Network(error)) if error.is_timeout()));
+        server.abort();
     }
 }
