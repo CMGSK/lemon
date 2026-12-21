@@ -6,7 +6,6 @@ mod guild_header;
 mod home;
 mod voice_member_row;
 
-use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -37,7 +36,7 @@ use fold::Fold;
 use guild_header::GuildHeader;
 use home::HomeSidebar;
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_state::Presence;
+use lemon_state::{DirectMessages, Presence};
 use lemon_theme::glide::Glide;
 use lemon_theme::motion;
 use lemon_theme::surface::{Tip as _, plain_button_sized};
@@ -47,7 +46,7 @@ use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 pub struct ChannelList {
     guild: Option<GuildView>,
     home: bool,
-    direct_messages: HashMap<ChannelId, Channel>,
+    direct_messages: DirectMessages,
     closing_dms: HashMap<ChannelId, Task<()>>,
     media: Media,
     selected_dm: Option<ChannelId>,
@@ -217,12 +216,6 @@ impl From<&Channel> for ChannelSelected {
     }
 }
 
-fn dm_activity(channel: &Channel) -> u64 {
-    channel
-        .last_message_id
-        .map_or(channel.id.get(), MessageId::get)
-}
-
 impl EventEmitter<ChannelSelected> for ChannelList {}
 
 /// The Friends row in the Home sidebar was clicked.
@@ -257,7 +250,7 @@ impl ChannelList {
         Self {
             guild: None,
             home: false,
-            direct_messages: HashMap::new(),
+            direct_messages: DirectMessages::default(),
             closing_dms: HashMap::new(),
             media,
             selected_dm: None,
@@ -362,27 +355,14 @@ impl ChannelList {
     }
 
     pub(super) fn sync_dms(&mut self, snapshot: Vec<Channel>, cx: &mut Context<Self>) {
-        self.direct_messages = snapshot
-            .into_iter()
-            .filter(|channel| channel.dm_recipient().is_some())
-            .map(|channel| (channel.id, channel))
-            .collect();
+        self.direct_messages.replace(snapshot);
         if self.home {
             cx.notify();
         }
     }
 
-    pub(super) fn upsert_dm(&mut self, mut channel: Channel, cx: &mut Context<Self>) {
-        if channel.dm_recipient().is_none() {
-            return;
-        }
-        if let Some(old) = self.direct_messages.get(&channel.id)
-            && dm_activity(old) > dm_activity(&channel)
-        {
-            channel.last_message_id = old.last_message_id;
-        }
-        self.direct_messages.insert(channel.id, channel);
-        if self.home {
+    pub(super) fn upsert_dm(&mut self, channel: Channel, cx: &mut Context<Self>) {
+        if self.direct_messages.upsert(channel) && self.home {
             cx.notify();
         }
     }
@@ -395,7 +375,7 @@ impl ChannelList {
         cx: &mut Context<Self>,
     ) {
         let id = &request.0;
-        if !self.direct_messages.contains_key(id) || self.closing_dms.contains_key(id) {
+        if !self.direct_messages.contains(id) || self.closing_dms.contains_key(id) {
             return;
         }
         let (channel, closing) = (*id, *id);
@@ -421,7 +401,7 @@ impl ChannelList {
 
     pub(super) fn remove_dm(&mut self, id: &ChannelId, cx: &mut Context<Self>) {
         self.closing_dms.remove(id);
-        if self.direct_messages.remove(id).is_some() && self.home {
+        if self.direct_messages.remove(id) && self.home {
             if self.selected_dm.as_ref() == Some(id) {
                 self.set_selected(None, cx);
                 cx.emit(FriendsSelected);
@@ -431,14 +411,7 @@ impl ChannelList {
     }
 
     pub(super) fn direct_message_with(&self, user: &UserId) -> Option<ChannelSelected> {
-        self.direct_messages
-            .values()
-            .find(|channel| {
-                channel
-                    .dm_recipient()
-                    .is_some_and(|recipient| &recipient.id == user)
-            })
-            .map(ChannelSelected::from)
+        self.direct_messages.with(user).map(ChannelSelected::from)
     }
 
     pub(super) fn dm_activity(
@@ -447,13 +420,8 @@ impl ChannelList {
         message: &MessageId,
         cx: &mut Context<Self>,
     ) {
-        if let Some(dm) = self.direct_messages.get_mut(id)
-            && message.get() > dm_activity(dm)
-        {
-            dm.last_message_id = Some(*message);
-            if self.home {
-                cx.notify();
-            }
+        if self.direct_messages.message(id, *message) && self.home {
+            cx.notify();
         }
     }
 
@@ -466,60 +434,64 @@ impl ChannelList {
     fn render_home(&self, cx: &Context<Self>) -> HomeSidebar {
         let friends = Friends::shared(cx);
         let ring = Tokens::get(cx).sheet.opacity(1.);
-        let mut messages: Vec<_> = self.direct_messages.values().collect();
-        messages.sort_unstable_by_key(|channel| (Reverse(dm_activity(channel)), channel.id));
-        let rows = messages.into_iter().filter_map(|channel| {
-            let recipient = channel.dm_recipient()?;
-            let selection = ChannelSelected::from(channel);
-            let id = SharedString::from(channel.id.to_string());
-            let at = selection.id;
-            let closing = self.closing_dms.contains_key(&channel.id);
-            let close = channel.id;
-            let presence = friends
-                .as_ref()
-                .and_then(|friends| friends.read(cx).presence(&recipient.id))
-                .unwrap_or(Presence::Offline);
-            let avatar = PresenceAvatar::new(
-                selection.name.clone(),
-                self.media
-                    .avatar(recipient)
-                    .map(crate::components::avatar_source),
-                presence,
-                px(28.),
-                ring,
-            );
-            let t = Tokens::get(cx);
-            let button = plain_button_sized("close-dm", IconName::X, 14., cx)
-                .invisible()
-                .group_hover(ROW_HOVER_GROUP, |button| button.visible())
-                .hover(move |button| button.bg(t.hover).text_color(t.danger))
-                .tip("Close direct message")
-                .when(closing, |button| button.opacity(0.4).cursor_default())
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    if !closing {
-                        cx.emit(CloseDmRequested(close));
-                    }
-                }));
-            Some(
-                ChannelRow::new(id, selection.kind, selection.name.clone())
-                    .leading(avatar)
-                    .trailing(button)
-                    .selected(
-                        (self.selected_dm.as_ref() == Some(&channel.id))
-                            .then(|| self.glide.clone()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)))
-                    .on_hover(cx.listener(move |_, entered: &bool, _, cx| {
-                        cx.emit(Pointing {
-                            at,
-                            entered: *entered,
-                        })
-                    }))
-                    .into_any_element(),
-            )
-        });
+        let rows = self
+            .direct_messages
+            .recent()
+            .into_iter()
+            .filter_map(|channel| {
+                let recipient = channel.dm_recipient()?;
+                let selection = ChannelSelected::from(channel);
+                let id = SharedString::from(channel.id.to_string());
+                let at = selection.id;
+                let closing = self.closing_dms.contains_key(&channel.id);
+                let close = channel.id;
+                let presence = friends
+                    .as_ref()
+                    .and_then(|friends| friends.read(cx).presence(&recipient.id))
+                    .unwrap_or(Presence::Offline);
+                let avatar = PresenceAvatar::new(
+                    selection.name.clone(),
+                    self.media
+                        .avatar(recipient)
+                        .map(crate::components::avatar_source),
+                    presence,
+                    px(28.),
+                    ring,
+                );
+                let t = Tokens::get(cx);
+                let button = plain_button_sized("close-dm", IconName::X, 14., cx)
+                    .invisible()
+                    .group_hover(ROW_HOVER_GROUP, |button| button.visible())
+                    .hover(move |button| button.bg(t.hover).text_color(t.danger))
+                    .tip("Close direct message")
+                    .when(closing, |button| button.opacity(0.4).cursor_default())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        if !closing {
+                            cx.emit(CloseDmRequested(close));
+                        }
+                    }));
+                Some(
+                    ChannelRow::new(id, selection.kind, selection.name.clone())
+                        .leading(avatar)
+                        .trailing(button)
+                        .selected(
+                            (self.selected_dm.as_ref() == Some(&channel.id))
+                                .then(|| self.glide.clone()),
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)),
+                        )
+                        .on_hover(cx.listener(move |_, entered: &bool, _, cx| {
+                            cx.emit(Pointing {
+                                at,
+                                entered: *entered,
+                            })
+                        }))
+                        .into_any_element(),
+                )
+            });
         HomeSidebar {
             friends: self.selected_dm.is_none(),
             empty: self.direct_messages.is_empty(),
