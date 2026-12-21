@@ -118,7 +118,7 @@ impl MemberList {
     pub fn recolor(&mut self, roles: &Roles) {
         for row in self.rows.values_mut() {
             if let Row::Member(member) = row {
-                member.color = highest_role_color(&member.roles, roles);
+                member.color = roles.member_color(&member.roles);
             }
         }
     }
@@ -130,7 +130,7 @@ impl MemberRow {
         let name: SharedString = member.display_name().to_owned().into();
         let avatar = media.avatar(&member.user).map(Into::into);
         let presence = Presence::of(&member);
-        let color = highest_role_color(&member.roles, roles);
+        let color = roles.member_color(&member.roles);
         Self {
             user: Author {
                 id: member.user.id,
@@ -143,20 +143,6 @@ impl MemberRow {
             presence,
         }
     }
-}
-
-fn highest_role_color(member_roles: &[String], roles: &Roles) -> Option<u32> {
-    member_roles
-        .iter()
-        .filter_map(|id| roles.get(id))
-        .filter(|role| role.color != 0)
-        .max_by(|a, b| {
-            a.position
-                .cmp(&b.position)
-                .then_with(|| b.id.len().cmp(&a.id.len()))
-                .then_with(|| b.id.cmp(&a.id))
-        })
-        .map(|role| role.color)
 }
 
 fn contains(ranges: &[MemberRange], index: usize) -> bool {
