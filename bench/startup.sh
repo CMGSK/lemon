@@ -25,5 +25,5 @@ for ((i = 1; i <= repeats; i++)); do
   fi
   jq -ce --arg digest "$digest" --arg revision "$revision" --argjson run "$i" \
     '. + {schema: 1, binary_sha256: $digest, revision: $revision, run: $run}' <<<"$line" >>"$out"
-  echo "run $i: $(jq -r '"cache_open \(.disk_cache_open_ms) ms | get_5k \(.disk_cache_get_5k_ms) ms | fonts_init \(.fonts_init_ms) ms | emoji_font \(.emoji_font_find_ms) ms (found=\(.emoji_font_found))"' <<<"$line")"
+  echo "run $i: $(jq -r '"cache_open \(.disk_cache_open_ms) ms | get_5k \(.disk_cache_get_5k_ms) ms | put_5k \(.disk_cache_put_5k_ms) ms | rewrite_5k \(.disk_cache_rewrite_5k_ms) ms | fonts_init \(.fonts_init_ms) ms | emoji_font \(.emoji_font_find_ms) ms (found=\(.emoji_font_found))"' <<<"$line")"
 done

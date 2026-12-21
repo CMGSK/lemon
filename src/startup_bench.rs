@@ -21,13 +21,21 @@ fn cold_startup_benchmark() {
         .map(|i| format!("https://media.fluxer.app/avatars/{i}/hash.webp?size=64"))
         .collect();
 
-    // Populate 5,000 cache entries before timing startup open + reads.
-    {
+    // Populate 5,000 cache entries, then write each again, before timing
+    // startup open + reads.
+    let (put_5k_ms, rewrite_5k_ms) = {
         let seed = DiskCache::open(dir.path().into(), BUDGET).unwrap();
+        let t_put = Instant::now();
         for key in &keys {
             seed.put(key, &payload).unwrap();
         }
-    }
+        let put_5k_ms = t_put.elapsed().as_secs_f64() * 1e3;
+        let t_rewrite = Instant::now();
+        for key in &keys {
+            seed.put(key, &payload).unwrap();
+        }
+        (put_5k_ms, t_rewrite.elapsed().as_secs_f64() * 1e3)
+    };
 
     // 1. Main-thread startup open latency (5,000 files on disk)
     let t_open = Instant::now();
@@ -62,6 +70,8 @@ fn cold_startup_benchmark() {
         "files": file_count,
         "disk_cache_open_ms": (open_ms * 1000.0).round() / 1000.0,
         "disk_cache_get_5k_ms": (get_5k_ms * 100.0).round() / 100.0,
+        "disk_cache_put_5k_ms": (put_5k_ms * 100.0).round() / 100.0,
+        "disk_cache_rewrite_5k_ms": (rewrite_5k_ms * 100.0).round() / 100.0,
         "fonts_init_ms": (fonts_init_ms * 100.0).round() / 100.0,
         "emoji_font_found": found,
         "emoji_font_find_ms": (emoji_font_ms * 100.0).round() / 100.0,
