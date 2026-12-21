@@ -1,0 +1,96 @@
+# Migration plan
+
+Lemon stays usable after every milestone. Each milestone ends with a commit. Before that commit, these must pass:
+
+```
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo nextest run --workspace --locked
+cargo test --workspace --doc --locked
+```
+
+Each milestone also gets a benchmark comparison in [benchmarks.md](benchmarks.md) and an entry in [changes.md](changes.md).
+
+A risky refactor gets characterization tests before it lands. A bug fix gets a failing regression test before the fix.
+
+## D0: audit and baseline (done)
+
+- [current.md](current.md) records each finding with file and line references.
+- [benchmarks.md](benchmarks.md) holds the baseline numbers.
+- [target.md](target.md) and [ADR 0001](decisions/0001-workspace-layout.md) fix the layout.
+
+## D1: workspace foundation
+
+- Add `[workspace]` to the root `Cargo.toml`, with `members = ["crates/*"]` and `resolver = "3"`.
+- Move every dependency version into `[workspace.dependencies]`. Move lints into `[workspace.lints]`. Profiles stay at the root, where Cargo already applies them to the whole workspace.
+- Add `--workspace` to CI and keep `--locked`. Keep `nix develop` as it is. The flake only defines a dev shell, so nothing there changes.
+- Bench scripts keep working without edits, because the binary is still `lemon` at the root.
+- Acceptance: the same 571 tests pass, and the release binary size and clean build time match D0 within noise.
+
+## D2: protocol models → `fluxer-model`
+
+1. Characterize the wire format first. Add round-trip tests over sanitized JSON fixtures for READY, MESSAGE_CREATE, GUILD_CREATE, channel overwrites and voice states.
+2. Move `api/models.rs` and its sibling wire types (`members`, `profile`, `reaction`, `social`, `embed`, `limits`) into `crates/fluxer-model`. The upload types that read Unix `Metadata` stay in the client.
+3. Change the IDs to `Snowflake(NonZeroU64)`, serialized as decimal strings, and migrate all of roughly 430 call sites in one wave. No string-ID shim survives the milestone.
+4. Turn permissions into `Permissions` bitflags. A malformed permission string becomes a deserialization error. Overwrites become `OverwriteTarget`.
+5. Add proptest: an ID round-trips through its string form, sorting by ID matches sorting by timestamp, and permission bits round-trip.
+
+## D3: runtime and cancellation
+
+1. Write a regression test first. It drops the GPUI task returned by `spawn_request` and asserts that the Tokio future is dropped too. It fails today.
+2. Hold the Tokio side in an `AbortOnDropHandle` (`tokio-util` is already a dependency).
+3. Replace the `MemCache` scan with an O(1) LRU. The entries go in an ordered map keyed by tick, with a key → tick index beside it, so the oldest entry is always the first one. Add a test that checks eviction order and the budget.
+4. Split `runtime.rs` into the executor, the GPUI bridge, and the image client plus its memory cache.
+5. Make the gateway take a `tokio::runtime::Handle` instead of reading `RUNTIME`. That removes the `api → runtime` cycle.
+
+## D4: headless client → `fluxer-client`
+
+1. Move `api/client.rs` and `api/gateway.rs` into `crates/fluxer-client`. Move the gateway benchmark's SQLite and voice parts to the crates that own them.
+2. Make the event and command channels bounded, and coalesce Focus and member subscriptions.
+3. Add a batching consumer in `main_view`. It drains every event that is ready and applies them in one `update`.
+4. Write tests against a local `tokio-tungstenite` server with paused time. They cover hello and heartbeat, missed heartbeat acks, resume with seq, reconnect backoff, fatal and session close codes, malformed dispatches, duplicate events, and backpressure when the consumer stalls.
+
+## D5: application state → `lemon-state`
+
+1. Inventory the state held in `components/` entities: messages, channels, members, presence, voice states and read state.
+2. Pull the gateway-event reducers out of `MainView::apply_live` into GPUI-free state types. Views keep render-only fields.
+3. Write proptests for message reconciliation: ordering, duplicates, edits and deletes in any order, and confirming an optimistic send by nonce.
+4. Measure channel switching and the number of renders per event before and after.
+
+## D6: persistence and assets → `lemon-storage`
+
+1. Move `store.rs`, the migrations and `disk_cache.rs`. `Store` takes and returns settings as `serde_json::Value`, or generically, so storage stops depending on the settings types.
+2. Secure credentials. Write a migration test first: a database with a plaintext token gets its token moved to the keyring and the column cleared, and the user stays signed in. Then add an `oo7` backend with a logged fallback for systems without a Secret Service.
+3. Fix the disk cache accounting so an overwrite subtracts the old file's size. Write the regression test first. Move eviction off the calling thread.
+
+## D7: UI, components, theme
+
+1. `design/` → `lemon-theme`. Break the `settings → components` cycle by moving the sidebar width bounds into settings or theme.
+2. Move the reusable widgets with no app imports into `lemon-components`. Feature views go to `lemon-ui` as vertical slices.
+3. Compare the window bench and the incremental rebuild of a UI file against the baseline.
+
+## D8: media and platform
+
+1. Move `voice/` into `lemon-voice`, minus its six GPUI files, which stay in `lemon-ui`.
+2. Move `video_surface/`, the capture code and the GStreamer pipeline into `lemon-video`. Move the portals, PipeWire and clipboard into `lemon-platform`.
+3. Replace the 10 s real-time wait in `room::tests` with paused time.
+
+## D9: consolidation
+
+- Merge any crate that turned out too thin. Delete leftover shims.
+- Run the full benchmark suite and finish [benchmarks.md](benchmarks.md) and [changes.md](changes.md).
+
+## Progress
+
+| Milestone | Status | Commit |
+| --- | --- | --- |
+| D0 | done | `docs: D0 audit and baselines` |
+| D1 | pending | |
+| D2 | pending | |
+| D3 | pending | |
+| D4 | pending | |
+| D5 | pending | |
+| D6 | pending | |
+| D7 | pending | |
+| D8 | pending | |
+| D9 | pending | |

@@ -1,0 +1,47 @@
+# Target architecture
+
+Lemon becomes a Cargo workspace. The root package stays the `lemon` binary, and it is the composition root. Library crates live under `crates/`. The layout is recorded in [ADR 0001](decisions/0001-workspace-layout.md).
+
+A crate exists only when it earns its place in one of two ways:
+
+- it enforces a boundary that keeps GPUI, I/O or media out of code that must not depend on them, or
+- it measurably cuts rebuild time.
+
+The table below is the plan. Each row is confirmed or merged when its milestone lands, and [migration.md](migration.md) records the outcome.
+
+| Crate | Owns | May depend on | Must not depend on |
+| --- | --- | --- | --- |
+| `fluxer-model` | snowflake IDs, permission bitflags, wire types, serde | serde, jiff, bitflags | tokio, reqwest, std::fs, GPUI |
+| `fluxer-client` | REST client, gateway session, reconnect, bounded event and command queues | `fluxer-model`, tokio, reqwest, tokio-tungstenite | GPUI, SQLite, media |
+| `lemon-storage` | SQLite schema and migrations, settings blob, secure credentials, disk cache | sqlx, oo7 | GPUI, `fluxer-client` |
+| `lemon-state` | application state and the reducers that apply gateway events and REST results | `fluxer-model` | GPUI, tokio, I/O |
+| `lemon-voice` | LiveKit signalling, WebRTC, Opus, denoise, mixing | `fluxer-model`, str0m, ort | GPUI, chat state |
+| `lemon-video` | capture, encode, decode, frame conversion | GStreamer | GPUI, chat state |
+| `lemon-platform` | PipeWire, portals, clipboard, Linux-only glue | ashpd, pipewire, clipboard-rs | state, network |
+| `lemon-theme` | design tokens, theme import | GPUI | state, network |
+| `lemon-components` | reusable widgets with no app knowledge | GPUI, `lemon-theme` | state, network |
+| `lemon-ui` | feature views: chat, channel list, voice, settings | everything above | — |
+| `lemon` (root) | `main`, the Tokio runtime, the GPUI request bridge, asset wiring | everything | — |
+
+Dependencies point down the table. Nothing below `lemon-theme` sees GPUI.
+
+## Changes from the brief, with reasons
+
+- **No `lemon-runtime` crate.** After the cancellation fix the runtime is a `LazyLock<Runtime>` plus one GPUI bridge function. A crate for that adds a boundary and no enforcement. Library crates take a `tokio::runtime::Handle`, or run on whatever runtime the caller is in. The executor and the bridge stay in the binary.
+- **`lemon-assets` folds into `lemon-storage` and the binary.** The disk cache is storage. The image client and `image_lru` are GPUI cache adapters, so they belong with the presentation code. Embedded assets (`assets::AllAssets`) already come from `gpui-kit`.
+- **No `lemon-test-support` yet.** The shared fixtures are sanitized gateway JSON files. They live under `crates/fluxer-client/tests/fixtures/` and are read with `include_str!`. The crate gets added if a second crate needs the same builders.
+
+## Rules that apply to every crate
+
+- Dependencies, profiles and lints are declared once in the root `[workspace.*]` tables. Crates opt in with `workspace = true`.
+- Public APIs stay minimal. Use `pub(crate)` unless another crate needs the item.
+- No traits with a single implementation, no dependency-injection containers, and no `utils` crate.
+- A library crate never reads a global executor. Each crate has headless tests under `tests/`. These run against real SQLite in a tempdir, local HTTP and WebSocket servers, and paused Tokio time.
+- Within `lemon-ui`, feature modules are vertical slices: `chat/`, `channel_list/`, `voice/`, `settings/`. Each owns its view and its view-model glue.
+
+## Data shapes
+
+- **IDs.** IDs are `#[repr(transparent)] struct ChannelId(Snowflake)` over `NonZeroU64`. They are `Copy`, `Ord` by creation time, and serialize as decimal strings on the wire. They do not convert into each other.
+- **Permissions.** `Permissions` is a `bitflags` `u64`. A string that fails to parse is a deserialization error at the boundary, never a silent `0`. Overwrites become `enum OverwriteTarget { Role(RoleId), Member(UserId) }`.
+- **Gateway queues.** Events flow through a bounded channel with a capacity chosen by measurement. The consumer drains everything that is ready and applies it in one `update`, so a burst costs one notify. Commands flow through a bounded channel. Focus and member subscriptions coalesce, so only the latest one counts.
+- **Credentials.** The session token goes to the Secret Service through `oo7`, keyed by instance. SQLite keeps only the instance URL. On the first start after the upgrade, a migration moves an existing plaintext token into the keyring and clears the column. If no Secret Service is reachable, the token stays in SQLite and a warning is logged. That way the user can still sign in.

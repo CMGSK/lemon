@@ -1,0 +1,5 @@
+BENCH {"requests":1000,"total_ms":0.299,"per_req_us":0.299}
+BENCH {"requests":1000,"total_ms":0.280,"per_req_us":0.280}
+BENCH {"requests":1000,"total_ms":0.278,"per_req_us":0.278}
+BENCH {"requests":1000,"total_ms":0.281,"per_req_us":0.281}
+BENCH {"requests":1000,"total_ms":0.294,"per_req_us":0.294}

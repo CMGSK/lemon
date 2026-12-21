@@ -1,0 +1,132 @@
+# Benchmarks
+
+Every figure here is measured. Each milestone that can move a number reruns the matching suites and adds a column, or a row for build figures. Raw runs live under [`benchmarks/`](benchmarks/), one directory per milestone. `bench/compare.sh before.jsonl after.jsonl` prints medians and their deltas.
+
+## Machine and method
+
+- 16 cores, 30 GB RAM, Linux 7.3.9 (CachyOS), ext4. Rust 1.100.1 from the nix dev shell.
+- Runtime suites use the existing `bench/*.sh` scripts in release mode, with 5 runs each. Values are medians.
+- Build timings run in a fresh worktree target directory. Incremental timings append a `const` to one file, or change one function body, then rebuild `--bin lemon`.
+
+## Build
+
+| Metric | D0 |
+| --- | ---: |
+| clean `cargo build --all-targets` (dev), wall | 3m 28s |
+| clean `cargo build --all-targets` (dev), user CPU | 44m 29s |
+| clean `cargo build --release`, wall | 4m 18s |
+| clean `cargo build --release`, user CPU | 21m 24s |
+| release build peak RSS | 5.1 GiB |
+| incremental dev, `const` appended to `api/models.rs` | 3.35 s |
+| incremental dev, `const` appended to `components/chat/timeline.rs` | 3.33 s |
+| incremental dev, function body edited in `api/models.rs` | 8.9 s |
+| release binary, stripped | 96.5 MiB |
+| dev binary | 1.67 GiB |
+| `cargo nextest run` (571 tests) | 11.2 s |
+| `cargo clippy --all-targets` (warm deps) | 1m 08s |
+
+## Runtime suites
+
+Medians of 5 runs on the D0 binary at `5a17566`.
+
+### Gateway, WebRTC, SQLite: `bench/gateway_webrtc.sh`
+
+| Field | D0 |
+| --- | ---: |
+| `ready_10_ms` | 7.696 |
+| `ignored_10k_ms` | 2.824 |
+| `messages_5k_ms` | 3.689 |
+| `e2ee_h264_1k_ms` | 32.172 |
+| `e2ee_av1_1k_ms` | 11.930 |
+| `track_sid_1m_ms` | 2.419 |
+| `sqlite_50_ms` | 1.735 |
+
+### Startup and disk cache: `bench/startup.sh`
+
+| Field | D0 |
+| --- | ---: |
+| `disk_cache_open_ms` (5 000 files) | 0.453 |
+| `disk_cache_get_5k_ms` | 22.96 |
+| `fonts_init_ms` | 0.07 |
+| `emoji_font_find_ms` | 0.04 |
+
+### Markup, timeline, pixel conversion: `bench/markup_video.sh`
+
+| Field | D0 |
+| --- | ---: |
+| `markup_adv_ms` | 0.870 |
+| `timeline_prepend_5k_ms` | 5.711 |
+| `rgb_to_nv12_scaled_30_ms` | 32.217 |
+| `rgb_to_nv12_1440p_30_ms` | 29.194 |
+| `nv12_to_bgra_1440p_30_ms` | 15.727 |
+| `lru_spin_600f_ms` | 0.012 |
+
+The first run of `markup_adv_ms` read 4.9 ms. That run was cold, so the median ignores it.
+
+### Channel list: `bench/channel_list.sh`
+
+| Field | D0 |
+| --- | ---: |
+| `in_channel_30_us` | 0.215 |
+| `render_300ch_ms` | 0.355 |
+| `cross_guild_60_ms` (renders) | 1.549 (0) |
+| `speaking_60_ms` (renders) | 19.962 (60) |
+
+### Emoji text frame: `bench/emoji.sh`
+
+| Field | D0 |
+| --- | ---: |
+| `cold_frame_ms` | 1.46 |
+| `steady_median_ms` | 0.899 |
+| `steady_p95_ms` | 0.944 |
+| `emoji_render_only_us` | 79.2 |
+
+### Audio: `bench/denoise_mixer.sh`, `bench/opus.sh`
+
+| Field | D0 |
+| --- | ---: |
+| `stft_10k_ms` | 17.610 |
+| `mixer_10spk_ms` | 9.240 |
+| `routing_5k_ms` | 22.106 |
+| `dpdf_speech_200_ms` | 176.874 |
+| `enc_wall_ms` (15 speakers) | 42.21 |
+| `dec_wall_ms` (15 speakers) | 71.32 |
+
+### Inline video: `bench/inline_video.sh`
+
+| Field | D0 |
+| --- | ---: |
+| `inline_cpu_ms` (121 frames) | 92.17 |
+| `fullscreen_cpu_ms` (121 frames) | 48.68 |
+| `ui_frame_median_ms` | 0.261 |
+| `timeline_renders_in_60_frames` | 0 |
+
+### Window: `bench/window.sh`
+
+`examples/window_bench` runs under a headless gamescope at 60 Hz for 10 s. The figures are medians of 3 runs.
+
+| Setup | fps | process CPU | main thread CPU | RSS |
+| --- | ---: | ---: | ---: | ---: |
+| image 1080p | 60.0 | 50.8 % | 6.5 % | 183.8 MiB |
+| image 1440p | 60.0 | 93.0 % | 18.3 % | 224.1 MiB |
+| hidden 1080p | 0 | 0.80 % | 0.09 % | 132.5 MiB |
+| hidden 1440p | 0 | 1.31 % | 0.09 % | 139.5 MiB |
+
+In the image runs most of the CPU is on `tokio-rt-worker` threads: 42.7 % of the 50.8 % at 1080p. The cause is not yet investigated.
+
+### Image client memory hits: `runtime::bench`
+
+| Field | D0 |
+| --- | ---: |
+| `per_req_us` (1 000 hits over 50 keys) | 0.281 |
+
+This benchmark never fills the 4 MiB memory budget, so it never measures eviction. D3 adds an eviction-heavy case before it touches the LRU.
+
+## Gaps
+
+These measurements are still missing. Each will be filled in by the milestone that owns the code:
+
+- idle and steady-state RSS of the real app, and task counts (D3, D4)
+- gateway event throughput into the UI, end to end with batching (D4)
+- channel switching and scrolling frame times (D5, D7)
+- `heaptrack` and `perf` are not in the dev shell. Allocation profiling will use `dhat` behind a dev feature when a milestone needs it.
