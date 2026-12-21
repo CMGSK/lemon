@@ -98,9 +98,28 @@ Each finding was checked against the code. The ✔ mark means the preliminary re
 - One test dominates the time. `voice::rtc::room::tests::missing_track_ack_keeps_subscriptions_and_allows_microphone_retry` takes 10.1 s because it waits on real time. It should use paused Tokio time.
 - The `store` and `api::gateway` tests reach into `settings`, `voice` and `design`. That is test-only coupling, and it has to go before those modules can move into their own crates.
 
+## Application state (D5 inventory)
+
+Taken at `c548359`. `MainView::apply_live` (`components/main_view.rs`) hands each gateway event to the entity that owns its state. Before D5 every reducer below was a GPUI entity or lived inside one.
+
+| State | Where | Tests | D5 outcome |
+| --- | --- | ---: | --- |
+| messages: order, identity, pending sends, deletes | `chat/timeline.rs` | timeline unit tests | moved to `lemon_state::MessageLog`. The timeline keeps the rows it draws. |
+| friends, requests, presence | `friends/store.rs` | 0 | moved to `lemon_state::Friends`. The entity keeps the requests, the notice and the toasts. |
+| sends queued per channel | `chat/send_queue.rs` | GPUI scenario test | stays. It owns HTTP requests and their retries. Its nonce comes from `lemon-state`. |
+| guild members and mention search | `member_directory.rs` | 4 | stays for now. It answers with `MentionTarget`, a view type holding `SharedString` and avatar sources, and its tests already run without a window. Moving it means splitting the search from that projection, which belongs with the D7 view split. |
+| voice states per channel | `components/voice_members.rs` | 3 | stays for now, for the same reason: it stores `Author`, a view type. |
+| guild channels and DMs | `channel_list/mod.rs` | 0 | stays. `GuildView` and the DM map are view state mixed with fold, selection and glide state. The D7 split of `channel_list` is where it gets tests. |
+| roles | `guild_roles.rs` | 3 | stays. It is a request plus a pure permission calculation. |
+| reactions | `chat/reactions.rs` | 6 | stays. It is pure already, but carries animation timing (`Instant`), which is view state. |
+| read state | none | — | Lemon tracks no unread or read markers. |
+
+A delete still shifts the rows behind it in the log. 500 deletes in a 5 000 message channel take 4.3 ms ([benchmarks](benchmarks.md)), about 9 µs each, so it stays.
+
+Known and not fixed: when the gateway echo of our own message settles a send before the HTTP answer does, `ChannelView` leaves that row's motion keyed by the send's nonce, so the row skips its settle animation. This predates D5.
 ## Not yet investigated in depth
 
 These are deferred to the milestone that owns them:
 
-- duplicated state, cloning and broad invalidation in `components/` (D5, D7)
+- cloning and broad invalidation in `components/` (D7). D5 removed one duplicate, the id set the timeline kept beside its rows. The rest of `components/` was not audited for it.
 - frame copies and cleanup in `voice/` and `media_player/` (D8)

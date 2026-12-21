@@ -14,7 +14,7 @@ The table below is the plan. Each row is confirmed or merged when its milestone 
 | `fluxer-model` | snowflake IDs, permission bitflags, wire types, serde | serde, jiff, bitflags | tokio, reqwest, std::fs, GPUI |
 | `fluxer-client` | REST client, gateway session, reconnect, a bounded event queue, the wanted state | `fluxer-model`, tokio, reqwest, tokio-tungstenite | GPUI, SQLite, media |
 | `lemon-storage` | SQLite schema and migrations, settings blob, secure credentials, disk cache | sqlx, oo7 | GPUI, `fluxer-client` |
-| `lemon-state` | application state and the reducers that apply gateway events and REST results | `fluxer-model` | GPUI, tokio, I/O |
+| `lemon-state` | application state and the reducers that apply gateway events and REST results: message order and identity, the friends list and presence | `fluxer-model`, jiff | GPUI, tokio, I/O |
 | `lemon-voice` | LiveKit signalling, WebRTC, Opus, denoise, mixing | `fluxer-model`, str0m, ort | GPUI, chat state |
 | `lemon-video` | capture, encode, decode, frame conversion | GStreamer | GPUI, chat state |
 | `lemon-platform` | PipeWire, portals, clipboard, Linux-only glue | ashpd, pipewire, clipboard-rs | state, network |

@@ -173,11 +173,46 @@ The plan had `main_view` apply every ready gateway event in one entity update in
 
 An update costs about 0.13 µs of GPUI overhead, so batching would save about 2.6 ms per 20 000 events, plus whatever the observers do. The two observers in `main_view`, `sync_emote_menu` and the friends observer, recompute one permission flag and notify. Observers in other views were not measured. Frames do not improve either: with events already buffered, both loops run the whole burst without yielding, and GPUI redraws once per frame however many updates notified. The change was not made. D5 measures renders per event in the real views and revisits this if they are expensive.
 
+### Timeline under live traffic: `bench/timeline.sh` (D5)
+
+A timeline holding 5 000 messages takes, in order: 100 history pages, 2 000 live messages trimmed to 5 000, 2 000 edits and 10 000 lookups spread over the held range, 200 sends each overtaken by another message before it confirms, 500 deletes spread over the range, and 100 catch-ups with the newest page. Each field times one step. Medians of 5, release build. Before is `8c0ca6b`, the last commit before D5, with the benchmark copied in. After is `c548359`, with `MessageLog` and the D5 fixes. Each was built in its own target directory. Raw runs: [`benchmarks/d5/`](benchmarks/d5/).
+
+| Field | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `prepend_5k_ms` | 5.211 | 4.879 | −6.4 % |
+| `receive_2k_ms` | 1.971 | 1.775 | −10.0 % |
+| `update_2k_ms` | 4.326 | 1.574 | −63.6 % |
+| `index_of_10k_ms` | 13.427 | 0.639 | −95.2 % |
+| `send_200_ms` | 0.419 | 0.414 | −1.3 % |
+| `remove_500_ms` | 5.185 | 4.277 | −17.5 % |
+| `catch_up_100_ms` | 0.185 | 0.189 | +1.8 % |
+
+Before, a lookup checked the id set and then scanned from the newest message, about 2 500 rows on average over this spread. Now it binary searches the sorted ids, about 13 steps. That explains `index_of`. An edit pays the same lookup, and what remains of `update_2k_ms`, about 0.8 µs an edit, is inferred to be rebuilding the row's markup. A delete still shifts the rows behind it in the `VecDeque`, so the lookup is only part of `remove_500_ms`. `receive_2k_ms` ranged from 1.90 to 2.28 ms before and from 1.73 to 1.84 ms after. The saving is inferred to be the set insert that is gone, since live messages land at the tail either way. Sends, prepends and catch-ups did the same work in both, and moved within their ranges. The first `prepend_5k_ms` run of each was cold (8.3 and 7.2 ms), and the medians ignore it.
+
+### Markup, timeline, pixel conversion after D5
+
+`bench/markup_video.sh`, medians of 5, same two builds. The prepend now feeds its pages newest first, as scrolling back does. Oldest first, the id-ordered log keeps only the first page, so both sides were rerun with the new input. That is why `timeline_prepend_5k_ms` does not compare with the D0 table.
+
+| Field | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `markup_adv_ms` | 0.926 | 0.811 | −12.4 % |
+| `timeline_prepend_5k_ms` | 5.165 | 4.949 | −4.2 % |
+| `rgb_to_nv12_scaled_30_ms` | 31.836 | 32.355 | +1.6 % |
+| `rgb_to_nv12_1440p_30_ms` | 29.090 | 29.360 | +0.9 % |
+| `nv12_to_bgra_1440p_30_ms` | 15.747 | 15.807 | +0.4 % |
+| `lru_spin_600f_ms` | 0.012 | 0.011 | −8.3 % |
+
+D5 did not touch the markup parser, the pixel conversion or the LRU. `markup_adv_ms` ranged from 0.79 to 0.95 ms before and from 0.81 to 0.87 ms after, so that change is noise.
+
+### Renders per event (D5, not measured)
+
+D5 did not change how views invalidate. `ChannelView` still notifies once for each change the log reports, and the friends entity still notifies once per event, or not at all when a presence update changes nothing, as before. Renders per event in the real views therefore move to D7, where the views themselves change.
+
 ## Gaps
 
 These measurements are still missing. Each will be filled in by the milestone that owns the code:
 
-- idle and steady-state RSS of the real app, and task counts (D5, since it needs the app running and D4 stayed headless)
-- gateway event throughput into the real views, end to end (D5, which measures renders per event)
-- channel switching and scrolling frame times (D5, D7)
+- idle and steady-state RSS of the real app, and task counts. This needs a signed-in session against a real server, so it will be taken by hand or by extending `examples/window_bench` (D7)
+- gateway event throughput into the real views, end to end, and renders per event (D7, where the views change; D5 left invalidation as it was)
+- channel switching and scrolling frame times (D7)
 - `heaptrack` and `perf` are not in the dev shell. Allocation profiling will use `dhat` behind a dev feature when a milestone needs it.

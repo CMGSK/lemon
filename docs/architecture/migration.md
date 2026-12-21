@@ -53,10 +53,10 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 
 ## D5: application state → `lemon-state`
 
-1. Inventory the state held in `components/` entities: messages, channels, members, presence, voice states and read state.
-2. Pull the gateway-event reducers out of `MainView::apply_live` into GPUI-free state types. Views keep render-only fields.
-3. Write proptests for message reconciliation: ordering, duplicates, edits and deletes in any order, and confirming an optimistic send by nonce.
-4. Measure channel switching and the number of renders per event before and after.
+1. Inventory the state held in `components/` entities: messages, channels, members, presence, voice states and read state. Done, in [current.md](current.md). Lemon keeps no read state.
+2. Pull the gateway-event reducers out of `MainView::apply_live` into GPUI-free state types. Views keep render-only fields. Done for messages (`MessageLog`) and for friends and presence (`Friends`). The member directory and voice members answer with view types, so they move with the D7 view split. The channel list mixes its data with fold and selection state and has no tests, so it gets both in D7.
+3. Write proptests for message reconciliation: ordering, duplicates, edits and deletes in any order, and confirming an optimistic send by nonce. Done. The proptest found six bugs, each now pinned by a regression test ([changes](changes.md)).
+4. Measure channel switching and the number of renders per event before and after. Partly done. `bench/timeline.sh` measures the timeline under live traffic before and after. D5 did not change invalidation, so renders per event and channel switching frame times move to D7 ([benchmarks](benchmarks.md)).
 
 ## D6: persistence and assets → `lemon-storage`
 
@@ -90,7 +90,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 | D2 | done | `refactor: move wire models into fluxer-model`, `refactor: snowflake ids and permission bitflags` |
 | D3 | done | `fix: cancel superseded requests`, `perf: O(1) eviction in the image memory cache`, `refactor: move the image client out of runtime.rs`, `refactor: the gateway runs on a runtime handle`, `fix: cancel the remaining superseded Tokio reads` |
 | D4 | done | `refactor: move the API and gateway client into crates/fluxer-client`, `refactor: split the gateway into handle, connection, inbound and outbound modules`, `test: characterize the gateway connection against an in-memory server`, `fix: the gateway bounds its events and collapses stale commands`, `test: a sanitized READY snapshot reaches the app and its session resumes` |
-| D5 | pending | |
+| D5 | done | `refactor: message order and send identity move to lemon-state`, `fix: messages keep id order, deletes win and edits never go back`, `bench: the timeline under live traffic, and prepend in scrollback order`, `refactor: the friends list and presence move to lemon-state` |
 | D6 | pending | |
 | D7 | pending | |
 | D8 | pending | |
