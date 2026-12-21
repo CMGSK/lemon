@@ -9,7 +9,6 @@ use crate::components::ClickHandler;
 use crate::components::chat::Author;
 use crate::components::context_menu::UserMenu;
 use crate::components::muted_voice_cue::muted_voice_cue;
-use crate::components::presence::Presence;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, opens_profile_above};
 use crate::design::surface::{
@@ -17,6 +16,7 @@ use crate::design::surface::{
 };
 use crate::design::tokens::{BAR_HEIGHT, Radius, Tokens};
 use crate::voice::VoiceSwitches;
+use lemon_state::Presence;
 
 const CONTROL_ICON_SIZE: f32 = 18.;
 

@@ -97,7 +97,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::components::presence::Presence;
+    use lemon_state::Presence;
 
     fn query(text: &str) -> Option<String> {
         active_query(text, text.len(), &[]).map(|query| query.text)

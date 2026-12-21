@@ -16,12 +16,12 @@ use super::mention_target::MentionTarget;
 use super::picture::{Frame, Picture, Source};
 use super::reactions::Reactions;
 use super::send_queue::Pending;
-use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
 use crate::markup::{Document, Rich, SpanKind};
 use fluxer_client::Media;
 use fluxer_model::{Message, MessageId, MessageKind, ReplyTo, User, UserId};
+use lemon_state::Presence;
 pub use lemon_state::{Change, Delivery, Nonce};
 use lemon_state::{MessageLog, Slot};
 

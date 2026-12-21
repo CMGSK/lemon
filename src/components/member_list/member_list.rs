@@ -4,12 +4,12 @@ use std::ops::Range;
 use gpui_kit::SharedString;
 
 use crate::components::chat::Author;
-use crate::components::presence::Presence;
 use crate::guild_roles::Roles;
 use fluxer_client::Media;
 use fluxer_model::{
     GuildMember, MemberListItem, MemberListOp, MemberListUpdate, MemberRange, RoleId,
 };
+use lemon_state::Presence;
 
 const PAGE: usize = 100;
 const MAX_INDEX: usize = 100_000;

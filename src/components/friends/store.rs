@@ -1,28 +1,21 @@
 //! Who you are friends with, who has asked, and who is online. Filled from
 //! the gateway and the relationships endpoint, and changed through the API.
 
-use std::collections::{HashMap, HashSet};
-
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::*;
 
 use crate::components::loadable::Loadable;
-use crate::components::presence::Presence;
 use crate::runtime::{spawn_mutation, spawn_request};
 use fluxer_client::{Media, Session};
 use fluxer_model::{GuildMember, Relationship, RelationshipKind, User, UserId, UserPresence};
+use lemon_state::{Outcome, Person, Presence};
 
 pub(in crate::components) struct Friends {
     session: Session,
-    relationships: HashMap<UserId, Relationship>,
-    presences: HashMap<UserId, Presence>,
+    list: lemon_state::Friends,
     status: Loadable<()>,
     load: Option<Task<()>>,
     action: Option<Task<()>>,
-    /// People a gateway event changed while a request was out. The request's
-    /// answer is older than the event, so it must not undo it.
-    changed_while_loading: HashSet<UserId>,
-    changed_during_action: HashSet<UserId>,
     notice: Option<Notice>,
 }
 
@@ -36,14 +29,6 @@ pub(in crate::components) struct Notice {
 pub(in crate::components) struct SentByName;
 
 impl EventEmitter<SentByName> for Friends {}
-
-/// One person on the list, as the pane shows them.
-pub(in crate::components) struct Person<'a> {
-    pub user: &'a User,
-    pub name: &'a str,
-    pub kind: RelationshipKind,
-    pub presence: Presence,
-}
 
 /// Lets every user menu reach the list without each being handed it.
 struct Shared(WeakEntity<Friends>);
@@ -65,22 +50,14 @@ enum Told {
     Toast,
 }
 
-enum Outcome {
-    Changed(Relationship),
-    Removed(UserId),
-}
-
 impl Friends {
     pub fn new(session: Session) -> Self {
         Self {
             session,
-            relationships: HashMap::new(),
-            presences: HashMap::new(),
+            list: lemon_state::Friends::default(),
             status: Loadable::Loading,
             load: None,
             action: None,
-            changed_while_loading: HashSet::new(),
-            changed_during_action: HashSet::new(),
             notice: None,
         }
     }
@@ -100,6 +77,7 @@ impl Friends {
             return;
         }
         self.status = Loadable::Loading;
+        self.list.start_load();
         let session = self.session.clone();
         self.load = Some(spawn_request(
             window,
@@ -107,17 +85,16 @@ impl Friends {
             async move { session.relationships().await },
             |this, result, _, cx| {
                 this.load = None;
-                let changed = std::mem::take(&mut this.changed_while_loading);
-                this.status = result
-                    .map(|relationships| {
-                        this.relationships.retain(|id, _| changed.contains(id));
-                        for relationship in relationships {
-                            if !changed.contains(&relationship.id) {
-                                this.upsert(relationship);
-                            }
-                        }
-                    })
-                    .into();
+                this.status = match result {
+                    Ok(relationships) => {
+                        this.list.finish_load(Some(relationships));
+                        Loadable::Loaded(())
+                    }
+                    Err(error) => {
+                        this.list.finish_load(None);
+                        Loadable::Failed(error.to_string().into())
+                    }
+                };
                 cx.notify();
             },
         ));
@@ -132,47 +109,34 @@ impl Friends {
         cx: &mut Context<Self>,
     ) {
         self.load = None;
-        self.changed_while_loading.clear();
-        let mut users: HashMap<_, _> = users.into_iter().map(|user| (user.id, user)).collect();
-        let mut old = std::mem::take(&mut self.relationships);
-        for mut relationship in relationships {
-            if relationship.user.is_none() {
-                relationship.user = users
-                    .remove(&relationship.id)
-                    .or_else(|| old.remove(&relationship.id).and_then(|entry| entry.user));
-            }
-            self.upsert(relationship);
-        }
+        self.list.replace(relationships, users);
         self.status = Loadable::Loaded(());
         cx.notify();
     }
 
     pub fn relationship_changed(&mut self, relationship: Relationship, cx: &mut Context<Self>) {
-        self.record_change(&relationship.id);
-        self.upsert(relationship);
+        self.list.changed(relationship);
         cx.notify();
     }
 
     pub fn relationship_removed(&mut self, user: UserId, cx: &mut Context<Self>) {
-        self.record_change(&user);
-        self.relationships.remove(&user);
+        self.list.removed(user);
         cx.notify();
     }
 
     pub fn replace_presences(&mut self, presences: Vec<UserPresence>, cx: &mut Context<Self>) {
-        self.presences.clear();
-        self.update_presences(
-            presences.iter().filter_map(UserPresence::reported_status),
-            cx,
-        );
+        self.list
+            .replace_presences(presences.iter().filter_map(UserPresence::reported_status));
         cx.notify();
     }
 
     pub fn presences_changed(&mut self, presences: &[UserPresence], cx: &mut Context<Self>) {
-        self.update_presences(
-            presences.iter().filter_map(UserPresence::reported_status),
-            cx,
-        );
+        if self
+            .list
+            .update_presences(presences.iter().filter_map(UserPresence::reported_status))
+        {
+            cx.notify();
+        }
     }
 
     pub fn member_presences<'a>(
@@ -180,12 +144,14 @@ impl Friends {
         members: impl IntoIterator<Item = &'a GuildMember>,
         cx: &mut Context<Self>,
     ) {
-        self.update_presences(
-            members.into_iter().filter_map(|member| {
+        if self
+            .list
+            .update_presences(members.into_iter().filter_map(|member| {
                 Some((member.user.id, member.presence.as_ref()?.status.as_deref()?))
-            }),
-            cx,
-        );
+            }))
+        {
+            cx.notify();
+        }
     }
 
     pub fn media(&self) -> &Media {
@@ -208,17 +174,11 @@ impl Friends {
 
     /// The presence Fluxer has made visible to this session.
     pub fn presence(&self, user: &UserId) -> Option<Presence> {
-        self.presences.get(user).copied().or_else(|| {
-            self.relationships
-                .contains_key(user)
-                .then_some(Presence::Offline)
-        })
+        self.list.presence(user)
     }
 
     pub fn kind(&self, user: &UserId) -> Option<RelationshipKind> {
-        self.relationships
-            .get(user)
-            .map(|relationship| relationship.kind)
+        self.list.kind(user)
     }
 
     /// Whether a request is out, during which no other may start.
@@ -228,24 +188,7 @@ impl Friends {
 
     /// Everyone on the list whose user is known.
     pub fn people(&self) -> impl Iterator<Item = Person<'_>> {
-        self.relationships.values().filter_map(|relationship| {
-            let user = relationship.user.as_ref()?;
-            let name = relationship
-                .nickname
-                .as_deref()
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| user.display_name());
-            Some(Person {
-                user,
-                name,
-                kind: relationship.kind,
-                presence: self
-                    .presences
-                    .get(&user.id)
-                    .copied()
-                    .unwrap_or(Presence::Offline),
-            })
-        })
+        self.list.people()
     }
 
     /// Asks `user` to be friends, or accepts if they asked first. Told in a
@@ -292,54 +235,13 @@ impl Friends {
         cx.notify();
     }
 
-    fn record_change(&mut self, user: &UserId) {
-        if self.load.is_some() {
-            self.changed_while_loading.insert(*user);
-        }
-        if self.action.is_some() {
-            self.changed_during_action.insert(*user);
-        }
-    }
-
-    /// Keeps the user a newer entry lacks from the one it replaces.
-    fn upsert(&mut self, mut relationship: Relationship) {
-        if relationship.user.is_none() {
-            relationship.user = self
-                .relationships
-                .remove(&relationship.id)
-                .and_then(|entry| entry.user);
-        }
-        self.relationships.insert(relationship.id, relationship);
-    }
-
-    fn update_presences<'a>(
-        &mut self,
-        statuses: impl IntoIterator<Item = (UserId, &'a str)>,
-        cx: &mut Context<Self>,
-    ) {
-        let mut changed = false;
-        for (user, status) in statuses {
-            let presence = Presence::from_status(Some(status));
-            changed |= if presence == Presence::Offline {
-                self.presences.remove(&user).is_some()
-            } else if self.presences.get(&user) != Some(&presence) {
-                self.presences.insert(user, presence);
-                true
-            } else {
-                false
-            };
-        }
-        if changed {
-            cx.notify();
-        }
-    }
-
     fn run(&mut self, action: Action, told: Told, window: &Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
         let by_name = matches!(action, Action::ByName(..));
         self.notice = None;
+        self.list.start_action();
         let session = self.session.clone();
         self.action = Some(spawn_mutation(
             window,
@@ -365,13 +267,9 @@ impl Friends {
             },
             move |this, result, window, cx| {
                 this.action = None;
-                let changed = std::mem::take(&mut this.changed_during_action);
-                let notice = match result {
+                let notice = match &result {
                     Ok(Outcome::Changed(relationship)) => {
                         let friends = relationship.kind == RelationshipKind::Friend;
-                        if !changed.contains(&relationship.id) {
-                            this.relationship_changed(relationship, cx);
-                        }
                         if by_name {
                             cx.emit(SentByName);
                         }
@@ -384,17 +282,13 @@ impl Friends {
                             },
                         })
                     }
-                    Ok(Outcome::Removed(user)) => {
-                        if !changed.contains(&user) {
-                            this.relationship_removed(user, cx);
-                        }
-                        None
-                    }
+                    Ok(Outcome::Removed(_)) => None,
                     Err(error) => Some(Notice {
                         failed: true,
                         text: error.to_string().into(),
                     }),
                 };
+                this.list.finish_action(result.ok());
                 match (told, notice) {
                     (Told::Toast, Some(notice)) => {
                         let note = if notice.failed {

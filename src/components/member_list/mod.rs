@@ -11,7 +11,6 @@ use gpui_kit::*;
 use self::member_list::{MemberList, MemberRow, Row, viewport_ranges};
 use crate::components::context_menu::UserMenu;
 use crate::components::emoji_text::EmojiText;
-use crate::components::presence::Presence;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{
     ProfileHandler, ProfileRequested, emit_from, opens_profile,
@@ -24,6 +23,7 @@ use crate::guild_roles::GuildRoles;
 use crate::remembered::Remembered;
 use fluxer_client::Session;
 use fluxer_model::{ChannelId, GuildId, MemberListUpdate, MemberRange, UserId};
+use lemon_state::Presence;
 
 /// Every row in the uniform list, section labels included.
 const ROW_HEIGHT: f32 = 44.;

@@ -29,7 +29,6 @@ use crate::components::member_list::{MemberListView, MemberRangesChanged};
 use crate::components::modal_overlay::OverlayCloseRequested;
 use crate::components::page_cover::{PageCover, PageCovered};
 use crate::components::pane_header::{PaneHeader, tool_button};
-use crate::components::presence::Presence;
 use crate::components::profile_card::ProfileCard;
 use crate::components::profile_trigger::{Gesture, ProfileRequested};
 use crate::components::server_emotes::GuildEmotes;
@@ -62,6 +61,7 @@ use fluxer_model::{
     AccountLimits, ChannelId, ChannelKind, GuildId, GuildRole, Permissions, ReactionEmoji,
     RelationshipKind, UserId,
 };
+use lemon_state::Presence;
 
 /// How many chats and guilds left behind are kept, to come back to as they
 /// were left.

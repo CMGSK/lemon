@@ -1,13 +1,13 @@
 use gpui_kit::SharedString;
 use gpui_kit::component::input::InlineToken;
 
-use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 #[cfg(test)]
 use fluxer_client::Media;
 #[cfg(test)]
 use fluxer_model::GuildMember;
 use fluxer_model::{GuildRole, RoleId, UserId};
+use lemon_state::Presence;
 
 /// Someone a message can mention from the composer.
 #[derive(Clone, PartialEq, Eq)]

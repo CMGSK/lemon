@@ -1,8 +1,8 @@
 use gpui_kit::*;
 
-use crate::components::presence::Presence;
 use crate::components::user_avatar::{AvatarSource, UserAvatar};
 use crate::design::tokens::Tokens;
+use lemon_state::Presence;
 
 /// An avatar with a dot at its bottom right for the person's presence.
 #[derive(IntoElement)]

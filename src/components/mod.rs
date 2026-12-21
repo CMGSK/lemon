@@ -29,7 +29,6 @@ mod muted_voice_cue;
 mod page_cover;
 mod pane_header;
 pub(crate) mod perf_hud;
-pub(crate) mod presence;
 mod presence_avatar;
 mod profile_card;
 mod profile_trigger;

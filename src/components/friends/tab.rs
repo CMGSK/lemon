@@ -1,9 +1,9 @@
 //! The friends pane's tabs, and which people each one lists.
 
-use crate::components::presence::Presence;
 use fluxer_model::RelationshipKind;
+use lemon_state::Presence;
 
-use super::store::Person;
+use lemon_state::Person;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {

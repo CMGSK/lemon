@@ -12,7 +12,6 @@ use jiff::Timestamp;
 use crate::components::chat::Author;
 use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
-use crate::components::presence::Presence;
 use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_card::date_label;
 use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
@@ -21,6 +20,7 @@ use crate::markup::inline;
 use crate::prefetch;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, Profile};
+use lemon_state::Presence;
 
 pub(super) const WIDTH: Pixels = px(300.);
 const BANNER_HEIGHT: f32 = 108.;

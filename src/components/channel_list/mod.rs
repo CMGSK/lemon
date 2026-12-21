@@ -21,7 +21,6 @@ use gpui_kit::*;
 use crate::components::friends::Friends;
 use crate::components::guild_rail::GuildSelected;
 use crate::components::loadable::Loadable;
-use crate::components::presence::Presence;
 use crate::components::presence_avatar::PresenceAvatar;
 use crate::components::profile_trigger::{ProfileHandler, ProfileRequested, emit_from};
 use crate::components::smooth_scroll::SmoothScroll;
@@ -42,6 +41,7 @@ use fluxer_model::{
 use fold::Fold;
 use guild_header::GuildHeader;
 use home::HomeSidebar;
+use lemon_state::Presence;
 use voice_member_row::{LiveVoiceMemberRow, VoiceMemberRow};
 
 pub struct ChannelList {

@@ -15,7 +15,6 @@ use crate::components::emoji_text::EmojiText;
 use crate::components::loadable::Loadable;
 use crate::components::main_view::MainView;
 use crate::components::modal_overlay::{OverlayCloseRequested, close_on_escape};
-use crate::components::presence::Presence;
 use crate::components::presence_avatar::presence_dot;
 use crate::components::profile_trigger::ProfileRequested;
 use crate::components::smooth_scroll::SmoothScroll;
@@ -27,6 +26,7 @@ use crate::markup::inline;
 use crate::prefetch;
 use fluxer_client::Media;
 use fluxer_model::{GuildId, GuildRole, Profile, ProfileMember};
+use lemon_state::Presence;
 
 // Fluxer's `PROFILE_POPOUT_GEOMETRY`.
 const WIDTH: f32 = 300.;

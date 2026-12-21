@@ -3,12 +3,12 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::{Context, EventEmitter};
 
 use crate::components::chat::mention_target::MentionTarget;
-use crate::components::presence::Presence;
 use fluxer_client::Media;
 use fluxer_model::{
     ChunkPresence, GuildId, GuildMember, MemberListUpdate, RoleId, UserId, VoiceState,
     attach_presences,
 };
+use lemon_state::Presence;
 
 const SCORE_EXACT_PREFIX: u8 = 10;
 const SCORE_CONTAINS: u8 = 5;
