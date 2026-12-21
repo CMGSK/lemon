@@ -27,7 +27,7 @@ impl GuildEmotes {
     }
 
     pub(super) fn reload(&mut self, session: Session, window: &Window, cx: &mut Context<Self>) {
-        let id = self.id.clone();
+        let id = self.id;
         self.live = false;
         self.error = None;
         self.load = Some(spawn_request(

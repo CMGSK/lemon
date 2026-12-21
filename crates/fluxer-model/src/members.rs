@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::{ChannelId, GuildId, User, UserId};
+use crate::permissions::Permissions;
+use crate::{ChannelId, GuildId, RoleId, User, UserId};
 
 /// Inclusive row indices, including group headers.
 pub type MemberRange = [usize; 2];
@@ -34,11 +35,11 @@ impl MemberListUpdate {
     }
 
     pub fn is_member_list_update(&self, guild: &GuildId, channel: &ChannelId) -> bool {
-        &self.guild_id == guild
-            && self
-                .channel_id
-                .as_ref()
-                .map_or_else(|| self.list_id == channel.as_str(), |id| id == channel)
+        self.guild_id == *guild
+            && self.channel_id.map_or_else(
+                || self.list_id.parse().ok() == Some(*channel),
+                |id| id == *channel,
+            )
     }
 }
 
@@ -71,7 +72,7 @@ pub struct GuildMember {
     pub user: User,
     pub nick: Option<String>,
     #[serde(default)]
-    pub roles: Vec<String>,
+    pub roles: Vec<RoleId>,
     pub presence: Option<MemberPresence>,
 }
 
@@ -134,18 +135,12 @@ impl MembersChunk {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct GuildRole {
-    pub id: String,
+    pub id: RoleId,
     pub name: String,
     pub color: u32,
     pub position: i32,
     #[serde(default)]
     pub mentionable: bool,
-    #[serde(default)]
-    pub permissions: String,
-}
-
-impl GuildRole {
-    pub fn permission_bits(&self) -> u64 {
-        self.permissions.parse().unwrap_or(0)
-    }
+    #[serde(default, deserialize_with = "crate::lenient::unreadable_as_default")]
+    pub permissions: Permissions,
 }

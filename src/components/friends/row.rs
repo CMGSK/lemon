@@ -83,7 +83,7 @@ impl FriendRow {
 
 impl RenderOnce for FriendRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = SharedString::from(format!("friend-{}", self.author.id.as_str()));
+        let id = SharedString::from(format!("friend-{}", self.author.id));
         let fade = HoverFade::new(ElementId::Name(id.clone()), window, cx);
         let t = Tokens::get(cx);
         let status = self.status();

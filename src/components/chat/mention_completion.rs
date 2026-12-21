@@ -6,7 +6,8 @@ use gpui_kit::{Context, Subscription, Task};
 use super::mention_query::{MAX_MEMBERS, Query, suggestions};
 use super::mention_target::MentionTarget;
 use crate::api::MemberSearch;
-use crate::guild_roles::{ChannelPermissions, MENTION_EVERYONE};
+use crate::api::Permissions;
+use crate::guild_roles::ChannelPermissions;
 use crate::member_directory::GuildDirectoryUpdated;
 
 /// Typing pauses this long before the server is asked in the background, so a
@@ -39,7 +40,7 @@ pub struct MentionCompletion {
 
 impl MentionCompletion {
     pub fn new(ctx: MentionContext, cx: &mut Context<Self>) -> Self {
-        let guild_for_dir = ctx.permissions.guild.clone();
+        let guild_for_dir = ctx.permissions.guild;
         let subscriptions = [
             cx.observe(&ctx.permissions.roles, |this, _, cx| {
                 if this.query.is_some() {
@@ -187,7 +188,7 @@ impl MentionCompletion {
 
         let next = match &self.query {
             Some(query) => {
-                let can_mention_everyone = self.permissions.can(MENTION_EVERYONE, cx);
+                let can_mention_everyone = self.permissions.can(Permissions::MENTION_EVERYONE, cx);
                 let guild = &self.permissions.guild;
                 let dir = self.permissions.directory.read(cx);
                 let roles_data = self.permissions.roles.read(cx).roles();

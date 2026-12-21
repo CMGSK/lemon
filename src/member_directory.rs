@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::{Context, EventEmitter};
 
 use crate::api::{
-    ChunkPresence, GuildId, GuildMember, Media, MemberListUpdate, UserId, VoiceState,
+    ChunkPresence, GuildId, GuildMember, Media, MemberListUpdate, RoleId, UserId, VoiceState,
     attach_presences,
 };
 use crate::components::chat::mention_target::MentionTarget;
@@ -37,7 +37,7 @@ struct CachedMember {
     username: Box<str>,
     avatar_hash: Option<Box<str>>,
     presence: Presence,
-    roles: Vec<String>,
+    roles: Vec<RoleId>,
     /// Display name first, so its normalized form doubles as the sort key.
     forms: Box<[SearchForm]>,
 }
@@ -111,7 +111,7 @@ impl MemberDirectory {
         cx: &mut Context<Self>,
     ) {
         attach_presences(&mut members, presences);
-        let entry = self.guilds.entry(guild_id.clone()).or_default();
+        let entry = self.guilds.entry(*guild_id).or_default();
         let mut changed = false;
         if owner_id.is_some() && entry.owner_id != owner_id {
             entry.owner_id = owner_id;
@@ -126,19 +126,19 @@ impl MemberDirectory {
             }
         }
         if changed {
-            cx.emit(GuildDirectoryUpdated(guild_id.clone()));
+            cx.emit(GuildDirectoryUpdated(*guild_id));
         }
     }
 
     /// Ingests members from a `GUILD_MEMBER_LIST_UPDATE` sync payload.
     pub fn ingest_member_list(&mut self, update: &MemberListUpdate, cx: &mut Context<Self>) {
-        let entry = self.guilds.entry(update.guild_id.clone()).or_default();
+        let entry = self.guilds.entry(update.guild_id).or_default();
         let mut changed = false;
         for member in update.members() {
             changed |= upsert_member(entry, member, false);
         }
         if changed {
-            cx.emit(GuildDirectoryUpdated(update.guild_id.clone()));
+            cx.emit(GuildDirectoryUpdated(update.guild_id));
         }
     }
 
@@ -152,13 +152,13 @@ impl MemberDirectory {
         if members.is_empty() {
             return;
         }
-        let entry = self.guilds.entry(guild_id.clone()).or_default();
+        let entry = self.guilds.entry(*guild_id).or_default();
         let mut changed = false;
         for member in members {
             changed |= upsert_member(entry, member, false);
         }
         if changed {
-            cx.emit(GuildDirectoryUpdated(guild_id.clone()));
+            cx.emit(GuildDirectoryUpdated(*guild_id));
         }
     }
 
@@ -167,9 +167,9 @@ impl MemberDirectory {
         let (Some(guild_id), Some(member)) = (&state.guild_id, &state.member) else {
             return;
         };
-        let entry = self.guilds.entry(guild_id.clone()).or_default();
+        let entry = self.guilds.entry(*guild_id).or_default();
         if upsert_member(entry, member, true) {
-            cx.emit(GuildDirectoryUpdated(guild_id.clone()));
+            cx.emit(GuildDirectoryUpdated(*guild_id));
         }
     }
 
@@ -179,7 +179,7 @@ impl MemberDirectory {
             .and_then(|guild| guild.owner_id.as_ref())
     }
 
-    pub fn member_roles(&self, guild_id: &GuildId, user_id: &UserId) -> Option<&[String]> {
+    pub fn member_roles(&self, guild_id: &GuildId, user_id: &UserId) -> Option<&[RoleId]> {
         self.guilds
             .get(guild_id)
             .and_then(|guild| guild.members.get(user_id))
@@ -318,7 +318,7 @@ impl CachedMember {
 
     fn to_target(&self, id: &UserId, media: &Media) -> MentionTarget {
         MentionTarget::User {
-            id: id.clone(),
+            id: *id,
             name: self.display_name().to_owned().into(),
             username: self.username.to_string().into(),
             avatar: self
@@ -412,7 +412,7 @@ fn upsert_member(
         roles: member.roles.clone(),
         forms: build_search_forms(nick, global_name, username),
     };
-    guild.members.insert(member.user.id.clone(), cached);
+    guild.members.insert(member.user.id, cached);
     true
 }
 
@@ -510,12 +510,12 @@ mod tests {
                 .unwrap()
         }
         let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
-        let guild = GuildId::new("g1");
+        let guild = GuildId::new(1);
         let mut user = member("1", "test", None, None);
         let start = anonymous_kib();
-        let entry = dir.guilds.entry(guild.clone()).or_default();
+        let entry = dir.guilds.entry(guild).or_default();
         for i in 0..50_000 {
-            user.user.id = UserId::new(format!("{}", 100_000_000_000_000_000u64 + i));
+            user.user.id = UserId::new(100_000_000_000_000_000 + i);
             user.user.username = format!("member{i}");
             user.user.global_name = (i % 2 == 0).then(|| format!("Member {i}"));
             user.user.avatar = (i % 3 != 0).then(|| format!("{i:032x}"));
@@ -534,8 +534,8 @@ mod tests {
     #[test]
     fn fuzzy_search_finds_subsequence_and_ranks_like_fluxer() {
         let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
-        let guild = GuildId::new("g1");
-        let entry = dir.guilds.entry(guild.clone()).or_default();
+        let guild = GuildId::new(1);
+        let entry = dir.guilds.entry(guild).or_default();
         for m in [
             member("1", "Jerry", Some("Jerry"), Some("mandarina zurrandosela")),
             member("2", "mario", None, None),
@@ -554,8 +554,8 @@ mod tests {
     #[test]
     fn suggestions_keep_the_best_matches_and_follow_member_edits() {
         let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
-        let guild = GuildId::new("g1");
-        let entry = dir.guilds.entry(guild.clone()).or_default();
+        let guild = GuildId::new(1);
+        let entry = dir.guilds.entry(guild).or_default();
         let mut alice = member("1", "ali", Some("Alice"), Some("Zebra"));
         alice.user.avatar = Some("a_123".into());
         for m in [
@@ -590,20 +590,20 @@ mod tests {
     #[test]
     fn matches_diacritics_and_extra_speakers_without_duplicates() {
         let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
-        let guild = GuildId::new("g1");
-        let entry = dir.guilds.entry(guild.clone()).or_default();
+        let guild = GuildId::new(1);
+        let entry = dir.guilds.entry(guild).or_default();
         upsert_member(entry, &member("1", "jose", Some("José"), None), false);
 
         let extra = [
             MentionTarget::User {
-                id: UserId::new("1"),
+                id: UserId::new(1),
                 name: "José".into(),
                 username: "jose".into(),
                 avatar: None,
                 presence: Presence::Offline,
             },
             MentionTarget::User {
-                id: UserId::new("2"),
+                id: UserId::new(2),
                 name: "joselito".into(),
                 username: "joselito".into(),
                 avatar: None,

@@ -1,0 +1,5 @@
+[
+  {"id": "1453600000000000001", "name": "@everyone", "color": 0, "position": 0, "mentionable": false, "permissions": "104324673"},
+  {"id": "1453700000000000003", "name": "mods", "color": 3447003, "position": 2, "mentionable": true, "permissions": "8"},
+  {"id": "1453700000000000004", "name": "odd", "color": 0, "position": 1, "mentionable": false, "permissions": "-1"}
+]

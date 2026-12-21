@@ -1,7 +1,7 @@
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::User;
+use crate::{RoleId, User};
 
 /// The member shows no banner in this guild, not even their own.
 const BANNER_UNSET: u32 = 1 << 1;
@@ -30,7 +30,7 @@ struct ProfileDetails {
 pub struct ProfileMember {
     pub nick: Option<String>,
     #[serde(default)]
-    pub roles: Vec<String>,
+    pub roles: Vec<RoleId>,
     pub joined_at: Timestamp,
     profile_flags: Option<u32>,
 }

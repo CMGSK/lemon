@@ -3,7 +3,9 @@ use std::ops::Range;
 
 use gpui_kit::SharedString;
 
-use crate::api::{GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate, MemberRange};
+use crate::api::{
+    GuildMember, Media, MemberListItem, MemberListOp, MemberListUpdate, MemberRange, RoleId,
+};
 use crate::components::chat::Author;
 use crate::components::presence::Presence;
 use crate::guild_roles::Roles;
@@ -27,7 +29,7 @@ pub struct MemberRow {
     /// Named as the guild knows them.
     pub user: Author,
     pub element_id: SharedString,
-    pub roles: Vec<String>,
+    pub roles: Vec<RoleId>,
     /// Precomputed highest non-zero role color (0xRRGGBB), refreshed when
     /// `GuildRoles` loads or changes so rendering doesn't re-scan `roles`.
     pub color: Option<u32>,
@@ -126,7 +128,7 @@ impl MemberList {
 
 impl MemberRow {
     fn new(member: GuildMember, media: &Media, roles: &Roles) -> Self {
-        let element_id: SharedString = member.user.id.as_str().to_owned().into();
+        let element_id: SharedString = member.user.id.to_string().into();
         let name: SharedString = member.display_name().to_owned().into();
         let avatar = media.avatar(&member.user).map(Into::into);
         let presence = Presence::of(&member);
@@ -145,17 +147,12 @@ impl MemberRow {
     }
 }
 
-fn highest_role_color(member_roles: &[String], roles: &Roles) -> Option<u32> {
+fn highest_role_color(member_roles: &[RoleId], roles: &Roles) -> Option<u32> {
     member_roles
         .iter()
-        .filter_map(|id| roles.get(id))
+        .filter_map(|&id| roles.get(id))
         .filter(|role| role.color != 0)
-        .max_by(|a, b| {
-            a.position
-                .cmp(&b.position)
-                .then_with(|| b.id.len().cmp(&a.id.len()))
-                .then_with(|| b.id.cmp(&a.id))
-        })
+        .max_by(|a, b| a.position.cmp(&b.position).then_with(|| b.id.cmp(&a.id)))
         .map(|role| role.color)
 }
 

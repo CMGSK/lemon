@@ -242,7 +242,7 @@ mod tests {
                     output: DeviceSettings::default(),
                     noise_suppression: crate::voice::NoiseSuppression::Strong,
                     users: [(
-                        "u2".to_owned(),
+                        crate::api::UserId::new(2),
                         crate::voice::UserAudio {
                             volume: 140,
                             muted: false,
@@ -262,9 +262,9 @@ mod tests {
                 },
                 last_chat: Some(LastChat {
                     instance: "https://chat.example".into(),
-                    user_id: "u1".into(),
-                    guild_id: "g1".into(),
-                    channel_id: "c1".into(),
+                    user_id: crate::api::UserId::new(1),
+                    guild_id: crate::api::GuildId::new(1),
+                    channel_id: crate::api::ChannelId::new(1),
                 }),
                 recent_emoji: vec!["🍋".into(), "👍".into()],
                 emoji_skin_tone: 3,

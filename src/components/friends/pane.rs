@@ -192,9 +192,9 @@ impl FriendsPane {
         let rows: Vec<_> = people
             .into_iter()
             .map(|person| {
-                let user = person.user.id.clone();
+                let user = person.user.id;
                 let (accept, remove) = (self.friends.clone(), self.friends.clone());
-                let accepted = user.clone();
+                let accepted = user;
                 FriendRow::new(
                     Author::new(person.user, &media),
                     person.kind,

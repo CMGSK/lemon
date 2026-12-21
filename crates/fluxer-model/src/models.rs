@@ -4,37 +4,8 @@ use serde::{Deserialize, Deserializer};
 
 use crate::GuildMember;
 use crate::embed::Embed;
-
-/// The start of 2015, which ids count milliseconds from.
-const FLUXER_EPOCH: i64 = 1_420_070_400_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
-#[serde(transparent)]
-pub struct GuildId(String);
-
-impl GuildId {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
-#[serde(transparent)]
-pub struct ChannelId(String);
-
-impl ChannelId {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+use crate::id::{ChannelId, GuildId, MessageId, UserId};
+use crate::permissions::{PermissionOverwrite, Permissions};
 
 /// Names a screen share: the guild and channel it is in, and the voice
 /// connection sharing it.
@@ -43,43 +14,9 @@ pub struct StreamKey(String);
 
 impl StreamKey {
     pub fn new(guild: &GuildId, channel: &ChannelId, connection_id: &str) -> Self {
-        Self(format!(
-            "{}:{}:{connection_id}",
-            guild.as_str(),
-            channel.as_str()
-        ))
+        Self(format!("{guild}:{channel}:{connection_id}"))
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
-#[serde(transparent)]
-pub struct UserId(String);
-
-impl UserId {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// When the account was made, which its id starts with.
-    pub fn created_at(&self) -> Option<jiff::Timestamp> {
-        let id: i64 = self.0.parse().ok()?;
-        jiff::Timestamp::from_millisecond((id >> 22) + FLUXER_EPOCH).ok()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
-#[serde(transparent)]
-pub struct MessageId(String);
-
-impl MessageId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -124,35 +61,8 @@ pub struct Guild {
     pub banner: Option<String>,
     #[serde(default)]
     pub owner_id: Option<UserId>,
-    #[serde(default)]
-    pub permissions: Option<String>,
-}
-
-/// Parses a Fluxer decimal permission bitfield string (e.g. `"131072"`).
-pub fn parse_permissions(raw: Option<&str>) -> Option<u64> {
-    raw.and_then(|value| value.parse().ok())
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PermissionOverwrite {
-    pub id: String,
-    /// `0` = role overwrite, `1` = member overwrite.
-    #[serde(rename = "type")]
-    pub kind: u8,
-    #[serde(default)]
-    pub allow: Option<String>,
-    #[serde(default)]
-    pub deny: Option<String>,
-}
-
-impl PermissionOverwrite {
-    pub fn allow_bits(&self) -> u64 {
-        parse_permissions(self.allow.as_deref()).unwrap_or(0)
-    }
-
-    pub fn deny_bits(&self) -> u64 {
-        parse_permissions(self.deny.as_deref()).unwrap_or(0)
-    }
+    #[serde(default, deserialize_with = "crate::lenient::unreadable_as_default")]
+    pub permissions: Option<Permissions>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -197,7 +107,7 @@ pub struct Channel {
     /// The mic bitrate of a voice channel, unset on older ones.
     #[serde(default)]
     pub bitrate: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::lenient::list")]
     pub permission_overwrites: Vec<PermissionOverwrite>,
     #[serde(default)]
     pub recipients: Vec<User>,
@@ -311,7 +221,7 @@ pub struct Message {
     pub timestamp: jiff::Timestamp,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
-    #[serde(default, deserialize_with = "crate::embed::lenient_embeds")]
+    #[serde(default, deserialize_with = "crate::lenient::list")]
     pub embeds: Vec<Embed>,
     /// The users the content's `<@id>` tags notify.
     #[serde(default)]
@@ -328,7 +238,7 @@ pub struct Message {
     /// pending send.
     #[serde(default)]
     pub nonce: Option<String>,
-    #[serde(default, deserialize_with = "crate::embed::or_default")]
+    #[serde(default, deserialize_with = "crate::lenient::or_default")]
     pub reactions: Vec<crate::Reaction>,
     /// The message a reply answers.
     #[serde(default)]
@@ -455,6 +365,31 @@ mod tests {
     }
 
     #[test]
+    fn odd_permission_fields_read_as_none_without_losing_the_rest() {
+        let guild = |permissions| -> Guild {
+            serde_json::from_value(json!({"id": "1", "name": "g", "permissions": permissions}))
+                .unwrap()
+        };
+        assert_eq!(
+            guild(json!("8")).permissions,
+            Some(Permissions::ADMINISTRATOR)
+        );
+        assert_eq!(guild(json!(null)).permissions, None);
+        assert_eq!(guild(json!("lots")).permissions, None);
+
+        let channel: Channel = serde_json::from_value(json!({
+            "id": "2", "type": 0,
+            "permission_overwrites": [
+                {"id": "1", "type": 0, "deny": "8"},
+                {"id": "3", "type": 9, "deny": "8"},
+                {"id": "4", "type": 1, "deny": "lots"},
+            ],
+        }))
+        .unwrap();
+        assert_eq!(channel.permission_overwrites.len(), 1);
+    }
+
+    #[test]
     fn groups_channels_under_categories_in_position_order() {
         let tree = tree(json!([
             {"id": "10", "type": 4, "name": "Voice", "position": 2},
@@ -521,7 +456,10 @@ mod tests {
             "id": "100", "channel_id": "5", "type": 0, "content": "hi",
             "author": {"id": "2", "username": "aria"}, "timestamp": "2026-08-31T09:13:00Z",
         })));
-        assert_eq!(loaded.message_reference.unwrap().message_id.as_str(), "100");
+        assert_eq!(
+            loaded.message_reference.unwrap().message_id,
+            MessageId::new(100)
+        );
         assert!(
             matches!(loaded.referenced_message, Some(Some(message)) if message.content == "hi")
         );
@@ -560,7 +498,7 @@ mod tests {
             "member": {"user": {"id": "3", "username": "ame"}, "roles": []},
         }))
         .expect("voice state");
-        assert_eq!(joined.channel_id.as_ref().map(ChannelId::as_str), Some("2"));
+        assert_eq!(joined.channel_id, Some(ChannelId::new(2)));
         assert_eq!(joined.connection_id.as_deref(), Some("c1"));
         assert!(joined.self_mute && !joined.guild_mute && !joined.self_deaf);
         assert_eq!(joined.member.expect("member").user.username, "ame");

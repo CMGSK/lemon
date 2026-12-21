@@ -1,0 +1,39 @@
+{
+  "id": "1453912345678901250",
+  "channel_id": "1453900000000000020",
+  "type": 19,
+  "author": {
+    "id": "1453800000000000007",
+    "username": "ari",
+    "global_name": "Ari",
+    "avatar": null,
+    "avatar_color": 15844367,
+    "traits": []
+  },
+  "webhook_id": null,
+  "content": "same, <@1453800000000000008> look <#1453900000000000021> <@&1453700000000000003>",
+  "timestamp": "2026-12-01T18:04:05.123000+00:00",
+  "edited_timestamp": null,
+  "attachments": [
+    {
+      "id": "1453912345678901251",
+      "filename": "cat.png",
+      "size": 48213,
+      "content_type": "image/png",
+      "url": "https://media.example.test/attachments/1/cat.png",
+      "proxy_url": "https://media.example.test/attachments/1/cat.png",
+      "width": 640,
+      "height": 480
+    }
+  ],
+  "embeds": [{"type": "rich", "title": "kept"}, {"type": "rich", "title": 7}],
+  "mentions": [{"id": "1453800000000000008", "username": "bo", "global_name": null}],
+  "mention_roles": ["1453700000000000003"],
+  "mention_everyone": false,
+  "nonce": "1453912345678901249",
+  "reactions": null,
+  "message_reference": {"message_id": "1453912345678901240", "channel_id": "1453900000000000020"},
+  "referenced_message": null,
+  "pinned": false,
+  "flags": 0
+}

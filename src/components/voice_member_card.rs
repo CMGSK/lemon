@@ -292,8 +292,7 @@ impl RenderOnce for VoiceMemberCard {
             streaming: _,
         } = self.member;
         let locally_muted = !CurrentUser::is_me(&author.id, cx)
-            && AppSettings::try_get(cx)
-                .is_some_and(|s| s.audio.user_audio(author.id.as_str()).muted);
+            && AppSettings::try_get(cx).is_some_and(|s| s.audio.user_audio(author.id).muted);
         let status_icon = |icon: IconName| Icon::new(icon).size_3p5().text_color(t.danger);
         let label = div()
             .absolute()

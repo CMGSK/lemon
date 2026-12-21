@@ -9,9 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    AccountLimits, Authenticated, CREATE_EXPRESSIONS, ChannelId, ChannelKind, Gateway,
-    GatewayEvent, GuildId, GuildRole, MANAGE_EXPRESSIONS, MessageEvent, ReactionEmoji,
-    RelationshipKind, Session, UserId,
+    AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
+    GuildRole, MessageEvent, Permissions, ReactionEmoji, RelationshipKind, Session, UserId,
 };
 use crate::components::channel_list::{
     ChannelList, ChannelSelected, CloseDmRequested, EmojiSettingsRequested, FriendsSelected,
@@ -205,22 +204,15 @@ impl MainView {
     ) -> Self {
         emoji::set_cdn(auth.session.static_cdn(), cx);
         let me = Author::new(&auth.user, auth.session.media());
-        cx.set_global(CurrentUser(me.id.clone()));
+        cx.set_global(CurrentUser(me.id));
         cx.set_global(ActiveMainView(cx.weak_entity()));
         let mut lookahead = Lookahead::new(auth.session.clone());
         let last_chat = AppSettings::get(cx)
             .last_chat
             .as_ref()
-            .filter(|last| {
-                last.instance == auth.session.instance() && last.user_id == me.id.as_str()
-            })
-            .map(|last| {
-                (
-                    GuildId::new(&last.guild_id),
-                    ChannelId::new(&last.channel_id),
-                )
-            });
-        let preferred_guild = last_chat.as_ref().map(|(guild, _)| guild.clone());
+            .filter(|last| last.instance == auth.session.instance() && last.user_id == me.id)
+            .map(|last| (last.guild_id, last.channel_id));
+        let preferred_guild = last_chat.as_ref().map(|(guild, _)| *guild);
         // Warm the last opened server's channels and messages in parallel with
         // the guild list so reopening lands straight in the chat.
         if let Some((guild, channel)) = &last_chat {
@@ -234,7 +226,7 @@ impl MainView {
         let channels =
             cx.new(|cx| ChannelList::new(voice.clone(), auth.session.media().clone(), cx));
         let dock = cx.new(|cx| Dock::new(me.clone(), cx));
-        let sends = cx.new(|_| SendQueue::new(auth.session.clone(), me.id.clone()));
+        let sends = cx.new(|_| SendQueue::new(auth.session.clone(), me.id));
         let friends = cx.new(|_| Friends::new(auth.session.clone()));
         Friends::share(&friends, cx);
         let subscriptions = [
@@ -278,10 +270,10 @@ impl MainView {
                 },
             ),
             cx.subscribe(&servers, |this, _, pointing: &Pointing<GuildId>, cx| {
-                this.point(Aim::Guild(pointing.at.clone()), pointing.entered, cx)
+                this.point(Aim::Guild(pointing.at), pointing.entered, cx)
             }),
             cx.subscribe(&channels, |this, _, pointing: &Pointing<ChannelId>, cx| {
-                this.point(Aim::Channel(pointing.at.clone()), pointing.entered, cx)
+                this.point(Aim::Channel(pointing.at), pointing.entered, cx)
             }),
             cx.subscribe_in(
                 &channels,
@@ -405,7 +397,7 @@ impl MainView {
 
     fn select_guild(&mut self, guild: &GuildSelected, window: &mut Window, cx: &mut Context<Self>) {
         self.opening_dm = None;
-        self.gateway.focus_guild(guild.id.clone());
+        self.gateway.focus_guild(guild.id);
         self.limits.know_guild_features(&guild.id, &guild.features);
         self.set_pane(None, cx);
         self.hide_members(cx);
@@ -419,7 +411,7 @@ impl MainView {
             None => {
                 let seeded = self.ready_roles.remove(&guild.id);
                 cx.new(|cx| {
-                    let mut roles = GuildRoles::new(self.session.clone(), guild.id.clone());
+                    let mut roles = GuildRoles::new(self.session.clone(), guild.id);
                     if let Some(seeded) = seeded {
                         roles.seed(seeded, cx);
                     }
@@ -443,7 +435,7 @@ impl MainView {
         self.guild = Some(guild.clone());
         self.sync_emote_menu(cx);
         self.emotes =
-            Some(cx.new(|cx| GuildEmotes::new(guild.id.clone(), self.session.clone(), window, cx)));
+            Some(cx.new(|cx| GuildEmotes::new(guild.id, self.session.clone(), window, cx)));
         let restore = self.last_channels.get(&guild.id).cloned();
         let (tree, stale) = self.lookahead.tree(&guild.id);
         self.channels.update(cx, |channels, cx| {
@@ -504,7 +496,7 @@ impl MainView {
         {
             return None;
         }
-        let user = user.clone();
+        let user = *user;
         Some(Box::new(move |_, window, cx| {
             view.update(cx, |this, cx| this.open_dm(&user, window, cx))
                 .ok();
@@ -533,7 +525,7 @@ impl MainView {
         {
             return;
         }
-        let (session, recipient) = (self.session.clone(), user.clone());
+        let (session, recipient) = (self.session.clone(), *user);
         let task = spawn_request(
             window,
             cx,
@@ -554,7 +546,7 @@ impl MainView {
                 window.push_notification(Notification::error(failure), cx);
             },
         );
-        self.opening_dm = Some((user.clone(), task));
+        self.opening_dm = Some((*user, task));
     }
 
     /// Fetches what the pointer settles on, so opening it finds it in.
@@ -579,7 +571,7 @@ impl MainView {
                     None => {
                         let seeded = self.ready_roles.remove(&guild);
                         let roles = cx.new(|cx| {
-                            let mut roles = GuildRoles::new(self.session.clone(), guild.clone());
+                            let mut roles = GuildRoles::new(self.session.clone(), guild);
                             if let Some(seeded) = seeded {
                                 roles.seed(seeded, cx);
                             }
@@ -609,7 +601,7 @@ impl MainView {
         let now_voice = matches!(pane, Some(Pane::Voice));
         let now_chat = matches!(pane, Some(Pane::Chat(_)));
         if let Some(Pane::Chat(chat)) = std::mem::replace(&mut self.pane, pane) {
-            let id = chat.view.read(cx).channel_id().clone();
+            let id = *chat.view.read(cx).channel_id();
             self.chats.keep(id, chat);
             // Preserve the existing draft capacity even when dropping idle chats.
             self.chats
@@ -677,15 +669,15 @@ impl MainView {
             .zip(self.roles.clone())
             .map(|(guild, roles)| MentionContext {
                 permissions: ChannelPermissions {
-                    guild: guild.id.clone(),
-                    me: self.me.id.clone(),
-                    owner_id: guild.owner_id.clone(),
+                    guild: guild.id,
+                    me: self.me.id,
+                    owner_id: guild.owner_id,
                     guild_permissions: guild.permissions,
                     overwrites: channel.overwrites.clone(),
                     roles,
                     directory: self.directory.clone(),
                 },
-                search: self.gateway.member_search(guild.id.clone()),
+                search: self.gateway.member_search(guild.id),
             });
         let view = cx.new(|cx| {
             let mut view = ChannelView::new(sends, me, channel, limits, newest, window, cx);
@@ -714,7 +706,7 @@ impl MainView {
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
         self.opening_dm = None;
         if channel.kind == ChannelKind::DirectMessage {
-            self.enter_home(Some(channel.id.clone()), cx);
+            self.enter_home(Some(channel.id), cx);
         }
         if channel.kind != ChannelKind::Voice {
             let shown = self
@@ -725,13 +717,12 @@ impl MainView {
                 self.set_pane(Some(Pane::Chat(chat)), cx);
             }
             if let Some(guild) = &self.guild {
-                self.last_channels
-                    .insert(guild.id.clone(), channel.id.clone());
+                self.last_channels.insert(guild.id, channel.id);
                 let current = LastChat {
                     instance: self.session.instance().to_owned(),
-                    user_id: self.me.id.as_str().to_owned(),
-                    guild_id: guild.id.as_str().to_owned(),
-                    channel_id: channel.id.as_str().to_owned(),
+                    user_id: self.me.id,
+                    guild_id: guild.id,
+                    channel_id: channel.id,
                 };
                 if AppSettings::get(cx).last_chat.as_ref() != Some(&current) {
                     AppSettings::update(cx, |settings| settings.last_chat = Some(current));
@@ -744,7 +735,7 @@ impl MainView {
             return;
         }
         let channel = LobbyChannel {
-            id: channel.id.clone(),
+            id: channel.id,
             name: channel.name.clone(),
             bitrate: channel.bitrate,
         };
@@ -760,14 +751,13 @@ impl MainView {
             .as_ref()
             .is_some_and(|call| call.call.read(cx).channel_id() == &channel.id);
         if !joined {
-            let Some(guild) = self.guild.as_ref().map(|guild| guild.id.clone()) else {
+            let Some(guild) = self.guild.as_ref().map(|guild| guild.id) else {
                 return;
             };
             let (gateway, session) = (&self.gateway, self.session.clone());
             let LobbyChannel { id, name, bitrate } = channel;
             let limits = self.limits.for_call(&guild, bitrate);
-            let call =
-                cx.new(|cx| VoiceCall::new(gateway, session, guild.clone(), id, name, limits, cx));
+            let call = cx.new(|cx| VoiceCall::new(gateway, session, guild, id, name, limits, cx));
             let voice = self.voice.clone();
             let view = cx.new(|cx| VoiceView::new(call.clone(), voice.clone(), window, cx));
             let pip = cx.new(|cx| StreamPip::new(call.clone(), voice, cx));
@@ -799,7 +789,7 @@ impl MainView {
         let Some(call_channel) = self
             .call
             .as_ref()
-            .map(|call| call.call.read(cx).channel_id().clone())
+            .map(|call| *call.call.read(cx).channel_id())
         else {
             return;
         };
@@ -823,7 +813,7 @@ impl MainView {
             .map(|call| {
                 let voice = call.call.read(cx);
                 LobbyChannel {
-                    id: voice.channel_id().clone(),
+                    id: *voice.channel_id(),
                     name: voice.name().clone(),
                     bitrate: call.channel_bitrate,
                 }
@@ -850,14 +840,12 @@ impl MainView {
         let Some(call) = &mut self.call else {
             return;
         };
-        call.call
-            .update(cx, |call, cx| call.moved(channel.clone(), cx));
+        call.call.update(cx, |call, cx| call.moved(channel, cx));
         if self.guild.is_some() && matches!(self.pane, Some(Pane::Voice)) {
-            self.channels.update(cx, |channels, cx| {
-                channels.set_selected(Some(channel.clone()), cx)
-            });
+            self.channels
+                .update(cx, |channels, cx| channels.set_selected(Some(channel), cx));
         }
-        let (session, guild) = (self.session.clone(), call.guild.clone());
+        let (session, guild) = (self.session.clone(), call.guild);
         call._moved = Some(cx.spawn(async move |this, cx| {
             let loaded = crate::runtime::RUNTIME
                 .spawn(async move { session.channels(&guild).await })
@@ -975,7 +963,7 @@ impl MainView {
                     });
                 }
                 self.sends.update(cx, |sends, _| sends.apply_live(&event));
-                let channel = event.channel_id().clone();
+                let channel = *event.channel_id();
                 self.lookahead.channel_changed(&channel);
                 let chat = self
                     .shown_chat()
@@ -1020,8 +1008,7 @@ impl MainView {
             GatewayEvent::MembersChunk(chunk) => {
                 let guild_id = chunk
                     .guild_id
-                    .clone()
-                    .or_else(|| self.guild.as_ref().map(|guild| guild.id.clone()));
+                    .or_else(|| self.guild.as_ref().map(|guild| guild.id));
                 if let Some(guild_id) = guild_id {
                     let members = chunk.into_members();
                     self.friends
@@ -1049,10 +1036,7 @@ impl MainView {
                 {
                     emotes.update(cx, |emotes, cx| emotes.replace_live(emojis, cx));
                 }
-                let owner_id = guild
-                    .properties
-                    .as_ref()
-                    .and_then(|props| props.owner_id.clone());
+                let owner_id = guild.properties.as_ref().and_then(|props| props.owner_id);
                 self.directory.update(cx, |dir, cx| {
                     dir.ingest_guild_snapshot(
                         &guild.id,
@@ -1072,7 +1056,7 @@ impl MainView {
                         kept.roles
                             .update(cx, |roles, cx| roles.seed(guild.roles, cx));
                     } else {
-                        self.ready_roles.insert(guild.id.clone(), guild.roles);
+                        self.ready_roles.insert(guild.id, guild.roles);
                     }
                 }
                 self.voice.update(cx, |voice, cx| {
@@ -1121,14 +1105,14 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> GuildMembers {
         let session = self.session.clone();
-        let view = cx.new(|cx| MemberListView::new(session, guild.clone(), roles, cx));
+        let view = cx.new(|cx| MemberListView::new(session, *guild, roles, cx));
         let ranges = cx.subscribe(&view, |this, _, event: &MemberRangesChanged, cx| {
             if this.members_open
                 && let Some(chat) = this.shown_chat()
                 && chat.read(cx).channel_id() == &event.0
             {
                 this.gateway
-                    .subscribe_members(Some((event.0.clone(), event.1.clone())));
+                    .subscribe_members(Some((event.0, event.1.clone())));
             }
         });
         let profile = cx.subscribe_in(&view, window, Self::open_profile);
@@ -1140,7 +1124,7 @@ impl MainView {
 
     fn show_members(&self, cx: &mut Context<Self>) {
         if let (Some(chat), Some(members)) = (self.shown_chat(), &self.members) {
-            let id = chat.read(cx).channel_id().clone();
+            let id = *chat.read(cx).channel_id();
             members
                 .view
                 .update(cx, |members, cx| members.show_channel(id, cx));
@@ -1238,7 +1222,7 @@ impl MainView {
                 icon: guild.icon.clone(),
             });
         let media = self.session.media().clone();
-        let (chat, message) = (chat.downgrade(), request.message.clone());
+        let (chat, message) = (chat.downgrade(), request.message);
         let on_pick = Box::new(
             move |emoji: ReactionEmoji, window: &mut Window, cx: &mut App| {
                 chat.update(cx, |chat, cx| match &message {
@@ -1263,7 +1247,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if let Gesture::Pointed { entered } = request.gesture {
-            return self.point(Aim::Profile(request.user.id.clone()), entered, cx);
+            return self.point(Aim::Profile(request.user.id), entered, cx);
         }
         if let Some((user_id, beside, at)) = self.suppressed_profile.take()
             && user_id == request.user.id
@@ -1275,7 +1259,7 @@ impl MainView {
         let guild = self
             .guild
             .as_ref()
-            .map(|guild| guild.id.clone())
+            .map(|guild| guild.id)
             .zip(self.roles.clone());
         let profile = self
             .lookahead
@@ -1291,7 +1275,7 @@ impl MainView {
             let request = request.clone();
             ProfileCard::new(request, profile, media, guild, focus, cx).presence(presence)
         }) {
-            self.active_profile = Some((card, request.user.id.clone(), request.beside));
+            self.active_profile = Some((card, request.user.id, request.beside));
         }
     }
 
@@ -1314,10 +1298,10 @@ impl MainView {
                 )
             },
         );
-        let admin = owner == Some(&self.me.id) || permissions & (1 << 3) != 0;
+        let admin = owner == Some(&self.me.id) || permissions.contains(Permissions::ADMINISTRATOR);
         (
-            admin || permissions & CREATE_EXPRESSIONS != 0,
-            admin || permissions & MANAGE_EXPRESSIONS != 0,
+            admin || permissions.contains(Permissions::CREATE_EXPRESSIONS),
+            admin || permissions.contains(Permissions::MANAGE_EXPRESSIONS),
         )
     }
 
@@ -1341,7 +1325,7 @@ impl MainView {
             icon: guild.icon.clone(),
         };
         let limits = self.limits.emoji(&guild.id);
-        let (session, me) = (self.session.clone(), self.me.id.clone());
+        let (session, me) = (self.session.clone(), self.me.id);
         let access = Access { create, manage };
         let emoji = cx.new(|cx| EmojiPage::new(emotes, session, me, access, limits, window, cx));
         if self
@@ -1360,7 +1344,7 @@ impl MainView {
         let profile = self.guild.as_ref().map(|guild| ProfileSource {
             pending: self.lookahead.profile(Some(&guild.id), &user.id),
             media: self.session.media().clone(),
-            guild: guild.id.clone(),
+            guild: guild.id,
             presence: self
                 .members
                 .as_ref()

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::*;
 
-use crate::api::{Guild, GuildId, Media, Session, UserId, parse_permissions};
+use crate::api::{Guild, GuildId, Media, Permissions, Session, UserId};
 use crate::components::loadable::Loadable;
 use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::hue;
@@ -31,7 +31,7 @@ pub struct GuildSelected {
     pub icon: Option<SharedString>,
     pub banner: Option<SharedString>,
     pub owner_id: Option<UserId>,
-    pub permissions: Option<u64>,
+    pub permissions: Option<Permissions>,
 }
 
 impl EventEmitter<GuildSelected> for GuildRail {}
@@ -88,7 +88,7 @@ impl GuildRail {
     }
 
     fn select(&mut self, guild: GuildSelected, cx: &mut Context<Self>) {
-        let open = Open::Guild(guild.id.clone());
+        let open = Open::Guild(guild.id);
         if self.open.as_ref() == Some(&open) {
             return;
         }
@@ -116,13 +116,13 @@ impl GuildRail {
 impl GuildSelected {
     fn new(guild: &Guild, media: &Media) -> Self {
         Self {
-            id: guild.id.clone(),
+            id: guild.id,
             features: guild.features.clone().into(),
             name: guild.name.clone().into(),
             icon: media.guild_icon(guild).map(Into::into),
             banner: media.guild_banner(guild).map(Into::into),
-            owner_id: guild.owner_id.clone(),
-            permissions: parse_permissions(guild.permissions.as_deref()),
+            owner_id: guild.owner_id,
+            permissions: guild.permissions,
         }
     }
 }
@@ -148,20 +148,20 @@ impl Render for GuildRail {
                 .enumerate()
                 .map(|(index, guild)| {
                     let selection = guild.clone();
-                    let id = guild.id.clone();
-                    let hue = hue::of(guild.id.as_str());
+                    let id = guild.id;
+                    let hue = hue::of(&guild.id.to_string());
                     let face = Face::Guild {
                         icon: guild.icon.clone(),
                         hue,
                     };
                     GuildButton::new(("guild", index), guild.name.clone(), face)
-                        .selected(self.open == Some(Open::Guild(guild.id.clone())))
+                        .selected(self.open == Some(Open::Guild(guild.id)))
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)),
                         )
                         .on_hover(cx.listener(move |_, entered: &bool, _, cx| {
                             cx.emit(Pointing {
-                                at: id.clone(),
+                                at: id,
                                 entered: *entered,
                             })
                         }))
@@ -229,11 +229,11 @@ mod tests {
     use super::{GuildSelected, pick_initial_guild};
     use crate::api::GuildId;
 
-    fn guild(id: &str) -> GuildSelected {
+    fn guild(id: u64) -> GuildSelected {
         GuildSelected {
             id: GuildId::new(id),
             features: Arc::default(),
-            name: id.to_owned().into(),
+            name: format!("g{id}").into(),
             icon: None,
             banner: None,
             owner_id: None,
@@ -243,19 +243,19 @@ mod tests {
 
     #[test]
     fn restores_preferred_guild_or_falls_back_to_first() {
-        let guilds = vec![guild("g1"), guild("g2"), guild("g3")];
+        let guilds = vec![guild(1), guild(2), guild(3)];
         assert_eq!(
-            pick_initial_guild(&guilds, Some(&GuildId::new("g2"))).map(|g| g.id.as_str()),
-            Some("g2")
+            pick_initial_guild(&guilds, Some(&GuildId::new(2))).map(|g| g.id),
+            Some(GuildId::new(2))
         );
         assert_eq!(
-            pick_initial_guild(&guilds, Some(&GuildId::new("missing"))).map(|g| g.id.as_str()),
-            Some("g1")
+            pick_initial_guild(&guilds, Some(&GuildId::new(99))).map(|g| g.id),
+            Some(GuildId::new(1))
         );
         assert_eq!(
-            pick_initial_guild(&guilds, None).map(|g| g.id.as_str()),
-            Some("g1")
+            pick_initial_guild(&guilds, None).map(|g| g.id),
+            Some(GuildId::new(1))
         );
-        assert!(pick_initial_guild(&[], Some(&GuildId::new("g1"))).is_none());
+        assert!(pick_initial_guild(&[], Some(&GuildId::new(1))).is_none());
     }
 }

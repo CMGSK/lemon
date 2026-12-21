@@ -36,8 +36,7 @@ impl Lookahead {
 
     pub fn newest(&mut self, channel: &ChannelId) -> NewestPage {
         let session = &self.session;
-        self.pages
-            .get(channel.clone(), || newest_page(session, channel))
+        self.pages.get(*channel, || newest_page(session, channel))
     }
 
     /// A message in `channel` was sent, edited or deleted, so the page
@@ -52,8 +51,8 @@ impl Lookahead {
         guild: &GuildId,
     ) -> (Pending<Arc<ChannelTree>>, Option<Arc<ChannelTree>>) {
         let session = self.session.clone();
-        let id = guild.clone();
-        let tree = self.trees.get(guild.clone(), move || {
+        let id = *guild;
+        let tree = self.trees.get(*guild, move || {
             prefetch::request(async move { session.channels(&id).await.map(Arc::new) })
         });
         let stale = tree.peek().is_none().then(|| self.trees.last(guild));
@@ -62,8 +61,8 @@ impl Lookahead {
 
     pub fn profile(&mut self, guild: Option<&GuildId>, user: &UserId) -> Pending<Arc<Profile>> {
         let session = self.session.clone();
-        let (guild, user) = (guild.cloned(), user.clone());
-        self.profiles.get((guild.clone(), user.clone()), move || {
+        let (guild, user) = (guild.cloned(), *user);
+        self.profiles.get((guild, user), move || {
             prefetch::request(
                 async move { session.profile(guild.as_ref(), &user).await.map(Arc::new) },
             )

@@ -183,7 +183,7 @@ mod tests {
     impl Render for Narrow {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let me = Author {
-                id: UserId::new("1"),
+                id: UserId::new(1),
                 name: "Someone with a long name".into(),
                 avatar: None,
             };

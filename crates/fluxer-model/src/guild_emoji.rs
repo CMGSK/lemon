@@ -2,9 +2,6 @@ use serde::Deserialize;
 
 use crate::{GuildId, ReactionEmoji, User};
 
-pub const CREATE_EXPRESSIONS: u64 = 1 << 43;
-pub const MANAGE_EXPRESSIONS: u64 = 1 << 30;
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct GuildEmoji {
     pub id: String,

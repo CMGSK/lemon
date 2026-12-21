@@ -30,11 +30,11 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 
 ## D2: protocol models → `fluxer-model`
 
-1. Characterize the wire format first. Add round-trip tests over sanitized JSON fixtures for READY, MESSAGE_CREATE, GUILD_CREATE, channel overwrites and voice states.
-2. Move `api/models.rs` and its sibling wire types (`members`, `profile`, `reaction`, `social`, `embed`, `limits`) into `crates/fluxer-model`. The upload types that read Unix `Metadata` stay in the client.
-3. Change the IDs to `Snowflake(NonZeroU64)`, serialized as decimal strings, and migrate all of roughly 430 call sites in one wave. No string-ID shim survives the milestone.
-4. Turn permissions into `Permissions` bitflags. A malformed permission string becomes a deserialization error. Overwrites become `OverwriteTarget`.
-5. Add proptest: an ID round-trips through its string form, sorting by ID matches sorting by timestamp, and permission bits round-trip.
+1. Characterize the wire format first. Add round-trip tests over sanitized JSON fixtures for READY, MESSAGE_CREATE, GUILD_CREATE, channel overwrites and voice states. Done for messages, guilds, roles, channel overwrites and voice states in `crates/fluxer-model/tests/wire.rs`. READY stays in the gateway, so its fixture moves with `fluxer-client` in D4.
+2. Move `api/models.rs` and its sibling wire types (`members`, `profile`, `reaction`, `social`, `embed`, `limits`) into `crates/fluxer-model`. The upload types that read Unix `Metadata` stay in the client. Done.
+3. Change the IDs to `Copy` `u64` newtypes, serialized as decimal strings, and migrate all call sites in one wave. No string-ID shim survives the milestone. Done; see [decision 0002](decisions/0002-snowflake-ids-and-permissions.md) for `u64` over `NonZeroU64`.
+4. Turn permissions into `Permissions` bitflags. Overwrites become `OverwriteTarget`. Done. Parsing `Permissions` is strict, but `Guild` and `GuildRole` fields read an odd value as empty, as before, so one field cannot drop a guild list.
+5. Add proptest: an ID round-trips through its string form, sorting by ID matches sorting by timestamp, and permission bits round-trip. Done in `id.rs` and `permissions.rs`.
 
 ## D3: runtime and cancellation
 
@@ -87,7 +87,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 | --- | --- | --- |
 | D0 | done | `docs: D0 audit and baselines` |
 | D1 | done | `build: D1 workspace foundation` |
-| D2 | pending | |
+| D2 | done | `refactor: move wire models into fluxer-model`, `refactor: snowflake ids and permission bitflags` |
 | D3 | pending | |
 | D4 | pending | |
 | D5 | pending | |

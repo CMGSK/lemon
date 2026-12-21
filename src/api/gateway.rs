@@ -224,7 +224,7 @@ impl MemberSearch {
         let nonce = format!("m{}", COUNTER.fetch_add(1, Ordering::Relaxed));
         self.commands
             .unbounded_send(Command::RequestMembers {
-                guild: self.guild.clone(),
+                guild: self.guild,
                 query: query.to_owned(),
                 nonce: nonce.clone(),
             })
@@ -781,16 +781,13 @@ impl Connection {
             member_list_subscription(guild, self.members.as_ref(), self.sent_members.as_ref()),
         )
         .await?;
-        self.sent_members = self
-            .members
-            .as_ref()
-            .map(|(channel, _)| (guild.clone(), channel.clone()));
+        self.sent_members = self.members.as_ref().map(|(channel, _)| (*guild, *channel));
         Ok(())
     }
 }
 
 fn focus(guild: &GuildId) -> Value {
-    json!({"op": 14, "d": {"subscriptions": {guild.as_str(): {"active": true}}}})
+    json!({"op": 14, "d": {"subscriptions": {(guild.to_string()): {"active": true}}}})
 }
 
 fn member_list_subscription(
@@ -800,15 +797,16 @@ fn member_list_subscription(
 ) -> Value {
     let mut subscriptions = json!({});
     if let Some((channel, ranges)) = members {
-        subscriptions[guild.as_str()]["member_list_channels"][channel.as_str()] = json!(ranges);
+        subscriptions[guild.to_string()]["member_list_channels"][channel.to_string()] =
+            json!(ranges);
     }
     // Fluxer merges this map. An empty range explicitly clears the old channel.
     if let Some((previous_guild, previous_channel)) = previous
         && (previous_guild != guild
             || members.is_none_or(|(channel, _)| channel != previous_channel))
     {
-        subscriptions[previous_guild.as_str()]["member_list_channels"][previous_channel.as_str()] =
-            json!([]);
+        subscriptions[previous_guild.to_string()]["member_list_channels"]
+            [previous_channel.to_string()] = json!([]);
     }
     json!({"op": 14, "d": {"subscriptions": subscriptions}})
 }
@@ -827,12 +825,12 @@ fn follow_move(voice: &mut Option<Voice>, state: &VoiceState) -> Option<Option<C
             Some(None)
         }
         Some(channel) if *channel != current.join.channel => {
-            current.join.channel = channel.clone();
+            current.join.channel = *channel;
             // Streams of the old channel are gone.
             current.join.flags.watching = None;
             // The server answers the move with a new connection.
             current.connection_id = None;
-            Some(Some(channel.clone()))
+            Some(Some(*channel))
         }
         Some(_) => None,
     }
@@ -840,7 +838,7 @@ fn follow_move(voice: &mut Option<Voice>, state: &VoiceState) -> Option<Option<C
 
 fn request_members(guild: &GuildId, query: &str, nonce: &str) -> Value {
     json!({"op": 8, "d": {
-        "guild_id": guild.as_str(), "query": query, "limit": MEMBER_SEARCH_LIMIT,
+        "guild_id": guild, "query": query, "limit": MEMBER_SEARCH_LIMIT,
         "presences": true, "nonce": nonce,
     }})
 }
@@ -858,8 +856,8 @@ fn voice_state(voice: &Voice) -> Value {
         .as_ref()
         .map(|connection_id| StreamKey::new(guild, channel, connection_id));
     json!({"op": 4, "d": {
-        "guild_id": guild.as_str(),
-        "channel_id": channel.as_str(),
+        "guild_id": guild,
+        "channel_id": channel,
         "connection_id": voice.connection_id,
         "self_mute": flags.self_mute,
         "self_deaf": flags.self_deaf,
@@ -872,10 +870,7 @@ fn voice_state(voice: &Voice) -> Value {
 /// Before the server assigns a connection id, a null guild and channel end
 /// every voice connection of this session, and lemon opens only one.
 fn leave(voice: &Voice) -> Value {
-    let guild = voice
-        .connection_id
-        .as_ref()
-        .map(|_| voice.join.guild.as_str());
+    let guild = voice.connection_id.as_ref().map(|_| voice.join.guild);
     json!({"op": 4, "d": {
         "guild_id": guild,
         "channel_id": null,
@@ -955,10 +950,7 @@ mod tests {
         let channels = ready.private_channels.unwrap();
         assert_eq!(channels[0].kind, super::super::ChannelKind::DirectMessage);
         assert_eq!(channels[0].recipients[0].id, relationships[0].id);
-        assert_eq!(
-            channels[0].last_message_id.as_ref().unwrap().as_str(),
-            "101"
-        );
+        assert_eq!(channels[0].last_message_id, Some(MessageId::new(101)));
     }
 
     #[test]
@@ -976,9 +968,11 @@ mod tests {
             .presences
             .iter()
             .filter_map(UserPresence::reported_status)
-            .map(|(user, status)| (user.as_str(), status))
             .collect();
-        assert_eq!(statuses, [("10", "online"), ("11", "offline")]);
+        assert_eq!(
+            statuses,
+            [(UserId::new(10), "online"), (UserId::new(11), "offline")]
+        );
     }
 
     #[test]
@@ -987,13 +981,13 @@ mod tests {
         let channel = |id| serde_json::from_value::<ChannelId>(json!(id)).unwrap();
         let second = (channel("3"), vec![[0, 99]]);
         assert_eq!(
-            member_list_subscription(&guild, Some(&second), Some(&(guild.clone(), channel("2")))),
+            member_list_subscription(&guild, Some(&second), Some(&(guild, channel("2")))),
             json!({"op": 14, "d": {"subscriptions": {"1": {
                 "member_list_channels": {"2": [], "3": [[0, 99]]}
             }}}})
         );
         assert_eq!(
-            member_list_subscription(&guild, None, Some(&(guild.clone(), second.0))),
+            member_list_subscription(&guild, None, Some(&(guild, second.0))),
             json!({"op": 14, "d": {"subscriptions": {"1": {
                 "member_list_channels": {"3": []}
             }}}})
@@ -1030,18 +1024,18 @@ mod tests {
             .into_iter()
             .map(|member| {
                 let status = member.presence.and_then(|presence| presence.status);
-                (member.user.id.as_str().to_owned(), member.nick, status)
+                (member.user.id, member.nick, status)
             })
             .collect();
         assert_eq!(
             members,
             [
                 (
-                    "7".to_owned(),
+                    UserId::new(7),
                     Some("Ame".to_owned()),
                     Some("idle".to_owned())
                 ),
-                ("8".to_owned(), None, None),
+                (UserId::new(8), None, None),
             ]
         );
     }
@@ -1077,7 +1071,7 @@ mod tests {
             Some(Some(serde_json::from_value(json!("3")).unwrap()))
         );
         let current = current.unwrap();
-        assert_eq!(current.join.channel.as_str(), "3");
+        assert_eq!(current.join.channel, ChannelId::new(3));
         assert_eq!(current.join.flags.watching, None);
         assert_eq!(current.connection_id, None);
         // Updates now name the new channel, so they cannot rejoin the old one.
@@ -1097,7 +1091,7 @@ mod tests {
         assert_eq!(follow_move(&mut current, &state("them", Some("3"))), None);
         assert_eq!(follow_move(&mut current, &state("them", None)), None);
         assert_eq!(follow_move(&mut current, &state("me", Some("2"))), None);
-        assert_eq!(current.unwrap().join.channel.as_str(), "2");
+        assert_eq!(current.unwrap().join.channel, ChannelId::new(2));
 
         // The old connection's leave, echoed after joining elsewhere.
         let mut joining = Some(voice(None, None));
@@ -1115,7 +1109,7 @@ mod tests {
         assert_eq!(server.token, "jwt");
         assert_eq!(server.endpoint, "wss://voice.example");
         assert_eq!(server.connection_id, "abc");
-        assert_eq!(server.channel_id.as_ref().map(ChannelId::as_str), Some("2"));
+        assert_eq!(server.channel_id, Some(ChannelId::new(2)));
         assert_eq!(server.e2ee_key, None);
     }
 

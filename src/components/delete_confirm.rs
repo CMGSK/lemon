@@ -38,7 +38,7 @@ impl DeleteConfirm {
     ) -> Self {
         Self {
             channel,
-            message: request.message.clone(),
+            message: request.message,
             focus,
             entrance: Entrance::new(Duration::from_millis(160)),
             error: request.error.clone(),

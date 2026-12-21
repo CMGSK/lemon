@@ -247,14 +247,13 @@ impl VoiceCall {
         cx: &mut Context<Self>,
     ) -> Self {
         let switches = VoiceSwitches::get(cx);
-        let mut voice = gateway.join_voice(guild.clone(), channel.clone());
+        let mut voice = gateway.join_voice(guild, channel);
         if switches != VoiceSwitches::default() {
             voice.mute(switches.muted(), switches.deafened());
         }
         Self {
             voice,
-            previews: cx
-                .new(|cx| StreamPreviews::new(session.clone(), guild.clone(), channel.clone(), cx)),
+            previews: cx.new(|cx| StreamPreviews::new(session.clone(), guild, channel, cx)),
             self_view: cx.new(SelfView::new),
             session,
             guild,
@@ -583,7 +582,7 @@ impl VoiceCall {
                 live.preview = Some(Box::new(PreviewUploader::start(
                     self.session.clone(),
                     stream,
-                    self.channel.clone(),
+                    self.channel,
                     frames.clone(),
                 )));
                 self.self_view.update(cx, |view, cx| view.start(frames, cx));

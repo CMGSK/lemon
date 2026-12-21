@@ -1,6 +1,8 @@
 //! Link previews Fluxer's server attaches to messages, as `MessageEmbedResponse`.
 
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
+
+use crate::lenient::or_default;
 
 /// `EmbedMediaFlags.IS_ANIMATED`.
 const IS_ANIMATED: u32 = 1 << 5;
@@ -104,28 +106,6 @@ impl EmbedMedia {
     }
 }
 
-/// Fluxer sends `null` for empty optional fields.
-pub(crate) fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Default + Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
-}
-
-/// Drops the embeds this client cannot read, so one odd preview never hides
-/// its message.
-pub(crate) fn lenient_embeds<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<Embed>, D::Error> {
-    let values: Option<Vec<serde_json::Value>> = Option::deserialize(deserializer)?;
-    Ok(values
-        .into_iter()
-        .flatten()
-        .filter_map(|value| serde_json::from_value(value).ok())
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -154,7 +134,7 @@ mod tests {
     fn skips_embeds_it_cannot_read() {
         #[derive(Deserialize)]
         struct Holder {
-            #[serde(deserialize_with = "lenient_embeds")]
+            #[serde(deserialize_with = "crate::lenient::list")]
             embeds: Vec<Embed>,
         }
         let holder: Holder = serde_json::from_value(json!({"embeds": [

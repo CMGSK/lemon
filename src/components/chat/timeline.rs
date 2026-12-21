@@ -142,7 +142,7 @@ pub enum Delivery {
 impl Author {
     pub fn new(user: &User, media: &Media) -> Self {
         Self {
-            id: user.id.clone(),
+            id: user.id,
             name: user.display_name().to_owned().into(),
             avatar: media.avatar(user).map(Into::into),
         }
@@ -171,7 +171,7 @@ impl Reply {
             Original::Deleted | Original::Unknown => false,
         };
         Some(Self {
-            id: reference.message_id.clone(),
+            id: reference.message_id,
             original,
             pinged,
             mentions_roles,
@@ -231,11 +231,7 @@ impl Entry {
         let reactions = Reactions::new(std::mem::take(&mut message.reactions));
         let author = Author::new(&message.author, media);
         let reply = Reply::of(&message, media, roles);
-        let mentions = message
-            .mentions
-            .iter()
-            .map(|user| user.id.clone())
-            .collect();
+        let mentions = message.mentions.iter().map(|user| user.id).collect();
         let embeds: Arc<[EmbedView]> = embed::views(&message.embeds).into();
         let body = match message.kind {
             MessageKind::UserJoin => Some(Body::Notice(format!("{} joined.", author.name).into())),
@@ -262,8 +258,8 @@ impl Entry {
         let clock: SharedString = zoned.strftime("%H:%M").to_string().into();
         let date_stamp: SharedString = format!("{} {clock}", day.strftime("%d/%m/%Y")).into();
         let author_username: SharedString = message.author.username.clone().into();
-        let order = message.id.as_str().parse().unwrap_or(u64::MAX);
-        let group: SharedString = format!("message-{}", message.id.as_str()).into();
+        let order = message.id.get();
+        let group: SharedString = format!("message-{}", message.id).into();
         Self {
             author,
             author_username,
@@ -352,7 +348,7 @@ impl Entry {
     /// Mention candidate for this entry's author, or `None` for webhooks.
     pub fn mention_target(&self) -> Option<MentionTarget> {
         (!self.by_webhook).then(|| MentionTarget::User {
-            id: self.author.id.clone(),
+            id: self.author.id,
             name: self.author.name.clone(),
             username: self.author_username.clone(),
             avatar: self.author.avatar.clone(),
@@ -410,12 +406,12 @@ impl Timeline {
         self.find(id)
     }
 
-    pub fn oldest_id(&self) -> Option<&MessageId> {
-        self.entries.iter().find_map(Entry::id)
+    pub fn oldest_id(&self) -> Option<MessageId> {
+        self.entries.iter().find_map(Entry::id).copied()
     }
 
-    pub fn newest_id(&self) -> Option<&MessageId> {
-        self.entries.iter().rev().find_map(Entry::id)
+    pub fn newest_id(&self) -> Option<MessageId> {
+        self.entries.iter().rev().find_map(Entry::id).copied()
     }
 
     /// Discard a contiguous range of delivered messages at the edge away
@@ -454,7 +450,7 @@ impl Timeline {
                 continue;
             }
             speakers.push(MentionTarget::User {
-                id: entry.author.id.clone(),
+                id: entry.author.id,
                 name: entry.author.name.clone(),
                 username: entry.author_username.clone(),
                 avatar: entry.author.avatar.clone(),
@@ -503,7 +499,7 @@ impl Timeline {
     pub fn prepend(&mut self, page: Vec<api::Message>, media: &Media) -> usize {
         let mut fresh = Vec::with_capacity(page.len());
         for message in page {
-            if self.known_ids.insert(message.id.clone()) {
+            if self.known_ids.insert(message.id) {
                 fresh.push(Entry::new(message, media, &self.roles));
             }
         }
@@ -588,7 +584,7 @@ impl Timeline {
                 .rposition(|entry| entry.id().is_some())
                 .map_or(0, |last_sent| last_sent + 1)
         };
-        self.known_ids.insert(message.id.clone());
+        self.known_ids.insert(message.id);
         let entry = Entry::new(message, media, &self.roles);
         if index == self.entries.len() {
             self.entries.push_back(entry);
@@ -683,7 +679,7 @@ impl Timeline {
                 Original::Shown(self.entries[index].quote(&self.roles))
             });
         Reply {
-            id: reply.message.clone(),
+            id: reply.message,
             original,
             pinged: reply.mention,
             mentions_roles: None,
@@ -705,7 +701,7 @@ impl Timeline {
             self.entries.remove(index);
             return Change::Removed(index);
         }
-        self.known_ids.insert(message.id.clone());
+        self.known_ids.insert(message.id);
         self.replace(index, message, media);
         Change::Replaced(index)
     }
@@ -1094,7 +1090,7 @@ mod tests {
             )],
             &media,
         );
-        let id = original.id.clone();
+        let id = original.id;
         let mut edited = original;
         edited.content = "second".into();
         assert_eq!(timeline.refresh_replies(&id, Some(&edited), &media), [0]);
@@ -1146,7 +1142,7 @@ mod tests {
         };
         timeline.prepend(page(0..6), &media());
         assert_eq!(timeline.trim(4, false), 4..6);
-        assert_eq!(timeline.newest_id().unwrap().as_str(), "3");
+        assert_eq!(timeline.newest_id(), Some(MessageId::new(3)));
         for msg in page(4..6) {
             assert!(matches!(
                 timeline.receive(msg, &media()),
@@ -1154,7 +1150,7 @@ mod tests {
             ));
         }
         assert_eq!(timeline.trim(4, true), 0..2);
-        assert_eq!(timeline.oldest_id().unwrap().as_str(), "2");
+        assert_eq!(timeline.oldest_id(), Some(MessageId::new(2)));
         assert_eq!(timeline.prepend(page(0..2), &media()), 2);
         assert_eq!(texts(&timeline), ["0", "1", "2", "3", "4", "5"]);
         let nonce = pending(&mut timeline, "sending");
@@ -1480,7 +1476,7 @@ mod tests {
 
         assert_eq!(added, 2);
         assert_eq!(texts(&timeline), ["a", "b", "c"]);
-        assert_eq!(timeline.oldest_id().map(MessageId::as_str), Some("1"));
+        assert_eq!(timeline.oldest_id(), Some(MessageId::new(1)));
     }
 
     #[test]

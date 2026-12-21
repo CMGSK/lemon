@@ -31,7 +31,7 @@ pub(in crate::components) struct UserMenu;
 
 impl UserMenu {
     pub fn attach(element: Stateful<Div>, user: &Author) -> ContextMenu<Stateful<Div>> {
-        let user = user.id.clone();
+        let user = user.id;
         element.context_menu(move |menu, _, cx| Self::profile_items(card(menu), &user, cx))
     }
 
@@ -40,7 +40,7 @@ impl UserMenu {
         user: &Author,
         show_watch_stream: bool,
     ) -> ContextMenu<Stateful<Div>> {
-        let user_id = user.id.clone();
+        let user_id = user.id;
         element.context_menu(move |menu, _, cx| {
             let menu = card(menu).when(show_watch_stream, |menu| {
                 menu.item(row("Watch stream", IconName::MonitorPlay).disabled())
@@ -49,16 +49,16 @@ impl UserMenu {
             let menu = if !CurrentUser::is_me(&user_id, cx)
                 && let Some(settings) = AppSettings::try_get(cx)
             {
-                let current = settings.audio.user_audio(user_id.as_str());
-                let slider_user = user_id.clone();
-                let mute_user = user_id.clone();
+                let current = settings.audio.user_audio(user_id);
+                let slider_user = user_id;
+                let mute_user = user_id;
                 let mute_item = if current.muted {
                     row("Unmute locally", IconName::Volume2)
                 } else {
                     row("Mute locally", IconName::VolumeX)
                 }
                 .on_click(move |_, _, cx| {
-                    AppSettings::update(cx, |s| s.audio.toggle_user_mute(mute_user.as_str()));
+                    AppSettings::update(cx, |s| s.audio.toggle_user_mute(mute_user));
                 });
                 menu.item(PopupMenuItem::element(move |window, cx| {
                     user_volume_control(&slider_user, window, cx)
@@ -106,7 +106,7 @@ fn friend_item(user: &UserId, cx: &App) -> Option<PopupMenuItem> {
     if friends.busy() {
         return Some(item.disabled());
     }
-    let user = user.clone();
+    let user = *user;
     Some(item.on_click(move |_, window, cx| {
         if let Some(friends) = Friends::shared(cx) {
             friends.update(cx, |friends, cx| friends.befriend(&user, window, cx));
@@ -117,9 +117,9 @@ fn friend_item(user: &UserId, cx: &App) -> Option<PopupMenuItem> {
 /// Interactive per-user volume slider inside a context menu. Stops click
 /// propagation so dragging or resetting the volume doesn't dismiss the menu.
 fn user_volume_control(user: &UserId, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-    let key = SharedString::from(format!("user-volume-slider-{}", user.as_str()));
-    let slider_user = user.clone();
-    let current = AppSettings::get(cx).audio.user_audio(user.as_str());
+    let key = SharedString::from(format!("user-volume-slider-{}", user));
+    let slider_user = *user;
+    let current = AppSettings::get(cx).audio.user_audio(*user);
     let state = window.use_keyed_state(key, cx, |_, cx| {
         let slider = cx.new(|_| {
             SliderState::new()
@@ -134,13 +134,8 @@ fn user_volume_control(user: &UserId, window: &mut Window, cx: &mut App) -> Stat
                 .end()
                 .round()
                 .clamp(0., f32::from(UserAudio::MAX_VOLUME)) as u8;
-            if AppSettings::get(cx)
-                .audio
-                .user_audio(slider_user.as_str())
-                .volume
-                != next
-            {
-                AppSettings::update(cx, |s| s.audio.set_user_volume(slider_user.as_str(), next));
+            if AppSettings::get(cx).audio.user_audio(slider_user).volume != next {
+                AppSettings::update(cx, |s| s.audio.set_user_volume(slider_user, next));
                 cx.notify();
             }
         });
@@ -156,7 +151,7 @@ fn user_volume_control(user: &UserId, window: &mut Window, cx: &mut App) -> Stat
 
     let t = Tokens::get(cx);
     let (ink, muted_ink) = (t.ink, t.ink_muted);
-    let reset_user = user.clone();
+    let reset_user = *user;
     let default = UserAudio::default().volume;
     let readout = div()
         .id("user-volume-reset")
@@ -171,9 +166,7 @@ fn user_volume_control(user: &UserId, window: &mut Window, cx: &mut App) -> Stat
                 .tip("Reset to 100%")
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    AppSettings::update(cx, |s| {
-                        s.audio.set_user_volume(reset_user.as_str(), default)
-                    });
+                    AppSettings::update(cx, |s| s.audio.set_user_volume(reset_user, default));
                     state.update(cx, |_, cx| cx.notify());
                 })
         });
@@ -231,12 +224,12 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             AppSettings::default().install(cx);
-            cx.set_global(CurrentUser(UserId::new("1")));
+            cx.set_global(CurrentUser(UserId::new(1)));
         });
         let (_, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|_| {
                 ParticipantRow(Author {
-                    id: UserId::new("2"),
+                    id: UserId::new(2),
                     name: "Other participant".into(),
                     avatar: None,
                 })
@@ -269,8 +262,11 @@ mod tests {
         cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
-            assert!(AppSettings::get(cx).audio.user_audio("2").volume > 100);
-            assert_eq!(AppSettings::get(cx).audio.user_audio("1").volume, 100);
+            assert!(AppSettings::get(cx).audio.user_audio(UserId::new(2)).volume > 100);
+            assert_eq!(
+                AppSettings::get(cx).audio.user_audio(UserId::new(1)).volume,
+                100
+            );
         });
 
         let reset = cx.debug_bounds("user-volume-reset").unwrap().center();
@@ -278,7 +274,10 @@ mod tests {
         cx.simulate_click(reset, Modifiers::default());
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
-            assert_eq!(AppSettings::get(cx).audio.user_audio("2").volume, 100);
+            assert_eq!(
+                AppSettings::get(cx).audio.user_audio(UserId::new(2)).volume,
+                100
+            );
             assert!(observation::find(window, &[], &("slider-thumb", 0u32).into()).is_some());
         });
     }

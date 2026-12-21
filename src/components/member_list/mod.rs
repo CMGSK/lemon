@@ -129,7 +129,7 @@ impl MemberListView {
         channel.timed_out = false;
         // One never synced would only bring the spinner back.
         if channel.list.member_count.is_some() {
-            self.remembered.keep(channel.id.clone(), channel);
+            self.remembered.keep(channel.id, channel);
         }
     }
 
@@ -165,10 +165,7 @@ impl MemberListView {
         self.subscribed = true;
         let cleared_timeout = std::mem::replace(&mut channel.timed_out, false);
         channel.sync_timeout = None;
-        cx.emit(MemberRangesChanged(
-            channel.id.clone(),
-            channel.list.ranges.clone(),
-        ));
+        cx.emit(MemberRangesChanged(channel.id, channel.list.ranges.clone()));
         if !channel.list.is_complete() {
             channel.sync_timeout = Some(cx.spawn(async |view, cx| {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
@@ -176,10 +173,7 @@ impl MemberListView {
                 // the same range asks for a full sync if some slots are still missing.
                 view.update(cx, |this, cx| {
                     if let Some(channel) = &this.channel {
-                        cx.emit(MemberRangesChanged(
-                            channel.id.clone(),
-                            channel.list.ranges.clone(),
-                        ));
+                        cx.emit(MemberRangesChanged(channel.id, channel.list.ranges.clone()));
                     }
                 })
                 .ok();
@@ -215,13 +209,13 @@ impl MemberListView {
         .track_scroll(&channel.scroll)
         .with_decoration(Viewport {
             view: cx.weak_entity(),
-            channel: channel.id.clone(),
+            channel: channel.id,
         })
         .flex_1()
         .min_h_0()
         .w_full();
         SmoothScroll::new(
-            SharedString::from(format!("members-smooth-{}", channel.id.as_str())),
+            SharedString::from(format!("members-smooth-{}", channel.id)),
             &channel.scroll,
             rows,
         )
@@ -254,11 +248,10 @@ impl MemberListView {
                 let name = match group.id.as_str() {
                     "online" => "Online",
                     "offline" => "Offline",
-                    id => self
-                        .roles
-                        .read(cx)
-                        .roles()
-                        .get(id)
+                    id => id
+                        .parse()
+                        .ok()
+                        .and_then(|id| self.roles.read(cx).roles().get(id))
                         .map_or("Role", |role| role.name.as_str()),
                 };
                 // Sits at the foot of its row, against the members it heads.
@@ -410,7 +403,7 @@ impl UniformListDecoration for Viewport {
                 })
                 .unwrap_or(true);
             if !unchanged {
-                let (view, id) = (self.view.clone(), self.channel.clone());
+                let (view, id) = (self.view.clone(), self.channel);
                 // Prepaint can read the view; publish the subscription after the frame.
                 window.defer(cx, move |_, cx| {
                     view.update(cx, |this, cx| {

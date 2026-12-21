@@ -15,11 +15,11 @@ pub use upload::AttachmentUpload;
 
 pub(crate) use fluxer_model::{AccountLimits, CallLimits, EmojiLimits, ShareLimits};
 pub use fluxer_model::{
-    Attachment, AttachmentLimits, CREATE_EXPRESSIONS, Channel, ChannelId, ChannelKind, ChannelTree,
-    ChunkPresence, Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia, Guild, GuildEmoji,
-    GuildId, GuildMember, GuildRole, Identity, MANAGE_EXPRESSIONS, MemberListItem, MemberListOp,
-    MemberListUpdate, MemberRange, Message, MessageId, MessageKind, PermissionOverwrite, Profile,
+    Attachment, AttachmentLimits, Channel, ChannelId, ChannelKind, ChannelTree, ChunkPresence,
+    Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia, Guild, GuildEmoji, GuildId, GuildMember,
+    GuildRole, Identity, MemberListItem, MemberListOp, MemberListUpdate, MemberRange, Message,
+    MessageId, MessageKind, OverwriteTarget, PermissionOverwrite, Permissions, Profile,
     ProfileMember, Reaction, ReactionChange, ReactionEmoji, Relationship, RelationshipKind,
-    ReplyTo, StreamKey, User, UserId, UserPresence, VoiceState, attach_presences,
-    parse_permissions, valid_emoji_name,
+    ReplyTo, RoleId, StreamKey, User, UserId, UserPresence, VoiceState, attach_presences,
+    valid_emoji_name,
 };

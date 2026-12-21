@@ -97,7 +97,7 @@ impl SendQueue {
 
     pub(super) fn enqueue(&mut self, channel: &ChannelId, send: Pending, cx: &mut Context<Self>) {
         self.channels
-            .entry(channel.clone())
+            .entry(*channel)
             .or_default()
             .pending
             .push(send);
@@ -162,9 +162,9 @@ impl SendQueue {
         };
 
         let session = self.session.clone();
-        let channel = channel.clone();
+        let channel = *channel;
         queue.in_flight = Some(cx.spawn(async move |this, cx| {
-            let request_channel = channel.clone();
+            let request_channel = channel;
             let request_nonce = send.nonce.clone();
             let Submit {
                 text,
@@ -214,7 +214,7 @@ impl SendQueue {
                 Err(error) => queue.pending[index].error = Some(error.clone()),
             }
             cx.emit(SendFinished {
-                channel: channel.clone(),
+                channel,
                 nonce,
                 result,
             });

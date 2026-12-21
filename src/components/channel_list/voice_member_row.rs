@@ -60,8 +60,7 @@ impl RenderOnce for VoiceMemberRow {
             .playing(self.speaking)
             .size(px(AVATAR));
         let locally_muted = !CurrentUser::is_me(&self.author.id, cx)
-            && AppSettings::try_get(cx)
-                .is_some_and(|s| s.audio.user_audio(self.author.id.as_str()).muted);
+            && AppSettings::try_get(cx).is_some_and(|s| s.audio.user_audio(self.author.id).muted);
         let row = opens_profile(div().id(self.id), self.author.clone(), self.on_profile)
             .flex()
             .items_center()

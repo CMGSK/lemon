@@ -845,7 +845,7 @@ impl Composer {
             t.radius_within(Radius::Sheet, GUTTER),
             t.radius(Radius::Control),
         );
-        let id = reply.id.clone();
+        let id = reply.id;
         let target = h_flex()
             .id("reply-target")
             .flex_1()
@@ -861,7 +861,7 @@ impl Composer {
                     .text_color(ink)
                     .child(EmojiText::new(reply.author.clone())),
             )
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ReplyEvent::Jump(id.clone()))));
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ReplyEvent::Jump(id))));
         let mention = reply.mention.map(|on| {
             // Lit in the accent while on, as other switched-on buttons are.
             let Lit {

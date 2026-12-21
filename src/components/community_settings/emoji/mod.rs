@@ -346,7 +346,7 @@ impl EmojiPage {
             cx.notify();
             return;
         }
-        let (session, guild) = (self.session.clone(), self.guild.read(cx).id.clone());
+        let (session, guild) = (self.session.clone(), self.guild.read(cx).id);
         let max_bytes = self.limits.max_bytes;
         self.uploading = Some(spawn_request(
             window,
@@ -460,7 +460,7 @@ impl EmojiPage {
             self.row_error = Some(problem.into());
             return cx.notify();
         }
-        let (session, guild) = (self.session.clone(), self.guild.read(cx).id.clone());
+        let (session, guild) = (self.session.clone(), self.guild.read(cx).id);
         self.row_request = Some(spawn_request(
             window,
             cx,
@@ -477,11 +477,7 @@ impl EmojiPage {
         if self.row_request.is_some() {
             return;
         }
-        let (session, guild, id) = (
-            self.session.clone(),
-            self.guild.read(cx).id.clone(),
-            id.clone(),
-        );
+        let (session, guild, id) = (self.session.clone(), self.guild.read(cx).id, id.clone());
         self.row_request = Some(spawn_request(
             window,
             cx,

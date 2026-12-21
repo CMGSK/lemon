@@ -38,8 +38,8 @@ pub struct UserPresence {
 }
 
 impl UserPresence {
-    pub fn reported_status(&self) -> Option<(&UserId, &str)> {
-        Some((&self.user.id, self.status.as_deref()?))
+    pub fn reported_status(&self) -> Option<(UserId, &str)> {
+        Some((self.user.id, self.status.as_deref()?))
     }
 }
 

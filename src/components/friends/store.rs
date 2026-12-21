@@ -134,10 +134,7 @@ impl Friends {
     ) {
         self.load = None;
         self.changed_while_loading.clear();
-        let mut users: HashMap<_, _> = users
-            .into_iter()
-            .map(|user| (user.id.clone(), user))
-            .collect();
+        let mut users: HashMap<_, _> = users.into_iter().map(|user| (user.id, user)).collect();
         let mut old = std::mem::take(&mut self.relationships);
         for mut relationship in relationships {
             if relationship.user.is_none() {
@@ -186,10 +183,7 @@ impl Friends {
     ) {
         self.update_presences(
             members.into_iter().filter_map(|member| {
-                Some((
-                    &member.user.id,
-                    member.presence.as_ref()?.status.as_deref()?,
-                ))
+                Some((member.user.id, member.presence.as_ref()?.status.as_deref()?))
             }),
             cx,
         );
@@ -259,8 +253,8 @@ impl Friends {
     /// toast, since it comes from a menu.
     pub fn befriend(&mut self, user: &UserId, window: &Window, cx: &mut Context<Self>) {
         let action = match self.kind(user) {
-            None => Action::Request(user.clone()),
-            Some(RelationshipKind::Incoming) => Action::Accept(user.clone()),
+            None => Action::Request(*user),
+            Some(RelationshipKind::Incoming) => Action::Accept(*user),
             _ => return,
         };
         self.run(action, Told::Toast, window, cx);
@@ -282,12 +276,12 @@ impl Friends {
     }
 
     pub fn accept(&mut self, user: &UserId, window: &Window, cx: &mut Context<Self>) {
-        self.run(Action::Accept(user.clone()), Told::InPane, window, cx);
+        self.run(Action::Accept(*user), Told::InPane, window, cx);
     }
 
     /// Unfriends, or declines or cancels a request.
     pub fn remove(&mut self, user: &UserId, window: &Window, cx: &mut Context<Self>) {
-        self.run(Action::Remove(user.clone()), Told::InPane, window, cx);
+        self.run(Action::Remove(*user), Told::InPane, window, cx);
     }
 
     /// Shows why the pane refused a request before sending it.
@@ -301,10 +295,10 @@ impl Friends {
 
     fn record_change(&mut self, user: &UserId) {
         if self.load.is_some() {
-            self.changed_while_loading.insert(user.clone());
+            self.changed_while_loading.insert(*user);
         }
         if self.action.is_some() {
-            self.changed_during_action.insert(user.clone());
+            self.changed_during_action.insert(*user);
         }
     }
 
@@ -316,22 +310,21 @@ impl Friends {
                 .remove(&relationship.id)
                 .and_then(|entry| entry.user);
         }
-        self.relationships
-            .insert(relationship.id.clone(), relationship);
+        self.relationships.insert(relationship.id, relationship);
     }
 
     fn update_presences<'a>(
         &mut self,
-        statuses: impl IntoIterator<Item = (&'a UserId, &'a str)>,
+        statuses: impl IntoIterator<Item = (UserId, &'a str)>,
         cx: &mut Context<Self>,
     ) {
         let mut changed = false;
         for (user, status) in statuses {
             let presence = Presence::from_status(Some(status));
             changed |= if presence == Presence::Offline {
-                self.presences.remove(user).is_some()
-            } else if self.presences.get(user) != Some(&presence) {
-                self.presences.insert(user.clone(), presence);
+                self.presences.remove(&user).is_some()
+            } else if self.presences.get(&user) != Some(&presence) {
+                self.presences.insert(user, presence);
                 true
             } else {
                 false

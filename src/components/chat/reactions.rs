@@ -268,12 +268,12 @@ mod tests {
 
     #[test]
     fn live_events_tell_our_echo_from_others() {
-        let me = UserId::new("1");
-        let them = UserId::new("2");
+        let me = UserId::new(1);
+        let them = UserId::new(2);
         let mut reactions = Reactions::default();
         reactions.set_mine(&lemon(), true);
         let echo = ReactionChange::Added {
-            user: me.clone(),
+            user: me,
             emoji: lemon(),
         };
         assert!(!reactions.apply(echo, &me));

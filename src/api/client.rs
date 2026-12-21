@@ -82,7 +82,7 @@ impl Media {
     }
 
     pub fn avatar_for(&self, id: &UserId, hash: &str) -> ImageUrls {
-        let base = format!("{}/avatars/{}/{hash}", self.0, id.as_str());
+        let base = format!("{}/avatars/{}/{hash}", self.0, id);
         ImageUrls::of(&base, hash, AVATAR_PIXELS)
     }
 
@@ -90,8 +90,7 @@ impl Media {
         let hash = guild.icon.as_deref()?;
         Some(format!(
             "{}/icons/{}/{hash}.webp?size={GUILD_ICON_PIXELS}&animated=false",
-            self.0,
-            guild.id.as_str()
+            self.0, guild.id
         ))
     }
 
@@ -110,17 +109,16 @@ impl Media {
         let hash = guild.banner.as_deref()?;
         Some(format!(
             "{}/banners/{}/{hash}.webp?size={GUILD_BANNER_PIXELS}&animated=false",
-            self.0,
-            guild.id.as_str()
+            self.0, guild.id
         ))
     }
 
     pub fn profile_banner(&self, profile: &Profile, guild: Option<&GuildId>) -> Option<ImageUrls> {
-        let (media, user) = (&self.0, profile.user.id.as_str());
+        let (media, user) = (&self.0, profile.user.id);
         let (path, hash) = match profile.banner()? {
             ProfileBanner::User(hash) => (format!("{media}/banners/{user}/{hash}"), hash),
             ProfileBanner::Guild(hash) => {
-                let guild = guild?.as_str();
+                let guild = guild?;
                 let path = format!("{media}/guilds/{guild}/users/{user}/banners/{hash}");
                 (path, hash)
             }
@@ -369,8 +367,7 @@ impl Session {
     }
 
     pub async fn guild_emojis(&self, guild: &GuildId) -> Result<Vec<GuildEmoji>> {
-        self.get(&format!("/guilds/{}/emojis", guild.as_str()))
-            .await
+        self.get(&format!("/guilds/{}/emojis", guild)).await
     }
 
     pub async fn create_guild_emoji(
@@ -380,7 +377,7 @@ impl Session {
         mime: &str,
         bytes: &[u8],
     ) -> Result<GuildEmoji> {
-        let path = format!("/guilds/{}/emojis", guild.as_str());
+        let path = format!("/guilds/{}/emojis", guild);
         let image = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
         self.send(
             self.request(Method::POST, &path)
@@ -395,7 +392,7 @@ impl Session {
         id: &str,
         name: &str,
     ) -> Result<GuildEmoji> {
-        let path = format!("/guilds/{}/emojis/{id}", guild.as_str());
+        let path = format!("/guilds/{}/emojis/{id}", guild);
         self.send(
             self.request(Method::PATCH, &path)
                 .json(&json!({ "name": name })),
@@ -404,26 +401,24 @@ impl Session {
     }
 
     pub async fn delete_guild_emoji(&self, guild: &GuildId, id: &str) -> Result<()> {
-        let path = format!("/guilds/{}/emojis/{id}", guild.as_str());
+        let path = format!("/guilds/{}/emojis/{id}", guild);
         self.send_expecting_nothing(self.request(Method::DELETE, &path))
             .await
     }
 
     pub async fn channels(&self, guild: &GuildId) -> Result<ChannelTree> {
-        let channels = self
-            .get(&format!("/guilds/{}/channels", guild.as_str()))
-            .await?;
+        let channels = self.get(&format!("/guilds/{}/channels", guild)).await?;
         Ok(ChannelTree::new(channels))
     }
 
     pub async fn roles(&self, guild: &GuildId) -> Result<Vec<GuildRole>> {
-        self.get(&format!("/guilds/{}/roles", guild.as_str())).await
+        self.get(&format!("/guilds/{}/roles", guild)).await
     }
 
     pub async fn profile(&self, guild: Option<&GuildId>, user: &UserId) -> Result<Profile> {
-        let mut request = self.request(Method::GET, &format!("/users/{}/profile", user.as_str()));
+        let mut request = self.request(Method::GET, &format!("/users/{}/profile", user));
         if let Some(guild) = guild {
-            request = request.query(&[("guild_id", guild.as_str())]);
+            request = request.query(&[("guild_id", guild)]);
         }
         self.send(request).await
     }
@@ -431,16 +426,14 @@ impl Session {
     pub async fn open_direct_message(&self, user: &UserId) -> Result<Channel> {
         self.send(
             self.request(Method::POST, "/users/@me/channels")
-                .json(&json!({"recipient_id": user.as_str()})),
+                .json(&json!({"recipient_id": user})),
         )
         .await
     }
 
     pub async fn close_direct_message(&self, channel: &ChannelId) -> Result<()> {
-        self.send_expecting_nothing(
-            self.request(Method::DELETE, &format!("/channels/{}", channel.as_str())),
-        )
-        .await
+        self.send_expecting_nothing(self.request(Method::DELETE, &format!("/channels/{}", channel)))
+            .await
     }
 
     pub async fn relationships(&self) -> Result<Vec<Relationship>> {
@@ -464,19 +457,19 @@ impl Session {
     }
 
     pub async fn accept_friend(&self, user: &UserId) -> Result<Relationship> {
-        let path = format!("/users/@me/relationships/{}", user.as_str());
+        let path = format!("/users/@me/relationships/{}", user);
         self.send(self.request(Method::PUT, &path).json(&json!({"type": 1})))
             .await
     }
 
     pub async fn send_friend_request(&self, user: &UserId) -> Result<Relationship> {
-        let path = format!("/users/@me/relationships/{}", user.as_str());
+        let path = format!("/users/@me/relationships/{}", user);
         self.send(self.request(Method::POST, &path).json(&json!({})))
             .await
     }
 
     pub async fn remove_relationship(&self, user: &UserId) -> Result<()> {
-        let path = format!("/users/@me/relationships/{}", user.as_str());
+        let path = format!("/users/@me/relationships/{}", user);
         self.send_expecting_nothing(self.request(Method::DELETE, &path))
             .await
     }
@@ -513,7 +506,7 @@ impl Session {
         let request = self
             .request(Method::POST, &preview_path(stream))
             .json(&json!({
-                "channel_id": channel.as_str(),
+                "channel_id": channel,
                 "thumbnail": STANDARD.encode(jpeg),
                 "content_type": "image/jpeg",
             }));
@@ -569,10 +562,7 @@ impl Session {
         uploads: &[AttachmentUpload],
     ) -> Result<Message> {
         let request = self
-            .request(
-                Method::POST,
-                &format!("/channels/{}/messages", channel.as_str()),
-            )
+            .request(Method::POST, &format!("/channels/{}/messages", channel))
             .timeout(Duration::from_secs(60));
         let mut payload = message_payload(channel, content, nonce, reply);
         if uploads.is_empty() {
@@ -609,8 +599,8 @@ fn message_payload(
     }
     if let Some(reply) = reply {
         payload["message_reference"] = json!({
-            "channel_id": channel.as_str(),
-            "message_id": reply.message.as_str(),
+            "channel_id": channel,
+            "message_id": reply.message,
             "type": 0,
         });
         payload["allowed_mentions"] = json!({ "replied_user": reply.mention });
@@ -696,32 +686,28 @@ impl AttachmentUpload {
 }
 
 fn message_path(channel: &ChannelId, message: &MessageId) -> String {
-    format!(
-        "/channels/{}/messages/{}",
-        channel.as_str(),
-        message.as_str()
-    )
+    format!("/channels/{}/messages/{}", channel, message)
 }
 
 /// Where this account's reaction of `emoji` on `message` lives.
 fn reaction_path(channel: &ChannelId, message: &MessageId, emoji: &ReactionEmoji) -> String {
     format!(
         "/channels/{}/messages/{}/reactions/{}/@me",
-        channel.as_str(),
-        message.as_str(),
+        channel,
+        message,
         emoji.path_segment()
     )
 }
 
 fn messages_path(channel: &ChannelId, page: MessagePage<'_>, limit: usize) -> String {
-    let mut path = format!("/channels/{}/messages?limit={limit}", channel.as_str());
+    let mut path = format!("/channels/{}/messages?limit={limit}", channel);
     let (key, id) = match page {
         MessagePage::Latest => return path,
         MessagePage::Before(id) => ("before", id),
         MessagePage::After(id) => ("after", id),
         MessagePage::Around(id) => ("around", id),
     };
-    path.push_str(&format!("&{key}={}", id.as_str()));
+    path.push_str(&format!("&{key}={}", id));
     path
 }
 
@@ -957,7 +943,7 @@ mod tests {
             let auth = client.resume("local-test").await.unwrap();
             let resolve = |config: Arc<LimitConfig>| {
                 crate::api::AccountLimits::new(config, auth.user.traits.clone())
-                    .for_call(&crate::api::GuildId::new("1"), None)
+                    .for_call(&crate::api::GuildId::new(1), None)
                     .share
                     .bitrate
             };
@@ -1036,7 +1022,7 @@ mod tests {
         crate::runtime::RUNTIME.block_on(async {
             let client = Client::connect(&origin).await.unwrap();
             let session = client.session("local-test").unwrap();
-            let target = UserId::new("42");
+            let target = UserId::new(42);
             let relationship = session.send_friend_request(&target).await.unwrap();
             assert_eq!(relationship.id, target);
             assert!(matches!(
@@ -1044,7 +1030,7 @@ mod tests {
                 crate::api::RelationshipKind::Outgoing
             ));
             let channel = session.open_direct_message(&target).await.unwrap();
-            assert_eq!(channel.id.as_str(), "43");
+            assert_eq!(channel.id, ChannelId::new(43));
             assert_eq!(channel.kind, crate::api::ChannelKind::DirectMessage);
             assert_eq!(channel.recipients[0].id, target);
             session.close_direct_message(&channel.id).await.unwrap();

@@ -244,10 +244,10 @@ impl Screenshare {
 /// LiveKit identities look like `user_{user id}_{connection id}`.
 pub(super) fn parse_identity(identity: &str) -> Option<(UserId, String)> {
     let (user, connection) = identity.strip_prefix("user_")?.split_once('_')?;
-    if user.is_empty() || !user.bytes().all(|byte| byte.is_ascii_digit()) || connection.is_empty() {
+    if !user.bytes().all(|byte| byte.is_ascii_digit()) || connection.is_empty() {
         return None;
     }
-    Some((UserId::new(user), connection.to_owned()))
+    Some((user.parse().ok()?, connection.to_owned()))
 }
 
 #[cfg(test)]
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn identities_name_the_user_and_connection() {
         let (user, connection) = parse_identity("user_1234_abc_def").unwrap();
-        assert_eq!(user, UserId::new("1234"));
+        assert_eq!(user, UserId::new(1234));
         assert_eq!(connection, "abc_def");
     }
 

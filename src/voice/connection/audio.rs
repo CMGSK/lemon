@@ -294,7 +294,7 @@ impl SessionAudio {
     fn set_playback_gain(&self, publication: &RemotePublication) {
         let Some(audio) = &self.audio else { return };
         let user_audio = parse_identity(publication.participant_identity.as_str())
-            .map(|(user_id, _)| self.settings.user_audio(user_id.as_str()))
+            .map(|(user_id, _)| self.settings.user_audio(user_id))
             .unwrap_or_default();
         playback::apply(
             audio,

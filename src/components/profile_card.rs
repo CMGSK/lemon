@@ -331,8 +331,11 @@ impl ProfileCard {
         let (well, ink, muted, edge, pill_r) =
             (t.well, t.ink, t.ink_muted, t.edge(), t.radius(Radius::Chip));
         let roles = self.roles.as_ref()?.read(cx).roles();
-        let mut roles: Vec<&GuildRole> =
-            member.roles.iter().filter_map(|id| roles.get(id)).collect();
+        let mut roles: Vec<&GuildRole> = member
+            .roles
+            .iter()
+            .filter_map(|&id| roles.get(id))
+            .collect();
         if roles.is_empty() {
             return None;
         }

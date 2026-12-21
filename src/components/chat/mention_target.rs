@@ -3,7 +3,7 @@ use gpui_kit::component::input::InlineToken;
 
 #[cfg(test)]
 use crate::api::{GuildMember, Media};
-use crate::api::{GuildRole, UserId};
+use crate::api::{GuildRole, RoleId, UserId};
 use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 
@@ -18,7 +18,7 @@ pub enum MentionTarget {
         presence: Presence,
     },
     Role {
-        id: String,
+        id: RoleId,
         name: SharedString,
         color: u32,
     },
@@ -38,7 +38,7 @@ impl MentionTarget {
     #[cfg(test)]
     pub fn member(member: &GuildMember, media: &Media) -> Self {
         Self::User {
-            id: member.user.id.clone(),
+            id: member.user.id,
             name: member.display_name().to_owned().into(),
             username: member.user.username.clone().into(),
             avatar: media.avatar(&member.user).map(Into::into),
@@ -48,7 +48,7 @@ impl MentionTarget {
 
     pub fn role(role: &GuildRole) -> Self {
         Self::Role {
-            id: role.id.clone(),
+            id: role.id,
             name: role.name.clone().into(),
             color: role.color,
         }
@@ -82,7 +82,7 @@ impl MentionTarget {
     /// The text sent for this mention.
     pub fn wire(&self) -> String {
         match self {
-            Self::User { id, .. } => format!("<@{}>", id.as_str()),
+            Self::User { id, .. } => format!("<@{}>", id),
             Self::Role { id, .. } => format!("<@&{id}>"),
             Self::Everyone => "@everyone".to_owned(),
             Self::Here => "@here".to_owned(),

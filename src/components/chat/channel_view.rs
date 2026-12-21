@@ -24,7 +24,7 @@ use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
 use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
 use crate::api::{
     self, AttachmentLimits, ChannelId, ChannelKind, MessageEvent, MessageId, MessagePage,
-    ReactionEmoji, Session,
+    Permissions, ReactionEmoji, Session,
 };
 use crate::components::channel_list::ChannelSelected;
 use crate::components::emoji_picker::recents;
@@ -34,7 +34,7 @@ use crate::components::smooth_scroll::SmoothScroll;
 use crate::design::button;
 use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
-use crate::guild_roles::{ChannelPermissions, GuildRoles, MANAGE_MESSAGES};
+use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::prefetch;
 use crate::runtime::{RUNTIME, spawn_request};
 
@@ -97,7 +97,7 @@ enum RowKey {
 impl RowKey {
     fn of(delivery: &Delivery) -> Self {
         match delivery {
-            Delivery::Sent(id) => Self::Sent(id.clone()),
+            Delivery::Sent(id) => Self::Sent(*id),
             Delivery::Sending(nonce) | Delivery::Failed { nonce, .. } => {
                 Self::Pending(nonce.clone())
             }
@@ -244,7 +244,7 @@ pub type NewestPage = prefetch::Pending<Vec<api::Message>>;
 
 /// Fetches a channel's newest page.
 pub fn newest_page(session: &Session, channel: &ChannelId) -> NewestPage {
-    let (session, channel) = (session.clone(), channel.clone());
+    let (session, channel) = (session.clone(), *channel);
     prefetch::request(async move {
         session
             .messages(&channel, MessagePage::Latest, PAGE_SIZE)
@@ -327,7 +327,7 @@ impl ChannelView {
                 let _ = weak.update(cx, |this, cx| this.on_scrolled(cx));
             });
         });
-        let jump_key = SharedString::from(channel.id.as_str().to_owned());
+        let jump_key = SharedString::from(channel.id.to_string());
         let jump_channel = cx.weak_entity();
         let jump_button = cx.new(|_| JumpButton {
             channel_key: jump_key,
@@ -373,7 +373,7 @@ impl ChannelView {
             emotes: None,
             emotes_changed: None,
             sends,
-            channel: channel.id.clone(),
+            channel: channel.id,
             name: channel.name.clone(),
             kind: channel.kind,
             me,
@@ -426,8 +426,8 @@ impl ChannelView {
         if !matches!(self.history, History::Idle) {
             return;
         }
-        let (session, channel) = (self.session.clone(), self.channel.clone());
-        let before = self.timeline.oldest_id().cloned();
+        let (session, channel) = (self.session.clone(), self.channel);
+        let before = self.timeline.oldest_id();
         let page = prefetch::request(async move {
             session
                 .messages(
@@ -447,12 +447,12 @@ impl ChannelView {
             return;
         }
         self.live_during_fetch = false;
-        let Some(after) = self.timeline.newest_id().cloned() else {
+        let Some(after) = self.timeline.newest_id() else {
             self.scroll_to_end(cx);
             return;
         };
         let session = self.session.clone();
-        let channel = self.channel.clone();
+        let channel = self.channel;
         let page = prefetch::request(async move {
             session
                 .messages(&channel, MessagePage::After(&after), PAGE_SIZE)
@@ -723,7 +723,7 @@ impl ChannelView {
         if mine && emoji.id.is_none() {
             recents::remember(&emoji.name, cx);
         }
-        let (session, channel, id) = (self.session.clone(), self.channel.clone(), message.clone());
+        let (session, channel, id) = (self.session.clone(), self.channel, *message);
         let sent = emoji.clone();
         spawn_request(
             window,
@@ -736,7 +736,7 @@ impl ChannelView {
                 }
             },
             {
-                let message = message.clone();
+                let message = *message;
                 move |this, result, _, cx| {
                     if result.is_err()
                         && let Some(change) = this
@@ -856,7 +856,7 @@ impl ChannelView {
                 self.timeline.remove(&id)
             }
             MessageEvent::Reacted(event) => {
-                let me = self.me.id.clone();
+                let me = self.me.id;
                 self.timeline.react(&event.message_id, |reactions| {
                     event
                         .changes
@@ -888,7 +888,7 @@ impl ChannelView {
         };
         let can_mention = entry.author.id != self.me.id && !entry.by_webhook;
         let replying = Replying {
-            id: id.clone(),
+            id: *id,
             author: entry.author.name.clone(),
             mention: can_mention.then_some(true),
         };
@@ -903,14 +903,14 @@ impl ChannelView {
             || self
                 .permissions
                 .as_ref()
-                .is_some_and(|permissions| permissions.can(MANAGE_MESSAGES, cx))
+                .is_some_and(|permissions| permissions.can(Permissions::MANAGE_MESSAGES, cx))
     }
 
     /// Asks to confirm deleting message `id`, or deletes it at once when
     /// `skip_confirm`, as Shift does in Fluxer. A failure then asks after all,
     /// saying why.
     fn request_delete(&mut self, id: &MessageId, skip_confirm: bool, cx: &mut Context<Self>) {
-        let message = id.clone();
+        let message = *id;
         if !skip_confirm {
             return cx.emit(DeleteRequested {
                 message,
@@ -935,9 +935,9 @@ impl ChannelView {
     /// Deletes message `id`, and takes it out once the server has rather than
     /// waiting for the gateway to say so.
     pub fn delete(&self, id: &MessageId, cx: &mut Context<Self>) -> Task<api::Result<()>> {
-        let (session, channel, id) = (self.session.clone(), self.channel.clone(), id.clone());
+        let (session, channel, id) = (self.session.clone(), self.channel, *id);
         let request = {
-            let (channel, id) = (channel.clone(), id.clone());
+            let (channel, id) = (channel, id);
             RUNTIME.spawn(async move { session.delete_message(&channel, &id).await })
         };
         cx.spawn(async move |this, cx| {
@@ -971,8 +971,8 @@ impl ChannelView {
             self._fetching_jump = None;
             return self.reveal(index, id, window, cx);
         }
-        let (session, channel, around) = (self.session.clone(), self.channel.clone(), id.clone());
-        let id = id.clone();
+        let (session, channel, around) = (self.session.clone(), self.channel, *id);
+        let id = *id;
         let request = async move {
             session
                 .messages(&channel, MessagePage::Around(&around), PAGE_SIZE)
@@ -1077,7 +1077,7 @@ impl ChannelView {
             })
             .ok();
         });
-        self.jumped = Some((id.clone(), clear));
+        self.jumped = Some((*id, clear));
         self.refresh_rows(cx);
     }
 
@@ -1343,7 +1343,7 @@ impl ChannelView {
         .min_h_0();
 
         let weak = cx.weak_entity();
-        let channel_key = SharedString::from(self.channel.as_str().to_owned());
+        let channel_key = SharedString::from(self.channel.to_string());
         let smooth = SmoothScroll::new(
             (ElementId::from(channel_key.clone()), "smooth"),
             &self.scroller,
@@ -1530,7 +1530,7 @@ fn build_message_row(
     }
     if let Some(id) = sent {
         let (toggle_view, pick_view) = (view.downgrade(), view.downgrade());
-        let (toggle_id, pick_id) = (id.clone(), id.clone());
+        let (toggle_id, pick_id) = (*id, *id);
         let actions = ReactActions::new(
             move |emoji, window, cx| {
                 toggle_view
@@ -1540,7 +1540,7 @@ fn build_message_row(
                     .ok();
             },
             move |beside, _, cx| {
-                let message = pick_id.clone();
+                let message = pick_id;
                 pick_view
                     .update(cx, |_, cx| {
                         cx.emit(ReactionPickRequested {
@@ -1552,20 +1552,20 @@ fn build_message_row(
             },
         );
         if this.can_delete(entry, cx) {
-            let (delete_view, delete_id) = (view.clone(), id.clone());
+            let (delete_view, delete_id) = (view.clone(), *id);
             row = row.on_delete(move |skip_confirm, _, cx| {
                 delete_view.update(cx, |this, cx| {
                     this.request_delete(&delete_id, skip_confirm, cx)
                 });
             });
         }
-        let (view, id) = (view.clone(), id.clone());
+        let (view, id) = (view.clone(), *id);
         row = row.reacting(actions).on_reply(move |window, cx| {
             view.update(cx, |this, cx| this.start_reply(&id, window, cx));
         });
     }
     if let Some(reply) = &entry.reply {
-        let (view, id) = (view.clone(), reply.id.clone());
+        let (view, id) = (view.clone(), reply.id);
         row = row.on_jump(move |_, window, cx| {
             view.update(cx, |this, cx| this.jump_to(&id, window, cx));
         });

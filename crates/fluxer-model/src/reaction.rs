@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use crate::embed::or_default;
+use crate::lenient::or_default;
 use crate::{ChannelId, MessageId, UserId};
 
 /// A unicode emoji, or a custom one when `id` is set.

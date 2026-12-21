@@ -202,7 +202,7 @@ pub struct ChannelSelected {
 impl From<&Channel> for ChannelSelected {
     fn from(channel: &Channel) -> Self {
         Self {
-            id: channel.id.clone(),
+            id: channel.id,
             kind: channel.kind,
             name: channel
                 .name
@@ -220,10 +220,7 @@ impl From<&Channel> for ChannelSelected {
 fn dm_activity(channel: &Channel) -> u64 {
     channel
         .last_message_id
-        .as_ref()
-        .map_or_else(|| channel.id.as_str(), MessageId::as_str)
-        .parse()
-        .unwrap_or_default()
+        .map_or(channel.id.get(), MessageId::get)
 }
 
 impl EventEmitter<ChannelSelected> for ChannelList {}
@@ -311,7 +308,7 @@ impl ChannelList {
         self.live_rows.clear();
         self.home = false;
         self.guild = Some(GuildView {
-            id: guild.id.clone(),
+            id: guild.id,
             name: guild.name.clone(),
             banner: guild.banner.clone(),
             channels: stale.map_or(Loadable::Loading, Loadable::Loaded),
@@ -368,7 +365,7 @@ impl ChannelList {
         self.direct_messages = snapshot
             .into_iter()
             .filter(|channel| channel.dm_recipient().is_some())
-            .map(|channel| (channel.id.clone(), channel))
+            .map(|channel| (channel.id, channel))
             .collect();
         if self.home {
             cx.notify();
@@ -382,9 +379,9 @@ impl ChannelList {
         if let Some(old) = self.direct_messages.get(&channel.id)
             && dm_activity(old) > dm_activity(&channel)
         {
-            channel.last_message_id = old.last_message_id.clone();
+            channel.last_message_id = old.last_message_id;
         }
-        self.direct_messages.insert(channel.id.clone(), channel);
+        self.direct_messages.insert(channel.id, channel);
         if self.home {
             cx.notify();
         }
@@ -401,7 +398,7 @@ impl ChannelList {
         if !self.direct_messages.contains_key(id) || self.closing_dms.contains_key(id) {
             return;
         }
-        let (channel, closing) = (id.clone(), id.clone());
+        let (channel, closing) = (*id, *id);
         let task = spawn_request(
             window,
             cx,
@@ -418,7 +415,7 @@ impl ChannelList {
                 }
             },
         );
-        self.closing_dms.insert(id.clone(), task);
+        self.closing_dms.insert(*id, task);
         cx.notify();
     }
 
@@ -451,12 +448,9 @@ impl ChannelList {
         cx: &mut Context<Self>,
     ) {
         if let Some(dm) = self.direct_messages.get_mut(id)
-            && message
-                .as_str()
-                .parse::<u64>()
-                .is_ok_and(|id| id > dm_activity(dm))
+            && message.get() > dm_activity(dm)
         {
-            dm.last_message_id = Some(message.clone());
+            dm.last_message_id = Some(*message);
             if self.home {
                 cx.notify();
             }
@@ -473,15 +467,14 @@ impl ChannelList {
         let friends = Friends::shared(cx);
         let ring = Tokens::get(cx).sheet.opacity(1.);
         let mut messages: Vec<_> = self.direct_messages.values().collect();
-        messages
-            .sort_unstable_by_key(|channel| (Reverse(dm_activity(channel)), channel.id.as_str()));
+        messages.sort_unstable_by_key(|channel| (Reverse(dm_activity(channel)), channel.id));
         let rows = messages.into_iter().filter_map(|channel| {
             let recipient = channel.dm_recipient()?;
             let selection = ChannelSelected::from(channel);
-            let id = SharedString::from(channel.id.as_str().to_owned());
-            let at = selection.id.clone();
+            let id = SharedString::from(channel.id.to_string());
+            let at = selection.id;
             let closing = self.closing_dms.contains_key(&channel.id);
-            let close = channel.id.clone();
+            let close = channel.id;
             let presence = friends
                 .as_ref()
                 .and_then(|friends| friends.read(cx).presence(&recipient.id))
@@ -504,7 +497,7 @@ impl ChannelList {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.stop_propagation();
                     if !closing {
-                        cx.emit(CloseDmRequested(close.clone()));
+                        cx.emit(CloseDmRequested(close));
                     }
                 }));
             Some(
@@ -518,7 +511,7 @@ impl ChannelList {
                     .on_click(cx.listener(move |this, _, _, cx| this.select(selection.clone(), cx)))
                     .on_hover(cx.listener(move |_, entered: &bool, _, cx| {
                         cx.emit(Pointing {
-                            at: at.clone(),
+                            at,
                             entered: *entered,
                         })
                     }))
@@ -534,7 +527,7 @@ impl ChannelList {
                 .track(
                     div(),
                     "home-glide",
-                    &self.selected_dm,
+                    self.selected_dm,
                     Tokens::get(cx).radius(Radius::Control),
                     cx,
                     rows,
@@ -598,7 +591,7 @@ impl ChannelList {
             return;
         }
         guild.restore = None;
-        let previous = std::mem::replace(&mut guild.selected, channel.clone());
+        let previous = std::mem::replace(&mut guild.selected, channel);
         let any_collapsed = !guild.collapsed.is_empty();
         if any_collapsed {
             self.rebuild_rows(cx);
@@ -620,7 +613,7 @@ impl ChannelList {
     fn select(&mut self, channel: ChannelSelected, cx: &mut Context<Self>) {
         let Some(guild) = &mut self.guild else {
             if self.home && self.selected_dm.as_ref() != Some(&channel.id) {
-                self.set_selected(Some(channel.id.clone()), cx);
+                self.set_selected(Some(channel.id), cx);
                 cx.emit(channel);
             }
             return;
@@ -632,7 +625,7 @@ impl ChannelList {
             }
             return;
         }
-        let previous = guild.selected.replace(channel.id.clone());
+        let previous = guild.selected.replace(channel.id);
         let any_collapsed = !guild.collapsed.is_empty();
         if any_collapsed {
             // A collapsed category keeps its selected channel visible, so the
@@ -747,8 +740,8 @@ impl ChannelList {
             let name: SharedString = channel.name.clone().unwrap_or_default().into();
             let voice = channel.kind == ChannelKind::Voice;
             rows.push(FlatRow::Channel {
-                id: channel.id.clone(),
-                element_id: SharedString::from(channel.id.as_str().to_owned()),
+                id: channel.id,
+                element_id: SharedString::from(channel.id.to_string()),
                 kind: channel.kind,
                 name,
                 bitrate: channel.bitrate,
@@ -923,13 +916,13 @@ impl ChannelList {
                     return row.into_any_element();
                 }
                 let selection = ChannelSelected {
-                    id: id.clone(),
+                    id: *id,
                     kind: *kind,
                     name: name.clone(),
                     bitrate: *bitrate,
                     overwrites: overwrites.clone(),
                 };
-                let (clicked, pointed, at) = (view.clone(), view.clone(), id.clone());
+                let (clicked, pointed, at) = (view.clone(), view.clone(), *id);
                 let row = row.on_click(move |_, _, cx| {
                     let selection = selection.clone();
                     clicked
@@ -941,7 +934,7 @@ impl ChannelList {
                 }
                 row.on_hover(move |entered, _, cx| {
                     let pointing = Pointing {
-                        at: at.clone(),
+                        at,
                         entered: *entered,
                     };
                     pointed.update(cx, |_, cx| cx.emit(pointing)).ok();
@@ -1008,7 +1001,7 @@ impl ChannelList {
                 .size_full()
                 .py_2();
                 SmoothScroll::new(
-                    SharedString::from(format!("channels-smooth-{}", guild.id.as_str())),
+                    SharedString::from(format!("channels-smooth-{}", guild.id)),
                     &guild.list_state,
                     rows,
                 )
@@ -1032,7 +1025,7 @@ impl Render for ChannelList {
         };
         // Another server's channels fade in over the last one's.
         let shown = motion::presence(
-            SharedString::from(format!("channels-shown-{}", guild.id.as_str())),
+            SharedString::from(format!("channels-shown-{}", guild.id)),
             true,
             motion::QUICK,
             window,
@@ -1045,8 +1038,8 @@ impl Render for ChannelList {
         // rather than gliding across from this one's.
         let channels = glide.track(
             div().flex_1().min_h_0(),
-            SharedString::from(format!("channels-glide-{}", guild.id.as_str())),
-            &guild.selected,
+            SharedString::from(format!("channels-glide-{}", guild.id)),
+            guild.selected,
             Tokens::get(cx).radius(Radius::Control),
             cx,
             [body],
@@ -1055,7 +1048,7 @@ impl Render for ChannelList {
             GuildHeader::new(guild.name.clone(), guild.banner.clone()).folded(guild.banner_folded);
         if self.emoji_settings {
             let view = cx.weak_entity();
-            header = header.emoji_settings(guild.id.as_str().to_owned().into(), move |_, cx| {
+            header = header.emoji_settings(guild.id.to_string().into(), move |_, cx| {
                 view.update(cx, |_, cx| cx.emit(EmojiSettingsRequested))
                     .ok();
             });
@@ -1087,12 +1080,12 @@ mod bench {
     use crate::components::voice_members::VoiceMembers;
     use crate::voice::SpeakingState;
 
-    fn guild_id(id: &str) -> GuildId {
-        serde_json::from_value(json!(id)).unwrap()
+    fn guild_id(n: u64) -> GuildId {
+        GuildId::new(n)
     }
 
-    fn channel_id(id: &str) -> ChannelId {
-        serde_json::from_value(json!(id)).unwrap()
+    fn channel_id(n: u64) -> ChannelId {
+        ChannelId::new(n)
     }
 
     fn make_tree(num_categories: usize, channels_per_cat: usize) -> (ChannelTree, Vec<ChannelId>) {
@@ -1100,10 +1093,10 @@ mod bench {
         let mut voice_ids = Vec::new();
         let mut ch_idx = 0usize;
         for c in 0..num_categories {
-            let cat_id = format!("cat_{c}");
+            let cat_id = 1000 + c as u64;
             raw.push(
                 serde_json::from_value::<Channel>(json!({
-                    "id": cat_id,
+                    "id": cat_id.to_string(),
                     "type": 4,
                     "name": format!("Category {c}"),
                     "position": c as i32,
@@ -1111,10 +1104,10 @@ mod bench {
                 .unwrap(),
             );
             for j in 0..channels_per_cat {
-                let id_str = format!("ch_{ch_idx}");
+                let id = 2000 + ch_idx as u64;
                 let is_voice = j % 10 == 9;
                 if is_voice {
-                    voice_ids.push(channel_id(&id_str));
+                    voice_ids.push(channel_id(id));
                 }
                 let name = if ch_idx.is_multiple_of(3) {
                     format!("🔥-channel-{ch_idx}")
@@ -1123,10 +1116,10 @@ mod bench {
                 };
                 raw.push(
                     serde_json::from_value::<Channel>(json!({
-                        "id": id_str,
+                        "id": id.to_string(),
                         "type": if is_voice { 2 } else { 0 },
                         "name": name,
-                        "parent_id": cat_id,
+                        "parent_id": cat_id.to_string(),
                         "position": j as i32,
                         "bitrate": if is_voice { Some(64_000) } else { None },
                     }))
@@ -1138,10 +1131,16 @@ mod bench {
         (ChannelTree::new(raw), voice_ids)
     }
 
-    fn make_voice_state(guild: &str, channel: Option<&str>, conn: &str, name: &str) -> VoiceState {
+    fn make_voice_state(
+        guild: u64,
+        channel: Option<u64>,
+        conn: &str,
+        user: u64,
+        name: &str,
+    ) -> VoiceState {
         serde_json::from_value(json!({
-            "guild_id": guild,
-            "channel_id": channel,
+            "guild_id": guild.to_string(),
+            "channel_id": channel.map(|id| id.to_string()),
             "connection_id": conn,
             "self_mute": false,
             "self_deaf": false,
@@ -1149,7 +1148,7 @@ mod bench {
             "deaf": false,
             "member": {
                 "user": {
-                    "id": format!("u_{conn}"),
+                    "id": user.to_string(),
                     "username": name,
                 }
             }
@@ -1182,24 +1181,26 @@ mod bench {
             for i in 0..50usize {
                 let ch = &voice_ids[i % voice_ids.len()];
                 g0_states.push(make_voice_state(
-                    "g0",
-                    Some(ch.as_str()),
+                    1,
+                    Some(ch.get()),
                     &format!("c_g0_{i}"),
+                    10_000 + i as u64,
                     &format!("Speaker {i:02}"),
                 ));
             }
-            vm.replace_guild(&guild_id("g0"), g0_states, &media, cx);
+            vm.replace_guild(&guild_id(1), g0_states, &media, cx);
             for g in 1..10usize {
                 let mut states = Vec::new();
                 for i in 0..50usize {
                     states.push(make_voice_state(
-                        &format!("g{g}"),
-                        Some(&format!("other_vc_{g}_{}", i % 5)),
+                        g as u64 + 1,
+                        Some(3000 + g as u64 * 10 + i as u64 % 5),
                         &format!("c_g{g}_{i}"),
+                        10_000 + g as u64 * 100 + i as u64,
                         &format!("OtherUser {g}-{i}"),
                     ));
                 }
-                vm.replace_guild(&guild_id(&format!("g{g}")), states, &media, cx);
+                vm.replace_guild(&guild_id(g as u64 + 1), states, &media, cx);
             }
         });
 
@@ -1232,11 +1233,11 @@ mod bench {
                         ChannelList::new(voice_clone, Media::new("https://media.example.test"), cx);
                     list.render_count = Some(renders_view);
                     list.guild = Some(GuildView {
-                        id: guild_id("g0"),
+                        id: guild_id(1),
                         name: "Big Guild".into(),
                         banner: None,
                         channels: Loadable::Loaded(Arc::new(tree)),
-                        selected: Some(channel_id("ch_0")),
+                        selected: Some(channel_id(2000)),
                         restore: None,
                         collapsed: HashSet::new(),
                         rows: Vec::new(),
@@ -1279,7 +1280,7 @@ mod bench {
         // 3. Measure full ChannelList render (switching selected channel 20 times).
         let render_start = Instant::now();
         for i in 0..20usize {
-            let target = channel_id(&format!("ch_{}", (i % 5) + 1));
+            let target = channel_id(2001 + (i % 5) as u64);
             list_view.update(&mut cx, |list, cx| {
                 if let Some(guild) = &mut list.guild {
                     guild.selected = Some(target);
@@ -1300,9 +1301,10 @@ mod bench {
         let cross_start = Instant::now();
         for i in 0..60usize {
             let st = make_voice_state(
-                "g5",
-                Some(&format!("other_vc_5_{}", i % 5)),
+                6,
+                Some(3050 + i as u64 % 5),
                 &format!("c_g5_churn_{}", i % 10),
+                20_000 + i as u64 % 10,
                 "ChurnUser",
             );
             voice.update(&mut cx, |vm, cx| vm.apply(st, &media, cx));

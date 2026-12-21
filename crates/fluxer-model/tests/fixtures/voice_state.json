@@ -1,0 +1,20 @@
+{
+  "guild_id": "1453600000000000001",
+  "channel_id": "1453900000000000030",
+  "user_id": "1453800000000000007",
+  "connection_id": "c-7f3a",
+  "session_id": "s-12",
+  "mute": false,
+  "deaf": false,
+  "self_mute": true,
+  "self_deaf": false,
+  "self_video": false,
+  "self_stream": true,
+  "version": 4,
+  "member": {
+    "user": {"id": "1453800000000000007", "username": "ari", "global_name": "Ari"},
+    "nick": "ari in grove",
+    "roles": ["1453700000000000003", "1453700000000000004"],
+    "joined_at": "2026-01-02T03:04:05.000000+00:00"
+  }
+}

@@ -84,7 +84,7 @@ impl AccountLimits {
     /// Features from the guild list, used until the gateway sends fresher ones.
     pub fn know_guild_features(&mut self, guild: &GuildId, features: &[String]) {
         self.guild_features
-            .entry(guild.clone())
+            .entry(*guild)
             .or_insert_with(|| features.to_vec());
     }
 }

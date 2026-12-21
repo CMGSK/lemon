@@ -65,10 +65,10 @@ Each finding was checked against the code. The ✔ mark means the preliminary re
 
 ### Models (`src/api/models.rs`)
 
-- ✔ **String IDs.** `GuildId`, `ChannelId`, `UserId` and `MessageId` wrap `String` (`models.rs:17,31,64,84`). Every copy allocates, every hash walks the bytes, and ordering is lexical, not chronological. Snowflakes are `u64` on the wire as decimal strings. There are about 430 uses and 146 `.as_str()` calls across `src/`.
-- ✔ **Permissions as strings.** `Guild.permissions: Option<String>`. `parse_permissions` (`models.rs:136`) returns `None` on bad input, and `PermissionOverwrite::allow_bits`/`deny_bits` (`models.rs:153-158`) turn that into `0`. A malformed overwrite is silently treated as "no change". The overwrite `kind` is a bare `u8`.
+- ✔ **String IDs.** `GuildId`, `ChannelId`, `UserId` and `MessageId` wrap `String` (`models.rs:17,31,64,84`). Every copy allocates, every hash walks the bytes, and ordering is lexical, not chronological. Snowflakes are `u64` on the wire as decimal strings. There are about 430 uses and 146 `.as_str()` calls across `src/`. Resolved in D2. No call site depended on the lexical order.
+- ✔ **Permissions as strings.** `Guild.permissions: Option<String>`. `parse_permissions` (`models.rs:136`) returns `None` on bad input, and `PermissionOverwrite::allow_bits`/`deny_bits` (`models.rs:153-158`) turn that into `0`. A malformed overwrite is silently treated as "no change". The overwrite `kind` is a bare `u8`. Resolved in D2; see [decision 0002](decisions/0002-snowflake-ids-and-permissions.md).
 - ✔ **Numeric discriminators.** `ChannelKind` and `MessageKind` use `From<u16>` with an `Other(u16)` fallback (`models.rs:176,293`). That is reasonable for forward compatibility, and it stays.
-- ✔ **Filesystem coupling.** `AttachmentUpload`/`AttachmentSource::File(PathBuf, AttachmentFileMetadata)` (`models.rs:457-518`) reads Unix `Metadata` (dev, ino, mtime, ctime) inside the wire model module. It is used only by `api/client.rs`.
+- ✔ **Filesystem coupling.** `AttachmentUpload`/`AttachmentSource::File(PathBuf, AttachmentFileMetadata)` (`models.rs:457-518`) reads Unix `Metadata` (dev, ino, mtime, ctime) inside the wire model module. It is used only by `api/client.rs`. Resolved in D2: the upload types stay in the binary.
 
 ### Storage (`src/store.rs`, `src/auth.rs`)
 

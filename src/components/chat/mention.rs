@@ -1,6 +1,6 @@
 use gpui_kit::SharedString;
 
-use crate::api::{self, UserId};
+use crate::api::{self, ChannelId, RoleId, UserId};
 use crate::guild_roles::Roles;
 
 const PADDING: char = '\u{2005}';
@@ -10,10 +10,10 @@ const NO_BREAK_SPACE: char = '\u{00A0}';
 const UNKNOWN_ROLE: &str = "@Unknown role";
 const UNKNOWN_CHANNEL: &str = "#unknown-channel";
 
-enum Tag<'a> {
-    User(&'a str),
-    Role(&'a str),
-    Channel(&'a str),
+enum Tag {
+    User(UserId),
+    Role(RoleId),
+    Channel(ChannelId),
     Everyone,
     Here,
 }
@@ -40,7 +40,7 @@ impl Named {
             return None;
         };
         (len == wire.len()).then(|| Self {
-            id: UserId::new(id),
+            id,
             name: label.strip_prefix('@').unwrap_or(label).to_owned().into(),
         })
     }
@@ -48,8 +48,8 @@ impl Named {
 
 /// The users and channels a text's tags can name, by id.
 pub struct Names<'a> {
-    users: Vec<(&'a str, &'a str)>,
-    channels: Vec<(&'a str, &'a str)>,
+    users: Vec<(UserId, &'a str)>,
+    channels: Vec<(ChannelId, &'a str)>,
 }
 
 impl<'a> Names<'a> {
@@ -61,13 +61,13 @@ impl<'a> Names<'a> {
                 .mentions
                 .iter()
                 .chain(message.users.iter().flatten())
-                .map(|user| (user.id.as_str(), user.display_name()))
+                .map(|user| (user.id, user.display_name()))
                 .collect(),
             channels: message
                 .mention_channels
                 .iter()
                 .flatten()
-                .map(|channel| (channel.id.as_str(), channel.name.as_str()))
+                .map(|channel| (channel.id, channel.name.as_str()))
                 .collect(),
         }
     }
@@ -78,22 +78,22 @@ impl<'a> Names<'a> {
         Self {
             users: users
                 .iter()
-                .map(|user| (user.id.as_str(), user.name.as_ref()))
+                .map(|user| (user.id, user.name.as_ref()))
                 .collect(),
             channels: Vec::new(),
         }
     }
 
-    fn user(&self, id: &str) -> Option<&'a str> {
+    fn user(&self, id: UserId) -> Option<&'a str> {
         find(&self.users, id)
     }
 
-    fn channel(&self, id: &str) -> Option<&'a str> {
+    fn channel(&self, id: ChannelId) -> Option<&'a str> {
         find(&self.channels, id)
     }
 }
 
-fn find<'a>(names: &[(&'a str, &'a str)], id: &str) -> Option<&'a str> {
+fn find<'a, Id: PartialEq>(names: &[(Id, &'a str)], id: Id) -> Option<&'a str> {
     names
         .iter()
         .find(|(known, _)| *known == id)
@@ -113,7 +113,7 @@ pub fn mention(text: &str, names: &Names, roles: &Roles) -> Option<Mention> {
     })
 }
 
-fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
+fn parse(text: &str) -> Option<(Tag, usize)> {
     for (keyword, tag) in [("@everyone", Tag::Everyone), ("@here", Tag::Here)] {
         if text.starts_with(keyword) {
             return Some((tag, keyword.len()));
@@ -125,20 +125,23 @@ fn parse(text: &str) -> Option<(Tag<'_>, usize)> {
     let close = inner.bytes().take(24).position(|byte| byte == b'>')?;
     let inner = &inner[..close];
     let (tag, id) = if let Some(id) = inner.strip_prefix("@&") {
-        (Tag::Role(id), id)
+        (id.parse().ok().map(Tag::Role), id)
     } else if let Some(id) = inner.strip_prefix("@!").or_else(|| inner.strip_prefix('@')) {
-        (Tag::User(id), id)
+        (id.parse().ok().map(Tag::User), id)
     } else {
         let id = inner.strip_prefix('#')?;
-        (Tag::Channel(id), id)
+        (id.parse().ok().map(Tag::Channel), id)
     };
     let snowflake = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
-    snowflake.then_some((tag, inner.len() + 2))
+    Some((tag.filter(|_| snowflake)?, inner.len() + 2))
 }
 
-fn label(tag: Tag<'_>, names: &Names, roles: &Roles) -> (String, Option<u32>) {
+fn label(tag: Tag, names: &Names, roles: &Roles) -> (String, Option<u32>) {
     match tag {
-        Tag::User(id) => (format!("@{}", names.user(id).unwrap_or(id)), None),
+        Tag::User(id) => match names.user(id) {
+            Some(name) => (format!("@{name}"), None),
+            None => (format!("@{id}"), None),
+        },
         Tag::Role(id) => roles.get(id).map_or_else(
             || (UNKNOWN_ROLE.to_owned(), None),
             |role| {
@@ -281,7 +284,7 @@ pub(super) mod tests {
         assert_eq!(
             Named::pill("<@7>", "@Ami"),
             Some(Named {
-                id: UserId::new("7"),
+                id: UserId::new(7),
                 name: "Ami".into(),
             })
         );

@@ -1,0 +1,6 @@
+[
+  {"id": "1453600000000000001", "name": "Lemon Grove", "icon": "a1b2", "banner": null,
+   "owner_id": "1453800000000000007", "permissions": "9007199254740993", "features": ["ANIMATED_ICON"]},
+  {"id": "1453600000000000002", "name": "Odd", "permissions": "not a number"},
+  {"id": "1453600000000000003", "name": "Bare"}
+]

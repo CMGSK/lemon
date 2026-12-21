@@ -77,7 +77,7 @@ impl VoiceMembers {
             if connected.guild.as_ref() == Some(guild) {
                 if let Some(list) = self.by_channel.get_mut(&connected.channel) {
                     list.retain(|member| member.connection_id.as_ref() != conn_id);
-                    touched.insert(connected.channel.clone());
+                    touched.insert(connected.channel);
                 }
                 false
             } else {
@@ -104,7 +104,7 @@ impl VoiceMembers {
             }
         }
         cx.emit(VoiceMembersChanged {
-            guild: Some(guild.clone()),
+            guild: Some(*guild),
             channels: None,
         });
     }
@@ -137,8 +137,8 @@ impl VoiceMembers {
     ) -> Option<(Option<GuildId>, Option<ChannelId>, Option<ChannelId>)> {
         let connection_id = state.connection_id?;
         let known = self.connections.remove(&connection_id);
-        let old_guild = known.as_ref().and_then(|c| c.guild.clone());
-        let old_channel = known.as_ref().map(|c| c.channel.clone());
+        let old_guild = known.as_ref().and_then(|c| c.guild);
+        let old_channel = known.as_ref().map(|c| c.channel);
 
         if let Some(old_ch) = &old_channel
             && let Some(list) = self.by_channel.get_mut(old_ch)
@@ -165,7 +165,7 @@ impl VoiceMembers {
             deafened: state.guild_deaf || state.self_deaf,
             streaming: state.self_stream,
         };
-        let list = self.by_channel.entry(channel.clone()).or_default();
+        let list = self.by_channel.entry(channel).or_default();
         if maintain_order {
             let pos = list
                 .binary_search_by(|existing| member_key(existing).cmp(&member_key(&member)))
@@ -177,8 +177,8 @@ impl VoiceMembers {
         self.connections.insert(
             connection_id,
             Connected {
-                guild: guild.clone(),
-                channel: channel.clone(),
+                guild,
+                channel,
                 author,
             },
         );
@@ -261,14 +261,22 @@ mod tests {
         Media::new("https://media.example.test")
     }
 
-    fn channel_id(id: &str) -> ChannelId {
-        serde_json::from_value(json!(id)).unwrap()
+    fn channel_id(id: u64) -> ChannelId {
+        ChannelId::new(id)
     }
 
-    fn state(guild: &str, channel: Option<&str>, conn: &str, name: &str) -> VoiceState {
+    fn state(guild: u64, channel: Option<u64>, conn: &str, name: &str) -> VoiceState {
+        let user = match conn {
+            "other-client" => 10,
+            "lemon" => 11,
+            "c1" => 21,
+            "c2" => 22,
+            "c3" => 23,
+            _ => unreachable!(),
+        };
         serde_json::from_value(json!({
-            "guild_id": guild,
-            "channel_id": channel,
+            "guild_id": guild.to_string(),
+            "channel_id": channel.map(|id| id.to_string()),
             "connection_id": conn,
             "self_mute": false,
             "self_deaf": false,
@@ -276,7 +284,7 @@ mod tests {
             "deaf": false,
             "member": {
                 "user": {
-                    "id": format!("u_{conn}"),
+                    "id": user.to_string(),
                     "username": name,
                 }
             }
@@ -287,16 +295,10 @@ mod tests {
     #[core::prelude::v1::test]
     fn confirmed_local_connection_fills_missing_roster_entry_until_gateway_update() {
         let media = media();
-        let profile = state("g1", Some("vc1"), "other-client", "Blur")
-            .member
-            .unwrap();
+        let profile = state(1, Some(1), "other-client", "Blur").member.unwrap();
         let mut vm = VoiceMembers::new(Author::new(&profile.user, &media));
-        vm.update_connection(
-            state("g1", Some("vc1"), "other-client", "Blur"),
-            &media,
-            true,
-        );
-        let vc2 = channel_id("vc2");
+        vm.update_connection(state(1, Some(1), "other-client", "Blur"), &media, true);
+        let vc2 = channel_id(2);
         assert!(
             vm.with_local_connection(&vc2, None, false, false, false)
                 .is_empty()
@@ -307,24 +309,24 @@ mod tests {
         assert!(fallback[0].muted);
         drop(fallback);
 
-        vm.update_connection(state("g1", Some("vc2"), "lemon", "Blur"), &media, true);
+        vm.update_connection(state(1, Some(2), "lemon", "Blur"), &media, true);
         let confirmed = vm.with_local_connection(&vc2, Some("lemon"), true, false, false);
         assert!(matches!(confirmed, Cow::Borrowed(_)));
         assert_eq!(confirmed.len(), 1);
         assert!(!confirmed[0].muted);
-        assert_eq!(vm.in_channel(&channel_id("vc1")).len(), 1);
+        assert_eq!(vm.in_channel(&channel_id(1)).len(), 1);
     }
 
     #[core::prelude::v1::test]
     fn in_channel_returns_sorted_slice_and_tracks_moves_and_leaves() {
         let mut vm = VoiceMembers::default();
         let media = media();
-        vm.update_connection(state("g1", Some("vc1"), "c2", "Zoe"), &media, true);
-        vm.update_connection(state("g1", Some("vc1"), "c1", "Alice"), &media, true);
-        vm.update_connection(state("g2", Some("vc2"), "c3", "Bob"), &media, true);
+        vm.update_connection(state(1, Some(1), "c2", "Zoe"), &media, true);
+        vm.update_connection(state(1, Some(1), "c1", "Alice"), &media, true);
+        vm.update_connection(state(2, Some(2), "c3", "Bob"), &media, true);
 
-        let vc1 = channel_id("vc1");
-        let vc2 = channel_id("vc2");
+        let vc1 = channel_id(1);
+        let vc2 = channel_id(2);
         let names: Vec<_> = vm
             .in_channel(&vc1)
             .iter()
@@ -334,7 +336,7 @@ mod tests {
         assert_eq!(vm.in_channel(&vc2).len(), 1);
 
         // Move Zoe from vc1 to vc2
-        vm.update_connection(state("g1", Some("vc2"), "c2", "Zoe"), &media, true);
+        vm.update_connection(state(1, Some(2), "c2", "Zoe"), &media, true);
         assert_eq!(vm.in_channel(&vc1).len(), 1);
         let vc2_names: Vec<_> = vm
             .in_channel(&vc2)
@@ -344,7 +346,7 @@ mod tests {
         assert_eq!(vc2_names, vec!["Bob", "Zoe"]);
 
         // Leave vc1
-        vm.update_connection(state("g1", None, "c1", "Alice"), &media, true);
+        vm.update_connection(state(1, None, "c1", "Alice"), &media, true);
         assert!(vm.in_channel(&vc1).is_empty());
         assert!(!vm.by_channel.contains_key(&vc1));
     }
@@ -353,14 +355,14 @@ mod tests {
     fn tracks_self_stream_flag() {
         let mut vm = VoiceMembers::default();
         let media = media();
-        let vc1 = channel_id("vc1");
+        let vc1 = channel_id(1);
 
-        let mut live = state("g1", Some("vc1"), "c1", "ame");
+        let mut live = state(1, Some(1), "c1", "ame");
         live.self_stream = true;
         vm.update_connection(live, &media, true);
         assert!(vm.in_channel(&vc1)[0].streaming);
 
-        let stopped = state("g1", Some("vc1"), "c1", "ame");
+        let stopped = state(1, Some(1), "c1", "ame");
         vm.update_connection(stopped, &media, true);
         assert!(!vm.in_channel(&vc1)[0].streaming);
     }

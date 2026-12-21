@@ -41,7 +41,7 @@ Dependencies point down the table. Nothing below `lemon-theme` sees GPUI.
 
 ## Data shapes
 
-- **IDs.** IDs are `#[repr(transparent)] struct ChannelId(Snowflake)` over `NonZeroU64`. They are `Copy`, `Ord` by creation time, and serialize as decimal strings on the wire. They do not convert into each other.
-- **Permissions.** `Permissions` is a `bitflags` `u64`. A string that fails to parse is a deserialization error at the boundary, never a silent `0`. Overwrites become `enum OverwriteTarget { Role(RoleId), Member(UserId) }`.
+- **IDs.** IDs are `struct ChannelId(u64)`. They are `Copy`, `Ord` by creation time, and serialize as decimal strings on the wire. They do not convert into each other. [Decision 0002](decisions/0002-snowflake-ids-and-permissions.md) explains why they wrap `u64` and not `NonZeroU64`.
+- **Permissions.** `Permissions` is a `bitflags` `u64`. A string that fails to parse is a deserialization error. Fields whose failure would discard a whole guild read as empty instead, as the old code did. Overwrites become `enum OverwriteTarget { Role(RoleId), Member(UserId) }`.
 - **Gateway queues.** Events flow through a bounded channel with a capacity chosen by measurement. The consumer drains everything that is ready and applies it in one `update`, so a burst costs one notify. Commands flow through a bounded channel. Focus and member subscriptions coalesce, so only the latest one counts.
 - **Credentials.** The session token goes to the Secret Service through `oo7`, keyed by instance. SQLite keeps only the instance URL. On the first start after the upgrade, a migration moves an existing plaintext token into the keyring and clears the column. If no Secret Service is reachable, the token stays in SQLite and a warning is logged. That way the user can still sign in.
