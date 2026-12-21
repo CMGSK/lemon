@@ -138,3 +138,5 @@ The audit left two areas for later milestones:
 - Settled in D9: CPU screen capture allocated a fresh output buffer per frame. It now reuses them ([changes](changes.md)). Copies in the clip player were not audited.
 
 Known and not fixed: `GUILD_MEMBER_REMOVE` is not handled, so someone who left a server can still be suggested in mentions until a restart.
+
+The keyboard does not reach the rows of the channel, direct message, member and server lists, emoji tiles or reactions yet. They need arrow keys rather than one Tab stop per row.
