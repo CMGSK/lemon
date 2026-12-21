@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use fluxer_model::{Message, MessageId, UserId};
+use jiff::Timestamp;
 
 /// Ties a send to its echo: the server repeats it on the message it makes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -50,32 +51,44 @@ pub enum Change {
     Inserted(usize),
     Replaced(usize),
     Removed(usize),
+    /// Taken out at `from`, then put in at `to` of what was left.
+    Moved {
+        from: usize,
+        to: usize,
+    },
 }
 
 /// One message, and what the view made of it.
 pub struct Slot<T> {
     pub delivery: Delivery,
     author: UserId,
+    /// The version shown, so an older one never replaces it.
+    edited: Option<Timestamp>,
     pub item: T,
 }
 
-/// A channel's messages, each carrying the view's `T`. Operations that take
-/// a message also take `build`, which makes its `T`, and get the `T` it
-/// replaces when there is one.
+/// Deleted ids remembered, so a page or event that raced the delete can't
+/// bring the message back.
+const DELETED: usize = 256;
+
+/// A channel's messages, each carrying the view's `T`: the sent ones by id,
+/// oldest first, then this client's sends in the order they were made.
+///
+/// Operations that take a message also take `build`, which makes its `T`,
+/// and get the `T` it replaces when there is one.
 pub struct MessageLog<T> {
     slots: VecDeque<Slot<T>>,
-    /// The sent messages held, so a lookup for one never held skips the walk.
-    known: HashSet<MessageId>,
-    /// Sends still in `slots`, so a live message skips the nonce walk when 0.
+    /// How many slots at the end are sends.
     pending: usize,
+    deleted: VecDeque<MessageId>,
 }
 
 impl<T> Default for MessageLog<T> {
     fn default() -> Self {
         Self {
             slots: VecDeque::new(),
-            known: HashSet::new(),
             pending: 0,
+            deleted: VecDeque::new(),
         }
     }
 }
@@ -108,41 +121,29 @@ impl<T> MessageLog<T> {
 
     /// The item of sent message `id`, with its index.
     pub fn item_mut(&mut self, id: &MessageId) -> Option<(usize, &mut T)> {
-        let index = self.find_known(id)?;
+        let index = self.find(id)?;
         Some((index, &mut self.slots[index].item))
     }
 
     pub fn item(&self, id: &MessageId) -> Option<&T> {
-        Some(&self.slots[self.find_known(id)?].item)
+        Some(&self.slots[self.find(id)?].item)
     }
 
     pub fn oldest_id(&self) -> Option<MessageId> {
-        self.slots
-            .iter()
-            .find_map(|slot| slot.delivery.id())
-            .copied()
+        self.slots.front()?.delivery.id().copied()
     }
 
     pub fn newest_id(&self) -> Option<MessageId> {
-        self.slots
-            .iter()
-            .rev()
-            .find_map(|slot| slot.delivery.id())
-            .copied()
+        let last = self.sent().checked_sub(1)?;
+        self.slots[last].delivery.id().copied()
     }
 
     /// Discards a contiguous range of sent messages at one edge, until at
     /// most `limit` sent ones are left. A send or failed draft stays.
     pub fn trim(&mut self, limit: usize, from_front: bool) -> Range<usize> {
-        let excess = self.known.len().saturating_sub(limit);
+        let excess = self.sent().saturating_sub(limit);
         let range = if from_front {
-            let count = self
-                .slots
-                .iter()
-                .take(excess)
-                .take_while(|slot| slot.delivery.id().is_some())
-                .count();
-            0..count
+            0..excess
         } else {
             // Keep the live tail connected until pending sends settle.
             if self.pending != 0 {
@@ -150,34 +151,35 @@ impl<T> MessageLog<T> {
             }
             self.len() - excess..self.len()
         };
-        for slot in self.slots.drain(range.clone()) {
-            let id = slot.delivery.id().expect("only sent messages are trimmed");
-            self.known.remove(id);
-        }
+        self.slots.drain(range.clone());
         range
     }
 
-    /// Adds `page`, older history oldest first, at the front, returning how
-    /// many of its messages were new.
+    /// Adds `page`, history older than any message held, at the front,
+    /// returning how many of its messages it added. A message in `page` no
+    /// older than those held is left out: it belongs to what is already
+    /// here, which a live event or a catch-up keeps whole.
     pub fn prepend(&mut self, page: Vec<Message>, mut build: impl FnMut(Message) -> T) -> usize {
-        let mut fresh = Vec::with_capacity(page.len());
-        for message in page {
-            if self.known.insert(message.id) {
-                fresh.push(Self::sent(message, &mut build));
-            }
-        }
+        let oldest = self.oldest_id();
+        let mut fresh: Vec<Message> = page
+            .into_iter()
+            .filter(|message| oldest.is_none_or(|oldest| message.id < oldest))
+            .filter(|message| !self.deleted.contains(&message.id))
+            .collect();
+        fresh.sort_by_key(|message| message.id);
+        fresh.dedup_by_key(|message| message.id);
         let count = fresh.len();
         self.slots.reserve(count);
-        for slot in fresh.into_iter().rev() {
-            self.slots.push_front(slot);
+        for message in fresh.into_iter().rev() {
+            self.slots.push_front(Self::slot(message, &mut build));
         }
         count
     }
 
     /// Brings the latest messages in line with `page`, the newest ones
-    /// oldest first, for when live events may have been missed. `whole`
-    /// says `page` is the channel's entire history, and `shows` whether an
-    /// item already shows a message as it is now.
+    /// when it was fetched, for when live events may have been missed.
+    /// `whole` says `page` is the channel's entire history, and `shows`
+    /// whether an item already shows a message as it is now.
     ///
     /// `None` when `page` doesn't reach back to a message already here, so
     /// some may be missing in between: start again from `page` instead.
@@ -188,19 +190,20 @@ impl<T> MessageLog<T> {
         shows: impl Fn(&T, &Message) -> bool,
         mut build: impl FnMut(Message, Option<&mut T>) -> T,
     ) -> Option<Vec<Change>> {
-        let overlap = match page.first() {
+        let oldest = page.iter().map(|message| message.id).min();
+        let overlap = match oldest {
             _ if whole => 0,
-            Some(oldest) => self.find(&oldest.id)?,
+            Some(oldest) => self.find(&oldest)?,
             None => return None,
         };
+        // Anything newer arrived after the fetch.
+        let newest = page.iter().map(|message| message.id).max();
         let current: HashSet<&MessageId> = page.iter().map(|message| &message.id).collect();
         let mut changes = Vec::new();
         // Back to front, so each index still holds when the change is applied.
-        for index in (overlap..self.slots.len()).rev() {
-            if let Some(id) = self.slots[index].delivery.id()
-                && !current.contains(id)
-            {
-                self.known.remove(id);
+        for index in (overlap..self.sent()).rev() {
+            let id = self.slots[index].delivery.id().expect("sent");
+            if !current.contains(id) && newest.is_none_or(|newest| *id <= newest) {
                 self.slots.remove(index);
                 changes.push(Change::Removed(index));
             }
@@ -209,62 +212,46 @@ impl<T> MessageLog<T> {
             let change = match self.find(&message.id) {
                 Some(index) if shows(&self.slots[index].item, message) => continue,
                 Some(_) => self.update(message.clone(), &mut build),
-                None => Some(self.receive(message.clone(), &mut build)),
+                None => self.receive(message.clone(), &mut build),
             };
             changes.extend(change);
         }
         Some(changes)
     }
 
-    /// Starts over from `page`, oldest first, keeping only what is still
-    /// being sent.
+    /// Starts over from `page`, keeping only what is still being sent.
     pub fn restart(&mut self, page: Vec<Message>, build: impl FnMut(Message) -> T) {
-        self.slots.retain(|slot| slot.delivery.id().is_none());
-        self.pending = self.slots.len();
-        self.known.clear();
+        self.slots.drain(..self.sent());
         self.prepend(page, build);
     }
 
     /// A message that was just created, which may be the echo of a send.
+    /// `None` when it changes nothing: it was deleted, or a newer version
+    /// of it is shown.
     pub fn receive(
         &mut self,
         message: Message,
         build: impl FnOnce(Message, Option<&mut T>) -> T,
-    ) -> Change {
-        if self.pending > 0
-            && let Some(nonce) = message.nonce.as_deref()
-            && let Some(index) = self.slots.iter().rposition(|slot| {
-                slot.author == message.author.id
-                    && slot
-                        .delivery
-                        .nonce()
-                        .is_some_and(|own| own.as_str() == nonce)
+    ) -> Option<Change> {
+        if self.deleted.contains(&message.id) {
+            return None;
+        }
+        if let Some(nonce) = message.nonce.as_deref()
+            && let Some(index) = self.position_where(|slot, own| {
+                slot.author == message.author.id && own.as_str() == nonce
             })
         {
-            return self.settle(index, message, build);
+            return Some(self.settle(index, message, build));
         }
-        if self.known.contains(&message.id)
-            && let Some(index) = self.find(&message.id)
-        {
-            self.replace(index, message, build);
-            return Change::Replaced(index);
+        if let Some(index) = self.find(&message.id) {
+            return self
+                .replace(index, message, build)
+                .then_some(Change::Replaced(index));
         }
-        let index = if self.pending == 0 {
-            self.slots.len()
-        } else {
-            self.slots
-                .iter()
-                .rposition(|slot| slot.delivery.id().is_some())
-                .map_or(0, |last_sent| last_sent + 1)
-        };
-        self.known.insert(message.id);
-        let slot = Self::sent(message, |message| build(message, None));
-        if index == self.slots.len() {
-            self.slots.push_back(slot);
-        } else {
-            self.slots.insert(index, slot);
-        }
-        Change::Inserted(index)
+        let index = self.insertion(&message.id);
+        self.slots
+            .insert(index, Self::slot(message, |message| build(message, None)));
+        Some(Change::Inserted(index))
     }
 
     /// A message held here as it is after an edit.
@@ -273,17 +260,18 @@ impl<T> MessageLog<T> {
         message: Message,
         build: impl FnOnce(Message, Option<&mut T>) -> T,
     ) -> Option<Change> {
-        if !self.known.contains(&message.id) {
-            return None;
-        }
         let index = self.find(&message.id)?;
-        self.replace(index, message, build);
-        Some(Change::Replaced(index))
+        self.replace(index, message, build)
+            .then_some(Change::Replaced(index))
     }
 
+    /// Message `id` was deleted, whether or not it is here yet.
     pub fn remove(&mut self, id: &MessageId) -> Option<Change> {
-        if !self.known.remove(id) {
-            return None;
+        if !self.deleted.contains(id) {
+            if self.deleted.len() == DELETED {
+                self.deleted.pop_front();
+            }
+            self.deleted.push_back(*id);
         }
         let index = self.find(id)?;
         self.slots.remove(index);
@@ -300,6 +288,7 @@ impl<T> MessageLog<T> {
         self.slots.push_back(Slot {
             delivery,
             author,
+            edited: None,
             item,
         });
     }
@@ -311,12 +300,13 @@ impl<T> MessageLog<T> {
         message: Message,
         build: impl FnOnce(Message, Option<&mut T>) -> T,
     ) -> Option<Change> {
-        Some(self.settle(self.position(nonce)?, message, build))
+        let index = self.position(nonce)?;
+        Some(self.settle(index, message, build))
     }
 
     pub fn remove_pending(&mut self, nonce: &Nonce) -> Option<Change> {
         let index = self.position(nonce)?;
-        self.pending = self.pending.saturating_sub(1);
+        self.pending -= 1;
         self.slots.remove(index);
         Some(Change::Removed(index))
     }
@@ -336,56 +326,82 @@ impl<T> MessageLog<T> {
         Some(Change::Replaced(index))
     }
 
+    /// How many slots at the front are sent messages.
+    fn sent(&self) -> usize {
+        self.slots.len() - self.pending
+    }
+
+    /// Turns the send at `index` into `message`, which joins the sent ones
+    /// in id order; it goes when that message is already here or deleted.
     fn settle(
         &mut self,
         index: usize,
         message: Message,
         build: impl FnOnce(Message, Option<&mut T>) -> T,
     ) -> Change {
-        self.pending = self.pending.saturating_sub(1);
-        if self.known.contains(&message.id) {
-            self.slots.remove(index);
+        let mut send = self.slots.remove(index).expect("sends are held");
+        self.pending -= 1;
+        if self.deleted.contains(&message.id) || self.find(&message.id).is_some() {
             return Change::Removed(index);
         }
-        self.known.insert(message.id);
-        self.replace(index, message, build);
-        Change::Replaced(index)
+        let to = self.insertion(&message.id);
+        let slot = Self::slot(message, |message| build(message, Some(&mut send.item)));
+        self.slots.insert(to, slot);
+        if to == index {
+            Change::Replaced(index)
+        } else {
+            Change::Moved { from: index, to }
+        }
     }
 
+    /// Shows `message` at `index` unless what is shown is newer.
     fn replace(
         &mut self,
         index: usize,
         message: Message,
         build: impl FnOnce(Message, Option<&mut T>) -> T,
-    ) {
+    ) -> bool {
         let slot = &mut self.slots[index];
-        slot.delivery = Delivery::Sent(message.id);
-        slot.author = message.author.id;
+        if message.edited_timestamp < slot.edited {
+            return false;
+        }
+        slot.edited = message.edited_timestamp;
         slot.item = build(message, Some(&mut slot.item));
+        true
     }
 
-    fn sent(message: Message, build: impl FnOnce(Message) -> T) -> Slot<T> {
+    fn slot(message: Message, build: impl FnOnce(Message) -> T) -> Slot<T> {
         Slot {
             delivery: Delivery::Sent(message.id),
             author: message.author.id,
+            edited: message.edited_timestamp,
             item: build(message),
         }
     }
 
-    /// [`Self::find`], skipping the walk for ids this log never held.
-    fn find_known(&self, id: &MessageId) -> Option<usize> {
-        self.known.contains(id).then(|| self.find(id)).flatten()
+    /// Where sent message `id` is, or would go.
+    fn insertion(&self, id: &MessageId) -> usize {
+        self.slots
+            .partition_point(|slot| slot.delivery.id().is_some_and(|sent| sent < id))
     }
 
     fn find(&self, id: &MessageId) -> Option<usize> {
-        self.slots
-            .iter()
-            .rposition(|slot| slot.delivery.id() == Some(id))
+        let index = self.insertion(id);
+        (self.slots.get(index)?.delivery.id() == Some(id)).then_some(index)
     }
 
     fn position(&self, nonce: &Nonce) -> Option<usize> {
-        self.slots
-            .iter()
-            .rposition(|slot| slot.delivery.nonce() == Some(nonce))
+        self.position_where(|_, own| own == nonce)
+    }
+
+    /// The newest send that `matches`.
+    fn position_where(&self, matches: impl Fn(&Slot<T>, &Nonce) -> bool) -> Option<usize> {
+        let sent = self.sent();
+        let offset = self.slots.range(sent..).rposition(|slot| {
+            slot.delivery
+                .nonce()
+                .is_some_and(|nonce| matches(slot, nonce))
+        })?;
+        Some(sent + offset)
     }
 }

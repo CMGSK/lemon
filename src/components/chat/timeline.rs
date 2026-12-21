@@ -497,7 +497,7 @@ impl Timeline {
         let roles = &self.roles;
         self.log
             .catch_up(page, whole, Entry::shows, |message, previous| {
-                Entry::edited(message, previous, media, roles)
+                Entry::replacing(message, previous, media, roles)
             })
     }
 
@@ -509,7 +509,7 @@ impl Timeline {
             .restart(page, |message| Entry::new(message, media, roles));
     }
 
-    pub fn receive(&mut self, message: Message, media: &Media) -> Change {
+    pub fn receive(&mut self, message: Message, media: &Media) -> Option<Change> {
         let roles = &self.roles;
         self.log.receive(message, |message, previous| {
             Entry::replacing(message, previous, media, roles)
@@ -1006,7 +1006,7 @@ mod tests {
         for msg in page(4..6) {
             assert!(matches!(
                 timeline.receive(msg, &media()),
-                Change::Inserted(_)
+                Some(Change::Inserted(_))
             ));
         }
         assert_eq!(timeline.trim(4, true), 0..2);
@@ -1125,6 +1125,21 @@ mod tests {
             .catch_up(&[reacted("10", lemon)], false, &media())
             .expect("overlaps");
         assert_eq!(changes, [Change::Replaced(0)]);
+    }
+
+    #[test]
+    fn catching_up_drops_reactions_removed_while_away() {
+        let mut timeline = Timeline::default();
+        let lemon = json!([{"emoji": {"name": "🍋"}, "count": 1}]);
+        timeline.prepend(vec![reacted("10", lemon)], &media());
+        let id: MessageId = serde_json::from_value(json!("10")).expect("id");
+
+        let changes = timeline
+            .catch_up(&[reacted("10", json!([]))], false, &media())
+            .expect("overlaps");
+
+        assert_eq!(changes, [Change::Replaced(0)]);
+        assert!(timeline.reactions(&id).expect("known").is_empty());
     }
 
     #[test]
@@ -1498,7 +1513,7 @@ mod tests {
 
         let change = timeline.receive(message("2", "2", "2026-01-01T10:01:00Z", "new"), &media());
 
-        assert_eq!(change, Change::Inserted(1));
+        assert_eq!(change, Some(Change::Inserted(1)));
         assert_eq!(texts(&timeline), ["old", "new", "mine"]);
     }
 
@@ -1511,11 +1526,11 @@ mod tests {
 
         assert_eq!(
             timeline.receive(echo.clone(), &media()),
-            Change::Replaced(0)
+            Some(Change::Replaced(0))
         );
         // The send's own response comes back after the echo.
         assert_eq!(timeline.confirm(&nonce, echo.clone(), &media()), None);
-        assert_eq!(timeline.receive(echo, &media()), Change::Replaced(0));
+        assert_eq!(timeline.receive(echo, &media()), Some(Change::Replaced(0)));
         assert_eq!(texts(&timeline), ["hi"]);
     }
 

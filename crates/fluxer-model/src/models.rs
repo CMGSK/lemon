@@ -219,6 +219,9 @@ pub struct Message {
     pub webhook_id: Option<String>,
     pub content: String,
     pub timestamp: jiff::Timestamp,
+    /// When it was last edited, which orders versions of it.
+    #[serde(default)]
+    pub edited_timestamp: Option<jiff::Timestamp>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     #[serde(default, deserialize_with = "crate::lenient::list")]

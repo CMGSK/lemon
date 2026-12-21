@@ -474,19 +474,29 @@ impl ChannelView {
             }
         };
         let complete = page.len() < PAGE_SIZE && !self.live_during_fetch;
-        let old_len = self.timeline.len();
+        let (mut added, mut changed) = (0, false);
         for message in page {
-            self.timeline.receive(message, self.session.media());
+            let Some(change) = self.timeline.receive(message, self.session.media()) else {
+                continue;
+            };
+            if matches!(change, Change::Inserted(_)) {
+                if added == 0 {
+                    self.scroller.pause_following_tail();
+                }
+                added += 1;
+            }
+            self.follow(change);
+            changed = true;
         }
-        let added = self.timeline.len() - old_len;
+        if changed {
+            self.sync_animated_rows(cx);
+        }
         self.newer = if complete {
             History::Complete
         } else {
             History::Idle
         };
         if added > 0 {
-            self.scroller.pause_following_tail();
-            self.splice_scroller(old_len..old_len, added);
             self.trim_history(cx);
             self.sync_recent_speakers(cx);
         }
@@ -779,7 +789,7 @@ impl ChannelView {
                 let change =
                     self.timeline
                         .confirm(&event.nonce, message.clone(), self.session.media());
-                if let Some(Change::Replaced(at)) = change
+                if let Some(Change::Replaced(at) | Change::Moved { to: at, .. }) = change
                     && let Some(entry) = self.timeline.get(at)
                 {
                     let sent = RowKey::of(&entry.delivery);
@@ -815,7 +825,7 @@ impl ChannelView {
             MessageEvent::Created(message) => {
                 let change = self.timeline.receive(message, media);
                 match change {
-                    Change::Inserted(at) if at + 1 == self.timeline.len() => {
+                    Some(Change::Inserted(at)) if at + 1 == self.timeline.len() => {
                         // Rises in only where you'd watch it land.
                         if !self.scrolled_up
                             && let Some(entry) = self.timeline.get(at)
@@ -834,9 +844,10 @@ impl ChannelView {
                             });
                         }
                     }
-                    _ => self.sync_recent_speakers(cx),
+                    Some(_) => self.sync_recent_speakers(cx),
+                    None => {}
                 }
-                Some(change)
+                change
             }
             MessageEvent::Edited(message) => {
                 replies = self
@@ -1102,14 +1113,23 @@ impl ChannelView {
         if !matches!(change, Change::Inserted(at) if at + 1 == self.timeline.len()) {
             self.sync_animated_rows(cx);
         }
-        // Splicing remeasures the neighbours, whose grouping may change, and
-        // keeps the list pinned to the bottom when it was there.
+        self.follow(change);
+        cx.notify();
+    }
+
+    /// Moves the list's rows as `change` moved the timeline. Splicing
+    /// remeasures the neighbours, whose grouping may change, and keeps the
+    /// list pinned to the bottom when it was there.
+    fn follow(&self, change: Change) {
         match change {
             Change::Inserted(at) => self.splice_scroller(at..at, 1),
             Change::Replaced(at) => self.remeasure_scroller(at..at + 1),
             Change::Removed(at) => self.splice_scroller(at..at + 1, 0),
+            Change::Moved { from, to } => {
+                self.splice_scroller(from..from + 1, 0);
+                self.splice_scroller(to..to, 1);
+            }
         }
-        cx.notify();
     }
 
     /// Keeps cached `AnimatedMessageRow` indices in sync with `self.timeline`
