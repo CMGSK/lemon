@@ -2,6 +2,8 @@
 //! heartbeats and backoff take no real time and land on exact instants.
 
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -14,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
-use fluxer_model::{GuildId, MessageId};
+use fluxer_model::{ChannelId, GuildId, MessageId};
 
 use super::connection::Endpoint;
 use super::{Gateway, GatewayEvent, MessageEvent};
@@ -24,7 +26,7 @@ const TOKEN: &str = "local-test-token";
 const QUIET: u64 = 45_000;
 const SECOND: Duration = Duration::from_secs(1);
 
-type Events = UnboundedReceiver<GatewayEvent>;
+type Events = tokio::sync::mpsc::Receiver<GatewayEvent>;
 
 /// Fails a test that stops making progress instead of hanging it. Paused
 /// time jumps here as soon as every task waits.
@@ -66,6 +68,8 @@ impl Server {
 /// client that stops reading can never block the test.
 struct Peer {
     outgoing: UnboundedSender<Frame>,
+    /// Frames the client has taken off the wire.
+    written: Arc<AtomicU64>,
     incoming: SplitStream<WebSocketStream<DuplexStream>>,
 }
 
@@ -73,14 +77,21 @@ impl Peer {
     fn new(socket: WebSocketStream<DuplexStream>) -> Self {
         let (mut sink, incoming) = socket.split();
         let (outgoing, mut frames) = unbounded();
+        let written = Arc::new(AtomicU64::new(0));
+        let counter = written.clone();
         tokio::spawn(async move {
             while let Some(frame) = frames.next().await {
                 if sink.send(frame).await.is_err() {
                     return;
                 }
+                counter.fetch_add(1, Ordering::Relaxed);
             }
         });
-        Self { outgoing, incoming }
+        Self {
+            outgoing,
+            written,
+            incoming,
+        }
     }
 
     fn send(&self, payload: Value) {
@@ -136,7 +147,7 @@ fn message(id: u64) -> Value {
 }
 
 async fn next_event(events: &mut Events) -> Option<GatewayEvent> {
-    events.next().await
+    events.recv().await
 }
 
 fn created_id(event: Option<GatewayEvent>) -> MessageId {
@@ -325,12 +336,62 @@ async fn a_stalled_consumer_stays_connected_and_loses_nothing() {
             assert_eq!(peer.recv().await["op"], 1);
             peer.send(json!({"op": 11}));
         }
+        // The gateway stopped reading, which holds the server back instead
+        // of queueing every event in memory.
+        assert!(peer.written.load(Ordering::Relaxed) < MESSAGES);
         for id in 1..=MESSAGES {
             assert_eq!(
                 created_id(next_event(&mut events).await),
                 MessageId::new(id)
             );
         }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn commands_made_while_waiting_collapse_into_the_latest() {
+    bounded(async {
+        let (mut server, gateway, _events) = Server::start().await;
+        for guild in 1..=3 {
+            gateway.focus_guild(GuildId::new(guild));
+        }
+        let first = gateway.join_voice(GuildId::new(3), ChannelId::new(10));
+        let mut second = gateway.join_voice(GuildId::new(3), ChannelId::new(11));
+        drop(first);
+        second.mute(true, false);
+        second.mute(true, true);
+        let search = gateway.member_search(GuildId::new(3));
+        search.request("a");
+        let nonce = search.request("am");
+
+        let (mut peer, _) = server.greet(QUIET).await;
+        peer.ready(1, "s1");
+        assert_eq!(
+            peer.recv().await,
+            json!({"op": 14, "d": {"subscriptions": {"3": {"active": true}}}})
+        );
+        let join = peer.recv().await;
+        assert_eq!(join["d"]["channel_id"], "11");
+        // The flags wait for the voice server, as they always have.
+        assert_eq!(join["d"]["self_mute"], false);
+        let request = peer.recv().await;
+        assert_eq!(request["op"], 8);
+        assert_eq!(request["d"]["query"], "am");
+        assert_eq!(request["d"]["nonce"], nonce.as_str());
+        assert!(peer.silent_for(10 * SECOND).await);
+
+        peer.dispatch(
+            2,
+            "VOICE_SERVER_UPDATE",
+            json!({"token": "t", "endpoint": "e", "connection_id": "c1", "channel_id": "11"}),
+        );
+        let flags = peer.recv().await;
+        assert_eq!(flags["d"]["connection_id"], "c1");
+        assert_eq!(
+            (&flags["d"]["self_mute"], &flags["d"]["self_deaf"]),
+            (&json!(true), &json!(true))
+        );
     })
     .await;
 }

@@ -1,4 +1,3 @@
-use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Paste;
 use gpui_kit::component::{WindowExt as _, notification::Notification};
@@ -305,7 +304,7 @@ impl MainView {
 
         let (gateway, mut events) = Gateway::connect(&auth.session, RUNTIME.handle());
         let live = cx.spawn(async move |this, cx| {
-            while let Some(event) = events.next().await {
+            while let Some(event) = events.recv().await {
                 if this
                     .update(cx, |this, cx| this.apply_live(event, cx))
                     .is_err()

@@ -1,12 +1,14 @@
 //! One gateway session: connects, identifies or resumes, heartbeats, applies
 //! commands and forwards events, reconnecting with backoff.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json, value::RawValue};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio::sync::watch;
 use tokio::time::{Instant, interval_at};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
@@ -20,7 +22,8 @@ use super::inbound::{
     Removed, SocialReady, VoiceServer, reacted,
 };
 use super::outbound::{focus, leave, member_list_subscription, request_members, voice_state};
-use super::{Command, VoiceFlags, VoiceJoin};
+use super::wanted::{Command, Wanted};
+use super::{VoiceFlags, VoiceJoin};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
@@ -97,7 +100,12 @@ impl Socket {
 pub(super) struct Connection {
     endpoint: Endpoint,
     token: String,
-    events: UnboundedSender<GatewayEvent>,
+    events: mpsc::Sender<GatewayEvent>,
+    /// Events the full channel could not take yet. While any wait here the
+    /// connection reads nothing more from the socket.
+    outbox: VecDeque<GatewayEvent>,
+    /// What the server was last asked for.
+    applied: Wanted,
     resume: Option<String>,
     seq: Option<u64>,
     /// Commands wait until the server has answered IDENTIFY or RESUME.
@@ -125,12 +133,14 @@ impl Connection {
     pub(super) fn new(
         endpoint: Endpoint,
         token: String,
-        events: UnboundedSender<GatewayEvent>,
+        events: mpsc::Sender<GatewayEvent>,
     ) -> Self {
         Self {
             endpoint,
             token,
             events,
+            outbox: VecDeque::new(),
+            applied: Wanted::default(),
             resume: None,
             seq: None,
             ready: false,
@@ -141,10 +151,15 @@ impl Connection {
         }
     }
 
-    pub(super) async fn run(mut self, mut commands: UnboundedReceiver<Command>) {
+    pub(super) async fn run(mut self, mut wanted: watch::Receiver<Wanted>) {
         let mut backoff = MIN_BACKOFF;
         loop {
-            match self.connect_once(&mut commands, &mut backoff).await {
+            let disconnect = self.connect_once(&mut wanted, &mut backoff).await;
+            // Events read before the connection ended still reach the app.
+            if !matches!(disconnect, Disconnect::Stop) && self.deliver_outbox().await.is_err() {
+                return;
+            }
+            match disconnect {
                 Disconnect::Retry(reason) => eprintln!("gateway: {reason}, reconnecting"),
                 Disconnect::Expired(reason) => {
                     eprintln!("gateway: {reason}, starting a new session");
@@ -161,9 +176,35 @@ impl Connection {
         }
     }
 
+    /// Hands an event to the app, or holds it while the app is behind.
+    fn emit(&mut self, event: GatewayEvent) -> Result<(), Disconnect> {
+        if !self.outbox.is_empty() {
+            self.outbox.push_back(event);
+            return Ok(());
+        }
+        match self.events.try_send(event) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(event)) => {
+                self.outbox.push_back(event);
+                Ok(())
+            }
+            Err(TrySendError::Closed(_)) => Err(Disconnect::Stop),
+        }
+    }
+
+    async fn deliver_outbox(&mut self) -> Result<(), Disconnect> {
+        while let Some(event) = self.outbox.pop_front() {
+            self.events
+                .send(event)
+                .await
+                .map_err(|_| Disconnect::Stop)?;
+        }
+        Ok(())
+    }
+
     async fn connect_once(
         &mut self,
-        commands: &mut UnboundedReceiver<Command>,
+        wanted: &mut watch::Receiver<Wanted>,
         backoff: &mut Duration,
     ) -> Disconnect {
         self.ready = false;
@@ -195,24 +236,44 @@ impl Connection {
         if let Err(disconnect) = self.handshake(&mut socket).await {
             return disconnect;
         }
+        // Whether reading paused since the last heartbeat. Its ack may then
+        // still wait unread behind events the app has not taken.
+        let mut paused = false;
+        // A permit borrows its sender, and the branches need `self`.
+        let events = self.events.clone();
         loop {
+            paused |= !self.outbox.is_empty();
             tokio::select! {
                 _ = heartbeat.tick() => {
-                    if !acked {
+                    if !acked && !paused {
                         return Disconnect::Retry("heartbeat went unanswered".into());
                     }
                     acked = false;
+                    paused = !self.outbox.is_empty();
                     if let Err(disconnect) = self.heartbeat(&mut socket).await {
                         return disconnect;
                     }
                 }
-                command = commands.next(), if self.ready => {
-                    let Some(command) = command else { return Disconnect::Stop };
-                    if let Err(disconnect) = self.apply(command, &mut socket).await {
-                        return disconnect;
+                permit = events.reserve(), if !self.outbox.is_empty() => {
+                    let Ok(permit) = permit else { return Disconnect::Stop };
+                    permit.send(self.outbox.pop_front().expect("the outbox has an event"));
+                }
+                changed = wanted.changed(), if self.ready => {
+                    if changed.is_err() {
+                        return Disconnect::Stop;
+                    }
+                    let next = wanted.borrow_and_update().clone();
+                    let commands = self.applied.commands_to(&next);
+                    // Set first: a failed send reconnects, and the new session
+                    // restores the connection state these commands changed.
+                    self.applied = next;
+                    for command in commands {
+                        if let Err(disconnect) = self.apply(command, &mut socket).await {
+                            return disconnect;
+                        }
                     }
                 }
-                text = next_text(&mut socket) => {
+                text = next_text(&mut socket), if self.outbox.is_empty() => {
                     let text = match text {
                         Ok(text) => text,
                         Err(disconnect) => return disconnect,
@@ -259,11 +320,13 @@ impl Connection {
                 self.members = members;
                 self.send_members(socket).await
             }
-            Command::RequestMembers {
-                guild,
-                query,
-                nonce,
-            } => send(socket, request_members(&guild, &query, &nonce)).await,
+            Command::RequestMembers(search) => {
+                send(
+                    socket,
+                    request_members(&search.guild, &search.query, &search.nonce),
+                )
+                .await
+            }
             Command::Update(id, flags) => {
                 let Some(voice) = self.voice.as_mut().filter(|voice| voice.join.id == id) else {
                     return Ok(());
@@ -338,26 +401,19 @@ impl Connection {
                         if let Some(mut user) = ready.user {
                             // READY is a full account snapshot, USER_UPDATE can be partial.
                             user.traits.get_or_insert_default();
-                            self.events
-                                .unbounded_send(GatewayEvent::UserTraits(user))
-                                .map_err(|_| Disconnect::Stop)?;
+                            self.emit(GatewayEvent::UserTraits(user))?;
                         }
                         if let Some(session_id) = ready.session_id {
                             self.resume = Some(session_id);
                         }
                         for guild in ready.guilds {
-                            self.events
-                                .unbounded_send(GatewayEvent::GuildVoiceStates(guild))
-                                .map_err(|_| Disconnect::Stop)?;
+                            self.emit(GatewayEvent::GuildVoiceStates(guild))?;
                         }
                     }
                     Err(error) => eprintln!("gateway: skipped malformed READY: {error}"),
                 }
                 match serde_json::from_str::<SocialReady>(raw_d) {
-                    Ok(ready) => self
-                        .events
-                        .unbounded_send(GatewayEvent::SocialReady(ready))
-                        .map_err(|_| Disconnect::Stop)?,
+                    Ok(ready) => self.emit(GatewayEvent::SocialReady(ready))?,
                     Err(error) => eprintln!("gateway: skipped READY friends: {error}"),
                 }
                 // The voice connection ended with the previous session.
@@ -436,28 +492,21 @@ impl Connection {
             GatewayEvent::VoiceState(state) => follow_move(&mut self.voice, state),
             _ => None,
         };
-        self.events
-            .unbounded_send(event)
-            .map_err(|_| Disconnect::Stop)?;
+        self.emit(event)?;
         match moved {
-            Some(channel) => self
-                .events
-                .unbounded_send(GatewayEvent::VoiceMoved(channel))
-                .map_err(|_| Disconnect::Stop),
+            Some(channel) => self.emit(GatewayEvent::VoiceMoved(channel)),
             None => Ok(()),
         }
     }
 
-    fn refused(&self, d: Option<&RawValue>) -> Result<(), Disconnect> {
+    fn refused(&mut self, d: Option<&RawValue>) -> Result<(), Disconnect> {
         let Ok(Refusal { code, message }) =
             serde_json::from_str(d.map(RawValue::get).unwrap_or("null"))
         else {
             eprintln!("gateway: skipped a malformed gateway error");
             return Ok(());
         };
-        self.events
-            .unbounded_send(GatewayEvent::VoiceRefused { code, message })
-            .map_err(|_| Disconnect::Stop)
+        self.emit(GatewayEvent::VoiceRefused { code, message })
     }
 
     async fn voice_assigned(

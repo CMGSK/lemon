@@ -1,42 +1,34 @@
 //! The gateway handle: one live connection to the server, its events, and
-//! the commands that steer it.
+//! what the app wants from it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use fluxer_model::{ChannelId, GuildId, MemberRange};
 
 use super::Session;
 use connection::{Connection, Endpoint};
+use wanted::{Search, Wanted};
 
 mod connection;
 mod inbound;
 mod outbound;
 #[cfg(test)]
 mod tests;
+mod wanted;
 
 pub use inbound::{GatewayEvent, MessageEvent, VoiceServer};
 
+/// Events parsed ahead of the app. When the app falls behind, the
+/// connection stops reading the socket instead of queueing more.
+const EVENT_BUFFER: usize = 256;
+
 pub struct Gateway {
-    commands: UnboundedSender<Command>,
+    wanted: watch::Sender<Wanted>,
     joins: AtomicU64,
     task: JoinHandle<()>,
-}
-
-enum Command {
-    Focus(GuildId),
-    Join(VoiceJoin),
-    /// Applies only while the join it names is the current one.
-    Update(JoinId, VoiceFlags),
-    Leave(JoinId),
-    SubscribeMembers(Option<(ChannelId, Vec<MemberRange>)>),
-    RequestMembers {
-        guild: GuildId,
-        query: String,
-        nonce: String,
-    },
 }
 
 /// Tells one [`VoiceSession`] apart from the next. A moderator can move a
@@ -44,6 +36,7 @@ enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct JoinId(u64);
 
+#[derive(Clone)]
 struct VoiceJoin {
     id: JoinId,
     guild: GuildId,
@@ -65,7 +58,7 @@ impl Gateway {
     pub fn connect(
         session: &Session,
         runtime: &tokio::runtime::Handle,
-    ) -> (Self, UnboundedReceiver<GatewayEvent>) {
+    ) -> (Self, mpsc::Receiver<GatewayEvent>) {
         Self::start(
             Endpoint::Url(format!("{}?v=1&encoding=json", session.gateway_url())),
             session.token().to_owned(),
@@ -77,15 +70,15 @@ impl Gateway {
         endpoint: Endpoint,
         token: String,
         runtime: &tokio::runtime::Handle,
-    ) -> (Self, UnboundedReceiver<GatewayEvent>) {
-        let (events, received) = mpsc::unbounded();
-        let (commands, command_requests) = mpsc::unbounded();
+    ) -> (Self, mpsc::Receiver<GatewayEvent>) {
+        let (events, received) = mpsc::channel(EVENT_BUFFER);
+        let (wanted, watched) = watch::channel(Wanted::default());
         let connection = Connection::new(endpoint, token, events);
-        let task = runtime.spawn(connection.run(command_requests));
+        let task = runtime.spawn(connection.run(watched));
         let joins = AtomicU64::new(0);
         (
             Self {
-                commands,
+                wanted,
                 joins,
                 task,
             },
@@ -94,20 +87,21 @@ impl Gateway {
     }
 
     /// Large guilds only send events to sessions that say they are looking
-    /// at them.
+    /// at them. Focusing drops the member list subscription.
     pub fn focus_guild(&self, guild: GuildId) {
-        self.commands.unbounded_send(Command::Focus(guild)).ok();
+        self.wanted.send_modify(|wanted| {
+            wanted.focus = Some(guild);
+            wanted.members = None;
+        });
     }
 
     pub fn subscribe_members(&self, members: Option<(ChannelId, Vec<MemberRange>)>) {
-        self.commands
-            .unbounded_send(Command::SubscribeMembers(members))
-            .ok();
+        self.wanted.send_modify(|wanted| wanted.members = members);
     }
 
     pub fn member_search(&self, guild: GuildId) -> MemberSearch {
         MemberSearch {
-            commands: self.commands.clone(),
+            wanted: self.wanted.clone(),
             guild,
         }
     }
@@ -122,11 +116,10 @@ impl Gateway {
             channel,
             flags: VoiceFlags::default(),
         };
-        self.commands.unbounded_send(Command::Join(join)).ok();
+        self.wanted.send_modify(|wanted| wanted.voice = Some(join));
         VoiceSession {
-            commands: self.commands.clone(),
+            wanted: self.wanted.clone(),
             id,
-            flags: VoiceFlags::default(),
         }
     }
 }
@@ -141,62 +134,72 @@ impl Drop for Gateway {
 /// member search needs.
 #[derive(Clone)]
 pub struct MemberSearch {
-    commands: UnboundedSender<Command>,
+    wanted: watch::Sender<Wanted>,
     guild: GuildId,
 }
 
 impl MemberSearch {
     /// Members whose nick, username or global name starts with `query`. The
     /// answer is a [`GatewayEvent::MembersChunk`] carrying the returned nonce.
+    /// A newer request made before this one went out replaces it.
     pub fn request(&self, query: &str) -> String {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nonce = format!("m{}", COUNTER.fetch_add(1, Ordering::Relaxed));
-        self.commands
-            .unbounded_send(Command::RequestMembers {
-                guild: self.guild,
-                query: query.to_owned(),
-                nonce: nonce.clone(),
-            })
-            .ok();
+        let search = Search {
+            guild: self.guild,
+            query: query.to_owned(),
+            nonce: nonce.clone(),
+        };
+        self.wanted
+            .send_modify(|wanted| wanted.search = Some(search));
         nonce
     }
 }
 
 pub struct VoiceSession {
-    commands: UnboundedSender<Command>,
+    wanted: watch::Sender<Wanted>,
     id: JoinId,
-    flags: VoiceFlags,
 }
 
 impl VoiceSession {
     /// Tells the server whose stream this client watches, so the streamer
     /// sees it among the viewers. `connection_id` is the streamer's.
     pub fn watch(&mut self, connection_id: Option<&str>) {
-        self.flags.watching = connection_id.map(str::to_owned);
-        self.update();
+        self.update(|flags| flags.watching = connection_id.map(str::to_owned));
     }
 
     /// Shows everyone in the channel that this user muted or deafened itself.
     pub fn mute(&mut self, muted: bool, deafened: bool) {
-        (self.flags.self_mute, self.flags.self_deaf) = (muted, deafened);
-        self.update();
+        self.update(|flags| (flags.self_mute, flags.self_deaf) = (muted, deafened));
     }
 
     /// Lists our screen share for everyone in the channel, or stops listing it.
     pub fn stream(&mut self, streaming: bool) {
-        self.flags.streaming = streaming;
-        self.update();
+        self.update(|flags| flags.streaming = streaming);
     }
 
-    fn update(&self) {
-        self.commands
-            .unbounded_send(Command::Update(self.id, self.flags.clone()))
-            .ok();
+    /// Changes the flags while this is still the current join.
+    fn update(&self, change: impl FnOnce(&mut VoiceFlags)) {
+        self.wanted
+            .send_if_modified(|wanted| match &mut wanted.voice {
+                Some(join) if join.id == self.id => {
+                    let before = join.flags.clone();
+                    change(&mut join.flags);
+                    join.flags != before
+                }
+                _ => false,
+            });
     }
 }
 
 impl Drop for VoiceSession {
     fn drop(&mut self) {
-        self.commands.unbounded_send(Command::Leave(self.id)).ok();
+        self.wanted.send_if_modified(|wanted| {
+            let current = wanted.voice.as_ref().is_some_and(|join| join.id == self.id);
+            if current {
+                wanted.voice = None;
+            }
+            current
+        });
     }
 }
