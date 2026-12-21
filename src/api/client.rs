@@ -938,7 +938,7 @@ mod tests {
                 .unwrap();
             }
         });
-        crate::runtime::RUNTIME.block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             let client = Client::connect(&origin).await.unwrap();
             let auth = client.resume("local-test").await.unwrap();
             let resolve = |config: Arc<LimitConfig>| {
@@ -1019,7 +1019,7 @@ mod tests {
                 .unwrap();
             }
         });
-        crate::runtime::RUNTIME.block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             let client = Client::connect(&origin).await.unwrap();
             let session = client.session("local-test").unwrap();
             let target = UserId::new(42);
@@ -1073,7 +1073,7 @@ mod tests {
                 socket.write_all(&body).unwrap();
             }
         });
-        crate::runtime::RUNTIME.block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             let client = Client::connect(&origin).await.unwrap();
             let session = client.session("local-test").unwrap();
             let guild = serde_json::from_value(json!("1")).unwrap();

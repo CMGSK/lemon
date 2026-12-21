@@ -137,7 +137,11 @@ struct VoiceFlags {
 }
 
 impl Gateway {
-    pub fn connect(session: &Session) -> (Self, UnboundedReceiver<GatewayEvent>) {
+    /// Runs the connection on `runtime` until the returned gateway is dropped.
+    pub fn connect(
+        session: &Session,
+        runtime: &tokio::runtime::Handle,
+    ) -> (Self, UnboundedReceiver<GatewayEvent>) {
         let (events, received) = mpsc::unbounded();
         let (commands, command_requests) = mpsc::unbounded();
         let connection = Connection {
@@ -152,7 +156,7 @@ impl Gateway {
             sent_members: None,
             voice: None,
         };
-        let task = crate::runtime::RUNTIME.spawn(connection.run(command_requests));
+        let task = runtime.spawn(connection.run(command_requests));
         let joins = AtomicU64::new(0);
         (
             Self {
@@ -1373,7 +1377,7 @@ mod bench {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("bench.db");
         let settings = Settings::default();
-        let sqlite_50_ms = crate::runtime::RUNTIME.block_on(async {
+        let sqlite_50_ms = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let store = Store::open_at(&db_path).await.unwrap();
             let t = Instant::now();
             for _ in 0..50 {

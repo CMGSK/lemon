@@ -302,7 +302,8 @@ impl MainView {
             Self::paste_when_unfocused(window, cx),
         ];
 
-        let (gateway, mut events) = Gateway::connect(&auth.session);
+        let (gateway, mut events) =
+            Gateway::connect(&auth.session, crate::runtime::RUNTIME.handle());
         let live = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
