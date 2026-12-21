@@ -5,7 +5,9 @@ use super::gif_badge::gif_badge;
 use super::image_preview::{ImagePreviewHandler, previewable};
 use super::picture::Picture;
 use crate::context_menu::{MessageActions, image_menu};
+use crate::media::image_lru::is_loaded;
 use lemon_components::picture;
+use lemon_theme::motion;
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
 
 #[derive(IntoElement)]
@@ -110,6 +112,16 @@ impl RenderOnce for PictureFrame {
             } else {
                 (!still.is_empty()).then(|| still.clone().into())
             };
+        let loaded = thumbnail
+            .as_ref()
+            .is_some_and(|source| is_loaded(source, window, cx));
+        let shown = motion::ease(
+            (self.id.clone(), "loaded"),
+            loaded,
+            motion::STANDARD,
+            window,
+            cx,
+        );
         let animated = (self.playing && self.picture.animated)
             .then(|| self.picture.thumbnail(window.scale_factor(), true));
         let Picture { name, full, .. } = self.picture;
@@ -127,30 +139,33 @@ impl RenderOnce for PictureFrame {
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| preview.clone());
         let image_name = name.clone();
-        let frame = frame
-            .when_some(thumbnail, |this, thumbnail| {
-                this.child(image(thumbnail).id("picture").with_fallback(move || {
+        let frame =
+            frame
+                .when_some(thumbnail, |this, thumbnail| {
+                    this.child(image(thumbnail).id("picture").opacity(shown).with_fallback(
+                        move || {
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .p_2()
+                                .text_size(TextSize::Caption)
+                                .text_color(muted)
+                                .child(name.clone())
+                                .into_any_element()
+                        },
+                    ))
+                })
+                .children(playing)
+                .children(edge.map(|edge| {
                     div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .p_2()
-                        .text_size(TextSize::Caption)
-                        .text_color(muted)
-                        .child(name.clone())
-                        .into_any_element()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius)
+                        .shadow(vec![edge])
                 }))
-            })
-            .children(playing)
-            .children(edge.map(|edge| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(radius)
-                    .shadow(vec![edge])
-            }))
-            .children(badge);
+                .children(badge);
         match self.actions {
             Some(actions) => {
                 image_menu(frame, actions, image_name, original, preview).into_any_element()

@@ -6,8 +6,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use gpui_kit::{
-    App, AppContext as _, Entity, ImageCache, ImageCacheError, ImageCacheItem, RenderImage,
-    Resource, Task, WeakEntity, Window, hash,
+    App, AppContext as _, Entity, Global, ImageCache, ImageCacheError, ImageCacheItem, ImageSource,
+    RenderImage, Resource, Task, WeakEntity, Window, hash,
 };
 
 const BUDGET_BYTES: u64 = 8 * 1024 * 1024;
@@ -23,6 +23,21 @@ const MALLOC_TRIM_COOLDOWN: Duration = Duration::from_secs(2);
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 unsafe extern "C" {
     fn malloc_trim(pad: usize) -> libc::c_int;
+}
+
+struct Shared(WeakEntity<ImageLru>);
+
+impl Global for Shared {}
+
+pub fn is_loaded(source: &ImageSource, window: &mut Window, cx: &mut App) -> bool {
+    let ImageSource::Resource(resource) = source else {
+        return true;
+    };
+    cx.try_global::<Shared>()
+        .and_then(|shared| shared.0.upgrade())
+        .is_none_or(|cache| {
+            cache.update(cx, |cache, cx| cache.load(resource, window, cx).is_some())
+        })
 }
 
 pub struct ImageLru {
@@ -61,6 +76,12 @@ impl ImageLru {
             }
         })
         .detach();
+        cache
+    }
+
+    pub fn shared(cx: &mut App) -> Entity<Self> {
+        let cache = Self::new(cx);
+        cx.set_global(Shared(cache.downgrade()));
         cache
     }
 
@@ -366,7 +387,41 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
 
 #[cfg(test)]
 mod tests {
-    use super::ByteLru;
+    use gpui_kit::{Context, ImageSource, IntoElement, Render, TestAppContext, Window, div};
+
+    use super::{ByteLru, ImageLru, is_loaded};
+
+    struct Asks(ImageSource, Vec<bool>);
+
+    impl Render for Asks {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let loaded = is_loaded(&self.0, window, cx);
+            self.1.push(loaded);
+            div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_counts_as_loaded_once_its_fetch_ends(cx: &mut TestAppContext) {
+        let source = ImageSource::from("nothing/here.png");
+        let _cache = cx.update(ImageLru::shared);
+        let (asks, cx) = cx.add_window_view(|_, _| Asks(source, Vec::new()));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        let answers = asks.read_with(cx, |asks, _| asks.1.clone());
+        assert_eq!(answers.first(), Some(&false));
+        assert_eq!(answers.last(), Some(&true));
+    }
+
+    #[gpui_kit::test]
+    fn without_a_cache_pictures_never_wait(cx: &mut TestAppContext) {
+        let source = ImageSource::from("nothing/here.png");
+        let (asks, cx) = cx.add_window_view(|_, _| Asks(source, Vec::new()));
+        assert!(asks.read_with(cx, |asks, _| asks.1.iter().all(|loaded| *loaded)));
+    }
 
     fn lru_with(budget: u64, sizes: &[(u32, u64)]) -> ByteLru<u32> {
         let mut lru = ByteLru::new(budget);

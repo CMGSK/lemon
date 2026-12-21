@@ -321,7 +321,7 @@ impl MainView {
             screening: None,
             sign_out,
             call: None,
-            images: ImageLru::new(cx),
+            images: ImageLru::shared(cx),
             chats: Remembered::new(KEPT_CHATS),
             guilds: Remembered::new(KEPT_GUILDS),
             lookahead,
