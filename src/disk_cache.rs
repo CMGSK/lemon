@@ -110,11 +110,15 @@ impl DiskCache {
         let unique = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
         let tmp = path.with_extension(format!("{}-{unique}.tmp", std::process::id()));
         fs::write(&tmp, bytes)?;
+        let replaced = fs::metadata(&path).map_or(0, |meta| meta.len());
         if let Err(error) = fs::rename(&tmp, &path) {
             fs::remove_file(&tmp).ok();
             return Err(error);
         }
-        let used = self.used.fetch_add(bytes.len() as u64, Ordering::Relaxed) + bytes.len() as u64;
+        // Saturating: until the opening scan finishes, the count can be
+        // lower than the file being replaced.
+        let next = |used: u64| (used + bytes.len() as u64).saturating_sub(replaced);
+        let used = next(self.used.update(Ordering::Relaxed, Ordering::Relaxed, next));
         if used > self.budget
             && self
                 .evicting
@@ -241,6 +245,18 @@ mod tests {
         assert_eq!(cache.get("old"), None);
         assert!(cache.get("new").is_some());
         assert!(cache.get("third").is_some());
+    }
+
+    #[test]
+    fn rewriting_an_entry_evicts_nothing_while_the_cache_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DiskCache::open(dir.path().into(), 100).unwrap();
+        cache.put("old", &[0; 45]).unwrap();
+        cache.put("new", &[0; 50]).unwrap();
+        age(&cache, "old", 200);
+        cache.put("new", &[1; 50]).unwrap();
+        assert!(cache.get("old").is_some(), "95 of 100 bytes evicted");
+        assert_eq!(cache.get("new").unwrap()[0], 1);
     }
 
     #[test]
