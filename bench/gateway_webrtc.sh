@@ -18,7 +18,7 @@ mkdir -p "$(dirname "$out")"
 
 # Test binary for each target, then the benchmark modules it holds.
 declare -A filters=(
-  [fluxer_client]="gateway::bench"
+  [fluxer_client]="gateway::inbound::bench"
   [lemon]="voice::rtc::e2ee::bench voice::types::bench store::bench"
 )
 artifacts=$(cargo test --release --locked --workspace --no-run --message-format=json-render-diagnostics |
