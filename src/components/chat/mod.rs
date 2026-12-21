@@ -1,5 +1,7 @@
 mod attachment_tray;
 mod author_line;
+#[cfg(test)]
+mod bench;
 mod channel_view;
 mod channel_welcome;
 mod clip;

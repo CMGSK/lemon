@@ -47,9 +47,11 @@ fn markup_and_video_benchmark() {
     }
     let markup_adv_ms = t_markup.elapsed().as_secs_f64() * 1e3;
 
-    // 2. Timeline prepend: 100 scrollback pages x 50 messages = 5,000 messages
+    // 2. Timeline prepend: 100 scrollback pages x 50 messages = 5,000 messages,
+    //    newest page first as scrolling back fetches them.
     let media = Media::new("https://media.example.test");
     let pages: Vec<Vec<Message>> = (0..100usize)
+        .rev()
         .map(|p| {
             (0..50usize)
                 .map(|m| {
@@ -71,7 +73,7 @@ fn markup_and_video_benchmark() {
         })
         .collect();
     let t_tl = Instant::now();
-    black_box(bench_prepend_pages(pages, &media));
+    assert_eq!(black_box(bench_prepend_pages(pages, &media)), 5_000);
     let timeline_prepend_5k_ms = t_tl.elapsed().as_secs_f64() * 1e3;
 
     // 3. 1440p RGB -> NV12 (30 scaled to 1080p + 30 unscaled 1440p)
