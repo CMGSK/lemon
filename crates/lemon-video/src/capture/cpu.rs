@@ -3,6 +3,10 @@
 
 use bytes::Bytes;
 use gstreamer as gst;
+use yuv::{
+    BufferStoreMut, YuvBiPlanarImageMut, YuvConversionMode, YuvError, YuvRange, YuvStandardMatrix,
+    bgra_to_yuv_nv12, rgba_to_yuv_nv12,
+};
 
 use super::frame_buffers::FrameBuffers;
 use crate::settings::Resolution;
@@ -117,6 +121,7 @@ impl CapturedFrame {
 #[derive(Default)]
 pub struct CpuConverter {
     buffers: FrameBuffers,
+    last_rows: Vec<u8>,
     x_map_dims: (usize, usize),
     x_map: Vec<usize>,
     #[cfg(target_arch = "x86_64")]
@@ -154,21 +159,9 @@ impl CpuConverter {
         let mut nv12 = self.buffers.take(y_len + uv_len);
         let (y_dst, uv_dst) = nv12.split_at_mut(y_len);
 
-        if out_w_us == in_w_us && out_h_us == in_h_us {
-            match format {
-                PixelFormat::Bgrx | PixelFormat::Bgra => convert_unscaled_8bit::<2, 1, 0>(
-                    pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
-                ),
-                PixelFormat::Rgbx | PixelFormat::Rgba => convert_unscaled_8bit::<0, 1, 2>(
-                    pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
-                ),
-                PixelFormat::Xrgb | PixelFormat::Argb => convert_unscaled_8bit::<1, 2, 3>(
-                    pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
-                ),
-                _ => convert_unscaled_generic(
-                    pixels, stride_us, in_h_us, out_w_us, out_h_us, format, y_dst, uv_dst,
-                ),
-            }
+        let same_size = (out_w, out_h) == (width, height);
+        if let Some(convert) = unscaled_converter(format).filter(|_| same_size) {
+            self.convert_unscaled(convert, image, y_dst, uv_dst)?;
         } else {
             if self.x_map_dims != (in_w_us, out_w_us) {
                 self.x_map.clear();
@@ -234,101 +227,72 @@ impl CpuConverter {
             data: FrameData::Cpu(nv12.freeze()),
         })
     }
-}
 
-/// Monomorphized 1:1 8-bit RGB -> NV12 conversion, dispatching to AVX-512F
-/// (32 px/iter) or AVX2 (16 px/iter) at runtime on x86-64.
-#[allow(clippy::too_many_arguments)]
-fn convert_unscaled_8bit<const R: usize, const G: usize, const B: usize>(
-    pixels: &[u8],
-    stride_us: usize,
-    in_h_us: usize,
-    out_w_us: usize,
-    out_h_us: usize,
-    y_dst: &mut [u8],
-    uv_dst: &mut [u8],
-) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if std::arch::is_x86_feature_detected!("avx512f") {
-            // SAFETY: CPU feature detection confirmed AVX-512F.
-            unsafe {
-                convert_unscaled_8bit_avx512::<R, G, B>(
-                    pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
-                );
+    /// Converts `image`, whose sides are even, at its own size.
+    fn convert_unscaled(
+        &mut self,
+        convert: UnscaledConverter,
+        image: &RgbImage,
+        y_dst: &mut [u8],
+        uv_dst: &mut [u8],
+    ) -> Option<()> {
+        let (stride, width) = (image.stride as usize, image.width as usize);
+        let body_height = image.height - 2;
+        let (body, last) = image.pixels.split_at(stride * body_height as usize);
+        // The library skips rows that end before the stride does without an
+        // error, and the last row of a cropped image does.
+        self.last_rows.clear();
+        self.last_rows.extend_from_slice(&last[..width * 4]);
+        self.last_rows
+            .extend_from_slice(&last[stride..][..width * 4]);
+
+        let (y_body, y_last) = y_dst.split_at_mut(width * body_height as usize);
+        let (uv_body, uv_last) = uv_dst.split_at_mut(width * body_height as usize / 2);
+        for (pixels, stride, height, y, uv) in [
+            (body, image.stride, body_height, y_body, uv_body),
+            (&self.last_rows, image.width * 4, 2, y_last, uv_last),
+        ] {
+            if height == 0 {
+                continue;
             }
-            return;
+            let mut planes = YuvBiPlanarImageMut {
+                y_plane: BufferStoreMut::Borrowed(y),
+                y_stride: image.width,
+                uv_plane: BufferStoreMut::Borrowed(uv),
+                uv_stride: image.width,
+                width: image.width,
+                height,
+            };
+            convert(
+                &mut planes,
+                pixels,
+                stride,
+                YuvRange::Limited,
+                YuvStandardMatrix::Bt601,
+                YuvConversionMode::Balanced,
+            )
+            .ok()?;
         }
-        if std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: CPU feature detection confirmed AVX2.
-            unsafe {
-                convert_unscaled_8bit_avx2::<R, G, B>(
-                    pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
-                );
-            }
-            return;
-        }
+        Some(())
     }
-    convert_unscaled_8bit_scalar::<R, G, B>(
-        pixels, stride_us, in_h_us, out_w_us, out_h_us, y_dst, uv_dst,
-    );
 }
 
-#[allow(clippy::too_many_arguments)]
-fn convert_unscaled_8bit_scalar<const R: usize, const G: usize, const B: usize>(
-    pixels: &[u8],
-    stride_us: usize,
-    in_h_us: usize,
-    out_w_us: usize,
-    out_h_us: usize,
-    y_dst: &mut [u8],
-    uv_dst: &mut [u8],
-) {
-    let row_bytes = out_w_us * 4;
-    for dy in (0..out_h_us).step_by(2) {
-        let row0 = &pixels[dy * stride_us..dy * stride_us + row_bytes];
-        let row1_y = (dy + 1).min(in_h_us - 1);
-        let row1 = &pixels[row1_y * stride_us..row1_y * stride_us + row_bytes];
-        let (y_out0, y_out1) = y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
-        let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
+type UnscaledConverter = fn(
+    &mut YuvBiPlanarImageMut<u8>,
+    &[u8],
+    u32,
+    YuvRange,
+    YuvStandardMatrix,
+    YuvConversionMode,
+) -> Result<(), YuvError>;
 
-        let (p0_chunks, _) = row0.as_chunks::<8>();
-        let (p1_chunks, _) = row1.as_chunks::<8>();
-        let (y0_chunks, _) = y_out0.as_chunks_mut::<2>();
-        let (y1_chunks, _) = y_out1.as_chunks_mut::<2>();
-        let (uv_chunks, _) = uv_out.as_chunks_mut::<2>();
-
-        for ((((p0, p1), y0), y1), uv) in p0_chunks
-            .iter()
-            .zip(p1_chunks)
-            .zip(y0_chunks)
-            .zip(y1_chunks)
-            .zip(uv_chunks)
-        {
-            let (r00, g00, b00) = (i32::from(p0[R]), i32::from(p0[G]), i32::from(p0[B]));
-            let (r01, g01, b01) = (
-                i32::from(p0[4 + R]),
-                i32::from(p0[4 + G]),
-                i32::from(p0[4 + B]),
-            );
-            let (r10, g10, b10) = (i32::from(p1[R]), i32::from(p1[G]), i32::from(p1[B]));
-            let (r11, g11, b11) = (
-                i32::from(p1[4 + R]),
-                i32::from(p1[4 + G]),
-                i32::from(p1[4 + B]),
-            );
-
-            y0[0] = rgb_to_y(r00, g00, b00);
-            y0[1] = rgb_to_y(r01, g01, b01);
-            y1[0] = rgb_to_y(r10, g10, b10);
-            y1[1] = rgb_to_y(r11, g11, b11);
-
-            let r = (r00 + r01 + r10 + r11 + 2) >> 2;
-            let g = (g00 + g01 + g10 + g11 + 2) >> 2;
-            let b = (b00 + b01 + b10 + b11 + 2) >> 2;
-            uv[0] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
-            uv[1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
-        }
+/// The library's converter for a frame that keeps its size. The formats it
+/// lacks are rare, and take the scaling path at a scale of one.
+fn unscaled_converter(format: PixelFormat) -> Option<UnscaledConverter> {
+    match format {
+        PixelFormat::Bgrx | PixelFormat::Bgra => Some(bgra_to_yuv_nv12),
+        PixelFormat::Rgbx | PixelFormat::Rgba => Some(rgba_to_yuv_nv12),
+        _ => None,
     }
 }
 
@@ -419,38 +383,6 @@ fn convert_scaled_8bit_scalar<const R: usize, const G: usize, const B: usize>(
             let b = (b00 + b01 + b10 + b11 + 2) >> 2;
             uv[0] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
             uv[1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn convert_unscaled_generic(
-    pixels: &[u8],
-    stride_us: usize,
-    in_h_us: usize,
-    out_w_us: usize,
-    out_h_us: usize,
-    format: PixelFormat,
-    y_dst: &mut [u8],
-    uv_dst: &mut [u8],
-) {
-    for dy in (0..out_h_us).step_by(2) {
-        let row0 = &pixels[dy * stride_us..];
-        let row1 = &pixels[(dy + 1).min(in_h_us - 1) * stride_us..];
-        let (y_out0, y_out1) = y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
-        let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
-
-        for dx in (0..out_w_us).step_by(2) {
-            write_2x2(
-                y_out0,
-                y_out1,
-                uv_out,
-                dx,
-                format.sample(row0, dx),
-                format.sample(row0, dx + 1),
-                format.sample(row1, dx),
-                format.sample(row1, dx + 1),
-            );
         }
     }
 }
@@ -661,70 +593,6 @@ unsafe fn avx512_pair_to_nv12<const R: usize, const G: usize, const B: usize>(
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn convert_unscaled_8bit_avx512<const R: usize, const G: usize, const B: usize>(
-    pixels: &[u8],
-    stride_us: usize,
-    in_h_us: usize,
-    out_w_us: usize,
-    out_h_us: usize,
-    y_dst: &mut [u8],
-    uv_dst: &mut [u8],
-) {
-    use std::arch::x86_64::*;
-
-    let row_bytes = out_w_us * 4;
-    let simd_w = out_w_us & !15;
-    for dy in (0..out_h_us).step_by(2) {
-        let row0 = &pixels[dy * stride_us..dy * stride_us + row_bytes];
-        let row1_y = (dy + 1).min(in_h_us - 1);
-        let row1 = &pixels[row1_y * stride_us..row1_y * stride_us + row_bytes];
-        let (y_out0, y_out1) = y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
-        let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
-
-        let mut dx = 0;
-        while dx < simd_w {
-            unsafe {
-                let p0 = _mm512_loadu_si512(row0.as_ptr().add(dx * 4) as *const _);
-                let p1 = _mm512_loadu_si512(row1.as_ptr().add(dx * 4) as *const _);
-                avx512_pair_to_nv12::<R, G, B>(
-                    p0,
-                    p1,
-                    y_out0.as_mut_ptr().add(dx),
-                    y_out1.as_mut_ptr().add(dx),
-                    uv_out.as_mut_ptr().add(dx),
-                );
-            }
-            dx += 16;
-        }
-        while dx < out_w_us {
-            let p0 = &row0[dx * 4..dx * 4 + 8];
-            let p1 = &row1[dx * 4..dx * 4 + 8];
-            write_2x2(
-                y_out0,
-                y_out1,
-                uv_out,
-                dx,
-                (i32::from(p0[R]), i32::from(p0[G]), i32::from(p0[B])),
-                (
-                    i32::from(p0[4 + R]),
-                    i32::from(p0[4 + G]),
-                    i32::from(p0[4 + B]),
-                ),
-                (i32::from(p1[R]), i32::from(p1[G]), i32::from(p1[B])),
-                (
-                    i32::from(p1[4 + R]),
-                    i32::from(p1[4 + G]),
-                    i32::from(p1[4 + B]),
-                ),
-            );
-            dx += 2;
-        }
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f")]
-#[allow(clippy::too_many_arguments)]
 unsafe fn convert_scaled_8bit_avx512<const R: usize, const G: usize, const B: usize>(
     pixels: &[u8],
     stride_us: usize,
@@ -923,70 +791,6 @@ unsafe fn avx2_pair_to_nv12<const R: usize, const G: usize, const B: usize>(
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[allow(clippy::too_many_arguments)]
-unsafe fn convert_unscaled_8bit_avx2<const R: usize, const G: usize, const B: usize>(
-    pixels: &[u8],
-    stride_us: usize,
-    in_h_us: usize,
-    out_w_us: usize,
-    out_h_us: usize,
-    y_dst: &mut [u8],
-    uv_dst: &mut [u8],
-) {
-    use std::arch::x86_64::*;
-
-    let row_bytes = out_w_us * 4;
-    let simd_w = out_w_us & !7;
-    for dy in (0..out_h_us).step_by(2) {
-        let row0 = &pixels[dy * stride_us..dy * stride_us + row_bytes];
-        let row1_y = (dy + 1).min(in_h_us - 1);
-        let row1 = &pixels[row1_y * stride_us..row1_y * stride_us + row_bytes];
-        let (y_out0, y_out1) = y_dst[dy * out_w_us..(dy + 2) * out_w_us].split_at_mut(out_w_us);
-        let uv_out = &mut uv_dst[(dy / 2) * out_w_us..(dy / 2 + 1) * out_w_us];
-
-        let mut dx = 0;
-        while dx < simd_w {
-            unsafe {
-                let p0 = _mm256_loadu_si256(row0.as_ptr().add(dx * 4) as *const __m256i);
-                let p1 = _mm256_loadu_si256(row1.as_ptr().add(dx * 4) as *const __m256i);
-                avx2_pair_to_nv12::<R, G, B>(
-                    p0,
-                    p1,
-                    y_out0.as_mut_ptr().add(dx),
-                    y_out1.as_mut_ptr().add(dx),
-                    uv_out.as_mut_ptr().add(dx),
-                );
-            }
-            dx += 8;
-        }
-        while dx < out_w_us {
-            let p0 = &row0[dx * 4..dx * 4 + 8];
-            let p1 = &row1[dx * 4..dx * 4 + 8];
-            write_2x2(
-                y_out0,
-                y_out1,
-                uv_out,
-                dx,
-                (i32::from(p0[R]), i32::from(p0[G]), i32::from(p0[B])),
-                (
-                    i32::from(p0[4 + R]),
-                    i32::from(p0[4 + G]),
-                    i32::from(p0[4 + B]),
-                ),
-                (i32::from(p1[R]), i32::from(p1[G]), i32::from(p1[B])),
-                (
-                    i32::from(p1[4 + R]),
-                    i32::from(p1[4 + G]),
-                    i32::from(p1[4 + B]),
-                ),
-            );
-            dx += 2;
-        }
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[allow(clippy::too_many_arguments)]
 unsafe fn convert_scaled_8bit_avx2<const R: usize, const G: usize, const B: usize>(
     pixels: &[u8],
     stride_us: usize,
@@ -1050,6 +854,46 @@ unsafe fn convert_scaled_8bit_avx2<const R: usize, const G: usize, const B: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The library and the scaling path round colours differently, by at most
+    /// two steps of 255.
+    #[track_caller]
+    fn assert_close(got: &[u8], expected: &[u8]) {
+        assert_eq!(got.len(), expected.len());
+        let worst = got.iter().zip(expected).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(worst <= Some(2), "off by {worst:?}");
+    }
+
+    #[test]
+    fn a_frame_that_keeps_its_size_matches_the_scaling_path() {
+        // Widths around the vector sizes, with padding after each row but
+        // the last, as in a cropped window.
+        for width in [2usize, 16, 30, 66, 130] {
+            let (height, stride) = (6usize, width * 4 + 12);
+            let pixels: Vec<u8> = (0..stride * height - 12)
+                .map(|i| ((i * 97 + i / 7) % 256) as u8)
+                .collect();
+            let x_map: Vec<usize> = (0..width).map(|x| x * 4).collect();
+            for format in [PixelFormat::Bgrx, PixelFormat::Rgba] {
+                let mut expected = vec![0u8; width * height * 3 / 2];
+                let (y, uv) = expected.split_at_mut(width * height);
+                convert_scaled_generic(
+                    &pixels, stride, height, width, height, format, &x_map, y, uv,
+                );
+                let image = RgbImage {
+                    pixels: &pixels,
+                    stride: stride as u32,
+                    width: width as u32,
+                    height: height as u32,
+                    format,
+                };
+                let frame = CpuConverter::default()
+                    .convert(&image, Resolution::Source)
+                    .unwrap();
+                assert_close(frame.cpu_nv12().unwrap(), &expected);
+            }
+        }
+    }
 
     #[test]
     fn crop_at_the_bottom_right_excludes_adjacent_pixels() {
@@ -1129,7 +973,7 @@ mod tests {
                     Resolution::Source,
                 )
                 .unwrap();
-            assert_eq!(got.cpu_nv12(), expected.cpu_nv12(), "format {format:?}");
+            assert_close(got.cpu_nv12().unwrap(), expected.cpu_nv12().unwrap());
         }
     }
 
@@ -1146,17 +990,6 @@ mod tests {
 
         macro_rules! check_order {
             ($r:literal, $g:literal, $b:literal) => {
-                let mut ref_y = vec![0u8; in_w * in_h];
-                let mut ref_uv = vec![0u8; in_w * (in_h / 2)];
-                convert_unscaled_8bit_scalar::<$r, $g, $b>(
-                    &pixels,
-                    in_w * 4,
-                    in_h,
-                    in_w,
-                    in_h,
-                    &mut ref_y,
-                    &mut ref_uv,
-                );
                 let mut ref_sy = vec![0u8; out_w * out_h];
                 let mut ref_suv = vec![0u8; out_w * (out_h / 2)];
                 convert_scaled_8bit_scalar::<$r, $g, $b>(
@@ -1171,22 +1004,6 @@ mod tests {
                 );
 
                 if std::arch::is_x86_feature_detected!("avx2") {
-                    let mut y = vec![0u8; in_w * in_h];
-                    let mut uv = vec![0u8; in_w * (in_h / 2)];
-                    unsafe {
-                        convert_unscaled_8bit_avx2::<$r, $g, $b>(
-                            &pixels,
-                            in_w * 4,
-                            in_h,
-                            in_w,
-                            in_h,
-                            &mut y,
-                            &mut uv,
-                        );
-                    }
-                    assert_eq!(y, ref_y, "avx2 unscaled Y mismatch");
-                    assert_eq!(uv, ref_uv, "avx2 unscaled UV mismatch");
-
                     let mut sy = vec![0u8; out_w * out_h];
                     let mut suv = vec![0u8; out_w * (out_h / 2)];
                     unsafe {
@@ -1207,22 +1024,6 @@ mod tests {
                 }
 
                 if std::arch::is_x86_feature_detected!("avx512f") {
-                    let mut y = vec![0u8; in_w * in_h];
-                    let mut uv = vec![0u8; in_w * (in_h / 2)];
-                    unsafe {
-                        convert_unscaled_8bit_avx512::<$r, $g, $b>(
-                            &pixels,
-                            in_w * 4,
-                            in_h,
-                            in_w,
-                            in_h,
-                            &mut y,
-                            &mut uv,
-                        );
-                    }
-                    assert_eq!(y, ref_y, "avx512 unscaled Y mismatch");
-                    assert_eq!(uv, ref_uv, "avx512 unscaled UV mismatch");
-
                     let mut sy = vec![0u8; out_w * out_h];
                     let mut suv = vec![0u8; out_w * (out_h / 2)];
                     unsafe {

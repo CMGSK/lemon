@@ -72,6 +72,8 @@ clipboard-rs = { version = "0.3.6", default-features = false }
 pipewire = "0.10"
 # file_chooser: file picker filters on system windows. screencast: screen capture.
 ashpd = { version = "0.13.13", default-features = false }
+# Converts captured screens that the GPU does not to NV12.
+yuv = "0.8.23"
 # Draws the watched stream on its own composition surface; the wgpu GPUI uses.
 wgpu = { version = "31.0.1", default-features = false }
 raw-window-handle = "0.6"

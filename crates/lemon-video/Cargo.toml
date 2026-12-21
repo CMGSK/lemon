@@ -17,6 +17,7 @@ image = { workspace = true, features = ["jpeg"] }
 serde = { workspace = true, features = ["derive"] }
 str0m.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+yuv.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { workspace = true, features = ["async-io", "screencast"] }
