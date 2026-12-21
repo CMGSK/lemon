@@ -4809,6 +4809,7 @@ dependencies = [
  "gstreamer-allocators",
  "gstreamer-app",
  "gstreamer-video",
+ "hashlink",
  "image",
  "jiff 1.0.3",
  "libc",

@@ -40,7 +40,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 
 1. Write a regression test first. It drops the GPUI task returned by `spawn_request` and asserts that the Tokio future is dropped too. It fails today. Done.
 2. Hold the Tokio side in an `AbortOnDropHandle` (`tokio-util` is already a dependency). Done. Requests the server must see through use `spawn_mutation`, which keeps running after the view drops it. `GuildRoles::load` had the same leak and got the same fix.
-3. Replace the `MemCache` scan with an O(1) LRU. The entries go in an ordered map keyed by tick, with a key → tick index beside it, so the oldest entry is always the first one. Add a test that checks eviction order and the budget.
+3. Replace the `MemCache` scan with an O(1) LRU. The entries go in an ordered map keyed by tick, with a key → tick index beside it, so the oldest entry is always the first one. Add a test that checks eviction order and the budget. Done with `hashlink::LinkedHashMap` instead, since an ordered map by tick would add a B-tree update to every hit. `hashlink` was already in the lockfile through sqlx.
 4. Split `runtime.rs` into the executor, the GPUI bridge, and the image client plus its memory cache.
 5. Make the gateway take a `tokio::runtime::Handle` instead of reading `RUNTIME`. That removes the `api → runtime` cycle.
 

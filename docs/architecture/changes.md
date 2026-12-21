@@ -12,3 +12,4 @@ This file lists every bug fixed and every measured improvement that came out of 
 
 | Milestone | Change | Before | After |
 | --- | --- | --- | --- |
+| D3 | The image memory cache evicts its least recently used item in O(1) instead of scanning every entry under its lock. `hashlink` was already in the build through sqlx. | 3.012 µs per put with 4 096 small items resident, 32.9 ns per hit | 0.068 µs per put, 17.6 ns per hit ([benchmarks](benchmarks.md)) |

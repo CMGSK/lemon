@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use bytes::Bytes;
@@ -6,6 +5,7 @@ use futures::future::BoxFuture;
 use gpui_kit::http_client::http::{HeaderValue, Method};
 use gpui_kit::http_client::{AsyncBody, HttpClient, Inner, Request, Response, Url};
 use gpui_kit::{Context, Task, Window};
+use hashlink::LinkedHashMap;
 use tokio::task::JoinError;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -75,11 +75,11 @@ where
     })
 }
 
+/// Least recently used first, so eviction pops the front.
 #[derive(Default)]
 struct MemCacheInner {
-    entries: HashMap<String, (Bytes, u64)>,
+    entries: LinkedHashMap<String, Bytes>,
     used: usize,
-    tick: u64,
 }
 
 #[derive(Default)]
@@ -87,12 +87,7 @@ struct MemCache(Mutex<MemCacheInner>);
 
 impl MemCache {
     fn get(&self, key: &str) -> Option<Bytes> {
-        let mut inner = self.0.lock().ok()?;
-        let next_tick = inner.tick.wrapping_add(1);
-        inner.tick = next_tick;
-        let entry = inner.entries.get_mut(key)?;
-        entry.1 = next_tick;
-        Some(entry.0.clone())
+        self.0.lock().ok()?.entries.to_back(key).cloned()
     }
 
     fn put(&self, key: String, bytes: Bytes) {
@@ -104,28 +99,15 @@ impl MemCache {
             return;
         };
         let inner = &mut *guard;
-        let tick = inner.tick.wrapping_add(1);
-        inner.tick = tick;
-        if let Some((prev, prev_tick)) = inner.entries.get_mut(&key) {
-            inner.used = inner.used - prev.len() + len;
-            *prev = bytes;
-            *prev_tick = tick;
-        } else {
-            inner.used += len;
-            inner.entries.insert(key, (bytes, tick));
+        inner.used += len;
+        if let Some(previous) = inner.entries.insert(key, bytes) {
+            inner.used -= previous.len();
         }
         while inner.used > MEM_CACHE_BUDGET {
-            let Some(oldest) = inner
-                .entries
-                .iter()
-                .min_by_key(|(_, (_, t))| *t)
-                .map(|(k, _)| k.clone())
-            else {
+            let Some((_, evicted)) = inner.entries.pop_front() else {
                 break;
             };
-            if let Some((evicted, _)) = inner.entries.remove(&oldest) {
-                inner.used = inner.used.saturating_sub(evicted.len());
-            }
+            inner.used -= evicted.len();
         }
     }
 }
@@ -238,7 +220,11 @@ mod tests {
     use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div};
     use tokio::sync::oneshot;
 
-    use super::{RUNTIME, spawn_mutation, spawn_request};
+    use bytes::Bytes;
+
+    use super::{
+        MEM_CACHE_BUDGET, MEM_CACHE_MAX_ITEM, MemCache, RUNTIME, spawn_mutation, spawn_request,
+    };
     use crate::api;
 
     struct Idle;
@@ -254,6 +240,46 @@ mod tests {
         RUNTIME
             .block_on(async { tokio::time::timeout(Duration::from_secs(5), receiver).await })
             .is_ok()
+    }
+
+    fn item(fill: u8) -> Bytes {
+        Bytes::from(vec![fill; MEM_CACHE_MAX_ITEM])
+    }
+
+    #[test]
+    fn the_memory_cache_evicts_the_least_recently_used_item_first() {
+        let cache = MemCache::default();
+        let fits = MEM_CACHE_BUDGET / MEM_CACHE_MAX_ITEM;
+        for key in 0..fits {
+            cache.put(key.to_string(), item(1));
+        }
+        assert!(cache.get("0").is_some());
+        cache.put("2".into(), item(2));
+
+        cache.put("new".into(), item(3));
+
+        assert!(cache.get("1").is_none(), "the oldest untouched item stays");
+        for kept in ["0", "2", "3", "new"] {
+            assert!(cache.get(kept).is_some(), "{kept} was evicted");
+        }
+        assert_eq!(cache.get("2").unwrap()[0], 2);
+    }
+
+    #[test]
+    fn the_memory_cache_stays_within_its_budget() {
+        let cache = MemCache::default();
+        let fits = MEM_CACHE_BUDGET / MEM_CACHE_MAX_ITEM;
+        for key in 0..fits * 3 {
+            cache.put(key.to_string(), item(1));
+        }
+        let held = (0..fits * 3)
+            .filter(|key| cache.get(&key.to_string()).is_some())
+            .count();
+        assert_eq!(held, fits);
+
+        cache.put("big".into(), Bytes::from(vec![0; MEM_CACHE_MAX_ITEM + 1]));
+        cache.put("empty".into(), Bytes::new());
+        assert!(cache.get("big").is_none() && cache.get("empty").is_none());
     }
 
     #[gpui_kit::test]
@@ -361,6 +387,37 @@ mod bench {
         println!(
             "BENCH {{\"requests\":{requests},\"total_ms\":{:.3},\"per_req_us\":{:.3}}}",
             elapsed_ms, per_req_us
+        );
+    }
+
+    /// Small items fill the 4 MiB budget with thousands of entries, which is
+    /// where eviction cost shows.
+    #[test]
+    #[ignore]
+    fn mem_cache_benchmark() {
+        let cache = MemCache::default();
+        let blob = bytes::Bytes::from(vec![0xABu8; 1024]);
+        let keys: Vec<String> = (0..16_384)
+            .map(|i| format!("https://cdn.example.test/emojis/{i}.webp?size=48"))
+            .collect();
+        let resident = super::MEM_CACHE_BUDGET / blob.len();
+
+        let t0 = Instant::now();
+        for key in &keys {
+            cache.put(key.clone(), blob.clone());
+        }
+        let evicting_puts = keys.len() - resident;
+        let put_us = t0.elapsed().as_secs_f64() * 1e6 / keys.len() as f64;
+
+        let hot = &keys[keys.len() - resident / 2..];
+        let gets = 200_000usize;
+        let t0 = Instant::now();
+        for i in 0..gets {
+            assert!(cache.get(&hot[i % hot.len()]).is_some());
+        }
+        let get_ns = t0.elapsed().as_secs_f64() * 1e9 / gets as f64;
+        println!(
+            "BENCH {{\"resident\":{resident},\"evicting_puts\":{evicting_puts},\"put_us\":{put_us:.3},\"get_ns\":{get_ns:.1}}}"
         );
     }
 }

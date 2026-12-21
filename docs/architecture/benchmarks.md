@@ -133,6 +133,17 @@ In the image runs most of the CPU is on `tokio-rt-worker` threads: 42.7 % of the
 
 This benchmark never fills the 4 MiB memory budget, so it never measures eviction. D3 adds an eviction-heavy case before it touches the LRU.
 
+### Image memory cache eviction: `runtime::bench::mem_cache_benchmark` (D3)
+
+Puts 16 384 distinct 1 KiB items into the 4 MiB cache, so 4 096 stay resident and 12 288 puts evict, then reads the newest half 200 000 times. Run with `cargo test --release --bin lemon runtime::bench::mem_cache -- --ignored --nocapture`. Raw runs: [`benchmarks/d3/`](benchmarks/d3/).
+
+| Field | Before (scan) | After (`hashlink::LinkedHashMap`) | Change |
+| --- | ---: | ---: | ---: |
+| `put_us`, mean over all puts | 3.012 | 0.068 | −97.7 % |
+| `get_ns`, hit | 32.9 | 17.6 | −46.5 % |
+
+The put cost was the full scan for the oldest entry, about 4 µs for each evicting put at 4 096 entries, all of it under the lock. Now eviction pops the front of the list. The faster hit is inferred, not profiled: the old map hashed with SipHash, while `hashlink` uses hashbrown's default hasher, and moving an entry to the back is a pointer swap. With 16 KiB avatars only 256 entries fit, so the old scan cost about 16 times less there. This worst case is real for emoji, which are small.
+
 ## Gaps
 
 These measurements are still missing. Each will be filled in by the milestone that owns the code:
