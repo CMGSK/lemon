@@ -253,7 +253,7 @@ async fn add_track_rejection_reports_the_server_reason_and_keeps_signaling_open(
 
 #[tokio::test]
 async fn missing_track_ack_keeps_subscriptions_and_allows_microphone_retry() {
-    timeout(Duration::from_secs(15), async {
+    timeout(Duration::from_secs(5), async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
         let (connected, mut ws) = tokio::join!(

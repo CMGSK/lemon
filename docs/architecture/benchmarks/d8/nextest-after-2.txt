@@ -1,0 +1,638 @@
+        PASS [   0.006s] (  1/637) fluxer-client error::tests::wrong_credentials_read_as_one_sentence
+        PASS [   0.006s] (  2/637) fluxer-client client::tests::multipart_upload_reuses_clipboard_bytes_on_retry
+        PASS [   0.006s] (  3/637) fluxer-client gateway::connection::tests::a_moderator_disconnect_ends_the_voice_state
+        PASS [   0.007s] (  4/637) fluxer-client client::tests::a_reply_points_at_its_message_and_says_whether_to_ping
+        PASS [   0.007s] (  5/637) fluxer-client error::tests::a_missing_friend_target_does_not_report_too_many_users
+        PASS [   0.007s] (  6/637) fluxer-client captcha::tests::token_carries_a_solution_the_server_accepts
+        PASS [   0.007s] (  7/637) fluxer-client client::tests::animated_banners_come_as_a_still_and_a_gif
+        PASS [   0.008s] (  8/637) fluxer-client error::tests::other_errors_show_the_server_message
+        PASS [   0.008s] (  9/637) fluxer-client client::tests::a_page_of_messages_asks_for_its_side_of_a_message
+        PASS [   0.008s] ( 10/637) fluxer-client gateway::connection::tests::a_moderator_move_follows_the_new_channel_and_waits_for_its_server
+        PASS [   0.008s] ( 11/637) fluxer-client client::tests::stream_preview_is_the_jpeg_none_before_one_and_expired_without_a_session
+        PASS [   0.010s] ( 12/637) fluxer-client client::tests::user_menu_requests_target_the_selected_user_id
+        PASS [   0.011s] ( 13/637) fluxer-client client::tests::resumed_session_uses_its_own_instances_limits_and_can_refresh_them
+        PASS [   0.011s] ( 14/637) fluxer-client client::tests::multipart_upload_streams_the_file_from_the_start_on_each_attempt
+        PASS [   0.005s] ( 15/637) fluxer-client gateway::inbound::tests::presence_batches_keep_guild_statuses_and_ignore_missing_status
+        PASS [   0.005s] ( 16/637) fluxer-client gateway::inbound::tests::members_chunk_carries_members_presences_and_nonce
+        PASS [   0.005s] ( 17/637) fluxer-client gateway::inbound::tests::ready_carries_relationships_presence_and_private_channels
+        PASS [   0.006s] ( 18/637) fluxer-client gateway::connection::tests::others_and_our_own_echoes_are_not_moves
+        PASS [   0.005s] ( 19/637) fluxer-client gateway::inbound::tests::voice_server_carries_the_e2ee_key
+        PASS [   0.005s] ( 20/637) fluxer-client gateway::inbound::tests::voice_server_without_a_key_is_unencrypted
+        PASS [   0.005s] ( 21/637) fluxer-client gateway::outbound::tests::leaving_targets_the_connection_once_known
+        PASS [   0.005s] ( 22/637) fluxer-client gateway::outbound::tests::streaming_sets_self_stream
+        PASS [   0.006s] ( 23/637) fluxer-client gateway::outbound::tests::member_search_asks_by_prefix_for_presences_with_a_nonce
+        PASS [   0.006s] ( 24/637) fluxer-client gateway::outbound::tests::joining_publishes_only_the_mic
+        PASS [   0.005s] ( 25/637) fluxer-client gateway::outbound::tests::switching_channels_and_hiding_unsubscribe_the_previous_channel
+        PASS [   0.005s] ( 26/637) fluxer-client gateway::outbound::tests::watching_names_the_stream_key
+        PASS [   0.006s] ( 27/637) fluxer-client gateway::tests::a_fatal_close_stops_the_gateway
+        PASS [   0.005s] ( 28/637) fluxer-client gateway::tests::a_reconnect_request_resumes
+        PASS [   0.005s] ( 29/637) fluxer-client gateway::tests::an_invalid_session_identifies_again_on_the_same_connection
+        PASS [   0.006s] ( 30/637) fluxer-client gateway::tests::an_unanswered_heartbeat_reconnects_and_resumes
+        PASS [   0.006s] ( 31/637) fluxer-client gateway::tests::a_ready_snapshot_reaches_the_app_and_its_session_resumes
+        PASS [   0.006s] ( 32/637) fluxer-client gateway::tests::commands_wait_until_the_session_starts
+        PASS [   0.006s] ( 33/637) fluxer-client gateway::tests::identifies_then_heartbeats_with_the_last_sequence
+        PASS [   0.006s] ( 34/637) fluxer-client gateway::tests::commands_made_while_waiting_collapse_into_the_latest
+        PASS [   0.006s] ( 35/637) fluxer-client gateway::tests::other_closes_resume_and_session_closes_identify_anew
+        PASS [   0.007s] ( 36/637) fluxer-client gateway::tests::malformed_events_are_skipped
+        PASS [   0.006s] ( 37/637) fluxer-client gateway::tests::the_server_can_ask_for_a_heartbeat_at_once
+        PASS [   0.007s] ( 38/637) fluxer-client gateway::tests::reconnects_back_off_exponentially_until_a_session_starts
+        PASS [   0.005s] ( 39/637) fluxer-client login::tests::login_response_tells_mfa_from_token
+        PASS [   0.005s] ( 40/637) fluxer-model embed::tests::reads_nulls_as_empty_and_unknown_kinds_as_other
+        PASS [   0.005s] ( 41/637) fluxer-model attachment_limits::tests::resolves_attachment_limits_from_matching_discovery_rules
+        PASS [   0.005s] ( 42/637) fluxer-model id::tests::created_at_reads_the_timestamp
+        PASS [   0.005s] ( 43/637) fluxer-model embed::tests::skips_embeds_it_cannot_read
+        PASS [   0.005s] ( 44/637) fluxer-model id::tests::junk_is_an_error
+        PASS [   0.006s] ( 45/637) fluxer-model id::tests::ids_sort_by_value_not_by_text
+        PASS [   0.005s] ( 46/637) fluxer-model id::tests::numbers_parse_too
+        PASS [   0.006s] ( 47/637) fluxer-model id::tests::wire_form_round_trips
+        PASS [   0.005s] ( 48/637) fluxer-model identity::tests::an_unbranded_server_has_neither
+        PASS [   0.005s] ( 49/637) fluxer-model identity::tests::reads_branding_from_the_discovery_document
+        PASS [   0.005s] ( 50/637) fluxer-model models::tests::groups_channels_under_categories_in_position_order
+        PASS [   0.004s] ( 51/637) fluxer-model models::tests::parses_a_message_and_skips_unknown_fields
+        PASS [   0.005s] ( 52/637) fluxer-model identity::tests::takes_the_product_name_and_the_first_image_set
+        PASS [   0.005s] ( 53/637) fluxer-model models::tests::odd_permission_fields_read_as_none_without_losing_the_rest
+        PASS [   0.005s] ( 54/637) fluxer-model models::tests::parses_a_full_attachment
+        PASS [   0.006s] ( 55/637) fluxer-model models::tests::keeps_unknown_channel_types
+        PASS [   0.005s] ( 56/637) fluxer-model models::tests::parses_a_voice_state_and_a_leave
+        PASS [   0.005s] ( 57/637) fluxer-model models::tests::tells_a_deleted_original_from_one_left_out
+        PASS [   0.006s] ( 58/637) fluxer-model permissions::tests::deny_then_allow
+        PASS [   0.005s] ( 59/637) fluxer-model permissions::tests::every_bit_survives_the_wire
+        PASS [   0.004s] ( 60/637) fluxer-model profile::tests::a_guild_overrides_only_what_was_changed_for_it
+        PASS [   0.005s] ( 61/637) fluxer-model permissions::tests::malformed_bits_are_an_error
+        PASS [   0.005s] ( 62/637) fluxer-model permissions::tests::overwrites_name_a_role_or_a_member
+        PASS [   0.005s] ( 63/637) fluxer-model reaction::tests::custom_emoji_match_by_id_across_renames
+        PASS [   0.005s] ( 64/637) fluxer-model profile::tests::reads_someone_who_left_or_hides_their_banner
+        PASS [   0.005s] ( 65/637) fluxer-model reaction::tests::encodes_unicode_and_custom_emoji_for_the_path
+        PASS [   0.005s] ( 66/637) fluxer-model reaction::tests::reads_null_fields_as_empty
+        PASS [   0.005s] ( 67/637) fluxer-model share_limits::tests::discovery_resolves_video_limits_for_the_account_and_call_guild
+        PASS [   0.005s] ( 68/637) fluxer-model share_limits::tests::missing_or_unreadable_discovery_limits_use_fluxers_restricted_defaults
+        PASS [   0.005s] ( 69/637) fluxer-model share_limits::tests::sparse_wire_rules_expand_defaults_but_legacy_snapshots_only_apply_present_keys
+        PASS [   0.005s] ( 70/637) fluxer-model voice_bitrate::tests::a_channel_gets_its_bitrate_within_the_guilds_audio_tier
+        PASS [   0.005s] ( 71/637) fluxer-model::wire a_reply_keeps_its_ids_exact_and_drops_only_the_unreadable_embed
+        PASS [   0.004s] ( 72/637) fluxer-model::wire a_voice_state_carries_its_member_and_roles
+        PASS [   0.005s] ( 73/637) fluxer-model::wire a_role_with_unreadable_permissions_keeps_its_place_with_none
+        PASS [   0.005s] ( 74/637) fluxer-model::wire guild_permissions_keep_unknown_high_bits_and_odd_values_read_as_none
+        PASS [   0.005s] ( 75/637) fluxer-model::wire overwrites_name_their_target_and_unknown_kinds_are_skipped
+        PASS [   0.015s] ( 76/637) lemon::bin/lemon components::chat::clip_controls::tests::a_narrow_clip_keeps_only_what_fits
+        PASS [   0.016s] ( 77/637) lemon::bin/lemon components::chat::channel_view::tests::a_jump_leaves_a_message_in_full_view_and_settles_one_that_is_not
+        PASS [   0.017s] ( 78/637) lemon::bin/lemon components::chat::channel_view::tests::scrollbar_drag_to_bottom_resumes_tail_follow_even_with_unmeasured_rows
+        PASS [   0.016s] ( 79/637) lemon::bin/lemon components::chat::clipboard::tests::reads_local_files_from_uri_lists
+        PASS [   0.016s] ( 80/637) lemon::bin/lemon components::chat::composer::tests::stages_copied_non_image_files_without_decoding_them
+        PASS [   0.020s] ( 81/637) lemon::bin/lemon components::chat::channel_view::tests::clicking_jump_button_does_not_click_through_to_messages_below
+        PASS [   0.016s] ( 82/637) lemon::bin/lemon components::chat::composer::tests::both_pickers_enforce_the_instance_count_limit_before_opening
+        PASS [   0.018s] ( 83/637) lemon::bin/lemon components::chat::composer::tests::stages_a_fileless_clipboard_image_with_a_thumbnail_and_upload_metadata
+        PASS [   0.017s] ( 84/637) lemon::bin/lemon components::chat::composer_markdown::tests::a_quote_marker_becomes_a_bar
+        PASS [   0.023s] ( 85/637) lemon::bin/lemon components::chat::composer::quote_tests::paste_without_focus_focuses_the_input_and_pastes
+        PASS [   0.026s] ( 86/637) lemon::bin/lemon components::chat::composer::quote_tests::shift_enter_carries_a_quote_and_ends_it_on_an_empty_line
+        PASS [   0.015s] ( 87/637) lemon::bin/lemon components::chat::composer_markdown::tests::lists_and_escapes_dim_their_markers
+        PASS [   0.017s] ( 88/637) lemon::bin/lemon components::chat::composer_markdown::tests::code_gets_its_colour_and_nothing_inside_it_is_read
+        PASS [   0.017s] ( 89/637) lemon::bin/lemon components::chat::composer_markdown::tests::headings_bold_and_subtext_mutes
+        PASS [   0.016s] ( 90/637) lemon::bin/lemon components::chat::composer_markdown::tests::links_tint_their_label_and_dim_the_rest
+        PASS [   0.054s] ( 91/637) fluxer-client gateway::tests::a_stalled_consumer_stays_connected_and_loses_nothing
+        PASS [   0.014s] ( 92/637) lemon::bin/lemon components::chat::composer_markdown::tests::plain_text_and_mentions_go_undecorated
+        PASS [   0.034s] ( 93/637) lemon::bin/lemon components::chat::clip_frame::tests::clicking_a_gif_clip_opens_it_from_where_it_sits
+        PASS [   0.015s] ( 94/637) lemon::bin/lemon components::chat::composer_markdown::tests::markers_dim_and_what_they_hold_takes_their_style
+        PASS [   0.018s] ( 95/637) lemon::bin/lemon components::chat::composer_markdown::tests::spoilers_show_their_text_on_a_fill
+        PASS [   0.017s] ( 96/637) lemon::bin/lemon components::chat::content::tests::labels_users_by_display_name
+        PASS [   0.018s] ( 97/637) lemon::bin/lemon components::chat::content::tests::leaves_other_text_as_written
+        PASS [   0.017s] ( 98/637) lemon::bin/lemon components::chat::content::tests::marks_native_emoji_and_shortcodes_outside_inline_code
+        PASS [   0.015s] ( 99/637) lemon::bin/lemon components::chat::content::tests::sends_only_approved_shortcodes_as_native_emoji
+        PASS [   0.016s] (100/637) lemon::bin/lemon components::chat::draft_attachment::tests::rejects_an_attachment_over_the_per_file_limit
+        PASS [   0.015s] (101/637) lemon::bin/lemon components::chat::embed::tests::a_video_page_is_a_card_with_a_still_to_open
+        PASS [   0.016s] (102/637) lemon::bin/lemon components::chat::embed::tests::a_gifv_link_loops_its_video_in_place
+        PASS [   0.020s] (103/637) lemon::bin/lemon components::chat::content::tests::renders_markdown_around_mentions
+        PASS [   0.017s] (104/637) lemon::bin/lemon components::chat::embed::tests::a_proxied_video_file_plays_in_its_card
+        PASS [   0.019s] (105/637) lemon::bin/lemon components::chat::content::tests::urls_in_text_become_links
+        PASS [   0.017s] (106/637) lemon::bin/lemon components::chat::embed::tests::an_fxtwitter_post_becomes_one_card_with_a_gallery
+        PASS [   0.079s] (107/637) fluxer-client gateway::inbound::bench::benchmark_fixtures_parse_completely
+        PASS [   0.017s] (108/637) lemon::bin/lemon components::chat::embed::tests::inline_fields_share_rows_of_three
+        PASS [   0.015s] (109/637) lemon::bin/lemon components::chat::embed::tests::small_thumbnails_sit_beside_the_text
+        PASS [   0.015s] (110/637) lemon::bin/lemon components::chat::embed::tests::repeated_links_show_once
+        PASS [   0.016s] (111/637) lemon::bin/lemon components::chat::lemon_phrase::tests::lemonade_pours_it_out
+        PASS [   0.019s] (112/637) lemon::bin/lemon components::chat::hover_scope::tests::keeps_its_hover_in_frames_drawn_while_the_wheel_turns
+        PASS [   0.016s] (113/637) lemon::bin/lemon components::chat::lemon_phrase::tests::other_messages_are_just_messages
+        PASS [   0.016s] (114/637) lemon::bin/lemon components::chat::lemon_phrase::tests::the_phrase_pours_lemon_mode_in
+        PASS [   0.016s] (115/637) lemon::bin/lemon components::chat::mention::tests::falls_back_for_what_it_cannot_resolve
+        PASS [   0.015s] (116/637) lemon::bin/lemon components::chat::mention::tests::labels_never_break_inside
+        PASS [   0.016s] (117/637) lemon::bin/lemon components::chat::mention::tests::labels_roles_by_name
+        PASS [   0.016s] (118/637) lemon::bin/lemon components::chat::mention::tests::only_tags_with_snowflakes_are_mentions
+        PASS [   0.016s] (119/637) lemon::bin/lemon components::chat::mention::tests::user_pills_name_their_user
+        PASS [   0.016s] (120/637) lemon::bin/lemon components::chat::mention_query::tests::heads_the_list_with_its_first_group_fluxer_names
+        PASS [   0.015s] (121/637) lemon::bin/lemon components::chat::mention_query::tests::ignores_addresses_spaces_and_pills
+        PASS [   0.015s] (122/637) lemon::bin/lemon components::chat::mention_query::tests::ranks_members_then_everyone_then_roles
+        PASS [   0.016s] (123/637) lemon::bin/lemon components::chat::mention_query::tests::shows_at_most_ten_members_and_ten_roles
+        PASS [   0.017s] (124/637) lemon::bin/lemon components::chat::mention_query::tests::starts_at_an_at_that_begins_a_word
+        PASS [   0.016s] (125/637) lemon::bin/lemon components::chat::mention_target::tests::everyone_and_here_insert_as_text
+        PASS [   0.016s] (126/637) lemon::bin/lemon components::chat::mention_target::tests::users_and_roles_insert_as_pills_over_their_wire_text
+        PASS [   0.014s] (127/637) lemon::bin/lemon components::chat::picture::tests::a_filled_frame_asks_the_proxy_for_enough_pixels_to_crop
+        PASS [   0.014s] (128/637) lemon::bin/lemon components::chat::picture::tests::a_video_without_the_proxy_has_no_still
+        PASS [   0.015s] (129/637) lemon::bin/lemon components::chat::picture::tests::fits_pictures_in_the_box_without_upscaling
+        PASS [   0.015s] (130/637) lemon::bin/lemon components::chat::quote_continue::tests::other_lines_break_as_usual
+        PASS [   0.016s] (131/637) lemon::bin/lemon components::chat::quote_continue::tests::a_quoted_line_carries_its_quote
+        PASS [   0.016s] (132/637) lemon::bin/lemon components::chat::quote_continue::tests::an_empty_quote_line_ends_the_quote
+        PASS [   0.014s] (133/637) lemon::bin/lemon components::chat::reactions::tests::live_events_tell_our_echo_from_others
+        PASS [   0.015s] (134/637) lemon::bin/lemon components::chat::reaction_bar::tests::the_spring_starts_still_overshoots_once_and_settles
+        PASS [   0.015s] (135/637) lemon::bin/lemon components::chat::reactions::tests::clearing_drops_chips
+        PASS [   0.016s] (136/637) lemon::bin/lemon components::chat::reactions::tests::a_chip_that_drops_to_nothing_leaves_from_its_place
+        PASS [   0.015s] (137/637) lemon::bin/lemon components::chat::reactions::tests::others_join_and_leave_a_chip
+        PASS [   0.015s] (138/637) lemon::bin/lemon components::chat::reactions::tests::our_toggle_and_its_echo_count_once
+        PASS [   0.014s] (139/637) lemon::bin/lemon components::chat::reactions::tests::removing_an_unknown_emoji_changes_nothing
+        PASS [   0.015s] (140/637) lemon::bin/lemon components::chat::row_motion::tests::rekeying_carries_a_send_into_its_message
+        PASS [   0.015s] (141/637) lemon::bin/lemon components::chat::row_motion::tests::starting_a_motion_drops_ended_ones
+        PASS [   0.015s] (142/637) lemon::bin/lemon components::chat::send_queue::tests::a_busy_channel_preserves_its_order_without_blocking_another_channel
+        PASS [   0.015s] (143/637) lemon::bin/lemon components::chat::timeline::tests::a_failed_send_waits_for_a_retry
+        PASS [   0.015s] (144/637) lemon::bin/lemon components::chat::timeline::tests::a_reply_being_sent_quotes_the_message_as_shown
+        PASS [   0.016s] (145/637) lemon::bin/lemon components::chat::timeline::tests::a_gif_link_shows_only_the_gif
+        PASS [   0.016s] (146/637) lemon::bin/lemon components::chat::timeline::tests::a_quote_renders_inline_markup_and_leaves_blocks_as_written
+        PASS [   0.016s] (147/637) lemon::bin/lemon components::chat::timeline::tests::a_sending_message_names_who_it_mentions
+        PASS [   0.017s] (148/637) lemon::bin/lemon components::chat::timeline::tests::a_reply_quotes_its_original_on_one_line_and_starts_a_group
+        PASS [   0.016s] (149/637) lemon::bin/lemon components::chat::timeline::tests::an_attachment_only_message_shows_no_text
+        PASS [   0.016s] (150/637) lemon::bin/lemon components::chat::timeline::tests::a_video_attachment_plays_in_place
+        PASS [   0.015s] (151/637) lemon::bin/lemon components::chat::timeline::tests::an_edit_without_reactions_keeps_them
+        PASS [   0.016s] (152/637) lemon::bin/lemon components::chat::timeline::tests::catching_up_adds_edits_and_removes_what_was_missed
+        PASS [   0.016s] (153/637) lemon::bin/lemon components::chat::timeline::tests::catching_up_drops_reactions_removed_while_away
+        PASS [   0.016s] (154/637) lemon::bin/lemon components::chat::timeline::tests::catching_up_on_a_whole_history_drops_what_is_gone
+        PASS [   0.015s] (155/637) lemon::bin/lemon components::chat::timeline::tests::catching_up_past_a_gap_asks_to_start_over
+        PASS [   0.017s] (156/637) lemon::bin/lemon components::chat::timeline::tests::catching_up_redraws_changed_reactions
+        PASS [   0.017s] (157/637) lemon::bin/lemon components::chat::timeline::tests::day_labels_name_today_and_yesterday
+        PASS [   0.146s] (158/637) fluxer-client client::tests::multipart_upload_reports_changes_after_opening
+        PASS [   0.017s] (159/637) lemon::bin/lemon components::chat::timeline::tests::edits_and_deletes_apply_to_loaded_messages_only
+        PASS [   0.017s] (160/637) lemon::bin/lemon components::chat::timeline::tests::embeds_alone_need_no_notice
+        PASS [   0.018s] (161/637) lemon::bin/lemon components::chat::timeline::tests::discarded_pages_can_be_loaded_again_in_both_directions
+        PASS [   0.019s] (162/637) lemon::bin/lemon components::chat::timeline::tests::describes_messages_it_cannot_show
+        PASS [   0.017s] (163/637) lemon::bin/lemon components::chat::timeline::tests::live_messages_land_before_pending_sends
+        PASS [   0.149s] (164/637) fluxer-client client::tests::multipart_upload_refuses_a_replaced_or_missing_file
+        PASS [   0.017s] (165/637) lemon::bin/lemon components::chat::timeline::tests::links_in_text_stay_beside_their_card
+        PASS [   0.018s] (166/637) lemon::bin/lemon components::chat::timeline::tests::groups_one_authors_messages_within_the_window
+        PASS [   0.017s] (167/637) lemon::bin/lemon components::chat::timeline::tests::history_skips_messages_that_arrived_live
+        PASS [   0.018s] (168/637) lemon::bin/lemon components::chat::timeline::tests::mentions_reach_the_tagged_users_and_everyone
+        PASS [   0.016s] (169/637) lemon::bin/lemon components::chat::timeline::tests::only_animated_avatars_get_an_animated_url
+        PASS [   0.017s] (170/637) lemon::bin/lemon components::chat::timeline::tests::older_pages_go_before_newer_ones
+        PASS [   0.019s] (171/637) lemon::bin/lemon components::chat::timeline::tests::other_files_show_their_name_and_size
+        PASS [   0.017s] (172/637) lemon::bin/lemon components::chat::timeline::tests::our_echo_settles_the_pending_send_once
+        PASS [   0.017s] (173/637) lemon::bin/lemon components::chat::timeline::tests::reactions_load_and_change_on_their_message
+        PASS [   0.017s] (174/637) lemon::bin/lemon components::chat::timeline::tests::relabels_role_mentions_when_roles_load
+        PASS [   0.017s] (175/637) lemon::bin/lemon components::chat::timeline::tests::reopening_a_channel_restores_failed_attachment_rows
+        PASS [   0.016s] (176/637) lemon::bin/lemon components::chat::timeline::tests::send_confirmation_deduplicates_history_loaded_after_reopening
+        PASS [   0.017s] (177/637) lemon::bin/lemon components::chat::timeline::tests::replies_follow_their_original_being_edited_or_deleted
+        PASS [   0.017s] (178/637) lemon::bin/lemon components::chat::timeline::tests::sends_confirm_in_place
+        PASS [   0.016s] (179/637) lemon::bin/lemon components::chat::tray_physics::tests::a_dropped_tile_falls_and_comes_to_rest_in_the_first_slot
+        PASS [   0.017s] (180/637) lemon::bin/lemon components::chat::timeline::tests::starting_over_keeps_what_is_still_sending
+        PASS [   0.018s] (181/637) lemon::bin/lemon components::chat::timeline::tests::stamps_name_today_and_yesterday_and_date_older_days
+        PASS [   0.019s] (182/637) lemon::bin/lemon components::chat::timeline::tests::the_first_message_of_each_day_gets_a_divider
+        PASS [   0.020s] (183/637) lemon::bin/lemon components::chat::timeline::tests::text_comes_with_its_picture
+        PASS [   0.017s] (184/637) lemon::bin/lemon components::chat::tray_physics::tests::a_thrown_tray_empties
+        PASS [   0.021s] (185/637) lemon::bin/lemon components::chat::tray_physics::tests::a_removed_tile_fades_away_and_the_rest_close_the_gap
+        PASS [   0.020s] (186/637) lemon::bin/lemon components::chat::tray_physics::tests::tiles_fan_out_to_fit_a_narrow_tray
+        PASS [   0.019s] (187/637) lemon::bin/lemon components::chat::tray_physics::tests::tiles_send_in_the_order_they_were_dropped_left_to_right
+        PASS [   0.017s] (188/637) lemon::bin/lemon components::emoji_picker::catalog::tests::recent_picks_come_first_when_there_are_any
+        PASS [   0.016s] (189/637) lemon::bin/lemon components::emoji_picker::recents::tests::quick_reactions_lead_with_recent_picks
+        PASS [   0.017s] (190/637) lemon::bin/lemon components::emoji_picker::catalog::tests::symbols_end_with_the_letters
+        PASS [   0.018s] (191/637) lemon::bin/lemon components::emoji_picker::catalog::tests::skin_tones_apply_where_they_exist
+        PASS [   0.016s] (192/637) lemon::bin/lemon components::emoji_picker::recents::tests::a_pick_moves_to_the_front_once
+        PASS [   0.019s] (193/637) lemon::bin/lemon components::emoji_picker::catalog::tests::emoji_too_new_to_draw_are_left_out
+        PASS [   0.021s] (194/637) lemon::bin/lemon components::emoji_picker::catalog::tests::sections_lay_out_under_their_titles
+        PASS [   0.018s] (195/637) lemon::bin/lemon components::emoji_picker::search::tests::whole_parts_are_found
+        PASS [   0.016s] (196/637) lemon::bin/lemon components::friends::name::tests::refuses_a_broken_tag
+        PASS [   0.019s] (197/637) lemon::bin/lemon components::friends::name::tests::reads_a_username_or_a_full_tag
+        PASS [   0.027s] (198/637) lemon::bin/lemon components::emoji_picker::search::tests::ranks_by_tier_then_name
+        PASS [   0.021s] (199/637) lemon::bin/lemon components::guild_rail::guild_button::tests::initials_take_the_first_letter_of_up_to_three_words
+        PASS [   0.034s] (200/637) lemon::bin/lemon components::context_menu::user::tests::dragging_and_resetting_participant_volume_keeps_the_menu_open
+        PASS [   0.017s] (201/637) lemon::bin/lemon components::guild_rail::tests::restores_preferred_guild_or_falls_back_to_first
+        PASS [   0.015s] (202/637) lemon::bin/lemon components::lemon_flood::tide::tests::bubbles_stay_inside_the_juice
+        PASS [   0.029s] (203/637) lemon::bin/lemon components::emoji_picker::search::tests::recent_picks_lead_their_tier
+        PASS [   0.015s] (204/637) lemon::bin/lemon components::lemon_flood::tide::tests::it_rises_then_falls
+        PASS [   0.016s] (205/637) lemon::bin/lemon components::lemon_flood::tide::tests::everything_is_covered_when_the_theme_flips
+        PASS [   0.016s] (206/637) lemon::bin/lemon components::lemon_juice::pile::tests::nothing_falls_before_the_area_has_a_size
+        PASS [   0.020s] (207/637) lemon::bin/lemon components::lemon_flood::tide::tests::it_starts_and_ends_out_of_sight
+        PASS [   0.016s] (208/637) lemon::bin/lemon components::login::code::tests::only_digit_runs_pass_as_a_code_in_progress
+        PASS [   0.017s] (209/637) lemon::bin/lemon components::lemon_juice::sprite::tests::every_layer_fits_its_tile
+        PASS [   0.016s] (210/637) lemon::bin/lemon components::login::code::tests::pasted_codes_keep_only_their_digits
+        PASS [   0.017s] (211/637) lemon::bin/lemon components::login::dither::tests::levels_between_two_tones_only_mix_those_two
+        PASS [   0.016s] (212/637) lemon::bin/lemon components::login::reveal::tests::a_slow_frame_moves_the_burst_one_frame_at_most
+        PASS [   0.018s] (213/637) lemon::bin/lemon components::login::dither::tests::the_lit_share_of_a_tile_tracks_the_level
+        PASS [   0.016s] (214/637) lemon::bin/lemon components::login::light::tests::pulse_launches_ripple_and_poke_wobble
+        PASS [   0.018s] (215/637) lemon::bin/lemon components::login::light::tests::the_first_aim_lands_at_once
+        PASS [   0.016s] (216/637) lemon::bin/lemon components::login::reveal::tests::nothing_falls_during_the_hold_and_everything_has_by_the_end
+        PASS [   0.049s] (217/637) lemon::bin/lemon components::emoji_picker::search::tests::finds_by_shortcode_and_description
+        PASS [   0.018s] (218/637) lemon::bin/lemon components::login::light::tests::later_aims_glide_there_and_stop
+        PASS [   0.016s] (219/637) lemon::bin/lemon components::login::reveal::tests::the_fall_only_moves_forward
+        PASS [   0.021s] (220/637) lemon::bin/lemon components::login::light::tests::without_glide_it_snaps
+        PASS [   0.015s] (221/637) lemon::bin/lemon components::login::server::tests::host_drops_scheme_and_trailing_slash
+        PASS [   0.015s] (222/637) lemon::bin/lemon components::login::server::tests::initial_is_the_first_letter_or_digit
+        PASS [   0.017s] (223/637) lemon::bin/lemon components::login::shading::tests::citrus_leaf_and_stem_appear_near_the_upper_right_tip
+        PASS [   0.015s] (224/637) lemon::bin/lemon components::login::shading::tests::the_lemon_sits_right_of_center_with_air_around_it
+        PASS [   0.016s] (225/637) lemon::bin/lemon components::login::shading::tests::the_side_facing_the_light_is_brighter
+        PASS [   0.021s] (226/637) lemon::bin/lemon components::login::shading::tests::it_leans_toward_the_light_but_only_so_far
+        PASS [   0.020s] (227/637) lemon::bin/lemon components::login::shading::tests::the_shadow_lies_on_the_floor_below
+        PASS [   0.046s] (228/637) lemon::bin/lemon components::lemon_juice::pile::tests::typed_lemons_pile_up_inside_the_area_without_overlapping
+        PASS [   0.019s] (229/637) lemon::bin/lemon components::markdown::spoilers::tests::a_click_shows_only_its_spoiler
+        PASS [   0.020s] (230/637) lemon::bin/lemon components::markdown::code_box::tests::the_box_stops_short_of_a_wide_chat
+        PASS [   0.022s] (231/637) lemon::bin/lemon components::markdown::copy_button::tests::clicking_it_copies_the_code
+        PASS [   0.019s] (232/637) lemon::bin/lemon components::markdown::spoilers::tests::text_without_shown_spoilers_stays_as_it_is
+        PASS [   0.023s] (233/637) lemon::bin/lemon components::markdown::code_box::tests::a_long_line_wraps_inside_the_box
+        PASS [   0.018s] (234/637) lemon::bin/lemon components::member_list::member_list::tests::subscriptions_stay_near_the_viewport_and_within_fluxer_limits
+        PASS [   0.023s] (235/637) lemon::bin/lemon components::markdown::spoilers::tests::marked_text_is_made_once
+        PASS [   0.022s] (236/637) lemon::bin/lemon components::member_list::member_list::tests::sync_replaces_old_rows_and_uses_groups_for_the_scroll_extent
+        PASS [   0.017s] (237/637) lemon::bin/lemon components::settings_overlay::mic_test::tests::bars_follow_loudness_not_spikes
+        PASS [   0.017s] (238/637) lemon::bin/lemon components::settings_overlay::mic_test::tests::pen_follows_the_last_moment_of_sound
+        PASS [   0.017s] (239/637) lemon::bin/lemon components::settings_overlay::mic_test::tests::scroll_jumps_to_a_new_device_instead_of_crawling
+        PASS [   0.016s] (240/637) lemon::bin/lemon components::settings_overlay::theme_families::tests::a_light_only_family_sets_light_and_keeps_the_mode
+        PASS [   0.017s] (241/637) lemon::bin/lemon components::settings_overlay::mic_test::tests::scroll_keeps_a_steady_pace_when_frames_arrive_in_bursts
+        PASS [   0.018s] (242/637) lemon::bin/lemon components::settings_overlay::mic_test::tests::waveform_colors_are_solid_in_every_theme
+        PASS [   0.017s] (243/637) lemon::bin/lemon components::settings_overlay::theme_families::tests::names_split_into_the_family_and_its_variants
+        PASS [   0.019s] (244/637) lemon::bin/lemon components::settings_overlay::theme_families::tests::imported_themes_group_by_extension
+        PASS [   0.018s] (245/637) lemon::bin/lemon components::settings_overlay::voice::tests::an_unplugged_device_stays_listed
+        PASS [   0.022s] (246/637) lemon::bin/lemon components::settings_overlay::theme_families::tests::a_variant_sets_its_mode_alone
+        PASS [   0.016s] (247/637) lemon::bin/lemon components::share_caps::tests::a_59_94hz_panel_still_offers_60fps
+        PASS [   0.019s] (248/637) lemon::bin/lemon components::settings_overlay::voice::tests::no_device_counts_as_unplugged_before_they_are_listed
+        PASS [   0.032s] (249/637) lemon::bin/lemon components::settings_overlay::mic_test::tests::microphone_test_card_keeps_its_size_when_showing_a_warning
+        PASS [   0.016s] (250/637) lemon::bin/lemon components::share_caps::tests::source_is_never_too_tall
+        PASS [   0.020s] (251/637) lemon::bin/lemon components::share_caps::tests::a_1080p_60hz_display_locks_1440p_and_120fps
+        PASS [   0.016s] (252/637) lemon::bin/lemon components::share_caps::tests::the_server_is_named_before_the_display
+        PASS [   0.015s] (253/637) lemon::bin/lemon components::share_caps::tests::unknown_displays_lock_nothing
+        PASS [   0.015s] (254/637) lemon::bin/lemon components::stream_pip::tests::fits_pip_height_to_aspect_within_bounds
+        PASS [   0.016s] (255/637) lemon::bin/lemon components::stream_pip::tests::snaps_to_nearest_corner_of_chat_sheet
+        PASS [   0.029s] (256/637) lemon::bin/lemon components::settings_overlay::theme_picker::tests::clicking_a_card_applies_immediately_only_to_the_selected_mode
+        PASS [   0.015s] (257/637) lemon::bin/lemon components::stream_presets::tests::a_custom_pair_matches_no_preset
+        PASS [   0.015s] (258/637) lemon::bin/lemon components::stream_stats::frame_pipeline::tests::stage_health_reads_age_and_trailing_rate
+        PASS [   0.016s] (259/637) lemon::bin/lemon components::stream_presets::tests::a_preset_is_found_from_the_quality_it_sets
+        PASS [   0.016s] (260/637) lemon::bin/lemon components::stream_presets::tests::a_preset_leaves_the_encoder_alone
+        PASS [   0.015s] (261/637) lemon::bin/lemon components::stream_stats::tests::history_caps_samples_and_resets_when_track_changes
+        PASS [   0.015s] (262/637) lemon::bin/lemon components::voice_members::tests::in_channel_returns_sorted_slice_and_tracks_moves_and_leaves
+        PASS [   0.016s] (263/637) lemon::bin/lemon components::voice_panel::tests::clock_shows_hours_only_past_one
+        PASS [   0.016s] (264/637) lemon::bin/lemon components::voice_members::tests::tracks_self_stream_flag
+        PASS [   0.017s] (265/637) lemon::bin/lemon components::voice_view::tests::square_panes_wrap_tiles
+        PASS [   0.023s] (266/637) lemon::bin/lemon components::user_dock::tests::in_voice_stays_on_one_line_in_the_narrowest_sidebar
+        PASS [   0.021s] (267/637) lemon::bin/lemon components::voice_members::tests::confirmed_local_connection_fills_missing_roster_entry_until_gateway_update
+        PASS [   0.015s] (268/637) lemon::bin/lemon components::voice_view::tests::tiles_never_overflow
+        PASS [   0.016s] (269/637) lemon::bin/lemon components::voice_view::tests::tall_panes_stack_tiles
+        PASS [   0.017s] (270/637) lemon::bin/lemon components::voice_view::tests::wide_panes_line_tiles_up
+        PASS [   0.024s] (271/637) lemon::bin/lemon components::user_dock::tests::online_stays_on_one_line_in_the_narrowest_sidebar
+        PASS [   0.015s] (272/637) lemon::bin/lemon guild_roles::tests::checks_any_permission_the_same_way
+        PASS [   0.103s] (273/637) lemon::bin/lemon components::lemon_juice::pile::tests::the_pile_comes_to_rest_once_typing_stops
+        PASS [   0.017s] (274/637) lemon::bin/lemon guild_roles::tests::computes_mention_everyone_from_owner_roles_and_overwrites
+        PASS [   0.017s] (275/637) lemon::bin/lemon guild_roles::tests::suggests_mentionable_roles_highest_first_without_everyone
+        PASS [   0.019s] (276/637) lemon::bin/lemon image_client::tests::the_memory_cache_evicts_the_least_recently_used_item_first
+        PASS [   0.114s] (277/637) lemon::bin/lemon components::lemon_juice::pile::tests::a_full_pile_squeezes_its_oldest_to_make_room
+        PASS [   0.018s] (278/637) lemon::bin/lemon image_client::tests::the_memory_cache_stays_within_its_budget
+        PASS [   0.016s] (279/637) lemon::bin/lemon image_lru::tests::evicts_least_recently_used_first
+        PASS [   0.015s] (280/637) lemon::bin/lemon image_lru::tests::frees_an_oversized_image_once_it_leaves_view
+        PASS [   0.015s] (281/637) lemon::bin/lemon image_lru::tests::never_evicts_unsized_entries
+        PASS [   0.016s] (282/637) lemon::bin/lemon image_lru::tests::stops_once_within_budget
+        PASS [   0.016s] (283/637) lemon::bin/lemon image_lru::tests::keeps_what_the_last_frame_drew_past_the_budget
+        PASS [   0.020s] (284/637) lemon::bin/lemon image_lru::tests::evicts_offscreen_animated_gifs_without_touching_static_images
+        PASS [   0.019s] (285/637) lemon::bin/lemon image_lru::tests::resizing_a_key_replaces_its_cost
+        PASS [   0.017s] (286/637) lemon::bin/lemon image_lru::tests::touching_makes_a_key_most_recent
+        PASS [   0.015s] (287/637) lemon::bin/lemon link_rewrite::tests::leaves_other_hosts_and_off_sites_alone
+        PASS [   0.019s] (288/637) lemon::bin/lemon link_rewrite::tests::keeps_short_link_subdomains
+        PASS [   0.017s] (289/637) lemon::bin/lemon link_rewrite::tests::leaves_code_as_written
+        PASS [   0.016s] (290/637) lemon::bin/lemon link_rewrite::tests::random_sends_each_link_through_a_preset
+        PASS [   0.017s] (291/637) lemon::bin/lemon link_rewrite::tests::swaps_each_site_for_its_host
+        PASS [   0.015s] (292/637) lemon::bin/lemon media_player::sound::tests::muting_keeps_the_level
+        PASS [   0.016s] (293/637) lemon::bin/lemon media_player::sound::tests::sliding_unmutes
+        PASS [   0.016s] (294/637) lemon::bin/lemon media_player::state::tests::a_failure_is_final
+        PASS [   0.016s] (295/637) lemon::bin/lemon media_player::sound::tests::unmuting_silence_restores_a_level
+        PASS [   0.020s] (296/637) lemon::bin/lemon link_rewrite::tests::swaps_masked_and_bracketed_links
+        PASS [   0.016s] (297/637) lemon::bin/lemon media_player::state::tests::a_loop_rewinds_where_a_watched_video_ends
+        PASS [   0.016s] (298/637) lemon::bin/lemon media_player::state::tests::a_network_stream_holds_while_it_buffers
+        PASS [   0.021s] (299/637) lemon::bin/lemon markup_bench::adversarial_markup_stays_linear_and_matches_semantics
+        PASS [   0.016s] (300/637) lemon::bin/lemon media_player::state::tests::a_paused_loop_that_reaches_its_end_waits_for_play
+        PASS [   0.018s] (301/637) lemon::bin/lemon member_directory::tests::fuzzy_search_finds_subsequence_and_ranks_like_fluxer
+        PASS [   0.017s] (302/637) lemon::bin/lemon member_directory::tests::suggestions_keep_the_best_matches_and_follow_member_edits
+        PASS [   0.017s] (303/637) lemon::bin/lemon prefetch::tests::a_fresh_result_is_reused_and_a_stale_one_fetched_again
+        PASS [   0.016s] (304/637) lemon::bin/lemon prefetch::tests::a_request_on_its_way_is_shared
+        PASS [   0.016s] (305/637) lemon::bin/lemon prefetch::tests::forgetting_drops_the_result
+        PASS [   0.018s] (306/637) lemon::bin/lemon prefetch::tests::a_failure_is_fetched_again
+        PASS [   0.019s] (307/637) lemon::bin/lemon member_directory::tests::matches_diacritics_and_extra_speakers_without_duplicates
+        PASS [   0.028s] (308/637) lemon::bin/lemon media_player::tests::clips_share_one_background_plugin_scan
+        PASS [   0.017s] (309/637) lemon::bin/lemon prefetch::tests::the_last_value_shows_while_a_fresher_one_is_fetched
+        PASS [   0.016s] (310/637) lemon::bin/lemon remembered::tests::keeps_older_work_alongside_recent_items
+        PASS [   0.017s] (311/637) lemon::bin/lemon remembered::tests::forgets_what_was_seen_longest_ago
+        PASS [   0.017s] (312/637) lemon::bin/lemon remembered::tests::gives_back_what_was_kept_once
+        PASS [   0.017s] (313/637) lemon::bin/lemon remembered::tests::keeping_a_key_again_replaces_it
+        PASS [   0.018s] (314/637) lemon::bin/lemon runtime::tests::a_mutation_finishes_after_its_task_is_dropped
+        PASS [   0.020s] (315/637) lemon::bin/lemon runtime::tests::dropping_a_request_task_cancels_the_request
+        PASS [   0.017s] (316/637) lemon::bin/lemon settings::tests::reads_themes_saved_before_system_existed
+        PASS [   0.019s] (317/637) lemon::bin/lemon video_surface::presenter::tests::clean_60fps_stream_adds_zero_latency
+        PASS [   0.019s] (318/637) lemon::bin/lemon settings::tests::per_user_mute_keeps_volume_and_prunes_default_overrides
+        PASS [   0.017s] (319/637) lemon::bin/lemon video_surface::presenter::tests::nack_burst_does_not_fast_forward_immediately
+        PASS [   0.023s] (320/637) lemon::bin/lemon settings::tests::ids_saved_as_strings_still_load_and_save_the_same
+        PASS [   0.019s] (321/637) lemon::bin/lemon video_surface::presenter::tests::freezes_ignore_static_screens_and_dpb_flushes_but_catch_real_stalls
+        PASS [   0.023s] (322/637) lemon::bin/lemon settings::tests::picking_a_theme_keeps_following_a_desktop_that_matches
+        PASS [   0.017s] (323/637) lemon::bin/lemon voice::audio::tests::changing_the_volume_unmutes_the_stream
+        PASS [   0.020s] (324/637) lemon::bin/lemon voice::audio_io::devices::listen_only_does_not_report_a_missing_microphone
+        PASS [   0.025s] (325/637) lemon::bin/lemon voice::audio_io::microphone::tests::soft_limiter_preserves_normal_range_and_bounds_hot_peaks
+        PASS [   0.026s] (326/637) lemon::bin/lemon voice::audio_io::microphone::tests::muted_capture_reports_your_voice_but_sends_nothing
+        PASS [   0.029s] (327/637) lemon::bin/lemon voice::audio::tests::each_stream_keeps_its_own_volume
+        PASS [   0.027s] (328/637) lemon::bin/lemon voice::audio_io::microphone::tests::switching_input_device_resets_leveler
+        PASS [   0.019s] (329/637) lemon::bin/lemon voice::audio_io::mixer::tests::deafen_silences_queued_and_new_pcm_without_a_room
+        PASS [   0.017s] (330/637) lemon::bin/lemon voice::audio_io::mixer::tests::full_ring_preserves_spsc_cursors_and_underrun_fades_smoothly
+        PASS [   0.037s] (331/637) lemon::bin/lemon voice::audio_io::microphone::tests::input_volume_scales_output_after_leveling
+        PASS [   0.016s] (332/637) lemon::bin/lemon voice::connection::session::tests::closing_is_terminal_even_if_a_late_rejoin_arrives
+        PASS [   0.021s] (333/637) lemon::bin/lemon voice::audio_io::mixer::tests::playout_discards_oldest_stereo_pairs_and_reprimes_after_starvation
+        PASS [   0.021s] (334/637) lemon::bin/lemon voice::audio_io::mixer::tests::playout_keeps_partial_blocks_across_pipewire_callbacks
+        PASS [   0.018s] (335/637) lemon::bin/lemon voice::connection::session::tests::leaving_interrupts_an_unanswered_handshake
+        PASS [   0.031s] (336/637) lemon::bin/lemon voice::connection::audio::failed_decoder_retries_only_while_subscribed
+        PASS [   0.029s] (337/637) lemon::bin/lemon voice::denoise::gain::tests::a_louder_syllable_stays_louder
+        PASS [   0.018s] (338/637) lemon::bin/lemon voice::denoise::gain::tests::quiet_speech_converges_within_two_seconds
+        PASS [   0.033s] (339/637) lemon::bin/lemon voice::denoise::gain::tests::fluctuating_speech_tracks_true_rms_without_peak_bias
+        PASS [   0.032s] (340/637) lemon::bin/lemon voice::denoise::gain::tests::loud_bursts_do_not_clip
+        PASS [   0.032s] (341/637) lemon::bin/lemon voice::denoise::gain::tests::quiet_speech_is_brought_up_to_the_target
+        PASS [   0.031s] (342/637) lemon::bin/lemon voice::denoise::gain::tests::raw_mode_ignores_low_room_noise_and_levels_speech
+        PASS [   0.015s] (343/637) lemon::bin/lemon voice::denoise::model::tests::initial_state_places_normalization_means_before_zeros
+        PASS [   0.028s] (344/637) lemon::bin/lemon voice::denoise::gain::tests::reset_clears_previous_microphone_gain
+        PASS [   0.017s] (345/637) lemon::bin/lemon voice::denoise::model::tests::initial_state_rejects_mismatched_sizes
+        PASS [   0.027s] (346/637) lemon::bin/lemon voice::denoise::gain::tests::silence_is_not_boosted
+        PASS [   0.018s] (347/637) lemon::bin/lemon voice::denoise::stft::tests::an_unchanged_spectrum_gives_the_input_back_one_hop_later
+        PASS [   0.173s] (348/637) lemon::bin/lemon media_player::tests::pausing_while_opening_holds_the_pipeline_once_ready
+        PASS [   0.038s] (349/637) lemon::bin/lemon voice::denoise::vocal_guard::tests::brief_keyboard_click_is_not_rescued
+        PASS [   0.037s] (350/637) lemon::bin/lemon voice::denoise::vocal_guard::tests::normal_speech_keeps_zero_dry_bleed
+        PASS [   0.039s] (351/637) lemon::bin/lemon voice::denoise::vocal_guard::tests::steady_room_noise_stays_fully_suppressed
+        PASS [   0.043s] (352/637) lemon::bin/lemon voice::denoise::vocal_guard::tests::sustained_suppressed_vocal_burst_is_rescued
+        PASS [   0.015s] (353/637) lemon::bin/lemon voice::desktop_audio::routing::tests::mono_apps_feed_both_channels
+        PASS [   0.017s] (354/637) lemon::bin/lemon voice::desktop_audio::routing::tests::nothing_links_before_the_capture_appears
+        PASS [   0.020s] (355/637) lemon::bin/lemon voice::desktop_audio::routing::tests::only_playback_streams_are_captured
+        PASS [   0.014s] (356/637) lemon::bin/lemon voice::desktop_audio::routing::tests::our_own_playback_stays_out
+        PASS [   0.013s] (357/637) lemon::bin/lemon voice::desktop_audio::routing::tests::stereo_apps_feed_both_channels
+        PASS [   0.015s] (358/637) lemon::bin/lemon voice::desktop_audio::routing::tests::removed_apps_lose_their_links
+        PASS [   0.012s] (359/637) lemon::bin/lemon voice::desktop_audio::routing::tests::unnamed_channels_pair_by_id
+        PASS [   0.015s] (360/637) lemon::bin/lemon voice::devices::tests::lists_each_device_once
+        PASS [   0.011s] (361/637) lemon::bin/lemon voice::forward::delivery::late_decoder_callback_cannot_replace_a_new_stream
+        PASS [   0.015s] (362/637) lemon::bin/lemon voice::forward::recovery::decoder_stall_requires_continuing_input_without_new_output
+        PASS [   0.011s] (363/637) lemon::bin/lemon voice::forward::recovery::loss_coalesces_requests_and_software_failure_backs_off
+        PASS [   0.014s] (364/637) lemon::bin/lemon voice::frame_pixels::tests::lays_the_colors_out_in_either_order
+        PASS [   0.014s] (365/637) lemon::bin/lemon voice::lifecycle::repeated_audio_failures_back_off_and_stop
+        PASS [   0.011s] (366/637) lemon::bin/lemon voice::lifecycle::tests::cancelling_share_revokes_both_workers_before_network_cleanup
+        PASS [   0.041s] (367/637) lemon::bin/lemon voice::frame_pixels::tests::shrinks_the_longest_side_keeping_the_aspect_ratio
+        PASS [   0.014s] (368/637) lemon::bin/lemon voice::lifecycle::tests::muted_join_and_queued_packets_fail_closed
+        PASS [   0.011s] (369/637) lemon::bin/lemon voice::muted_voice::detector::tests::a_single_click_never_shows
+        PASS [   0.012s] (370/637) lemon::bin/lemon voice::mic_test::tests::trace_keeps_new_samples_at_the_right_edge_after_wrapping
+        PASS [   0.012s] (371/637) lemon::bin/lemon voice::muted_voice::detector::tests::a_steady_noisy_room_is_not_voice
+        PASS [   0.013s] (372/637) lemon::bin/lemon voice::muted_voice::detector::tests::gaps_between_syllables_do_not_stop_it
+        PASS [   0.012s] (373/637) lemon::bin/lemon voice::muted_voice::detector::tests::louder_voice_shows_stronger
+        PASS [   0.012s] (374/637) lemon::bin/lemon voice::muted_voice::detector::tests::quiet_talking_into_a_quiet_mic_shows_clearly
+        PASS [   0.011s] (375/637) lemon::bin/lemon voice::muted_voice::detector::tests::sustained_voice_raises_the_level_after_about_150_ms
+        PASS [   0.011s] (376/637) lemon::bin/lemon voice::muted_voice::detector::tests::typing_never_shows
+        PASS [   0.011s] (377/637) lemon::bin/lemon voice::muted_voice::detector::tests::the_level_fades_out_smoothly_once_you_stop
+        PASS [   0.011s] (378/637) lemon::bin/lemon voice::nv12_frame::tests::red_nv12_converts_to_bgra_red
+        PASS [   0.012s] (379/637) lemon::bin/lemon voice::muted_voice::tests::the_buttons_follow_your_voice_and_settle_when_you_stop
+        PASS [   0.011s] (380/637) lemon::bin/lemon voice::nv12_frame::tests::simd_matches_scalar_across_widths_and_colorimetries
+        PASS [   0.011s] (381/637) lemon::bin/lemon voice::opus::tests::callback_decodes_twenty_ms_of_stereo_audio
+        PASS [   0.011s] (382/637) lemon::bin/lemon voice::opus::tests::decoder_conceals_multi_packet_gaps_and_ignores_duplicates
+        PASS [   0.014s] (383/637) lemon::bin/lemon voice::opus::tests::encoder_and_decoder_roundtrip_mono_and_stereo
+        PASS [   0.011s] (384/637) lemon::bin/lemon voice::playback::tests::full_volume_plays_as_sent
+        PASS [   0.010s] (385/637) lemon::bin/lemon voice::playback::tests::higher_volumes_boost
+        PASS [   0.010s] (386/637) lemon::bin/lemon voice::playback::tests::lower_volumes_play_quieter_down_to_silence
+        PASS [   0.019s] (387/637) lemon::bin/lemon voice::preview_image::tests::encodes_a_jpeg_of_the_frame
+        PASS [   0.011s] (388/637) lemon::bin/lemon voice::preview_schedule::tests::gives_up_retrying_after_ten_attempts
+        PASS [   0.011s] (389/637) lemon::bin/lemon voice::preview_schedule::tests::refreshes_within_the_jitter
+        PASS [   0.011s] (390/637) lemon::bin/lemon voice::preview_schedule::tests::retries_every_second_until_the_first_success
+        PASS [   0.010s] (391/637) lemon::bin/lemon voice::rate_controller::tests::congestion_backs_off_promptly_and_recovery_waits_longer
+        PASS [   0.010s] (392/637) lemon::bin/lemon voice::rate_controller::tests::estimate_and_ceiling_share_one_budget
+        PASS [   0.011s] (393/637) lemon::bin/lemon voice::rate_controller::tests::one_severe_sample_does_not_inherit_the_moderate_timer
+        PASS [   0.011s] (394/637) lemon::bin/lemon voice::rate_controller::tests::small_swings_ignored_unless_keyframe_due
+        PASS [   0.576s] (395/637) lemon::bin/lemon media_player::tests::a_resize_reaches_the_frames_playing_and_paused
+        PASS [   0.576s] (396/637) lemon::bin/lemon media_player::tests::a_drag_of_seeks_lands_on_the_last_and_shows_it_while_paused
+        PASS [   0.428s] (397/637) lemon::bin/lemon voice::denoise::vocal_guard::tests::newly_turned_on_stationary_fan_is_eventually_suppressed
+        PASS [   0.013s] (398/637) lemon::bin/lemon voice::rtc::e2ee::av1::tests::normalize_leads_with_one_temporal_delimiter_and_adds_size_fields
+        PASS [   0.015s] (399/637) lemon::bin/lemon voice::rtc::e2ee::av1::tests::layout_keeps_headers_and_first_frame_byte_clear
+        PASS [   0.015s] (400/637) lemon::bin/lemon voice::rtc::e2ee::av1::tests::split_metadata_finds_tail_and_long_size_field
+        PASS [   0.030s] (401/637) lemon::bin/lemon voice::rtc::e2ee::tests::av1_decrypts_livekit_client_frames
+        PASS [   0.029s] (402/637) lemon::bin/lemon voice::rtc::e2ee::tests::opus_h264_av1_encrypt_decrypt_roundtrip
+        PASS [   0.028s] (403/637) lemon::bin/lemon voice::rtc::e2ee::tests::rejects_tampering_and_counter_wrap
+        PASS [   0.013s] (404/637) lemon::bin/lemon voice::rtc::ice::direct_udp_and_disconnect_deadline_share_the_receive_loop
+        PASS [   0.014s] (405/637) lemon::bin/lemon voice::rtc::peer::media_budget_limits_bytes_and_small_packets_until_consumed
+        PASS [   0.015s] (406/637) lemon::bin/lemon voice::rtc::ice::ice_grace_does_not_slide_and_recovery_clears_it
+        PASS [   0.014s] (407/637) lemon::bin/lemon voice::rtc::peer::old_keyframe_cannot_acknowledge_newer_loss
+        PASS [   0.014s] (408/637) lemon::bin/lemon voice::rtc::peer::saturated_video_reserves_audio_and_signals_recovery
+        PASS [   0.021s] (409/637) lemon::bin/lemon voice::rtc::peer::reused_subscriber_mid_refreshes_msid_and_emits_media_added
+        PASS [   0.016s] (410/637) lemon::bin/lemon voice::rtc::relay::tests::authenticated_relay_forwards_both_directions
+        PASS [   0.014s] (411/637) lemon::bin/lemon voice::rtc::relay::tests::stream_reads_padded_channels_and_stun_separately
+        PASS [   0.077s] (412/637) lemon::bin/lemon voice::rtc::e2ee::tests::matches_livekit_client_in_both_directions
+        PASS [   0.014s] (413/637) lemon::bin/lemon voice::rtc::room::negotiation::replies_are_scoped_to_the_current_exchange
+        PASS [   0.013s] (414/637) lemon::bin/lemon voice::rtc::room::reconnect::incomplete_sessions_must_rejoin_instead_of_resuming
+        PASS [   0.015s] (415/637) lemon::bin/lemon voice::rtc::room::reconnect::retry_budgets_are_bounded_and_reset_after_restoration
+        PASS [   0.017s] (416/637) lemon::bin/lemon voice::rtc::room::tests::add_track_rejection_reports_the_server_reason_and_keeps_signaling_open
+        PASS [   0.020s] (417/637) lemon::bin/lemon voice::rtc::room::tests::closing_during_publication_wakes_the_waiter
+        PASS [   0.544s] (418/637) lemon::bin/lemon voice::denoise::vocal_guard::tests::a_note_held_past_the_fan_timeout_is_still_a_voice
+        PASS [   0.551s] (419/637) lemon::bin/lemon voice::denoise::vocal_guard::tests::typing_over_a_held_note_stays_out_of_it
+        PASS [   0.014s] (420/637) lemon::bin/lemon voice::rtc::sdp::tests::parses_reused_offer_media_lines_with_msid_and_primary_ssrc
+        PASS [   0.013s] (421/637) lemon::bin/lemon voice::rtc::session::tests::only_explicit_server_instructions_retry
+        PASS [   0.012s] (422/637) lemon::bin/lemon voice::rtc::session::tests::resume_keeps_rotated_token_and_desired_subscriptions
+        PASS [   0.012s] (423/637) lemon::bin/lemon voice::rtc::signal::tests::builds_rtc_websocket_url
+        PASS [   0.065s] (424/637) lemon::bin/lemon voice::rtc::room::tests::resume_uses_rotated_credentials_and_disconnect_is_terminal
+        PASS [   0.069s] (425/637) lemon::bin/lemon voice::rtc::room::tests::resume_includes_subscription_and_visibility_edits_during_handshake
+        PASS [   0.011s] (426/637) lemon::bin/lemon voice::rtc::stun::tests::stun_xor_mapped_ipv4_roundtrips
+        PASS [   0.012s] (427/637) lemon::bin/lemon voice::screen_capture::cpu::tests::converts_xrgb_and_10bit_formats_to_matching_nv12
+        PASS [   0.011s] (428/637) lemon::bin/lemon voice::screen_capture::cpu::tests::crop_at_the_bottom_right_excludes_adjacent_pixels
+        PASS [   0.011s] (429/637) lemon::bin/lemon voice::screen_capture::cpu::tests::simd_matches_scalar_bit_for_bit
+        PASS [   0.011s] (430/637) lemon::bin/lemon voice::screen_capture::preview_frames::tests::an_unreadable_frame_answers_none
+        PASS [   0.011s] (431/637) lemon::bin/lemon voice::screen_capture::preview_frames::tests::answers_a_request_with_the_next_frame
+        PASS [   0.011s] (432/637) lemon::bin/lemon voice::screen_capture::preview_frames::tests::ends_with_the_capture
+        PASS [   0.011s] (433/637) lemon::bin/lemon voice::screen_capture::stream::tests::connect_flags_skip_map_buffers_for_dmabuf
+        PASS [   0.011s] (434/637) lemon::bin/lemon voice::screen_capture::stream::tests::frame_gate_absorbs_matching_refresh_jitter
+        PASS [   0.011s] (435/637) lemon::bin/lemon voice::screen_capture::stream::tests::frame_gate_does_not_burst_after_idle_pause
+        PASS [   0.011s] (436/637) lemon::bin/lemon voice::screen_capture::stream::tests::frame_gate_hits_exact_cadence_on_high_hz_displays
+        PASS [   0.688s] (437/637) lemon::bin/lemon voice::denoise::vocal_guard::tests::a_long_held_note_stays_through_a_dip_and_rise
+        PASS [   0.806s] (438/637) lemon::bin/lemon settings::tests::every_setting_survives_the_database_and_a_sign_out
+        PASS [   0.011s] (439/637) lemon::bin/lemon voice::screenshare::subscription::tests::early_subscription_confirmation_is_preserved_for_reconcile
+        PASS [   0.011s] (440/637) lemon::bin/lemon voice::screenshare::subscription::tests::hidden_confirmations_wait_for_visibility_and_switch_discards_old_routes
+        PASS [   0.011s] (441/637) lemon::bin/lemon voice::screenshare::subscription::tests::microphones_are_never_picked
+        PASS [   0.011s] (442/637) lemon::bin/lemon voice::screenshare::subscription::tests::rejoining_forgets_routes_but_preserves_viewing_intent
+        PASS [   0.011s] (443/637) lemon::bin/lemon voice::screenshare::subscription::tests::replacement_video_clears_the_old_decoder_before_requesting_the_new_track
+        PASS [   0.011s] (444/637) lemon::bin/lemon voice::screenshare::subscription::tests::screenshare_audio_is_picked_over_other_tracks
+        PASS [   0.011s] (445/637) lemon::bin/lemon voice::screenshare::subscription::tests::switching_during_recovery_waits_for_the_replacement_snapshot
+        PASS [   0.011s] (446/637) lemon::bin/lemon voice::screenshare::subscription::tests::the_lowest_screenshare_audio_sid_wins
+        PASS [   0.011s] (447/637) lemon::bin/lemon voice::screenshare::tests::identities_name_the_user_and_connection
+        PASS [   0.011s] (448/637) lemon::bin/lemon voice::screenshare::tests::malformed_identities_are_rejected
+        PASS [   0.011s] (449/637) lemon::bin/lemon voice::share::audio_worker::publication_and_stalls_discard_stale_desktop_pcm
+        PASS [   0.016s] (450/637) lemon::bin/lemon voice::share::audio_worker::capture_exit_is_observable_and_retires_only_the_audio_worker
+        PASS [   0.011s] (451/637) lemon::bin/lemon voice::share_settings::tests::a_wish_above_the_server_limit_is_lowered_not_forgotten
+        PASS [   0.011s] (452/637) lemon::bin/lemon voice::share_settings::tests::bitrate_follows_size_and_frame_rate
+        PASS [   0.011s] (453/637) lemon::bin/lemon voice::share_settings::tests::large_screens_fit_the_chosen_resolution
+        PASS [   0.011s] (454/637) lemon::bin/lemon voice::share_settings::tests::newer_codecs_need_fewer_bits_for_the_same_picture
+        PASS [   0.011s] (455/637) lemon::bin/lemon voice::share_settings::tests::odd_sizes_lose_a_pixel
+        PASS [   0.010s] (456/637) lemon::bin/lemon voice::share_settings::tests::small_screens_keep_their_size
+        PASS [   0.012s] (457/637) lemon::bin/lemon voice::speaking::tests::speaker_handle_marks_active_without_allocating
+        PASS [   0.011s] (458/637) lemon::bin/lemon voice::stats::tests::codecs_are_named_with_their_profile
+        PASS [   0.011s] (459/637) lemon::bin/lemon voice::stats::tests::rates_come_from_the_difference_between_polls
+        PASS [   0.012s] (460/637) lemon::bin/lemon voice::switches::tests::a_deafen_hold_restores_the_switches_unless_you_changed_them
+        PASS [   0.011s] (461/637) lemon::bin/lemon voice::video::dmabuf::rejects_bad_plane_layouts
+        PASS [   0.012s] (462/637) lemon::bin/lemon voice::switches::tests::deafening_mutes_and_undeafening_restores_the_mic
+        PASS [   0.012s] (463/637) lemon::bin/lemon voice::video::tests::keyframes_are_detected_across_codecs
+        PASS [   0.022s] (464/637) lemon::bin/lemon voice::stream_previews::tests::decodes_an_uploaded_preview_as_bgra
+        PASS [   0.006s] (465/637) lemon-components aurora::tests::a_blob_rests_then_reaches_out_and_comes_back
+        PASS [   0.007s] (466/637) lemon-components animated_image::tests::loops_in_bgra_order_until_the_view_goes_away
+        PASS [   0.011s] (467/637) lemon::bin/lemon voice::viewers::tests::the_stream_shows_while_any_view_is_open
+        PASS [   0.005s] (468/637) lemon-components aurora::tests::every_blob_keeps_some_light_in_the_pane
+        PASS [   0.005s] (469/637) lemon-components avatar_tint::tests::a_plain_picture_is_its_own_colour
+        PASS [   0.006s] (470/637) lemon-components avatar_tint::tests::colours_blend_by_how_much_of_the_picture_they_cover
+        PASS [   0.007s] (471/637) lemon-components aurora::tests::the_light_moves_a_step_at_a_time_and_waits_to_be_asked_again
+        PASS [   0.005s] (472/637) lemon-components avatar_tint::tests::see_through_pixels_are_ignored
+        PASS [   0.006s] (473/637) lemon-components emoji::cdn::tests::renders_an_svg_to_straight_bgra
+        PASS [   0.006s] (474/637) lemon-components emoji::glyph::tests::loads_emoji_sequences_from_the_system_font
+        PASS [   0.006s] (475/637) lemon-components emoji::pixels::tests::u8_unpremultiply_matches_float_reference
+        PASS [   0.005s] (476/637) lemon-components emoji::segment::tests::codepoints_name_the_cdn_image
+        PASS [   0.010s] (477/637) lemon-components emoji::glyph::tests::rasterizes_in_color_with_a_clear_corner
+        PASS [   0.005s] (478/637) lemon-components emoji::segment::tests::fast_path_skips_mention_padding_and_non_emoji_scripts
+        PASS [   0.005s] (479/637) lemon-components emoji::segment::tests::messages_take_dingbats_without_a_selector
+        PASS [   0.009s] (480/637) lemon-components emoji::segment::tests::fast_path_never_misses_any_unicode_emoji
+        PASS [   0.005s] (481/637) lemon-components emoji::segment::tests::plain_text_is_one_segment
+        PASS [   0.005s] (482/637) lemon-components emoji::segment::tests::single_emoji_are_one_segment
+        PASS [   0.005s] (483/637) lemon-components emoji::segment::tests::splits_mixed_text_around_emoji
+        PASS [   0.005s] (484/637) lemon-components emoji::segment::tests::text_default_characters_stay_text
+        PASS [   0.005s] (485/637) lemon-components emoji_text::copied::tests::a_selection_that_ends_inside_an_emoji_takes_it_whole
+        PASS [   0.005s] (486/637) lemon-components emoji_text::copied::tests::copies_what_the_reader_sees
+        PASS [   0.006s] (487/637) lemon-components emoji_text::copied::tests::plain_text_copies_as_it_is
+        PASS [   0.006s] (488/637) lemon-components emoji_text::highlights::tests::a_hidden_spoiler_covers_whatever_it_holds
+        PASS [   0.006s] (489/637) lemon-components emoji_text::highlights::tests::a_link_in_bold_is_bold_and_link_colored
+        PASS [   0.006s] (490/637) lemon-components emoji_text::highlights::tests::sweep_line_matches_reference_on_complex_overlaps
+        PASS [   0.007s] (491/637) lemon-components emoji_text::highlights::tests::spans_apart_keep_their_own_styles
+        PASS [   0.005s] (492/637) lemon-components emoji_text::layout::tests::jumbo_emoji_are_three_rem
+        PASS [   0.006s] (493/637) lemon-components emoji_text::layout::tests::jumbo_only_for_emoji_and_whitespace
+        PASS [   0.006s] (494/637) lemon-components emoji_text::layout::tests::message_emoji_sit_on_a_sunk_bottom_edge
+        PASS [   0.005s] (495/637) lemon-components emoji_text::layout::tests::placeholders_match_emoji_widths_without_break_opportunities
+        PASS [   0.005s] (496/637) lemon-components emoji_text::layout::tests::text_emoji_take_the_text_size_and_line
+        PASS [   0.008s] (497/637) lemon-components emoji_text::selectable::tests::a_drag_selects_across_messages_and_copies_them
+        PASS [   0.005s] (498/637) lemon-components image_fit::tests::a_big_picture_fits_in_the_middle_of_the_window
+        PASS [   0.007s] (499/637) lemon-components emoji_text::tests::prepared_cache_hits_promotes_and_respects_spans_and_epoch
+        PASS [   0.010s] (500/637) lemon-components emoji_text::selectable::tests::ctrl_c_in_focused_composer_copies_composer_and_empty_copy_keeps_clipboard
+        PASS [   0.010s] (501/637) lemon-components emoji_text::selectable::tests::ctrl_c_copies_selected_messages_after_blurring_composer
+        PASS [   0.006s] (502/637) lemon-components image_fit::tests::a_magnified_picture_pans_only_as_far_as_it_overhangs
+        PASS [   0.269s] (503/637) lemon::bin/lemon voice::rtc::room::tests::media_only_failure_rejoins_but_a_server_rejection_stops_retries
+        PASS [   0.006s] (504/637) lemon-components image_fit::tests::a_small_picture_keeps_its_size
+        PASS [   0.005s] (505/637) lemon-components image_fit::tests::magnifying_keeps_the_clicked_spot_under_the_pointer
+        PASS [   0.006s] (506/637) lemon-components markup::document::tests::blocks_keep_their_shape
+        PASS [   0.006s] (507/637) lemon-components image_fit::tests::magnifying_near_an_edge_stops_at_the_edge
+        PASS [   0.005s] (508/637) lemon-components markup::document::tests::code_tabs_become_four_spaces
+        PASS [   0.005s] (509/637) lemon-components markup::document::tests::line_breaks_stay_in_a_paragraph
+        PASS [   0.006s] (510/637) lemon-components markup::document::tests::escapes_drop_their_backslash
+        PASS [   0.006s] (511/637) lemon-components markup::document::tests::links_keep_their_targets
+        PASS [   0.006s] (512/637) lemon-components markup::document::tests::markers_go_and_their_styles_stay
+        PASS [   0.006s] (513/637) lemon-components markup::document::tests::spoilers_are_numbered_in_order
+        PASS [   0.007s] (514/637) lemon-components markup::document::tests::mentions_read_as_names_even_in_bold
+        PASS [   0.006s] (515/637) lemon-components markup::document::tests::timestamps_read_as_times
+        PASS [   0.006s] (516/637) lemon-components markup::highlight::tests::aliases_name_their_grammar
+        PASS [   0.006s] (517/637) lemon-components markup::link::tests::angle_brackets_hold_the_whole_url
+        PASS [   0.007s] (518/637) lemon-components markup::highlight::tests::an_unknown_or_missing_language_stays_plain
+        PASS [   0.005s] (519/637) lemon-components markup::link::tests::masked_links_need_a_label_and_a_web_url
+        PASS [   0.005s] (520/637) lemon-components markup::link::tests::ranges_cover_each_link_as_written
+        PASS [   0.008s] (521/637) lemon-components markup::link::tests::bare_urls_leave_sentence_punctuation_out
+        PASS [   0.006s] (522/637) lemon-components markup::link::tests::underscores_and_tildes_stay_in_the_url_unless_they_close_a_mark
+        PASS [   0.006s] (523/637) lemon-components markup::markdown::tests::escapes_markers
+        PASS [   0.005s] (524/637) lemon-components markup::markdown::tests::keeps_blank_lines_between_blocks
+        PASS [   0.005s] (525/637) lemon-components markup::markdown::tests::keeps_custom_emoji_as_written
+        PASS [   0.007s] (526/637) lemon-components markup::markdown::tests::keeps_line_breaks
+        PASS [   0.005s] (527/637) lemon-components markup::markdown::tests::keeps_underscores_inside_words
+        PASS [   0.006s] (528/637) lemon-components markup::markdown::tests::keeps_source_offsets_inside_quotes
+        PASS [   0.005s] (529/637) lemon-components markup::markdown::tests::nests_different_markers
+        PASS [   0.006s] (530/637) lemon-components markup::markdown::tests::leaves_unclosed_markers_as_written
+        PASS [   0.023s] (531/637) lemon-components markup::highlight::tests::a_known_language_gets_coloured_tokens
+        PASS [   0.006s] (532/637) lemon-components markup::markdown::tests::reads_alerts
+        PASS [   0.006s] (533/637) lemon-components markup::markdown::tests::reads_fenced_code
+        PASS [   0.007s] (534/637) lemon-components markup::markdown::tests::reads_block_spoilers
+        PASS [   0.006s] (535/637) lemon-components markup::markdown::tests::reads_headings_and_subtext
+        PASS [   0.007s] (536/637) lemon-components markup::markdown::tests::reads_emphasis_and_its_kin
+        PASS [   0.007s] (537/637) lemon-components markup::markdown::tests::reads_links
+        PASS [   0.005s] (538/637) lemon-components markup::markdown::tests::reads_lists
+        PASS [   0.005s] (539/637) lemon-components markup::markdown::tests::reads_nothing_inside_code
+        PASS [   0.006s] (540/637) lemon-components markup::markdown::tests::reads_quotes
+        PASS [   0.006s] (541/637) lemon-components markup::markdown::tests::reads_timestamps
+        PASS [   0.006s] (542/637) lemon-components markup::markdown::tests::reads_tables
+        PASS [   0.007s] (543/637) lemon-components markup::markdown::tests::reads_mentions_inside_formatting
+        PASS [   0.006s] (544/637) lemon-components markup::timestamp::tests::a_time_past_the_calendar_has_no_text
+        PASS [   0.005s] (545/637) lemon-components markup::timestamp::tests::formats_each_style_in_the_zone
+        PASS [   0.006s] (546/637) lemon-components markup::timestamp::tests::relative_time_counts_the_largest_unit
+        PASS [   0.005s] (547/637) lemon-components page_cover::tests::covering_hides_the_app_over_the_fade
+        PASS [   0.007s] (548/637) lemon-components page_cover::tests::reduced_motion_jumps_to_the_end
+        PASS [   0.007s] (549/637) lemon-components page_cover::tests::uncovering_midway_turns_back_from_where_it_was
+        PASS [   0.007s] (550/637) lemon-components smooth_scroll::cadence::tests::a_dropped_frame_counts_as_two
+        PASS [   0.006s] (551/637) lemon-components smooth_scroll::cadence::tests::a_glides_first_frame_is_one_interval
+        PASS [   0.005s] (552/637) lemon-components smooth_scroll::cadence::tests::jittery_callbacks_step_by_even_frames
+        PASS [   0.006s] (553/637) lemon-components smooth_scroll::curve::tests::a_near_target_at_speed_lands_without_overshoot
+        PASS [   0.006s] (554/637) lemon-components smooth_scroll::curve::tests::another_notch_pushes_without_ever_slowing
+        PASS [   0.007s] (555/637) lemon-components smooth_scroll::curve::tests::lands_exactly_on_target_within_its_duration
+        PASS [   0.006s] (556/637) lemon-components smooth_scroll::curve::tests::moves_most_of_the_way_on_the_first_frames
+        PASS [   0.006s] (557/637) lemon-components smooth_scroll::curve::tests::rapid_notches_never_overshoot
+        PASS [   0.005s] (558/637) lemon-components smooth_scroll::curve::tests::reversing_turns_around_at_once
+        PASS [   0.006s] (559/637) lemon-components smooth_scroll::tests::every_frame_lands_on_a_device_pixel
+        PASS [   0.005s] (560/637) lemon-components smooth_scroll::tests::external_jump_with_fixed_height_cancels_glide
+        PASS [   0.006s] (561/637) lemon-components smooth_scroll::tests::notches_mid_glide_keep_moving_forward
+        PASS [   0.006s] (562/637) lemon-components smooth_scroll::tests::prepend_shifting_offset_and_max_preserves_glide
+        PASS [   0.007s] (563/637) lemon-components smooth_scroll::tests::mouse_wheel_glides_to_target_and_stops_cleanly
+        PASS [   0.006s] (564/637) lemon-components smooth_scroll::tests::reduced_motion_snaps_immediately
+        PASS [   0.006s] (565/637) lemon-components smooth_scroll::tests::scrolling_up_from_tail_escapes_one_pixel_snap_zone
+        PASS [   0.006s] (566/637) lemon-components smooth_scroll::tests::spinning_into_the_top_carries_on_into_prepended_history
+        PASS [   0.004s] (567/637) lemon-state::direct_messages a_conversation_is_found_by_the_person_in_it
+        PASS [   0.004s] (568/637) lemon-state::direct_messages a_new_message_moves_its_conversation_up
+        PASS [   0.005s] (569/637) lemon-components smooth_scroll::tests::trackpad_pixels_apply_immediately_without_lag
+        PASS [   0.003s] (570/637) lemon-state::direct_messages an_update_with_a_stale_last_message_keeps_the_newer_one
+        PASS [   0.004s] (571/637) lemon-state::direct_messages an_older_message_or_an_unknown_channel_moves_nothing
+        PASS [   0.007s] (572/637) lemon-components smooth_scroll::tests::wheel_notches_jump_when_gliding_is_off_or_motion_is_reduced
+        PASS [   0.004s] (573/637) lemon-state::direct_messages equally_recent_conversations_keep_a_stable_order
+        PASS [   0.004s] (574/637) lemon-state::direct_messages only_direct_messages_are_listed
+        PASS [   0.004s] (575/637) lemon-state::friends a_loaded_list_drops_who_it_no_longer_has_and_a_failed_one_keeps_all
+        PASS [   0.004s] (576/637) lemon-state::direct_messages removing_a_conversation_reports_whether_it_was_listed
+        PASS [   0.005s] (577/637) lemon-state::direct_messages the_most_recently_active_conversation_comes_first
+        PASS [   0.003s] (578/637) lemon-state::friends a_request_answer_does_not_undo_an_event_that_came_while_it_was_out
+        PASS [   0.004s] (579/637) lemon-state::friends a_nickname_names_a_person_unless_it_is_empty
+        PASS [   0.004s] (580/637) lemon-state::friends an_entry_without_its_user_keeps_the_one_already_known
+        PASS [   0.004s] (581/637) lemon-state::friends a_request_answered_while_the_list_loads_outlasts_the_load
+        PASS [   0.004s] (582/637) lemon-state::messages a_delete_before_its_create_hides_the_message
+        PASS [   0.004s] (583/637) lemon-state::friends friends_fluxer_says_nothing_about_are_offline_and_strangers_unknown
+        PASS [   0.005s] (584/637) lemon-state::friends an_event_while_the_list_loads_outlasts_the_older_answer
+        PASS [   0.004s] (585/637) lemon-state::messages a_deleted_message_stays_deleted_when_a_stale_page_brings_it_back
+        PASS [   0.004s] (586/637) lemon-state::messages a_live_message_newer_than_the_catch_up_page_stays
+        PASS [   0.004s] (587/637) lemon-state::messages a_message_missed_while_away_lands_in_id_order
+        PASS [   0.004s] (588/637) lemon-state::messages a_send_confirmed_after_a_newer_message_moves_into_place
+        PASS [   0.004s] (589/637) lemon-state::messages a_send_that_settles_first_goes_above_an_earlier_one_still_sending
+        PASS [   0.004s] (590/637) lemon-storage disk_cache::tests::eviction_removes_the_least_recently_used_first
+        PASS [   0.005s] (591/637) lemon-state::messages a_stale_page_or_create_does_not_undo_a_newer_edit
+        PASS [   0.005s] (592/637) lemon-state::messages our_echo_and_the_confirmation_settle_one_message_in_either_order
+        PASS [   0.004s] (593/637) lemon-storage disk_cache::tests::get_refreshes_recency
+        PASS [   0.023s] (594/637) lemon-state::direct_messages activity_only_moves_forward
+        PASS [   0.004s] (595/637) lemon-storage disk_cache::tests::open_deletes_leftover_tmp_files_and_counts_existing_bytes
+        PASS [   0.005s] (596/637) lemon-storage disk_cache::tests::key_drops_signature_params_and_keeps_the_rest_in_order
+        PASS [   0.005s] (597/637) lemon-storage disk_cache::tests::put_then_get_round_trips_the_bytes
+        PASS [   0.004s] (598/637) lemon-storage disk_cache::tests::two_signatures_of_one_image_share_a_key
+        PASS [   0.004s] (599/637) lemon-storage disk_cache::tests::two_sizes_of_one_image_have_different_keys
+        PASS [   0.004s] (600/637) lemon-storage disk_cache::tests::unsigned_urls_keep_their_whole_query
+        PASS [   0.601s] (601/637) lemon::bin/lemon voice::preview_image::tests::lowers_quality_then_size_until_it_fits
+        PASS [   1.234s] (602/637) lemon::bin/lemon media_player::tests::an_ended_clip_plays_again
+        PASS [   0.006s] (603/637) lemon-theme fonts::tests::bundled_files_are_the_families_the_ui_names
+        PASS [   1.243s] (604/637) lemon::bin/lemon media_player::tests::a_watched_clip_plays_to_its_end_in_bgra_frames
+        PASS [   1.236s] (605/637) lemon::bin/lemon media_player::tests::odd_dimensions_scale_and_convert_cleanly
+        PASS [   0.005s] (606/637) lemon-theme fonts::tests::lemon_mode_writes_accents_in_its_own_hand
+        PASS [   0.005s] (607/637) lemon-theme glide::tests::lerp_moves_every_edge_part_way
+        PASS [   0.005s] (608/637) lemon-theme hue::tests::the_same_id_always_gets_the_same_hue_in_range
+        PASS [   0.005s] (609/637) lemon-theme motion::tests::mixing_fully_reaches_a_translucent_target
+        PASS [   0.005s] (610/637) lemon-theme motion::tests::mixing_nothing_keeps_the_base
+        PASS [   0.005s] (611/637) lemon-theme theme_import::parse::tests::composites_alpha_colors_and_preserves_urls_in_strings
+        PASS [   0.005s] (612/637) lemon-theme theme_import::parse::tests::parses_flat_light_theme_json
+        PASS [   0.005s] (613/637) lemon-theme theme_import::parse::tests::parses_vscode_jsonc_theme_with_comments_and_trailing_commas
+        PASS [   0.005s] (614/637) lemon-theme theme_import::vsix::tests::extracts_deflated_vsix_with_include_inheritance
+        PASS [   0.005s] (615/637) lemon-theme tokens::tests::corner_radius_scales_every_role_from_square_to_rounder
+        PASS [   0.005s] (616/637) lemon-theme tokens::tests::nested_corners_stay_concentric_at_any_scale
+        PASS [   0.004s] (617/637) lemon-theme zoom::tests::a_gone_thumbnail_fades_and_shrinks_in_place
+        PASS [   0.004s] (618/637) lemon-theme zoom::tests::closing_lands_in_the_thumbnail_where_it_is_now
+        PASS [   0.063s] (619/637) lemon-theme fonts::tests::plain_text_emoji_come_from_the_color_font
+        PASS [   0.064s] (620/637) lemon-theme fonts::tests::spacing_accents_sit_after_the_letter
+        PASS [   0.005s] (621/637) lemon-theme zoom::tests::closing_mid_flight_turns_back_from_where_it_got_to
+        PASS [   0.005s] (622/637) lemon-theme zoom::tests::opening_never_runs_past_the_viewer
+        PASS [   0.005s] (623/637) lemon-theme zoom::tests::opening_starts_at_the_thumbnail_and_settles_at_the_viewer
+        PASS [   0.005s] (624/637) lemon-theme zoom::tests::reduced_motion_only_fades
+        PASS [   1.128s] (625/637) lemon::bin/lemon voice::denoise::voicing::tests::voices_low_and_high_repeat
+        PASS [   0.301s] (626/637) lemon-storage disk_cache::tests::rewriting_an_entry_evicts_nothing_while_the_cache_fits
+        PASS [   1.361s] (627/637) lemon::bin/lemon media_player::tests::a_transparent_webm_plays_instead_of_failing
+        PASS [   0.486s] (628/637) lemon-state::messages the_log_stays_a_channel
+        PASS [   0.863s] (629/637) lemon::bin/lemon voice::rtc::room::tests::failed_republication_retries_and_mute_targets_the_replacement_sid
+        PASS [   1.109s] (630/637) lemon::bin/lemon voice::rtc::room::tests::missing_track_ack_keeps_subscriptions_and_allows_microphone_retry
+        PASS [   2.180s] (631/637) lemon::bin/lemon voice::denoise::voicing::tests::noise_of_any_tilt_does_not
+        PASS [   2.627s] (632/637) lemon::bin/lemon media_player::tests::a_looping_clip_keeps_playing_past_its_end
+        PASS [   2.315s] (633/637) lemon-storage::store keeps_only_the_latest_session
+        PASS [   2.313s] (634/637) lemon-storage::store settings_read_default_until_saved_and_survive_sign_out
+        PASS [   2.527s] (635/637) lemon-storage::store settings_that_do_not_parse_are_an_error_not_a_reset
+        PASS [   2.542s] (636/637) lemon-storage::store what_was_saved_is_there_after_a_restart_exactly_as_written
+        PASS [   2.999s] (637/637) lemon-storage::store a_database_from_before_settings_existed_keeps_its_session
+     Summary [   4.340s] 637 tests run: 637 passed, 43 skipped

@@ -2,6 +2,15 @@
 //! Signaling callbacks take only the pending-reply lock so the driver can
 //! complete the exchange while the publisher awaits it.
 use super::*;
+
+/// How long LiveKit gets to acknowledge an AddTrack. The peers read the std
+/// clock, so tests cannot pause time; they shorten the wait instead.
+const TRACK_ACK_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(10)
+};
+
 enum Pending {
     Track(String, oneshot::Sender<Result<proto::TrackInfo>>),
     Answer(oneshot::Sender<String>),
@@ -110,7 +119,7 @@ impl Negotiation {
                 request.add_track(cid, muted, encrypted),
             ))
             .await?;
-        let track_info = tokio::time::timeout(Duration::from_secs(10), track_rx)
+        let track_info = tokio::time::timeout(TRACK_ACK_TIMEOUT, track_rx)
             .await
             .map_err(|_| TrackPublishTimeout {
                 name: request.name().to_owned(),
