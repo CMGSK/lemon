@@ -19,7 +19,7 @@ pub struct GuildDirectoryUpdated(pub GuildId);
 
 /// Client-side directory of known guild members across guilds, populated from
 /// `READY`, `GUILD_CREATE`, `GUILD_MEMBER_LIST_UPDATE`, `GUILD_MEMBERS_CHUNK`,
-/// and `VOICE_STATE_UPDATE`. Powers instant local fuzzy mention search without
+/// `GUILD_MEMBER_UPDATE` and `VOICE_STATE_UPDATE`. Powers instant local fuzzy mention search without
 /// waiting for gateway round-trips.
 pub struct MemberDirectory {
     media: Media,
@@ -165,9 +165,18 @@ impl MemberDirectory {
 
     /// Ingests a member attached to a `VOICE_STATE_UPDATE`.
     pub fn ingest_voice_state(&mut self, state: &VoiceState, cx: &mut Context<Self>) {
-        let (Some(guild_id), Some(member)) = (&state.guild_id, &state.member) else {
-            return;
-        };
+        if let (Some(guild_id), Some(member)) = (&state.guild_id, &state.member) {
+            self.ingest_member(guild_id, member, cx);
+        }
+    }
+
+    /// Ingests a member that came without a presence, which stays as it was.
+    pub fn ingest_member(
+        &mut self,
+        guild_id: &GuildId,
+        member: &GuildMember,
+        cx: &mut Context<Self>,
+    ) {
         let entry = self.guilds.entry(*guild_id).or_default();
         if upsert_member(entry, member, true) {
             cx.emit(GuildDirectoryUpdated(*guild_id));

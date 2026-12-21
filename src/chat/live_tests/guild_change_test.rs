@@ -1,9 +1,9 @@
-//! The server rail as servers are joined, renamed and left elsewhere.
+//! Servers joined, renamed and left elsewhere, and their roles as they change.
 
 use std::time::Duration;
 
 use fluxer_client::GatewayEvent;
-use fluxer_model::GuildId;
+use fluxer_model::{GuildId, RoleChange, RoleId};
 use gpui_kit::{AsyncApp, Entity};
 use serde_json::{Value, json};
 
@@ -87,6 +87,37 @@ fn a_new_session_finds_servers_joined_and_left_while_offline() {
         fixture.guilds.set(vec![guild("2", "Pier")]);
         apply(GatewayEvent::SessionStarted, main, cx);
         wait_for_servers(&["Pier"], None, main, cx).await;
+        Ok(())
+    });
+}
+
+#[test]
+fn a_server_keeps_up_with_its_roles_before_and_after_it_opens() {
+    run(async |fixture, cx| {
+        let main = &fixture.main;
+        let role = |name: &str| json!({"id": "7", "name": name, "color": 0, "position": 1});
+        let renamed = |name: &str| {
+            let role = serde_json::from_value(role(name)).unwrap();
+            GatewayEvent::GuildRoles(GuildId::new(1), RoleChange::Upserted(vec![role]))
+        };
+        let shown = |cx: &mut AsyncApp| {
+            cx.update(|cx| main.read(cx).open_role_for_test(RoleId::new(7), cx))
+        };
+
+        fixture.guilds.set(vec![guild("1", "Grove")]);
+        let described = json!({"id": "1", "roles": [role("mods")]});
+        let described = serde_json::from_value(described).unwrap();
+        apply(GatewayEvent::GuildVoiceStates(described), main, cx);
+        apply(renamed("helpers"), main, cx);
+        wait_for_servers(&["Grove"], Some("Grove"), main, cx).await;
+        assert_eq!(shown(cx).as_deref(), Some("helpers"));
+
+        apply(renamed("keepers"), main, cx);
+        assert_eq!(shown(cx).as_deref(), Some("keepers"));
+
+        let removed = RoleChange::Removed(RoleId::new(7));
+        apply(GatewayEvent::GuildRoles(GuildId::new(1), removed), main, cx);
+        assert_eq!(shown(cx), None);
         Ok(())
     });
 }

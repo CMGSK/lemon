@@ -13,7 +13,7 @@ pub use channel::{Category, Channel, ChannelChange, ChannelKind, ChannelTree};
 pub use emoji::{GuildEmoji, GuildEmojisUpdate, valid_name as valid_emoji_name};
 pub use members::{
     ChunkPresence, GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate,
-    MemberRange, MembersChunk, attach_presences,
+    MemberRange, MembersChunk, RoleChange, attach_presences,
 };
 pub use permissions::{OverwriteTarget, PermissionOverwrite, Permissions};
 

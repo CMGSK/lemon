@@ -144,3 +144,23 @@ pub struct GuildRole {
     #[serde(default, deserialize_with = "crate::lenient::unreadable_as_default")]
     pub permissions: Permissions,
 }
+
+/// What a gateway event did to a guild's roles.
+#[derive(Debug, Clone)]
+pub enum RoleChange {
+    /// These are new, or replace what was known of them.
+    Upserted(Vec<GuildRole>),
+    Removed(RoleId),
+}
+
+impl RoleChange {
+    pub fn apply(&self, roles: &mut Vec<GuildRole>) {
+        match self {
+            Self::Upserted(changed) => {
+                roles.retain(|known| changed.iter().all(|role| role.id != known.id));
+                roles.extend(changed.iter().cloned());
+            }
+            Self::Removed(role) => roles.retain(|known| known.id != *role),
+        }
+    }
+}

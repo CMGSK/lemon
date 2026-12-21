@@ -14,8 +14,8 @@ mod voice;
 pub use guild::{
     Category, Channel, ChannelChange, ChannelKind, ChannelTree, ChunkPresence, Guild, GuildEmoji,
     GuildEmojisUpdate, GuildMember, GuildRole, MemberListItem, MemberListOp, MemberListUpdate,
-    MemberRange, MembersChunk, OverwriteTarget, PermissionOverwrite, Permissions, attach_presences,
-    valid_emoji_name,
+    MemberRange, MembersChunk, OverwriteTarget, PermissionOverwrite, Permissions, RoleChange,
+    attach_presences, valid_emoji_name,
 };
 pub use id::{ChannelId, GuildId, MessageId, RoleId, UserId};
 pub use instance::{AppPublic, Branding, Endpoints, Identity, InstanceFeatures, WellKnown};

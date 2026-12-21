@@ -7,7 +7,8 @@ use crate::members::member_directory::MemberDirectory;
 use crate::runtime::spawn_cancellable;
 use fluxer_client::Session;
 use fluxer_model::{
-    GuildId, GuildRole, OverwriteTarget, PermissionOverwrite, Permissions, RoleId, UserId,
+    GuildId, GuildRole, OverwriteTarget, PermissionOverwrite, Permissions, RoleChange, RoleId,
+    UserId,
 };
 
 /// Everything that decides what we may do in one guild channel.
@@ -76,6 +77,20 @@ impl GuildRoles {
         self.request = None;
         self.roles = Arc::new(Roles::new(&self.guild, roles));
         cx.notify();
+    }
+
+    pub fn change(&mut self, change: &RoleChange, cx: &mut Context<Self>) {
+        if self.request.is_some() {
+            // The answer on its way may have left before this.
+            self.request = None;
+            self.load(cx);
+        }
+        if self.roles.loaded {
+            let mut roles = self.roles.by_id.values().cloned().collect();
+            change.apply(&mut roles);
+            self.roles = Arc::new(Roles::new(&self.guild, roles));
+            cx.notify();
+        }
     }
 
     /// Fetches the roles unless they are loaded or loading, so a failed fetch

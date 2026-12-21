@@ -6,7 +6,7 @@ use serde_json::value::RawValue;
 use fluxer_model::{
     Channel, ChannelChange, ChannelId, ChunkPresence, GuildEmojisUpdate, GuildId, GuildMember,
     GuildRole, MemberListUpdate, MembersChunk, Message, MessageId, ReactionEvent, Relationship,
-    User, UserId, UserPresence, VoiceState,
+    RoleChange, RoleId, User, UserId, UserPresence, VoiceState,
 };
 
 pub enum GatewayEvent {
@@ -24,6 +24,10 @@ pub enum GatewayEvent {
     PrivateChannelRemoved(ChannelId),
     /// A guild's channels changed.
     GuildChannels(GuildId, ChannelChange),
+    /// A guild's roles changed.
+    GuildRoles(GuildId, RoleChange),
+    /// A member got other roles, a new nickname or a new profile.
+    GuildMember(GuildId, GuildMember),
     RelationshipChanged(Relationship),
     RelationshipRemoved(UserId),
     PresencesChanged(Vec<UserPresence>),
@@ -170,6 +174,57 @@ impl From<ChannelBatch> for GatewayEvent {
 }
 
 #[derive(Deserialize)]
+pub(super) struct ChangedRole {
+    guild_id: GuildId,
+    role: GuildRole,
+}
+
+impl From<ChangedRole> for GatewayEvent {
+    fn from(changed: ChangedRole) -> Self {
+        Self::GuildRoles(changed.guild_id, RoleChange::Upserted(vec![changed.role]))
+    }
+}
+
+/// Several roles changed at once, as in a reorder.
+#[derive(Deserialize)]
+pub(super) struct RoleBatch {
+    guild_id: GuildId,
+    #[serde(deserialize_with = "lenient_vec")]
+    roles: Vec<GuildRole>,
+}
+
+impl From<RoleBatch> for GatewayEvent {
+    fn from(batch: RoleBatch) -> Self {
+        Self::GuildRoles(batch.guild_id, RoleChange::Upserted(batch.roles))
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct RemovedRole {
+    guild_id: GuildId,
+    role_id: RoleId,
+}
+
+impl From<RemovedRole> for GatewayEvent {
+    fn from(removed: RemovedRole) -> Self {
+        Self::GuildRoles(removed.guild_id, RoleChange::Removed(removed.role_id))
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ChangedMember {
+    guild_id: GuildId,
+    #[serde(flatten)]
+    member: GuildMember,
+}
+
+impl From<ChangedMember> for GatewayEvent {
+    fn from(changed: ChangedMember) -> Self {
+        Self::GuildMember(changed.guild_id, changed.member)
+    }
+}
+
+#[derive(Deserialize)]
 pub(super) struct Removed<Id> {
     pub(super) id: Id,
 }
@@ -236,6 +291,12 @@ where
 #[derive(Deserialize)]
 pub(super) struct Deleted {
     pub(super) id: MessageId,
+    pub(super) channel_id: ChannelId,
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeletedBatch {
+    pub(super) ids: Vec<MessageId>,
     pub(super) channel_id: ChannelId,
 }
 

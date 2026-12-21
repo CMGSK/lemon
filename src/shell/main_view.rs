@@ -50,7 +50,7 @@ use crate::stream::pip::{ExpandPip, StreamPip};
 use fluxer_client::{Authenticated, Gateway, GatewayEvent, MessageEvent, Session};
 use fluxer_model::{
     AccountLimits, Channel, ChannelChange, ChannelId, ChannelKind, GuildId, GuildRole, Permissions,
-    ReactionEmoji, RelationshipKind, UserId,
+    ReactionEmoji, RelationshipKind, RoleChange, UserId,
 };
 use lemon_components::emoji;
 use lemon_components::overlay::OverlayCloseRequested;
@@ -983,6 +983,25 @@ impl MainView {
         }
     }
 
+    fn guild_roles_changed(
+        &mut self,
+        guild: &GuildId,
+        change: &RoleChange,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.guild.as_ref().is_some_and(|open| open.id == *guild);
+        let roles = if open {
+            self.roles.as_ref()
+        } else {
+            self.guilds.get(guild).map(|kept| &kept.roles)
+        };
+        if let Some(roles) = roles {
+            roles.update(cx, |roles, cx| roles.change(change, cx));
+        } else if let Some(ready) = self.ready_roles.get_mut(guild) {
+            change.apply(ready);
+        }
+    }
+
     /// Whatever shows `channel` takes on its new name, bitrate and permissions.
     fn channel_changed(&mut self, channel: &Channel, cx: &mut Context<Self>) {
         let changed = ChannelSelected::from(channel);
@@ -1091,6 +1110,16 @@ impl MainView {
             }
             GatewayEvent::GuildChannels(guild, change) => {
                 self.guild_channels_changed(&guild, &change, cx)
+            }
+            GatewayEvent::GuildRoles(guild, change) => {
+                self.guild_roles_changed(&guild, &change, cx)
+            }
+            GatewayEvent::GuildMember(guild, member) => {
+                self.directory
+                    .update(cx, |dir, cx| dir.ingest_member(&guild, &member, cx));
+                if member.user.id == self.me.id {
+                    self.sync_emote_menu(cx);
+                }
             }
             GatewayEvent::RelationshipChanged(relationship) => {
                 self.friends.update(cx, |friends, cx| {
@@ -1728,7 +1757,11 @@ fn empty_pane() -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChannelSelected, ChannelView, Context, Entity, GatewayEvent, GuildRail, MainView};
+    use fluxer_model::RoleId;
+
+    use super::{
+        App, ChannelSelected, ChannelView, Context, Entity, GatewayEvent, GuildRail, MainView,
+    };
 
     impl MainView {
         pub(crate) fn select_channel_for_test(
@@ -1753,6 +1786,11 @@ mod tests {
 
         pub(crate) fn open_guild_for_test(&self) -> Option<&str> {
             self.guild.as_ref().map(|guild| guild.name.as_ref())
+        }
+
+        pub(crate) fn open_role_for_test(&self, role: RoleId, cx: &App) -> Option<String> {
+            let roles = self.roles.as_ref()?.read(cx).roles();
+            roles.get(role).map(|role| role.name.clone())
         }
 
         pub(crate) fn evict_cached_chats_for_test(&mut self) {

@@ -18,9 +18,9 @@ use fluxer_model::{
 };
 
 use super::inbound::{
-    ChannelBatch, Deleted, GatewayEvent, Hello, LostGuild, MessageEvent, Payload, PresenceBatch,
-    ReadyPayload, Refusal, Removed, RemovedChannel, SocialReady, VoiceServer, channel_changed,
-    reacted,
+    ChangedMember, ChangedRole, ChannelBatch, Deleted, DeletedBatch, GatewayEvent, Hello,
+    LostGuild, MessageEvent, Payload, PresenceBatch, ReadyPayload, Refusal, Removed,
+    RemovedChannel, RemovedRole, RoleBatch, SocialReady, VoiceServer, channel_changed, reacted,
 };
 use super::outbound::{focus, leave, member_list_subscription, request_members, voice_state};
 use super::wanted::{Command, Wanted};
@@ -448,6 +448,16 @@ impl Connection {
                 serde_json::from_str::<ChannelBatch>(raw_d).map(Into::into)
             }
             Some("CHANNEL_DELETE") => serde_json::from_str::<RemovedChannel>(raw_d).map(Into::into),
+            Some("GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE") => {
+                serde_json::from_str::<ChangedRole>(raw_d).map(Into::into)
+            }
+            Some("GUILD_ROLE_UPDATE_BULK") => {
+                serde_json::from_str::<RoleBatch>(raw_d).map(Into::into)
+            }
+            Some("GUILD_ROLE_DELETE") => serde_json::from_str::<RemovedRole>(raw_d).map(Into::into),
+            Some("GUILD_MEMBER_UPDATE") => {
+                serde_json::from_str::<ChangedMember>(raw_d).map(Into::into)
+            }
             Some("GUILD_EMOJIS_UPDATE") => {
                 serde_json::from_str(raw_d).map(GatewayEvent::GuildEmojis)
             }
@@ -472,6 +482,16 @@ impl Connection {
                     GatewayEvent::Message(MessageEvent::Deleted { id, channel_id })
                 })
             }
+            Some("MESSAGE_DELETE_BULK") => match serde_json::from_str::<DeletedBatch>(raw_d) {
+                Ok(DeletedBatch { ids, channel_id }) => {
+                    for id in ids {
+                        let deleted = MessageEvent::Deleted { id, channel_id };
+                        self.emit(GatewayEvent::Message(deleted))?;
+                    }
+                    return Ok(());
+                }
+                Err(error) => Err(error),
+            },
             Some("MESSAGE_REACTION_ADD") => {
                 serde_json::from_str(raw_d).map(|one: OneReaction| reacted(one.into_event(true)))
             }

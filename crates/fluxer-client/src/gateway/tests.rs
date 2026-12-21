@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
-use fluxer_model::{ChannelChange, ChannelId, GuildId, MessageId, UserId};
+use fluxer_model::{ChannelChange, ChannelId, GuildId, MessageId, RoleChange, RoleId, UserId};
 
 use super::connection::Endpoint;
 use super::{Gateway, GatewayEvent, MessageEvent};
@@ -385,6 +385,83 @@ async fn an_outage_does_not_remove_a_guild() {
             next_event(&mut events).await,
             Some(GatewayEvent::GuildRemoved(guild)) if guild == GuildId::new(6)
         ));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn role_and_member_events_say_what_changed() {
+    let guild = GuildId::new(5);
+    let role = |id: &str| json!({"id": id, "name": "mods", "color": 0, "position": 1});
+    bounded(async {
+        let (mut server, _gateway, mut events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        let changed = [
+            (
+                "GUILD_ROLE_CREATE",
+                json!({"guild_id": "5", "role": role("7")}),
+            ),
+            (
+                "GUILD_ROLE_UPDATE",
+                json!({"guild_id": "5", "role": role("7")}),
+            ),
+            (
+                "GUILD_ROLE_UPDATE_BULK",
+                json!({"guild_id": "5", "roles": [{"id": "malformed"}, role("7")]}),
+            ),
+        ];
+        for (seq, (name, payload)) in (1..).zip(changed) {
+            peer.dispatch(seq, name, payload);
+            let Some(GatewayEvent::GuildRoles(whose, RoleChange::Upserted(roles))) =
+                next_event(&mut events).await
+            else {
+                panic!("{name} changes the guild's roles");
+            };
+            assert_eq!(whose, guild);
+            let ids: Vec<_> = roles.iter().map(|role| role.id).collect();
+            assert_eq!(ids, [RoleId::new(7)]);
+        }
+        peer.dispatch(
+            4,
+            "GUILD_ROLE_DELETE",
+            json!({"guild_id": "5", "role_id": "7"}),
+        );
+        assert!(matches!(
+            next_event(&mut events).await,
+            Some(GatewayEvent::GuildRoles(whose, RoleChange::Removed(role)))
+                if whose == guild && role == RoleId::new(7)
+        ));
+
+        let member = json!({
+            "guild_id": "5", "user": {"id": "3", "username": "ada"}, "nick": null, "roles": ["7"],
+        });
+        peer.dispatch(5, "GUILD_MEMBER_UPDATE", member);
+        let Some(GatewayEvent::GuildMember(whose, member)) = next_event(&mut events).await else {
+            panic!("a member changed");
+        };
+        assert_eq!((whose, member.user.id), (guild, UserId::new(3)));
+        assert_eq!(member.roles, [RoleId::new(7)]);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bulk_delete_deletes_each_message() {
+    bounded(async {
+        let (mut server, _gateway, mut events) = Server::start().await;
+        let (peer, _) = server.greet(QUIET).await;
+        peer.dispatch(
+            1,
+            "MESSAGE_DELETE_BULK",
+            json!({"ids": ["1", "2"], "channel_id": "9"}),
+        );
+        for expected in [MessageId::new(1), MessageId::new(2)] {
+            assert!(matches!(
+                next_event(&mut events).await,
+                Some(GatewayEvent::Message(MessageEvent::Deleted { id, channel_id }))
+                    if id == expected && channel_id == ChannelId::new(9)
+            ));
+        }
     })
     .await;
 }
