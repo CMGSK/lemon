@@ -26,7 +26,8 @@ use crate::design::motion;
 use crate::design::surface::{Tip as _, raised};
 use crate::design::tokens::{Radius, Tokens};
 use crate::settings::AppSettings;
-use fluxer_client::{Media, ReactionEmoji};
+use fluxer_client::Media;
+use fluxer_model::ReactionEmoji;
 
 const TILE: Pixels = px(36.);
 const GLYPH: Pixels = px(24.);

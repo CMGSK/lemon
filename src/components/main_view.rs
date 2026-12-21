@@ -58,9 +58,10 @@ use crate::remembered::Remembered;
 use crate::runtime::{RUNTIME, spawn_cancellable, spawn_request};
 use crate::settings::{AppSettings, LastChat};
 use crate::voice::{CallEvent, VoiceCall};
-use fluxer_client::{
-    AccountLimits, Authenticated, ChannelId, ChannelKind, Gateway, GatewayEvent, GuildId,
-    GuildRole, MessageEvent, Permissions, ReactionEmoji, RelationshipKind, Session, UserId,
+use fluxer_client::{Authenticated, Gateway, GatewayEvent, MessageEvent, Session};
+use fluxer_model::{
+    AccountLimits, ChannelId, ChannelKind, GuildId, GuildRole, Permissions, ReactionEmoji,
+    RelationshipKind, UserId,
 };
 
 /// How many chats and guilds left behind are kept, to come back to as they

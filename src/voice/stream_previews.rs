@@ -10,7 +10,8 @@ use image::ImageFormat;
 
 use super::preview_schedule::Schedule;
 use crate::runtime::{RUNTIME, spawn_cancellable};
-use fluxer_client::{self as api, ChannelId, GuildId, Session, StreamKey};
+use fluxer_client::{self as api, Session};
+use fluxer_model::{ChannelId, GuildId, StreamKey};
 
 const REFRESH: Duration = Duration::from_secs(60);
 

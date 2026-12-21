@@ -942,8 +942,8 @@ mod tests {
             let client = Client::connect(&origin).await.unwrap();
             let auth = client.resume("local-test").await.unwrap();
             let resolve = |config: Arc<LimitConfig>| {
-                crate::AccountLimits::new(config, auth.user.traits.clone())
-                    .for_call(&crate::GuildId::new(1), None)
+                fluxer_model::AccountLimits::new(config, auth.user.traits.clone())
+                    .for_call(&fluxer_model::GuildId::new(1), None)
                     .share
                     .bitrate
             };
@@ -1027,11 +1027,11 @@ mod tests {
             assert_eq!(relationship.id, target);
             assert!(matches!(
                 relationship.kind,
-                crate::RelationshipKind::Outgoing
+                fluxer_model::RelationshipKind::Outgoing
             ));
             let channel = session.open_direct_message(&target).await.unwrap();
             assert_eq!(channel.id, ChannelId::new(43));
-            assert_eq!(channel.kind, crate::ChannelKind::DirectMessage);
+            assert_eq!(channel.kind, fluxer_model::ChannelKind::DirectMessage);
             assert_eq!(channel.recipients[0].id, target);
             session.close_direct_message(&channel.id).await.unwrap();
         });

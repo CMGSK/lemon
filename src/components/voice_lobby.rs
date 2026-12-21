@@ -14,7 +14,7 @@ use crate::components::voice_members::{VoiceMembers, VoiceMembersChanged};
 use crate::design::button;
 use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
-use fluxer_client::ChannelId;
+use fluxer_model::ChannelId;
 
 /// Avatars shown before the rest are counted.
 const FACES: usize = 6;

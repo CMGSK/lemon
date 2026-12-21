@@ -8,7 +8,7 @@ use super::mention_target::MentionTarget;
 use crate::guild_roles::ChannelPermissions;
 use crate::member_directory::GuildDirectoryUpdated;
 use fluxer_client::MemberSearch;
-use fluxer_client::Permissions;
+use fluxer_model::Permissions;
 
 /// Typing pauses this long before the server is asked in the background, so a
 /// burst of keys makes one search (matching Fluxer's 200ms debounce).

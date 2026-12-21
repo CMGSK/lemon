@@ -24,9 +24,8 @@ use super::switches::VoiceSwitches;
 use super::types::ParticipantIdentity;
 use super::viewers::StreamViewer;
 use crate::settings::{AppSettings, AudioSettings};
-use fluxer_client::{
-    CallLimits, ChannelId, Gateway, GuildId, Session, StreamKey, VoiceServer, VoiceSession,
-};
+use fluxer_client::{Gateway, Session, VoiceServer, VoiceSession};
+use fluxer_model::{CallLimits, ChannelId, GuildId, StreamKey};
 
 pub struct VoiceCall {
     guild: GuildId,

@@ -24,7 +24,8 @@ use crate::components::main_view::MainView;
 use crate::components::sign_out_button::SignOutButton;
 use crate::emoji;
 use crate::runtime::RUNTIME;
-use fluxer_client::{ChannelKind, Client};
+use fluxer_client::Client;
+use fluxer_model::ChannelKind;
 
 const FILE_BYTES: &[u8] = b"attachment contents for the send queue test";
 

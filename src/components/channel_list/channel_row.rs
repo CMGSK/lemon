@@ -8,7 +8,7 @@ use crate::components::{ClickHandler, HoverHandler};
 use crate::design::glide::Glide;
 use crate::design::motion::{self, HoverFade};
 use crate::design::tokens::{Radius, Tokens};
-use fluxer_client::ChannelKind;
+use fluxer_model::ChannelKind;
 
 /// A channel row's height, and the gap above it that keeps rows apart.
 pub const ROW_HEIGHT: f32 = 32.;

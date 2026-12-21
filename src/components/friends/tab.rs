@@ -1,7 +1,7 @@
 //! The friends pane's tabs, and which people each one lists.
 
 use crate::components::presence::Presence;
-use fluxer_client::RelationshipKind;
+use fluxer_model::RelationshipKind;
 
 use super::store::Person;
 

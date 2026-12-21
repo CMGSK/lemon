@@ -20,7 +20,8 @@ use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
 use crate::markup::{Document, Rich, SpanKind};
-use fluxer_client::{self as api, Media, MessageId, MessageKind, ReplyTo, User, UserId};
+use fluxer_client::Media;
+use fluxer_model::{Message, MessageId, MessageKind, ReplyTo, User, UserId};
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
 const ATTACHMENT: Frame = Frame::Fit(400, 300);
@@ -71,7 +72,7 @@ pub struct Entry {
     pub reactions: Reactions,
     /// Kept while its text has mention tags, to name them again: when the
     /// roles load, and when a reply being sent quotes it.
-    tagged: Option<Box<api::Message>>,
+    tagged: Option<Box<Message>>,
 }
 
 #[derive(Clone)]
@@ -89,7 +90,7 @@ pub struct Reply {
     /// Whether the reply pinged its author.
     pub pinged: bool,
     /// Kept to relabel role mentions in the quote once the roles load.
-    mentions_roles: Option<Box<api::Message>>,
+    mentions_roles: Option<Box<Message>>,
 }
 
 #[derive(Clone)]
@@ -150,7 +151,7 @@ impl Author {
 }
 
 impl Reply {
-    fn of(message: &api::Message, media: &Media, roles: &Roles) -> Option<Self> {
+    fn of(message: &Message, media: &Media, roles: &Roles) -> Option<Self> {
         let reference = message.message_reference.as_ref()?;
         if message.kind != MessageKind::Reply {
             return None;
@@ -180,7 +181,7 @@ impl Reply {
 }
 
 impl Quote {
-    fn of(message: &api::Message, media: &Media, roles: &Roles) -> Self {
+    fn of(message: &Message, media: &Media, roles: &Roles) -> Self {
         Self {
             author: Author::new(&message.author, media),
             by_webhook: message.webhook_id.is_some(),
@@ -211,7 +212,7 @@ fn quote_text(source: &str, names: &Names, roles: &Roles) -> Option<Rich> {
 impl Entry {
     /// Whether this already shows `message` as it is now, so redrawing it
     /// would change nothing.
-    fn shows(&self, message: &api::Message) -> bool {
+    fn shows(&self, message: &Message) -> bool {
         *self.source_text == message.content
             && self.attachments.len() == message.attachments.len()
             && self.embeds.len() == embed::view_count(&message.embeds)
@@ -227,7 +228,7 @@ impl Entry {
         }
     }
 
-    fn new(mut message: api::Message, media: &Media, roles: &Roles) -> Self {
+    fn new(mut message: Message, media: &Media, roles: &Roles) -> Self {
         let reactions = Reactions::new(std::mem::take(&mut message.reactions));
         let author = Author::new(&message.author, media);
         let reply = Reply::of(&message, media, roles);
@@ -496,7 +497,7 @@ impl Timeline {
         changed
     }
 
-    pub fn prepend(&mut self, page: Vec<api::Message>, media: &Media) -> usize {
+    pub fn prepend(&mut self, page: Vec<Message>, media: &Media) -> usize {
         let mut fresh = Vec::with_capacity(page.len());
         for message in page {
             if self.known_ids.insert(message.id) {
@@ -519,7 +520,7 @@ impl Timeline {
     /// some may be missing in between: start again from `page` instead.
     pub fn catch_up(
         &mut self,
-        page: &[api::Message],
+        page: &[Message],
         whole: bool,
         media: &Media,
     ) -> Option<Vec<Change>> {
@@ -553,14 +554,14 @@ impl Timeline {
 
     /// Starts over from `page`, oldest first, keeping only what is still
     /// being sent.
-    pub fn restart(&mut self, page: Vec<api::Message>, media: &Media) {
+    pub fn restart(&mut self, page: Vec<Message>, media: &Media) {
         self.entries.retain(|entry| entry.id().is_none());
         self.pending_count = self.entries.len();
         self.known_ids.clear();
         self.prepend(page, media);
     }
 
-    pub fn receive(&mut self, message: api::Message, media: &Media) -> Change {
+    pub fn receive(&mut self, message: Message, media: &Media) -> Change {
         if self.pending_count > 0
             && let Some(nonce) = message.nonce.as_deref()
             && let Some(index) = self.entries.iter().rposition(|entry| {
@@ -594,7 +595,7 @@ impl Timeline {
         Change::Inserted(index)
     }
 
-    pub fn update(&mut self, message: api::Message, media: &Media) -> Option<Change> {
+    pub fn update(&mut self, message: Message, media: &Media) -> Option<Change> {
         if !self.known_ids.contains(&message.id) {
             return None;
         }
@@ -631,7 +632,7 @@ impl Timeline {
     pub fn refresh_replies(
         &mut self,
         id: &MessageId,
-        original: Option<&api::Message>,
+        original: Option<&Message>,
         media: &Media,
     ) -> Vec<usize> {
         let mut changed = Vec::new();
@@ -686,16 +687,11 @@ impl Timeline {
         }
     }
 
-    pub fn confirm(
-        &mut self,
-        nonce: &Nonce,
-        message: api::Message,
-        media: &Media,
-    ) -> Option<Change> {
+    pub fn confirm(&mut self, nonce: &Nonce, message: Message, media: &Media) -> Option<Change> {
         Some(self.settle(self.position(nonce)?, message, media))
     }
 
-    fn settle(&mut self, index: usize, message: api::Message, media: &Media) -> Change {
+    fn settle(&mut self, index: usize, message: Message, media: &Media) -> Change {
         self.pending_count = self.pending_count.saturating_sub(1);
         if self.known_ids.contains(&message.id) {
             self.entries.remove(index);
@@ -707,7 +703,7 @@ impl Timeline {
     }
 
     /// An edit can leave the original out, so the quote already shown stays.
-    fn replace(&mut self, index: usize, message: api::Message, media: &Media) {
+    fn replace(&mut self, index: usize, message: Message, media: &Media) {
         let mut entry = Entry::new(message, media, &self.roles);
         let previous = &mut self.entries[index];
         if let Some(reply) = &mut entry.reply
@@ -787,7 +783,7 @@ impl Timeline {
 }
 
 #[cfg(test)]
-pub(crate) fn bench_prepend_pages(pages: Vec<Vec<api::Message>>, media: &Media) -> usize {
+pub(crate) fn bench_prepend_pages(pages: Vec<Vec<Message>>, media: &Media) -> usize {
     let mut timeline = Timeline::default();
     let mut total = 0;
     for page in pages {
@@ -810,7 +806,7 @@ fn compute_animates(author: &Author, attachments: &[Attachment], embeds: &[Embed
 }
 
 impl Attachment {
-    fn new(attachment: api::Attachment) -> Self {
+    fn new(attachment: fluxer_model::Attachment) -> Self {
         let kind = attachment.content_type.as_deref().unwrap_or_default();
         let source = || Source {
             name: &attachment.filename,
@@ -947,7 +943,7 @@ mod tests {
         document.paragraph().expect("one paragraph")
     }
 
-    fn message(id: &str, author: &str, at: &str, content: &str) -> api::Message {
+    fn message(id: &str, author: &str, at: &str, content: &str) -> Message {
         serde_json::from_value(json!({
             "id": id, "channel_id": "5", "type": 0, "content": content, "timestamp": at,
             "author": {"id": author, "username": format!("user{author}")},
@@ -989,7 +985,7 @@ mod tests {
     }
 
     /// `id` answering `original`, which the server sent as `referenced`.
-    fn reply(id: &str, original: &str, referenced: Option<serde_json::Value>) -> api::Message {
+    fn reply(id: &str, original: &str, referenced: Option<serde_json::Value>) -> Message {
         let mut reply = json!({
             "id": id, "channel_id": "5", "type": 19, "content": "agreed",
             "timestamp": "2026-01-01T10:05:00Z", "author": {"id": "3", "username": "user3"},
@@ -1173,7 +1169,7 @@ mod tests {
         }
     }
 
-    fn page(messages: &[(&str, &str)]) -> Vec<api::Message> {
+    fn page(messages: &[(&str, &str)]) -> Vec<Message> {
         messages
             .iter()
             .map(|(id, text)| message(id, "2", "2026-01-01T10:00:00Z", text))
@@ -1210,7 +1206,7 @@ mod tests {
         assert_eq!(changes, [Change::Removed(2)]);
     }
 
-    fn reacted(id: &str, reactions: serde_json::Value) -> api::Message {
+    fn reacted(id: &str, reactions: serde_json::Value) -> Message {
         let mut message = message(id, "2", "2026-01-01T10:00:00Z", "hi");
         message.reactions = serde_json::from_value(reactions).expect("reactions");
         message
@@ -1222,7 +1218,7 @@ mod tests {
         let lemon = json!([{"emoji": {"name": "🍋"}, "count": 2, "me": false}]);
         timeline.prepend(vec![reacted("10", lemon)], &media());
         let id: MessageId = serde_json::from_value(json!("10")).expect("id");
-        let emoji = api::ReactionEmoji::unicode("🍋");
+        let emoji = fluxer_model::ReactionEmoji::unicode("🍋");
 
         let change = timeline.react(&id, |reactions| reactions.set_mine(&emoji, true));
         assert_eq!(change, Some(Change::Replaced(0)));
@@ -1585,7 +1581,7 @@ mod tests {
         let path = directory.path().join("cat.png");
         std::fs::write(&path, b"image data").unwrap();
         let metadata = path.metadata().unwrap();
-        let uploads = vec![api::AttachmentUpload::new(
+        let uploads = vec![fluxer_client::AttachmentUpload::new(
             "cat.png".into(),
             "image/png",
             path,

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::*;
 
-use fluxer_client::ReactionEmoji;
+use fluxer_model::ReactionEmoji;
 
 type Toggle = Rc<dyn Fn(ReactionEmoji, &mut Window, &mut App)>;
 type Pick = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;

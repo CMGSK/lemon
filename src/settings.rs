@@ -13,7 +13,7 @@ use crate::design::{
 };
 use crate::voice::{NoiseSuppression, StreamQuality, UserAudio, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
-use fluxer_client::{ChannelId, GuildId, UserId};
+use fluxer_model::{ChannelId, GuildId, UserId};
 
 /// Which family of themes shows: one the user picked, or whichever the
 /// desktop prefers. Saves as the same `"light"` and `"dark"` as before.
@@ -382,7 +382,7 @@ fn mode_of(appearance: WindowAppearance) -> Mode {
 mod tests {
     use super::{Settings, ThemeChoice};
     use crate::design::tokens::Mode;
-    use fluxer_client::{ChannelId, GuildId, UserId};
+    use fluxer_model::{ChannelId, GuildId, UserId};
 
     #[test]
     fn reads_themes_saved_before_system_existed() {

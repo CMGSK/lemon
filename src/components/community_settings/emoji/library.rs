@@ -12,7 +12,7 @@ use crate::components::user_avatar::{AvatarSource, UserAvatar};
 use crate::design::button;
 use crate::design::surface::{Tip as _, icon_button};
 use crate::design::tokens::{Radius, Tokens};
-use fluxer_client::GuildEmoji;
+use fluxer_model::GuildEmoji;
 
 pub(super) fn card(page: &EmojiPage, cx: &mut Context<EmojiPage>) -> AnyElement {
     let t = Tokens::get(cx);

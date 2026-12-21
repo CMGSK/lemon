@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use gpui_kit::SharedString;
 
-use fluxer_client::{Client, Identity};
+use fluxer_client::Client;
+
+use fluxer_model::Identity;
 
 pub(super) enum Probe {
     Checking,

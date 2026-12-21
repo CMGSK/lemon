@@ -12,7 +12,8 @@ use super::preview_image;
 use super::preview_schedule::Schedule;
 use super::screen_capture::PreviewFrames;
 use crate::runtime::RUNTIME;
-use fluxer_client::{ChannelId, Session, StreamKey};
+use fluxer_client::Session;
+use fluxer_model::{ChannelId, StreamKey};
 
 const REFRESH: Duration = Duration::from_secs(60);
 const JITTER: Duration = Duration::from_secs(10);

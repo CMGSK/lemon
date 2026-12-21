@@ -13,7 +13,7 @@ use crate::components::modal_overlay::{self, Entrance, OverlayCloseRequested};
 use crate::design::button;
 use crate::design::surface::raised;
 use crate::design::tokens::{Radius, Tokens};
-use fluxer_client::MessageId;
+use fluxer_model::MessageId;
 
 const WIDTH: Pixels = px(440.);
 /// A long message shows its start and is cut off below.

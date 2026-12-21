@@ -35,9 +35,9 @@ use crate::runtime::spawn_mutation;
 use crate::voice::{CallState, VoiceCall};
 use category_header::CategoryHeader;
 use channel_row::{ChannelRow, ROW_GAP, ROW_HOVER_GROUP};
-use fluxer_client::{
-    Channel, ChannelId, ChannelKind, ChannelTree, GuildId, Media, MessageId, PermissionOverwrite,
-    Session, UserId,
+use fluxer_client::{Media, Session};
+use fluxer_model::{
+    Channel, ChannelId, ChannelKind, ChannelTree, GuildId, MessageId, PermissionOverwrite, UserId,
 };
 use fold::Fold;
 use guild_header::GuildHeader;
@@ -207,11 +207,7 @@ impl From<&Channel> for ChannelSelected {
             name: channel
                 .name
                 .as_deref()
-                .or_else(|| {
-                    channel
-                        .dm_recipient()
-                        .map(fluxer_client::User::display_name)
-                })
+                .or_else(|| channel.dm_recipient().map(fluxer_model::User::display_name))
                 .unwrap_or_default()
                 .to_owned()
                 .into(),
@@ -1082,7 +1078,8 @@ mod bench {
     use crate::components::loadable::Loadable;
     use crate::components::voice_members::VoiceMembers;
     use crate::voice::SpeakingState;
-    use fluxer_client::{Channel, ChannelId, ChannelTree, GuildId, Media, VoiceState};
+    use fluxer_client::Media;
+    use fluxer_model::{Channel, ChannelId, ChannelTree, GuildId, VoiceState};
 
     fn guild_id(n: u64) -> GuildId {
         GuildId::new(n)

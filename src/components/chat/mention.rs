@@ -1,7 +1,8 @@
 use gpui_kit::SharedString;
 
 use crate::guild_roles::Roles;
-use fluxer_client::{self as api, ChannelId, RoleId, UserId};
+
+use fluxer_model::{ChannelId, RoleId, UserId};
 
 const PADDING: char = '\u{2005}';
 const WORD_JOINER: char = '\u{2060}';
@@ -55,7 +56,7 @@ pub struct Names<'a> {
 impl<'a> Names<'a> {
     /// What a sent message names: the server lists who and what its tags
     /// stand for.
-    pub fn sent(message: &'a api::Message) -> Self {
+    pub fn sent(message: &'a fluxer_model::Message) -> Self {
         Self {
             users: message
                 .mentions
@@ -181,7 +182,7 @@ pub(super) mod tests {
 
     use super::*;
 
-    pub fn message(content: &str) -> api::Message {
+    pub fn message(content: &str) -> fluxer_model::Message {
         serde_json::from_value(json!({
             "id": "1", "channel_id": "5", "type": 0, "content": content,
             "timestamp": "2026-01-01T10:00:00Z",

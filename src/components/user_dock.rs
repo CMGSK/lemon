@@ -174,7 +174,7 @@ mod tests {
     use crate::components::chat::Author;
     use crate::components::sidebar_resize::MIN_WIDTH;
     use crate::settings::AppSettings;
-    use fluxer_client::UserId;
+    use fluxer_model::UserId;
 
     struct Narrow {
         in_voice: bool,

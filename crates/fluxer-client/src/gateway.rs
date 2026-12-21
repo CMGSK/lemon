@@ -386,7 +386,7 @@ pub struct GuildVoiceStates {
     #[serde(default, deserialize_with = "lenient_vec")]
     pub roles: Vec<GuildRole>,
     #[serde(default)]
-    pub emojis: Option<Vec<super::GuildEmoji>>,
+    pub emojis: Option<Vec<fluxer_model::GuildEmoji>>,
 }
 
 #[derive(Deserialize)]
@@ -924,7 +924,7 @@ async fn next_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RelationshipKind;
+    use fluxer_model::RelationshipKind;
 
     #[test]
     fn ready_carries_relationships_presence_and_private_channels() {
@@ -952,7 +952,7 @@ mod tests {
         assert_eq!(ready.presences[0].user.id, relationships[0].id);
         assert_eq!(ready.presences[0].status.as_deref(), Some("idle"));
         let channels = ready.private_channels.unwrap();
-        assert_eq!(channels[0].kind, super::super::ChannelKind::DirectMessage);
+        assert_eq!(channels[0].kind, fluxer_model::ChannelKind::DirectMessage);
         assert_eq!(channels[0].recipients[0].id, relationships[0].id);
         assert_eq!(channels[0].last_message_id, Some(MessageId::new(101)));
     }

@@ -25,7 +25,8 @@ use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::markup::inline;
 use crate::prefetch;
-use fluxer_client::{GuildId, GuildRole, Media, Profile, ProfileMember};
+use fluxer_client::Media;
+use fluxer_model::{GuildId, GuildRole, Profile, ProfileMember};
 
 // Fluxer's `PROFILE_POPOUT_GEOMETRY`.
 const WIDTH: f32 = 300.;

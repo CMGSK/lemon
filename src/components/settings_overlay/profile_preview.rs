@@ -19,7 +19,8 @@ use crate::components::user_avatar::{AvatarSource, UserAvatar, corner};
 use crate::design::tokens::{Radius, Tokens};
 use crate::markup::inline;
 use crate::prefetch;
-use fluxer_client::{GuildId, Media, Profile};
+use fluxer_client::Media;
+use fluxer_model::{GuildId, Profile};
 
 pub(super) const WIDTH: Pixels = px(300.);
 const BANNER_HEIGHT: f32 = 108.;

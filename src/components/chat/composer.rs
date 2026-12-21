@@ -31,7 +31,8 @@ use crate::design::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 use crate::link_rewrite::rewrite;
 use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
-use fluxer_client::{AttachmentLimits, AttachmentUpload, MessageId, ReplyTo};
+use fluxer_client::AttachmentUpload;
+use fluxer_model::{AttachmentLimits, MessageId, ReplyTo};
 
 pub struct Composer {
     input: Entity<TextareaState>,
@@ -656,7 +657,7 @@ impl Composer {
 
     pub(super) fn insert_emoji(
         &mut self,
-        emoji: fluxer_client::ReactionEmoji,
+        emoji: fluxer_model::ReactionEmoji,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1348,7 +1349,7 @@ mod quote_tests {
 
     use super::Composer;
     use crate::settings::AppSettings;
-    use fluxer_client::AttachmentLimits;
+    use fluxer_model::AttachmentLimits;
 
     fn composer(cx: &mut TestAppContext) -> (Entity<Composer>, &mut VisualTestContext) {
         cx.update(|cx| {

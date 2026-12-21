@@ -16,7 +16,7 @@ use crate::components::profile_trigger::{ProfileHandler, opens_profile};
 use crate::design::motion::HoverFade;
 use crate::design::surface::{Tip as _, icon_button};
 use crate::design::tokens::{Radius, Tokens};
-use fluxer_client::RelationshipKind;
+use fluxer_model::RelationshipKind;
 
 const ROW_HEIGHT: f32 = 56.;
 const AVATAR: f32 = 36.;

@@ -4,8 +4,9 @@ use gpui_kit::{Context, EventEmitter};
 
 use crate::components::chat::mention_target::MentionTarget;
 use crate::components::presence::Presence;
-use fluxer_client::{
-    ChunkPresence, GuildId, GuildMember, Media, MemberListUpdate, RoleId, UserId, VoiceState,
+use fluxer_client::Media;
+use fluxer_model::{
+    ChunkPresence, GuildId, GuildMember, MemberListUpdate, RoleId, UserId, VoiceState,
     attach_presences,
 };
 

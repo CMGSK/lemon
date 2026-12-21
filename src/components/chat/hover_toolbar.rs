@@ -19,7 +19,7 @@ use crate::design::surface::{
     Tip as _, icon_button_sized, plain_button_sized, press_guard, raised,
 };
 use crate::design::tokens::{Radius, Tokens};
-use fluxer_client::ReactionEmoji;
+use fluxer_model::ReactionEmoji;
 
 /// Emoji the bar offers before the picker.
 const QUICK: usize = 3;

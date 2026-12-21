@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use crate::components::chat::{NewestPage, newest_page};
 use crate::prefetch::{self, Pending, Prefetch};
-use fluxer_client::{ChannelId, ChannelTree, GuildId, Profile, Session, UserId};
+use fluxer_client::Session;
+use fluxer_model::{ChannelId, ChannelTree, GuildId, Profile, UserId};
 
 /// Messages go stale fast, but each live event for a channel also drops
 /// its page.
@@ -17,7 +18,7 @@ const PROFILES: (usize, Duration) = (8, Duration::from_secs(120));
 
 pub struct Lookahead {
     session: Session,
-    pages: Prefetch<ChannelId, Vec<fluxer_client::Message>>,
+    pages: Prefetch<ChannelId, Vec<fluxer_model::Message>>,
     trees: Prefetch<GuildId, Arc<ChannelTree>>,
     /// Keyed by the guild that sees them, if any: a friend opened from the
     /// friends list has no guild.

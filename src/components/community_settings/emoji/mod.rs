@@ -17,7 +17,8 @@ use gpui_kit::*;
 use crate::components::server_emotes::GuildEmotes;
 use crate::components::seven_tv::{self, Emote, Sort};
 use crate::runtime::{spawn_mutation, spawn_request};
-use fluxer_client::{EmojiLimits, GuildEmoji, Session, UserId, valid_emoji_name};
+use fluxer_client::Session;
+use fluxer_model::{EmojiLimits, GuildEmoji, UserId, valid_emoji_name};
 
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 

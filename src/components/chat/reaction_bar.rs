@@ -21,7 +21,8 @@ use crate::components::react_actions::ReactActions;
 use crate::design::motion;
 use crate::design::surface::{Tip as _, press_guard};
 use crate::design::tokens::Tokens;
-use fluxer_client::{Media, ReactionEmoji};
+use fluxer_client::Media;
+use fluxer_model::ReactionEmoji;
 
 pub(in crate::components) const CHIP_HEIGHT: Pixels = px(26.);
 pub(in crate::components) const GLYPH: Pixels = px(16.);

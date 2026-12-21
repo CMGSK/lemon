@@ -4,7 +4,7 @@
 use gpui_kit::*;
 
 use crate::voice::{FrameRate, Resolution, StreamQuality};
-use fluxer_client::ShareLimits;
+use fluxer_model::ShareLimits;
 
 /// The tallest and fastest of your displays. `None` where the platform
 /// doesn't say.
@@ -148,7 +148,7 @@ fn height(resolution: Resolution) -> Option<u32> {
 mod tests {
     use super::{Block, Caps, DisplayCaps};
     use crate::voice::{FrameRate, Resolution, StreamQuality};
-    use fluxer_client::ShareLimits;
+    use fluxer_model::ShareLimits;
 
     fn quality(resolution: Resolution, frame_rate: FrameRate) -> StreamQuality {
         StreamQuality {

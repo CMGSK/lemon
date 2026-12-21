@@ -33,9 +33,9 @@ use crate::design::tokens::Tokens;
 use crate::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::prefetch;
 use crate::runtime::{RUNTIME, spawn_mutation, spawn_request};
-use fluxer_client::{
-    self as api, AttachmentLimits, ChannelId, ChannelKind, MessageEvent, MessageId, MessagePage,
-    Permissions, ReactionEmoji, Session,
+use fluxer_client::{self as api, MessageEvent, MessagePage, Session};
+use fluxer_model::{
+    AttachmentLimits, ChannelId, ChannelKind, Message, MessageId, Permissions, ReactionEmoji,
 };
 
 pub const PAGE_SIZE: usize = 50;
@@ -79,7 +79,7 @@ pub struct ChannelView {
     /// Rows arriving, settling after a send, or showing why one failed.
     row_motions: RowMotions<RowKey>,
     /// The message just jumped to, until the timer clears it.
-    jumped: Option<(api::MessageId, Task<()>)>,
+    jumped: Option<(fluxer_model::MessageId, Task<()>)>,
     /// The messages around one being jumped to that isn't loaded.
     _fetching_jump: Option<Task<()>>,
     permissions: Option<ChannelPermissions>,
@@ -90,7 +90,7 @@ pub struct ChannelView {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum RowKey {
-    Sent(api::MessageId),
+    Sent(fluxer_model::MessageId),
     Pending(Nonce),
 }
 
@@ -240,7 +240,7 @@ impl Render for AnimatedMessageRow {
 }
 
 /// The newest page of a channel's messages, oldest first.
-pub type NewestPage = prefetch::Pending<Vec<api::Message>>;
+pub type NewestPage = prefetch::Pending<Vec<Message>>;
 
 /// Fetches a channel's newest page.
 pub fn newest_page(session: &Session, channel: &ChannelId) -> NewestPage {
@@ -463,11 +463,7 @@ impl ChannelView {
         }
     }
 
-    fn take_newer(
-        &mut self,
-        page: Result<Vec<api::Message>, SharedString>,
-        cx: &mut Context<Self>,
-    ) {
+    fn take_newer(&mut self, page: Result<Vec<Message>, SharedString>, cx: &mut Context<Self>) {
         let page = match page {
             Ok(page) => page,
             Err(error) => {
@@ -533,7 +529,7 @@ impl ChannelView {
         self.sync_animated_rows(cx);
     }
 
-    fn load(&mut self, page: prefetch::Pending<Vec<api::Message>>, cx: &mut Context<Self>) {
+    fn load(&mut self, page: prefetch::Pending<Vec<Message>>, cx: &mut Context<Self>) {
         if let Some(request) = prefetch::deliver(self, page, cx, Self::take_page) {
             self.history = History::Loading { _request: request };
             if self.timeline.is_empty() {
@@ -544,7 +540,7 @@ impl ChannelView {
         }
     }
 
-    fn take_page(&mut self, page: Result<Vec<api::Message>, SharedString>, cx: &mut Context<Self>) {
+    fn take_page(&mut self, page: Result<Vec<Message>, SharedString>, cx: &mut Context<Self>) {
         self.history = match page {
             Ok(page) => {
                 let complete = page.len() < PAGE_SIZE;
@@ -571,7 +567,7 @@ impl ChannelView {
     }
 
     /// Settles sends that `page` shows were delivered.
-    fn acknowledge(&mut self, page: &[api::Message], cx: &mut Context<Self>) {
+    fn acknowledge(&mut self, page: &[Message], cx: &mut Context<Self>) {
         let confirmed = self.sends.update(cx, |sends, _| {
             page.iter()
                 .filter_map(|message| sends.acknowledge(message))
@@ -599,11 +595,7 @@ impl ChannelView {
         self._catching_up = prefetch::deliver(self, newest, cx, Self::caught_up);
     }
 
-    fn caught_up(
-        &mut self,
-        newest: Result<Vec<api::Message>, SharedString>,
-        cx: &mut Context<Self>,
-    ) {
+    fn caught_up(&mut self, newest: Result<Vec<Message>, SharedString>, cx: &mut Context<Self>) {
         // What is shown stays when the check fails; live events still apply.
         let Ok(page) = newest else { return };
         self.acknowledge(&page, cx);
@@ -878,7 +870,12 @@ impl ChannelView {
 
     /// Makes the draft answer the message `id`, pinging its author unless
     /// it is ours or a webhook's.
-    fn start_reply(&mut self, id: &api::MessageId, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_reply(
+        &mut self,
+        id: &fluxer_model::MessageId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(entry) = self
             .timeline
             .index_of(id)
@@ -966,7 +963,12 @@ impl ChannelView {
 
     /// Scrolls to the message `id` and highlights it,
     /// fetches the messages around it when it isn't loaded.
-    fn jump_to(&mut self, id: &api::MessageId, window: &mut Window, cx: &mut Context<Self>) {
+    fn jump_to(
+        &mut self,
+        id: &fluxer_model::MessageId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(index) = self.timeline.index_of(id) {
             self._fetching_jump = None;
             return self.reveal(index, id, window, cx);
@@ -990,8 +992,8 @@ impl ChannelView {
     /// it. Nothing changes when the fetch failed or `id` is gone.
     fn land_jump(
         &mut self,
-        id: &api::MessageId,
-        page: api::Result<Vec<api::Message>>,
+        id: &fluxer_model::MessageId,
+        page: api::Result<Vec<Message>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1034,7 +1036,7 @@ impl ChannelView {
     fn reveal(
         &mut self,
         index: usize,
-        id: &api::MessageId,
+        id: &fluxer_model::MessageId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

@@ -7,7 +7,8 @@ use jiff::Timestamp;
 
 use super::composer::Submit;
 use crate::runtime::RUNTIME;
-use fluxer_client::{ChannelId, Message, MessageEvent, Session, UserId};
+use fluxer_client::{MessageEvent, Session};
+use fluxer_model::{ChannelId, Message, UserId};
 
 /// one queue per channel with pending sends, owned by the current session
 pub struct SendQueue {

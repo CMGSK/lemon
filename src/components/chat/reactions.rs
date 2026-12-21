@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fluxer_client::{Reaction, ReactionChange, ReactionEmoji, UserId};
+use fluxer_model::{Reaction, ReactionChange, ReactionEmoji, UserId};
 
 /// How long a chip that dropped to nothing takes to leave.
 pub const LEAVE: Duration = Duration::from_millis(320);

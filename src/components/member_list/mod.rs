@@ -22,7 +22,8 @@ use crate::design::button;
 use crate::design::tokens::{Radius, Tokens};
 use crate::guild_roles::GuildRoles;
 use crate::remembered::Remembered;
-use fluxer_client::{ChannelId, GuildId, MemberListUpdate, MemberRange, Session, UserId};
+use fluxer_client::Session;
+use fluxer_model::{ChannelId, GuildId, MemberListUpdate, MemberRange, UserId};
 
 /// Every row in the uniform list, section labels included.
 const ROW_HEIGHT: f32 = 44.;

@@ -11,7 +11,8 @@ use super::{inline, link};
 use crate::components::chat::bench_prepend_pages;
 use crate::image_lru::ByteLru;
 use crate::voice::{Colorimetry, CpuConverter, PixelFormat, Resolution, RgbImage, nv12_to_bgra};
-use fluxer_client::{Media, Message};
+use fluxer_client::Media;
+use fluxer_model::Message;
 
 #[test]
 fn adversarial_markup_stays_linear_and_matches_semantics() {

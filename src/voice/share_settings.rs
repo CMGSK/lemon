@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use str0m::format::Codec;
 
-use fluxer_client::ShareLimits;
+use fluxer_model::ShareLimits;
 
 /// What the user asks a share to look like, saved across launches. A call
 /// lowers it to what its server allows without forgetting the wish.

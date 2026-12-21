@@ -5,8 +5,9 @@ use gpui_kit::{App, AsyncApp, Context, Entity, Task, WeakEntity};
 
 use crate::member_directory::MemberDirectory;
 use crate::runtime::spawn_cancellable;
-use fluxer_client::{
-    GuildId, GuildRole, OverwriteTarget, PermissionOverwrite, Permissions, RoleId, Session, UserId,
+use fluxer_client::Session;
+use fluxer_model::{
+    GuildId, GuildRole, OverwriteTarget, PermissionOverwrite, Permissions, RoleId, UserId,
 };
 
 /// Everything that decides what we may do in one guild channel.

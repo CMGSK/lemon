@@ -13,7 +13,7 @@ use crate::design::surface::Tip as _;
 use crate::design::tokens::Tokens;
 use crate::settings::AppSettings;
 use crate::voice::UserAudio;
-use fluxer_client::{RelationshipKind, UserId};
+use fluxer_model::{RelationshipKind, UserId};
 
 /// The signed-in user's ID, so user menus know not to show per-user volume
 /// controls on yourself.

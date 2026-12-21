@@ -13,7 +13,8 @@ use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
 use crate::prefetch::Pointing;
 use crate::runtime::spawn_request;
-use fluxer_client::{Guild, GuildId, Media, Permissions, Session, UserId};
+use fluxer_client::{Media, Session};
+use fluxer_model::{Guild, GuildId, Permissions, UserId};
 use guild_button::{Face, GuildButton};
 
 pub struct GuildRail {
@@ -227,7 +228,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{GuildSelected, pick_initial_guild};
-    use fluxer_client::GuildId;
+    use fluxer_model::GuildId;
 
     fn guild(id: u64) -> GuildSelected {
         GuildSelected {

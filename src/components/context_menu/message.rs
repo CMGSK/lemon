@@ -11,7 +11,7 @@ use crate::components::emoji_glyph::EmojiGlyph;
 use crate::components::emoji_picker::recents;
 use crate::components::react_actions::ReactActions;
 use crate::design::tokens::{Radius, Tokens};
-use fluxer_client::ReactionEmoji;
+use fluxer_model::ReactionEmoji;
 
 /// Emoji the menu offers in its top row.
 const QUICK: usize = 4;

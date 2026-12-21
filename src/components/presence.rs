@@ -1,4 +1,4 @@
-use fluxer_client::GuildMember;
+use fluxer_model::GuildMember;
 
 /// Whether someone is around, from the status Fluxer reports for them.
 #[derive(Clone, Copy, PartialEq, Eq)]
