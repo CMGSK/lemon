@@ -210,11 +210,19 @@ fn pick_initial_guild<'a>(
 mod tests {
     use std::sync::Arc;
 
-    use super::{GuildRail, GuildSelected, pick_initial_guild};
+    use super::{Context, GuildRail, GuildSelected, pick_initial_guild};
     use crate::widgets::loadable::Loadable;
     use fluxer_model::GuildId;
 
     impl GuildRail {
+        pub(crate) fn select_for_test(&mut self, id: GuildId, cx: &mut Context<Self>) {
+            self.select(guild(id.get()), cx);
+        }
+
+        pub(crate) fn select_home_for_test(&mut self, cx: &mut Context<Self>) {
+            self.select_home(cx);
+        }
+
         pub(crate) fn names_for_test(&self) -> Vec<&str> {
             match &self.guilds {
                 Loadable::Loaded(guilds) => {

@@ -50,6 +50,10 @@ impl DirectMessages {
         self.channels.remove(id).is_some()
     }
 
+    pub fn get(&self, id: &ChannelId) -> Option<&Channel> {
+        self.channels.get(id)
+    }
+
     pub fn contains(&self, id: &ChannelId) -> bool {
         self.channels.contains_key(id)
     }

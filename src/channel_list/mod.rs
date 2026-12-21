@@ -386,6 +386,10 @@ impl ChannelList {
         }
     }
 
+    pub(crate) fn direct_message(&self, id: &ChannelId) -> Option<ChannelSelected> {
+        self.direct_messages.get(id).map(ChannelSelected::from)
+    }
+
     pub(crate) fn direct_message_with(&self, user: &UserId) -> Option<ChannelSelected> {
         self.direct_messages.with(user).map(ChannelSelected::from)
     }

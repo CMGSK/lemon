@@ -111,6 +111,7 @@ pub struct MainView {
     lookahead: Lookahead,
     aim: Intent<Aim>,
     last_channels: HashMap<GuildId, ChannelId>,
+    last_dm: Option<ChannelId>,
     _live: Task<()>,
     _subscriptions: [Subscription; 19],
     emoji_permissions_changed: Option<Subscription>,
@@ -326,6 +327,7 @@ impl MainView {
             lookahead,
             aim: Intent::default(),
             last_channels: last_chat.into_iter().collect(),
+            last_dm: None,
             _live: live,
             _subscriptions: subscriptions,
             emoji_permissions_changed: None,
@@ -423,8 +425,16 @@ impl MainView {
     }
 
     fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.enter_home(None, cx);
-        self.show_friends(window, cx);
+        let last = self
+            .last_dm
+            .and_then(|dm| self.channels.read(cx).direct_message(&dm));
+        match last {
+            Some(dm) => self.open(&dm, window, cx),
+            None => {
+                self.enter_home(None, cx);
+                self.show_friends(window, cx);
+            }
+        }
     }
 
     fn enter_home(&mut self, dm: Option<ChannelId>, cx: &mut Context<Self>) {
@@ -448,6 +458,7 @@ impl MainView {
 
     fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.opening_dm = None;
+        self.last_dm = None;
         self.channels
             .update(cx, |channels, cx| channels.set_selected(None, cx));
         self.friends
@@ -681,6 +692,7 @@ impl MainView {
     fn open(&mut self, channel: &ChannelSelected, window: &mut Window, cx: &mut Context<Self>) {
         self.opening_dm = None;
         if channel.kind == ChannelKind::DirectMessage {
+            self.last_dm = Some(channel.id);
             self.enter_home(Some(channel.id), cx);
         }
         if channel.kind != ChannelKind::Voice {
@@ -1696,6 +1708,11 @@ mod tests {
 
         pub(crate) fn apply_live_for_test(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
             self.apply_live(event, cx);
+        }
+
+        pub(crate) fn select_friends_for_test(&self, cx: &mut Context<Self>) {
+            self.channels
+                .update(cx, |_, cx| cx.emit(super::FriendsSelected));
         }
 
         pub(crate) fn active_chat_for_test(&self) -> Option<&Entity<ChannelView>> {
