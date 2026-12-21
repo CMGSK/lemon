@@ -16,7 +16,7 @@ use super::picture_frame::PictureFrame;
 use super::reaction_bar::ReactionBar;
 use super::reactions::Reactions;
 use super::row_motion::Pose;
-use super::timeline::{Attachment, Author, Body, Delivery, Entry, Original, Quote, Reply};
+use super::timeline::{Attachment, Author, Body, Delivery, Original, Quote, Reply, Row};
 use crate::components::context_menu::{MessageActions, UserMenu, message_menu};
 use crate::components::emoji_text::EmojiText;
 use crate::components::markdown::Markdown;
@@ -91,11 +91,12 @@ enum Status {
 }
 
 impl MessageRow {
-    pub fn new(entry: &Entry, continues_group: bool) -> Self {
-        let status = match &entry.delivery {
+    pub fn new(row: &Row, continues_group: bool) -> Self {
+        let entry = &row.item;
+        let status = match &row.delivery {
             Delivery::Sent(_) => Status::Sent,
             Delivery::Sending(_) => Status::Sending,
-            Delivery::Failed { error, .. } => Status::Failed(error.clone()),
+            Delivery::Failed { error, .. } => Status::Failed(error.into()),
         };
         Self {
             id: entry.group.clone().into(),

@@ -1,0 +1,17 @@
+[package]
+name = "lemon-state"
+description = "Chat state the views render from, kept apart from GPUI: message order, identity and optimistic sends."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+fluxer-model.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest.workspace = true
+serde_json.workspace = true

@@ -20,8 +20,8 @@ use super::mention_completion::{MentionCompletion, MentionContext};
 use super::mention_query::MAX_MEMBERS;
 use super::message_row::MessageRow;
 use super::row_motion::{Motion, RowMotions};
-use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
-use super::timeline::{Author, Change, Delivery, Entry, Timeline, day_label};
+use super::send_queue::{Pending, SendFinished, SendQueue};
+use super::timeline::{Author, Change, Delivery, Entry, Row, Timeline, day_label};
 use crate::components::channel_list::ChannelSelected;
 use crate::components::emoji_picker::recents;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
@@ -37,6 +37,7 @@ use fluxer_client::{self as api, MessageEvent, MessagePage, Session};
 use fluxer_model::{
     AttachmentLimits, ChannelId, ChannelKind, Message, MessageId, Permissions, ReactionEmoji,
 };
+use lemon_state::Nonce;
 
 pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 40;
@@ -823,8 +824,10 @@ impl ChannelView {
                                 .start(RowKey::of(&entry.delivery), Motion::Arrive);
                         }
                         if self.composer.read(cx).has_mentions()
-                            && let Some(speaker) =
-                                self.timeline.get(at).and_then(Entry::mention_target)
+                            && let Some(speaker) = self
+                                .timeline
+                                .get(at)
+                                .and_then(|row| row.item.mention_target())
                         {
                             self.composer.update(cx, |composer, cx| {
                                 composer.push_recent_speaker(speaker, MAX_MEMBERS, cx)
@@ -880,6 +883,7 @@ impl ChannelView {
             .timeline
             .index_of(id)
             .and_then(|index| self.timeline.get(index))
+            .map(|row| &row.item)
         else {
             return;
         };
@@ -1118,7 +1122,7 @@ impl ChannelView {
         let mut live_indices = HashMap::with_capacity(animated.len());
         for index in 0..self.timeline.len() {
             if let Some(entry) = self.timeline.get(index)
-                && entry.animates()
+                && entry.item.animates()
             {
                 let key = RowKey::of(&entry.delivery);
                 if animated.contains_key(&key) {
@@ -1263,8 +1267,8 @@ impl ChannelView {
                 let divider = this
                     .timeline
                     .starts_day(index)
-                    .then(|| DayDivider::new(day_label(entry.day)));
-                let row = if entry.animates() {
+                    .then(|| DayDivider::new(day_label(entry.item.day)));
+                let row = if entry.item.animates() {
                     let key = RowKey::of(&entry.delivery);
                     let existing = this.animated_rows.borrow().get(&key).cloned();
                     match existing {
@@ -1274,7 +1278,7 @@ impl ChannelView {
                 } else {
                     let view = view.clone();
                     let scope = HoverScope::new(
-                        ElementId::Name(entry.group.clone()),
+                        ElementId::Name(entry.item.group.clone()),
                         move |hovered, on_hover, window, cx| {
                             let this = view.read(cx);
                             let Some(entry) = this.timeline.get(index) else {
@@ -1507,20 +1511,18 @@ fn settle_by(view: Bounds<Pixels>, row: Bounds<Pixels>) -> Pixels {
 fn build_message_row(
     this: &ChannelView,
     view: &Entity<ChannelView>,
-    entry: &super::timeline::Entry,
+    row: &Row,
     index: usize,
     cx: &App,
 ) -> MessageRow {
+    let entry = &row.item;
     let continues_group = this.timeline.continues_group(index);
     let image_view = view.downgrade();
-    let sent = match &entry.delivery {
-        Delivery::Sent(id) => Some(id),
-        Delivery::Sending(_) | Delivery::Failed { .. } => None,
-    };
+    let sent = row.delivery.id();
     let replying_to = this.composer.read(cx).replying_to();
     let jumped = this.jumped.as_ref().map(|(id, _)| id);
     let targeted = sent.is_some_and(|id| replying_to == Some(id) || jumped == Some(id));
-    let mut row = MessageRow::new(entry, continues_group)
+    let mut message = MessageRow::new(row, continues_group)
         .custom_emoji(this.session.media().clone(), this.emotes.clone())
         .mentioned(entry.mentions(&this.me.id))
         .targeted(targeted)
@@ -1528,7 +1530,7 @@ fn build_message_row(
             image_view.update(cx, |_, cx| cx.emit(preview)).ok();
         });
     if !entry.by_webhook {
-        row = row.on_profile(emit_from(view.downgrade()));
+        message = message.on_profile(emit_from(view.downgrade()));
     }
     if let Some(id) = sent {
         let (toggle_view, pick_view) = (view.downgrade(), view.downgrade());
@@ -1555,30 +1557,30 @@ fn build_message_row(
         );
         if this.can_delete(entry, cx) {
             let (delete_view, delete_id) = (view.clone(), *id);
-            row = row.on_delete(move |skip_confirm, _, cx| {
+            message = message.on_delete(move |skip_confirm, _, cx| {
                 delete_view.update(cx, |this, cx| {
                     this.request_delete(&delete_id, skip_confirm, cx)
                 });
             });
         }
         let (view, id) = (view.clone(), *id);
-        row = row.reacting(actions).on_reply(move |window, cx| {
+        message = message.reacting(actions).on_reply(move |window, cx| {
             view.update(cx, |this, cx| this.start_reply(&id, window, cx));
         });
     }
     if let Some(reply) = &entry.reply {
         let (view, id) = (view.clone(), reply.id);
-        row = row.on_jump(move |_, window, cx| {
+        message = message.on_jump(move |_, window, cx| {
             view.update(cx, |this, cx| this.jump_to(&id, window, cx));
         });
     }
-    if let Delivery::Failed { nonce, .. } = &entry.delivery {
+    if let Delivery::Failed { nonce, .. } = &row.delivery {
         let (view, nonce) = (view.clone(), nonce.clone());
-        row = row.on_retry(move |_, _, cx| {
+        message = message.on_retry(move |_, _, cx| {
             view.update(cx, |this, cx| this.retry_send(&nonce, cx));
         });
     }
-    row
+    message
 }
 
 impl Render for ChannelView {

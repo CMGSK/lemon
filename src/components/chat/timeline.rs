@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,28 +15,27 @@ use super::mention::Names;
 use super::mention_target::MentionTarget;
 use super::picture::{Frame, Picture, Source};
 use super::reactions::Reactions;
-use super::send_queue::{Nonce, Pending};
+use super::send_queue::Pending;
 use crate::components::presence::Presence;
 use crate::components::user_avatar::AvatarSource;
 use crate::guild_roles::Roles;
 use crate::markup::{Document, Rich, SpanKind};
 use fluxer_client::Media;
 use fluxer_model::{Message, MessageId, MessageKind, ReplyTo, User, UserId};
+pub use lemon_state::{Change, Delivery, Nonce};
+use lemon_state::{MessageLog, Slot};
 
 const GROUP_WINDOW: SignedDuration = SignedDuration::from_mins(7);
 const ATTACHMENT: Frame = Frame::Fit(400, 300);
 
 #[derive(Default)]
 pub struct Timeline {
-    entries: VecDeque<Entry>,
-    /// O(1) membership index for sent message IDs so `prepend` and `receive`
-    /// never rebuild a HashSet or scan the full timeline for new messages.
-    known_ids: HashSet<MessageId>,
-    /// Number of unsent/failed pending entries in `entries`, so `receive`
-    /// skips O(N) nonce & tail scans when 0.
-    pending_count: usize,
+    log: MessageLog<Entry>,
     roles: Arc<Roles>,
 }
+
+/// A message in the timeline: how it was delivered, and how it shows.
+pub type Row = Slot<Entry>;
 
 pub struct Entry {
     pub author: Author,
@@ -65,7 +64,6 @@ pub struct Entry {
     pub order: u64,
     /// Precomputed element/hover group id (`"message-{id}"` / `"pending-message-{nonce}"`).
     pub group: SharedString,
-    pub delivery: Delivery,
     /// Precomputed on construction so rendering visible rows doesn't re-walk
     /// attachments and embeds every frame.
     animates: bool,
@@ -125,19 +123,6 @@ pub enum Attachment {
         size: SharedString,
         url: Option<SharedString>,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Change {
-    Inserted(usize),
-    Replaced(usize),
-    Removed(usize),
-}
-
-pub enum Delivery {
-    Sent(MessageId),
-    Sending(Nonce),
-    Failed { nonce: Nonce, error: SharedString },
 }
 
 impl Author {
@@ -278,11 +263,46 @@ impl Entry {
             date_stamp,
             order,
             group,
-            delivery: Delivery::Sent(message.id),
             animates,
             tagged,
             reactions,
         }
+    }
+
+    /// `message` in place of `previous`. An edit can leave the original out,
+    /// so the quote already shown stays.
+    fn replacing(
+        message: Message,
+        previous: Option<&mut Self>,
+        media: &Media,
+        roles: &Roles,
+    ) -> Self {
+        let mut entry = Self::new(message, media, roles);
+        if let Some(previous) = previous
+            && let Some(reply) = &mut entry.reply
+            && matches!(reply.original, Original::Unknown)
+            && let Some(known) = previous.reply.take().filter(|known| known.id == reply.id)
+        {
+            *reply = known;
+        }
+        entry
+    }
+
+    /// [`Self::replacing`] for an edit, which may leave reactions out: their
+    /// own events keep them.
+    fn edited(message: Message, previous: Option<&mut Self>, media: &Media, roles: &Roles) -> Self {
+        let Some(previous) = previous else {
+            return Self::new(message, media, roles);
+        };
+        let kept = message
+            .reactions
+            .is_empty()
+            .then(|| std::mem::take(&mut previous.reactions));
+        let mut entry = Self::replacing(message, Some(previous), media, roles);
+        if let Some(kept) = kept {
+            entry.reactions = kept;
+        }
+        entry
     }
 
     fn pending(author: Author, send: &Pending, roles: &Roles) -> Self {
@@ -297,13 +317,6 @@ impl Entry {
             })
             .collect();
         let text = &send.submission.text;
-        let delivery = match &send.error {
-            Some(error) => Delivery::Failed {
-                nonce: send.nonce.clone(),
-                error: error.clone(),
-            },
-            None => Delivery::Sending(send.nonce.clone()),
-        };
         let animates = compute_animates(&author, &attachments, &[]);
         let zoned = local(send.submitted_at);
         let day = zoned.date();
@@ -331,7 +344,6 @@ impl Entry {
             date_stamp,
             order: u64::MAX,
             group,
-            delivery,
             animates,
             tagged: None,
             reactions: Reactions::default(),
@@ -374,71 +386,37 @@ impl Entry {
     fn is_notice(&self) -> bool {
         matches!(self.body, Some(Body::Notice(_)))
     }
-
-    fn id(&self) -> Option<&MessageId> {
-        match &self.delivery {
-            Delivery::Sent(id) => Some(id),
-            _ => None,
-        }
-    }
-
-    fn nonce(&self) -> Option<&Nonce> {
-        match &self.delivery {
-            Delivery::Sent(_) => None,
-            Delivery::Sending(nonce) | Delivery::Failed { nonce, .. } => Some(nonce),
-        }
-    }
 }
 
 impl Timeline {
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.log.is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.log.len()
     }
 
-    pub fn get(&self, index: usize) -> Option<&Entry> {
-        self.entries.get(index)
+    pub fn get(&self, index: usize) -> Option<&Row> {
+        self.log.get(index)
     }
 
     pub fn index_of(&self, id: &MessageId) -> Option<usize> {
-        self.find(id)
+        self.log.index_of(id)
     }
 
     pub fn oldest_id(&self) -> Option<MessageId> {
-        self.entries.iter().find_map(Entry::id).copied()
+        self.log.oldest_id()
     }
 
     pub fn newest_id(&self) -> Option<MessageId> {
-        self.entries.iter().rev().find_map(Entry::id).copied()
+        self.log.newest_id()
     }
 
     /// Discard a contiguous range of delivered messages at the edge away
     /// from the reader. A send or failed draft must stay in the timeline.
     pub fn trim(&mut self, limit: usize, from_front: bool) -> std::ops::Range<usize> {
-        let excess = self.known_ids.len().saturating_sub(limit);
-        let range = if from_front {
-            let count = self
-                .entries
-                .iter()
-                .take(excess)
-                .take_while(|e| e.id().is_some())
-                .count();
-            0..count
-        } else {
-            // Keep the live tail connected until pending sends settle.
-            if self.pending_count != 0 {
-                return 0..0;
-            }
-            self.len() - excess..self.len()
-        };
-        for entry in self.entries.drain(range.clone()) {
-            self.known_ids
-                .remove(entry.id().expect("only sent messages are trimmed"));
-        }
-        range
+        self.log.trim(limit, from_front)
     }
 
     /// Up to `limit` unique non-webhook authors in this channel, newest message
@@ -446,7 +424,8 @@ impl Timeline {
     pub fn recent_speakers(&self, limit: usize) -> Vec<MentionTarget> {
         let mut seen: HashSet<&UserId> = HashSet::new();
         let mut speakers = Vec::with_capacity(limit);
-        for entry in self.entries.iter().rev() {
+        for row in self.log.iter().rev() {
+            let entry = &row.item;
             if entry.by_webhook || !seen.insert(&entry.author.id) {
                 continue;
             }
@@ -469,7 +448,7 @@ impl Timeline {
         self.roles = roles;
         let roles = &self.roles;
         let mut changed = Vec::new();
-        for (index, entry) in self.entries.iter_mut().enumerate() {
+        for (index, entry) in self.log.items_mut().enumerate() {
             let mut relabeled = false;
             if let Some(message) = entry
                 .tagged
@@ -498,18 +477,9 @@ impl Timeline {
     }
 
     pub fn prepend(&mut self, page: Vec<Message>, media: &Media) -> usize {
-        let mut fresh = Vec::with_capacity(page.len());
-        for message in page {
-            if self.known_ids.insert(message.id) {
-                fresh.push(Entry::new(message, media, &self.roles));
-            }
-        }
-        let count = fresh.len();
-        self.entries.reserve(count);
-        for entry in fresh.into_iter().rev() {
-            self.entries.push_front(entry);
-        }
-        count
+        let roles = &self.roles;
+        self.log
+            .prepend(page, |message| Entry::new(message, media, roles))
     }
 
     /// Brings the latest messages in line with `page`, the newest ones
@@ -524,96 +494,37 @@ impl Timeline {
         whole: bool,
         media: &Media,
     ) -> Option<Vec<Change>> {
-        let overlap = match page.first() {
-            _ if whole => 0,
-            Some(oldest) => self.find(&oldest.id)?,
-            None => return None,
-        };
-        let current: HashSet<&MessageId> = page.iter().map(|message| &message.id).collect();
-        let mut changes = Vec::new();
-        // Back to front, so each index still holds when the change is applied.
-        for index in (overlap..self.entries.len()).rev() {
-            if let Some(id) = self.entries[index].id()
-                && !current.contains(id)
-            {
-                self.known_ids.remove(id);
-                self.entries.remove(index);
-                changes.push(Change::Removed(index));
-            }
-        }
-        for message in page {
-            let change = match self.find(&message.id) {
-                Some(index) if self.entries[index].shows(message) => continue,
-                Some(_) => self.update(message.clone(), media),
-                None => Some(self.receive(message.clone(), media)),
-            };
-            changes.extend(change);
-        }
-        Some(changes)
+        let roles = &self.roles;
+        self.log
+            .catch_up(page, whole, Entry::shows, |message, previous| {
+                Entry::edited(message, previous, media, roles)
+            })
     }
 
     /// Starts over from `page`, oldest first, keeping only what is still
     /// being sent.
     pub fn restart(&mut self, page: Vec<Message>, media: &Media) {
-        self.entries.retain(|entry| entry.id().is_none());
-        self.pending_count = self.entries.len();
-        self.known_ids.clear();
-        self.prepend(page, media);
+        let roles = &self.roles;
+        self.log
+            .restart(page, |message| Entry::new(message, media, roles));
     }
 
     pub fn receive(&mut self, message: Message, media: &Media) -> Change {
-        if self.pending_count > 0
-            && let Some(nonce) = message.nonce.as_deref()
-            && let Some(index) = self.entries.iter().rposition(|entry| {
-                entry.author.id == message.author.id
-                    && entry.nonce().is_some_and(|own| own.as_str() == nonce)
-            })
-        {
-            return self.settle(index, message, media);
-        }
-        if self.known_ids.contains(&message.id)
-            && let Some(index) = self.find(&message.id)
-        {
-            self.replace(index, message, media);
-            return Change::Replaced(index);
-        }
-        let index = if self.pending_count == 0 {
-            self.entries.len()
-        } else {
-            self.entries
-                .iter()
-                .rposition(|entry| entry.id().is_some())
-                .map_or(0, |last_sent| last_sent + 1)
-        };
-        self.known_ids.insert(message.id);
-        let entry = Entry::new(message, media, &self.roles);
-        if index == self.entries.len() {
-            self.entries.push_back(entry);
-        } else {
-            self.entries.insert(index, entry);
-        }
-        Change::Inserted(index)
+        let roles = &self.roles;
+        self.log.receive(message, |message, previous| {
+            Entry::replacing(message, previous, media, roles)
+        })
     }
 
     pub fn update(&mut self, message: Message, media: &Media) -> Option<Change> {
-        if !self.known_ids.contains(&message.id) {
-            return None;
-        }
-        let index = self.find(&message.id)?;
-        // An edit may leave reactions out; their own events keep them.
-        let kept = message
-            .reactions
-            .is_empty()
-            .then(|| self.entries[index].reactions.clone());
-        self.replace(index, message, media);
-        if let Some(kept) = kept {
-            self.entries[index].reactions = kept;
-        }
-        Some(Change::Replaced(index))
+        let roles = &self.roles;
+        self.log.update(message, |message, previous| {
+            Entry::edited(message, previous, media, roles)
+        })
     }
 
     pub fn reactions(&self, id: &MessageId) -> Option<&Reactions> {
-        Some(&self.entries[self.find_known(id)?].reactions)
+        Some(&self.log.item(id)?.reactions)
     }
 
     /// Applies `change` to the reactions of message `id`, which returns
@@ -623,8 +534,8 @@ impl Timeline {
         id: &MessageId,
         change: impl FnOnce(&mut Reactions) -> bool,
     ) -> Option<Change> {
-        let index = self.find_known(id)?;
-        change(&mut self.entries[index].reactions).then_some(Change::Replaced(index))
+        let (index, entry) = self.log.item_mut(id)?;
+        change(&mut entry.reactions).then_some(Change::Replaced(index))
     }
 
     /// Shows `original` in the replies to it, or that it was deleted when
@@ -636,7 +547,7 @@ impl Timeline {
         media: &Media,
     ) -> Vec<usize> {
         let mut changed = Vec::new();
-        for (index, entry) in self.entries.iter_mut().enumerate() {
+        for (index, entry) in self.log.items_mut().enumerate() {
             let Some(reply) = entry.reply.as_mut().filter(|reply| reply.id == *id) else {
                 continue;
             };
@@ -653,31 +564,29 @@ impl Timeline {
     }
 
     pub fn remove(&mut self, id: &MessageId) -> Option<Change> {
-        if !self.known_ids.remove(id) {
-            return None;
-        }
-        let index = self.find(id)?;
-        self.entries.remove(index);
-        Some(Change::Removed(index))
+        self.log.remove(id)
     }
 
     pub fn push_pending(&mut self, author: Author, send: &Pending) {
-        self.pending_count += 1;
+        let id = author.id;
         let mut entry = Entry::pending(author, send, &self.roles);
         entry.reply = send
             .submission
             .reply
             .as_ref()
             .map(|reply| self.reply_to(reply));
-        self.entries.push_back(entry);
+        let error = send.error.clone().map(Into::into);
+        self.log.push_pending(id, send.nonce.clone(), error, entry);
     }
 
     /// A reply being sent quotes the message as this timeline shows it.
     fn reply_to(&self, reply: &ReplyTo) -> Reply {
         let original = self
-            .find(&reply.message)
-            .map_or(Original::Unknown, |index| {
-                Original::Shown(self.entries[index].quote(&self.roles))
+            .log
+            .index_of(&reply.message)
+            .and_then(|index| self.log.get(index))
+            .map_or(Original::Unknown, |row| {
+                Original::Shown(row.item.quote(&self.roles))
             });
         Reply {
             id: reply.message,
@@ -688,62 +597,32 @@ impl Timeline {
     }
 
     pub fn confirm(&mut self, nonce: &Nonce, message: Message, media: &Media) -> Option<Change> {
-        Some(self.settle(self.position(nonce)?, message, media))
-    }
-
-    fn settle(&mut self, index: usize, message: Message, media: &Media) -> Change {
-        self.pending_count = self.pending_count.saturating_sub(1);
-        if self.known_ids.contains(&message.id) {
-            self.entries.remove(index);
-            return Change::Removed(index);
-        }
-        self.known_ids.insert(message.id);
-        self.replace(index, message, media);
-        Change::Replaced(index)
-    }
-
-    /// An edit can leave the original out, so the quote already shown stays.
-    fn replace(&mut self, index: usize, message: Message, media: &Media) {
-        let mut entry = Entry::new(message, media, &self.roles);
-        let previous = &mut self.entries[index];
-        if let Some(reply) = &mut entry.reply
-            && matches!(reply.original, Original::Unknown)
-            && let Some(known) = previous.reply.take().filter(|known| known.id == reply.id)
-        {
-            *reply = known;
-        }
-        *previous = entry;
+        let roles = &self.roles;
+        self.log.confirm(nonce, message, |message, previous| {
+            Entry::replacing(message, previous, media, roles)
+        })
     }
 
     pub fn remove_pending(&mut self, nonce: &Nonce) -> Option<Change> {
-        let index = self.position(nonce)?;
-        self.pending_count = self.pending_count.saturating_sub(1);
-        self.entries.remove(index);
-        Some(Change::Removed(index))
+        self.log.remove_pending(nonce)
     }
 
     pub fn fail(&mut self, nonce: &Nonce, error: SharedString) -> Option<Change> {
-        let index = self.position(nonce)?;
-        self.entries[index].delivery = Delivery::Failed {
-            nonce: nonce.clone(),
-            error,
-        };
-        Some(Change::Replaced(index))
+        self.log.fail(nonce, error.into())
     }
 
     pub fn retry(&mut self, nonce: &Nonce) -> Option<Change> {
-        let index = self.position(nonce)?;
-        self.entries[index].delivery = Delivery::Sending(nonce.clone());
-        Some(Change::Replaced(index))
+        self.log.retry(nonce)
     }
 
     pub fn continues_group(&self, index: usize) -> bool {
-        let Some(previous) = index.checked_sub(1).and_then(|i| self.entries.get(i)) else {
+        let Some(previous) = index.checked_sub(1).and_then(|i| self.log.get(i)) else {
             return false;
         };
-        let Some(entry) = self.entries.get(index) else {
+        let Some(row) = self.log.get(index) else {
             return false;
         };
+        let (previous, entry) = (&previous.item, &row.item);
         !previous.is_notice()
             && !entry.is_notice()
             && entry.reply.is_none()
@@ -755,30 +634,13 @@ impl Timeline {
     /// Whether the message at `index` is the first of its day, and so gets a
     /// divider above it.
     pub fn starts_day(&self, index: usize) -> bool {
-        let Some(entry) = self.entries.get(index) else {
+        let Some(row) = self.log.get(index) else {
             return false;
         };
         index
             .checked_sub(1)
-            .and_then(|i| self.entries.get(i))
-            .is_none_or(|previous| previous.day != entry.day)
-    }
-
-    /// [`Self::find`], skipping the walk for ids this timeline never held.
-    fn find_known(&self, id: &MessageId) -> Option<usize> {
-        self.known_ids.contains(id).then(|| self.find(id)).flatten()
-    }
-
-    fn find(&self, id: &MessageId) -> Option<usize> {
-        self.entries
-            .iter()
-            .rposition(|entry| entry.id() == Some(id))
-    }
-
-    fn position(&self, nonce: &Nonce) -> Option<usize> {
-        self.entries
-            .iter()
-            .rposition(|entry| entry.nonce() == Some(nonce))
+            .and_then(|i| self.log.get(i))
+            .is_none_or(|previous| previous.item.day != row.item.day)
     }
 }
 
@@ -975,12 +837,14 @@ mod tests {
     }
 
     fn texts(timeline: &Timeline) -> Vec<String> {
-        (0..timeline.entries.len())
-            .map(|index| match &timeline.get(index).expect("entry").body {
-                Some(Body::Text(document)) => paragraph(document).text.to_string(),
-                Some(Body::Notice(text)) => text.to_string(),
-                None => String::new(),
-            })
+        (0..timeline.len())
+            .map(
+                |index| match &timeline.get(index).expect("entry").item.body {
+                    Some(Body::Text(document)) => paragraph(document).text.to_string(),
+                    Some(Body::Notice(text)) => text.to_string(),
+                    None => String::new(),
+                },
+            )
             .collect()
     }
 
@@ -999,7 +863,7 @@ mod tests {
     }
 
     fn quote(timeline: &Timeline, index: usize) -> Option<String> {
-        let reply = timeline.get(index)?.reply.as_ref()?;
+        let reply = timeline.get(index)?.item.reply.as_ref()?;
         Some(match &reply.original {
             Original::Shown(quote) => format!(
                 "{}{}: {}",
@@ -1035,7 +899,7 @@ mod tests {
             quote(&timeline, 1).as_deref(),
             Some("@user2: see https://a.test")
         );
-        let shown = timeline.get(1).unwrap().reply.as_ref().unwrap();
+        let shown = timeline.get(1).unwrap().item.reply.as_ref().unwrap();
         let Original::Shown(Quote {
             text: Some(text), ..
         }) = &shown.original
@@ -1153,7 +1017,8 @@ mod tests {
         assert!(timeline.trim(4, false).is_empty());
         assert_eq!(timeline.trim(4, true), 0..2);
         assert!(timeline.remove_pending(&nonce).is_some());
-        assert_eq!(timeline.known_ids.len(), 4);
+        assert_eq!(timeline.len(), 4);
+        assert!(timeline.trim(4, true).is_empty());
     }
 
     fn with_attachments(content: &str, attachments: serde_json::Value) -> Entry {
@@ -1245,7 +1110,10 @@ mod tests {
             message("10", "2", "2026-01-01T10:00:00Z", "edited"),
             &media(),
         );
-        assert_eq!(timeline.get(0).expect("entry").reactions.chips().len(), 1);
+        assert_eq!(
+            timeline.get(0).expect("entry").item.reactions.chips().len(),
+            1
+        );
     }
 
     #[test]
@@ -1564,7 +1432,7 @@ mod tests {
         timeline.fail(&nonce, "offline".into());
         assert!(matches!(
             &timeline.get(0).unwrap().delivery,
-            Delivery::Failed { error, .. } if error == "offline"
+            Delivery::Failed { error, .. } if &**error == "offline"
         ));
 
         timeline.retry(&nonce);
@@ -1597,12 +1465,12 @@ mod tests {
         timeline.push_pending(me(), &send);
 
         let row = timeline.get(0).unwrap();
-        assert!(row.body.is_none());
+        assert!(row.item.body.is_none());
         assert!(
-            matches!(&row.attachments[..], [Attachment::File { name, .. }] if name == "cat.png")
+            matches!(&row.item.attachments[..], [Attachment::File { name, .. }] if name == "cat.png")
         );
         assert!(matches!(&row.delivery, Delivery::Failed { nonce, .. } if nonce == &send.nonce));
-        assert_eq!(row.sent_at, send.submitted_at);
+        assert_eq!(row.item.sent_at, send.submitted_at);
     }
 
     #[test]
@@ -1718,7 +1586,7 @@ mod tests {
         timeline.prepend(vec![tagged, everyone, plain], &media());
 
         let mentioned: Vec<bool> = (0..3)
-            .map(|index| timeline.get(index).unwrap().mentions(&me().id))
+            .map(|index| timeline.get(index).unwrap().item.mentions(&me().id))
             .collect();
         assert_eq!(mentioned, [true, true, false]);
         assert_eq!(texts(&timeline)[0], "\u{2005}\u{2060}@me\u{2005} hi");
@@ -1745,7 +1613,7 @@ mod tests {
             ))),
             [1]
         );
-        let Some(Body::Text(document)) = &timeline.get(1).expect("entry").body else {
+        let Some(Body::Text(document)) = &timeline.get(1).expect("entry").item.body else {
             panic!("text body");
         };
         let rich = paragraph(document);

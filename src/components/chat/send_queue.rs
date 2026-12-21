@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui_kit::{Context, EventEmitter, SharedString, Task};
@@ -9,6 +8,7 @@ use super::composer::Submit;
 use crate::runtime::RUNTIME;
 use fluxer_client::{MessageEvent, Session};
 use fluxer_model::{ChannelId, Message, UserId};
+use lemon_state::Nonce;
 
 /// one queue per channel with pending sends, owned by the current session
 pub struct SendQueue {
@@ -45,9 +45,6 @@ pub(super) struct Pending {
     pub error: Option<SharedString>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Nonce(Arc<str>);
-
 pub struct SendFinished {
     pub channel: ChannelId,
     pub(super) nonce: Nonce,
@@ -63,17 +60,11 @@ impl Pending {
         let submitted_at = Timestamp::now();
         let micros = submitted_at.as_microsecond();
         Self {
-            nonce: Nonce(format!("{micros}{count}").into()),
+            nonce: Nonce::new(format!("{micros}{count}")),
             submission,
             submitted_at,
             error: None,
         }
-    }
-}
-
-impl Nonce {
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 
