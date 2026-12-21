@@ -5,8 +5,8 @@ use std::sync::OnceLock;
 use gstreamer as gst;
 use gstreamer_video as gst_video;
 
-use super::frame::{Colorimetry, DmaBufFrame};
-use super::video::DecodedVideoFrame;
+use super::{Colorimetry, DmaBufFrame};
+use crate::codec::DecodedVideoFrame;
 
 /// Owned NV12 frame in system memory (tightly or strided).
 pub struct CpuNv12 {

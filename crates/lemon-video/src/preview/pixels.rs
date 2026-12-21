@@ -10,9 +10,9 @@ use gstreamer_app as gst_app;
 use gstreamer_video::{self as gst_video, VideoFrameExt as _};
 use image::{RgbImage, RgbaImage};
 
-use super::frame::Colorimetry;
-use super::screen_capture::{CapturedFrame, FrameData, PreviewFrame};
-use super::video::same_va_display;
+use crate::capture::{CapturedFrame, FrameData, PreviewFrame};
+use crate::codec::same_va_display;
+use crate::frame::Colorimetry;
 
 /// Reusable preview pixel converter. Keeps a single hardware `vapostproc`
 /// pipeline alive across frames so `SelfView` avoids rebuilding it at 30 fps.
@@ -239,7 +239,7 @@ struct Nv12View<'a> {
 }
 
 /// Read back a VA frame only when the hardware encoder has failed.
-pub(super) fn packed_nv12(frame: &CapturedFrame) -> Option<Vec<u8>> {
+pub(crate) fn packed_nv12(frame: &CapturedFrame) -> Option<Vec<u8>> {
     with_cpu_nv12(frame, |view| {
         let mut bytes = Vec::new();
         for (plane, stride, width, rows) in [

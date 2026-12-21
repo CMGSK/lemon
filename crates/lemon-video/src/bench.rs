@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use crate::Colorimetry;
 use crate::Resolution;
-use crate::nv12_frame::nv12_to_bgra;
-use crate::screen_capture::{CpuConverter, PixelFormat, RgbImage};
+use crate::capture::{CpuConverter, PixelFormat, RgbImage};
+use crate::frame::nv12::nv12_to_bgra;
 
 #[test]
 #[ignore]

@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::screen_capture::{CapturedFrame, FrameData};
-use crate::share_settings::Encoder;
+use crate::capture::{CapturedFrame, FrameData};
+use crate::settings::Encoder;
 use anyhow::{Context, Result, anyhow};
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -458,7 +458,7 @@ impl VideoEncoder {
         match &frame.data {
             FrameData::Gpu { sample, va_context } => {
                 if !self.backend.is_vaapi() {
-                    let bytes = crate::frame_pixels::packed_nv12(frame)
+                    let bytes = crate::preview::pixels::packed_nv12(frame)
                         .context("could not map VA frame for software encoding")?;
                     self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
                     self.ensure_caps(&self.cpu_caps);

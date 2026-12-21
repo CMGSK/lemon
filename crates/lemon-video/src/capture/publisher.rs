@@ -9,7 +9,7 @@ use super::CaptureEvent;
 use super::cpu::CapturedFrame;
 use super::preview_frames::PreviewTap;
 use crate::frame::VideoResolution;
-use crate::share_settings::{Resolution, ShareSettings};
+use crate::settings::{Resolution, ShareSettings};
 
 /// A pure-Rust latest-frame video source.
 #[derive(Clone, Debug)]

@@ -10,7 +10,7 @@ The following checks need the local LiveKit server, OpenSSL, VA-API and EGL. The
 
 ```sh
 nix develop -c cargo test --locked -p lemon-voice --lib -- --ignored --skip live_tests::bench --test-threads=1 live_tests:: authenticated_turn_over_tls
-nix develop -c cargo test --locked -p lemon-video --lib -- --ignored --test-threads=1 screen_capture::gpu::
+nix develop -c cargo test --locked -p lemon-video --lib -- --ignored --test-threads=1 capture::gpu::
 ```
 
 The restart test uses a temporary runtime directory and a private PipeWire server. It verifies input and output availability through an outage without connecting to the desktop's audio devices.
@@ -39,7 +39,7 @@ The public entry point is `crates/lemon-voice/src/connection.rs`. Keep UI reques
 | Network input | `rtc/ice.rs`, `rtc/peer.rs` | The transport owns sockets, discovery and the disconnect deadline. Feed each input to str0m and drain its outputs before the next input. |
 | Rate control | `rate_controller.rs` | Combine the configured ceiling with the uplink estimate and audio reserve. Use the applied rate when reopening an encoder. |
 | Screen publishing | `share.rs`, `share/` | The publisher owns track changes. Retune bitrate in place. Stop and join the previous video worker before replacing its track. Desktop audio has a separate lifetime. |
-| Codec and memory layout | `crates/lemon-video/src/video/` | Use the same backend selection for VA capture planning and encoder startup. Validate the entire plane span before handing a DMA-BUF descriptor to the renderer. |
+| Codec and memory layout | `crates/lemon-video/src/codec/` | Use the same backend selection for VA capture planning and encoder startup. Validate the entire plane span before handing a DMA-BUF descriptor to the renderer. |
 | Watching | `screenshare.rs`, `screenshare/subscription.rs`, `forward/` | Keep viewing intent across peer changes. Wait for a confirmed video MID before starting a decoder. Each forwarder owns its recovery state, frame gate and stats. Reject late frames after the gate closes. |
 
 ### Trace a failed reconnect

@@ -1,6 +1,10 @@
 //! What a captured or decoded frame is: its size, colors and GPU planes.
 
+pub(crate) mod nv12;
+
 use std::os::fd::RawFd;
+
+pub use nv12::Nv12Frame;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VideoResolution {

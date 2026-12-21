@@ -53,8 +53,8 @@ mod tests {
         use std::time::Duration;
 
         use super::{VideoDecoder, VideoEncoder, backend::nv_encoder_factory};
-        use crate::nv12_frame::Nv12Frame;
-        use crate::share_settings::Encoder;
+        use crate::frame::Nv12Frame;
+        use crate::settings::Encoder;
 
         gstreamer::init().unwrap();
         assert!(
@@ -165,7 +165,7 @@ mod tests {
     #[ignore = "prints local GStreamer/GPU/DMA-BUF/decoder-teardown diagnostics"]
     fn nvidia_diagnostics() {
         use super::*;
-        use crate::share_settings::Encoder;
+        use crate::settings::Encoder;
         use gstreamer as gst;
         use std::sync::mpsc;
         use std::time::Duration;
@@ -206,10 +206,7 @@ mod tests {
         );
 
         #[cfg(target_os = "linux")]
-        eprint!(
-            "GPU capture probe:\n{}",
-            crate::screen_capture::gpu_debug_probe()
-        );
+        eprint!("GPU capture probe:\n{}", crate::capture::gpu_debug_probe());
 
         // Exercise rapid open -> decode -> drop cycles on H.264 to check for
         // teardown crashes in NVDEC/VA-API `set_state(Null)`.
@@ -240,7 +237,7 @@ mod tests {
             let first = rx
                 .recv_timeout(Duration::from_secs(2))
                 .expect("decoded at least one frame");
-            let _ = crate::nv12_frame::Nv12Frame::from_decoded(first);
+            let _ = crate::frame::Nv12Frame::from_decoded(first);
             drop(dec);
         }
         eprintln!("3x H.264 decoder open/decode/drop cycles succeeded");
@@ -253,7 +250,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use super::{VideoDecoder, VideoEncoder};
-        use crate::share_settings::Encoder;
+        use crate::settings::Encoder;
 
         gstreamer::init().unwrap();
         let (width, height, fps) = (1280u32, 720u32, 60u32);

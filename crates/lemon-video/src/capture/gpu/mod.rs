@@ -14,7 +14,7 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 
 use super::cpu::{CapturedFrame, FrameData, PixelFormat};
-use crate::share_settings::Resolution;
+use crate::settings::Resolution;
 
 /// A captured frame in one plane of a DMA-BUF, valid while the capturer
 /// holds the buffer.

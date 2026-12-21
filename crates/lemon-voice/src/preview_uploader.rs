@@ -12,7 +12,7 @@ use super::preview_schedule::PreviewSchedule;
 use fluxer_client::Session;
 use fluxer_model::{ChannelId, StreamKey};
 use lemon_video::PreviewFrames;
-use lemon_video::preview_image;
+use lemon_video::preview_jpeg;
 
 const REFRESH: Duration = Duration::from_secs(60);
 const JITTER: Duration = Duration::from_secs(10);
@@ -87,8 +87,7 @@ async fn prepare(frames: &PreviewFrames) -> Option<Vec<u8>> {
         eprintln!("voice: no frame for the stream preview");
         return None;
     };
-    let Ok(Some(jpeg)) = tokio::task::spawn_blocking(move || preview_image::encode(&frame)).await
-    else {
+    let Ok(Some(jpeg)) = tokio::task::spawn_blocking(move || preview_jpeg(&frame)).await else {
         eprintln!("voice: couldn't encode the stream preview");
         return None;
     };

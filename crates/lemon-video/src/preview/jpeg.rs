@@ -3,8 +3,8 @@
 use image::codecs::jpeg::JpegEncoder;
 use image::{ExtendedColorType, RgbImage};
 
-use super::frame_pixels::PreviewConverter;
-use super::screen_capture::PreviewFrame;
+use super::pixels::PreviewConverter;
+use crate::capture::PreviewFrame;
 
 const MAX_BYTES: usize = 1_000_000;
 const MAX_SIDE: u32 = 640;
@@ -17,7 +17,7 @@ const ATTEMPTS: usize = 6;
 
 /// `frame` as a JPEG of at most 1 MB with no side over 640 pixels, trading
 /// quality before size. `None` when no attempt fits.
-pub fn encode(frame: &PreviewFrame) -> Option<Vec<u8>> {
+pub fn preview_jpeg(frame: &PreviewFrame) -> Option<Vec<u8>> {
     encode_within(frame, MAX_BYTES)
 }
 
@@ -69,8 +69,8 @@ mod tests {
     use image::GenericImageView as _;
 
     use super::*;
-    use crate::frame_pixels::tests::frame;
-    use crate::screen_capture::{CapturedFrame, FrameData};
+    use crate::capture::{CapturedFrame, FrameData};
+    use crate::preview::pixels::tests::frame;
 
     fn noise(width: u32, height: u32) -> PreviewFrame {
         let mut rng = fastrand::Rng::with_seed(7);
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn encodes_a_jpeg_of_the_frame() {
-        let jpeg = encode(&frame(320, 200, [220, 30, 30])).expect("jpeg");
+        let jpeg = preview_jpeg(&frame(320, 200, [220, 30, 30])).expect("jpeg");
         assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF]);
         let image = image::load_from_memory(&jpeg).expect("decodes");
         assert_eq!(image.dimensions(), (320, 200));

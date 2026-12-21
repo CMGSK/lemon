@@ -1,7 +1,7 @@
 //! Choose the encoder once for both capture planning and pipeline creation.
 use std::sync::OnceLock;
 
-use crate::share_settings::Encoder;
+use crate::settings::Encoder;
 use gstreamer as gst;
 use str0m::format::Codec;
 
