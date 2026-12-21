@@ -53,13 +53,14 @@ pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> D
         Presence::Busy => t.danger,
         Presence::Offline => t.offline(),
     };
+    let size = size.round();
     div()
         .absolute()
         .bottom_0()
         .right_0()
         .size(size)
+        .p((size * 0.2).round())
         .rounded_full()
-        .border(size * 0.2)
-        .border_color(Hsla { a: 1., ..ring })
-        .bg(color)
+        .bg(Hsla { a: 1., ..ring })
+        .child(div().size_full().rounded_full().bg(color))
 }
