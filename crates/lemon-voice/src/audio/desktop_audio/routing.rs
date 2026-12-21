@@ -1,6 +1,3 @@
-//! Picks the PipeWire links that carry other apps' audio into the share, never
-//! lemon's own, so viewers don't hear the call echoed back.
-
 use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
@@ -50,16 +47,11 @@ struct PortEntry {
 #[derive(Default)]
 pub struct Graph {
     nodes: HashMap<u32, NodeInfo>,
-    /// Ports indexed by owning `node_id` so `stereo_ports` is O(ports_of_node)
-    /// (~2 entries) instead of scanning every port in the PipeWire graph.
     ports_by_node: HashMap<u32, Vec<PortEntry>>,
-    /// Reverse index (`port_id -> node_id`) for O(1) port removal.
     port_to_node: HashMap<u32, u32>,
 }
 
 impl Graph {
-    /// Stores only the 3 fields needed for routing instead of cloning a whole
-    /// PipeWire property dictionary.
     pub fn add_node_fields(
         &mut self,
         id: u32,
@@ -77,7 +69,6 @@ impl Graph {
         );
     }
 
-    /// Monitor ports copy a sink's output, so they never feed the share.
     pub fn add_port_fields(
         &mut self,
         id: u32,
@@ -112,8 +103,6 @@ impl Graph {
         if let Some(existing) = list.iter_mut().find(|p| p.id == id) {
             *existing = entry;
         } else {
-            // Keep per-node port list sorted by port id so `stereo_ports`
-            // never allocates or sorts.
             let pos = list
                 .binary_search_by_key(&id, |p| p.id)
                 .unwrap_or_else(|pos| pos);
@@ -160,8 +149,6 @@ impl Graph {
         }
     }
 
-    /// Links every playback stream not owned by `own_pid` into the left and
-    /// right inputs of the node named `capture`.
     pub fn links(&self, capture: &str, own_pid: u32) -> HashSet<Link> {
         let Some((&capture_id, _)) = self
             .nodes
@@ -188,8 +175,6 @@ impl Graph {
             .collect()
     }
 
-    /// The left and right ports of a node: by channel name, else the two
-    /// lowest ids, else one mono port for both. Zero allocations.
     fn stereo_ports(&self, node: u32, output: bool) -> Option<(u32, u32)> {
         let ports = self.ports_by_node.get(&node)?;
         let mut fl = None;
@@ -246,7 +231,6 @@ mod tests {
         );
     }
 
-    /// The capture is node 1 with inputs 10 (FL) and 11 (FR).
     fn graph() -> Graph {
         let mut graph = Graph::default();
         graph.add_node(

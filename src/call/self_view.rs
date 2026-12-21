@@ -1,5 +1,3 @@
-//! Our share as it goes out, moving on our own tile while the tile is drawn.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,14 +7,12 @@ use tokio::sync::Notify;
 use lemon_video::PreviewConverter;
 use lemon_video::{PreviewFrame, PreviewFrames};
 
-/// A tile is small, so this is plenty sharp.
 const MAX_SIDE: u32 = 960;
 const FRAME_INTERVAL: Duration = Duration::from_millis(1000 / 30);
 
 #[derive(Default)]
 pub struct SelfView {
     image: Option<Arc<RenderImage>>,
-    /// Holds a permit once the latest frame was drawn and another is wanted.
     wanted: Arc<Notify>,
     _frames: Option<Task<()>>,
 }
@@ -32,13 +28,10 @@ impl SelfView {
         Self::default()
     }
 
-    /// The latest frame, kept while no more are wanted.
     pub fn image(&self) -> Option<Arc<RenderImage>> {
         self.image.clone()
     }
 
-    /// Asks for the frame after the one shown. Called as the tile draws, so
-    /// frames stop while it isn't drawn, or is drawn as paused.
     pub fn want_next(&self) {
         self.wanted.notify_one();
     }

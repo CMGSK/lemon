@@ -6,20 +6,15 @@ use swash::shape::ShapeContext;
 
 use super::pixels;
 
-/// Where an emoji's bitmap sits, in ems of the size it's drawn at, so it
-/// lines up like a fallback-font glyph does in the browser.
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {
     pub advance: f32,
-    /// Bitmap offset from the pen position.
     pub left: f32,
-    /// Bitmap top above the baseline.
     pub top: f32,
     pub width: f32,
     pub height: f32,
 }
 
-/// One emoji from the font's largest color bitmap strike.
 pub struct Glyph {
     pub metrics: Metrics,
     pixels: RgbaImage,
@@ -50,8 +45,6 @@ impl Glyph {
         Some(Self { metrics, pixels })
     }
 
-    /// Straight-alpha BGRA pixels, the layout `RenderImage` expects. Resizes
-    /// with premultiplied alpha so the transparent edge doesn't darken it.
     pub fn rasterize(&self, width: u32, height: u32) -> RgbaImage {
         let width = width.max(1);
         let height = height.max(1);
@@ -87,9 +80,6 @@ impl Glyph {
     }
 }
 
-/// Flags, skin tones, keycaps, and ZWJ sequences shape to one ligature
-/// glyph; a sequence the font lacks shapes to several. The font maps no
-/// variation selector, which would split a keycap, so drop it as browsers do.
 fn single_glyph(font: FontRef, shaper: &mut ShapeContext, emoji: &str) -> Option<u16> {
     let mut shaper = shaper.builder(font).build();
     shaper.add_str(&emoji.replace('\u{FE0F}', ""));

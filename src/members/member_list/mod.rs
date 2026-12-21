@@ -23,13 +23,9 @@ use lemon_state::Presence;
 use lemon_theme::controls::button;
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// Every row in the uniform list, section labels included.
 const ROW_HEIGHT: f32 = 44.;
 const AVATAR: f32 = 32.;
-/// The hover card inside a row, which leaves a hairline of air between rows.
 const CARD_HEIGHT: f32 = 40.;
-/// Channels whose last list is kept, so going back shows it at once while
-/// the server resyncs it.
 const REMEMBERED: usize = 8;
 
 pub struct MemberListView {
@@ -108,8 +104,6 @@ impl MemberListView {
         self.request_ranges(true, cx);
     }
 
-    /// Marks the gateway subscription paused while keeping the current rows
-    /// mounted (e.g. while the drawer slides shut), so reopening re-subscribes.
     pub fn pause(&mut self) {
         self.subscribed = false;
         if let Some(channel) = &mut self.channel {
@@ -117,8 +111,6 @@ impl MemberListView {
         }
     }
 
-    /// Keeps the list for when its channel is shown again. Only the shown
-    /// channel gets live updates, so it is resynced then.
     pub fn hide(&mut self) {
         self.subscribed = false;
         let Some(mut channel) = self.channel.take() else {
@@ -126,13 +118,11 @@ impl MemberListView {
         };
         channel.sync_timeout = None;
         channel.timed_out = false;
-        // One never synced would only bring the spinner back.
         if channel.list.member_count.is_some() {
             self.remembered.keep(channel.id, channel);
         }
     }
 
-    /// Known only for the members around those on screen.
     pub fn presence(&self, user: &UserId) -> Option<Presence> {
         let channel = self.channel.as_ref()?;
         channel.list.rows.values().find_map(|row| match row {
@@ -168,8 +158,6 @@ impl MemberListView {
         if !channel.list.is_complete() {
             channel.sync_timeout = Some(cx.spawn(async |view, cx| {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
-                // A range change can receive only the newly added rows. Resending
-                // the same range asks for a full sync if some slots are still missing.
                 view.update(cx, |this, cx| {
                     if let Some(channel) = &this.channel {
                         cx.emit(MemberRangesChanged(channel.id, channel.list.ranges.clone()));
@@ -253,7 +241,6 @@ impl MemberListView {
                         .and_then(|id| self.roles.read(cx).roles().get(id))
                         .map_or("Role", |role| role.name.as_str()),
                 };
-                // Sits at the foot of its row, against the members it heads.
                 h_flex()
                     .h(px(ROW_HEIGHT))
                     .w_full()
@@ -298,7 +285,6 @@ impl MemberListView {
             .gap(px(10.))
             .rounded(t.radius(Radius::Control))
             .cursor_pointer()
-            // Offline members recede, and come back while pointed at.
             .when(offline, |row| row.opacity(0.5))
             .hover(move |row| row.bg(hover).opacity(1.))
             .child(PresenceAvatar::new(
@@ -403,7 +389,6 @@ impl UniformListDecoration for Viewport {
                 .unwrap_or(true);
             if !unchanged {
                 let (view, id) = (self.view.clone(), self.channel);
-                // Prepaint can read the view; publish the subscription after the frame.
                 window.defer(cx, move |_, cx| {
                     view.update(cx, |this, cx| {
                         if let Some(channel) = &mut this.channel

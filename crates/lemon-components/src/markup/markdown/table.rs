@@ -1,14 +1,10 @@
-//! Pipe tables: a header row, an alignment row, then at least one body row.
-
 use super::lines::{Joined, Line};
 use super::{Align, Inline, Table, inline};
 
-/// Whether a table starts at `lines[index]`.
 pub fn starts(lines: &[Line], index: usize) -> bool {
     header(lines, index).is_some()
 }
 
-/// The table starting at `lines[index]`, and the line after it.
 pub fn parse(lines: &[Line], index: usize) -> Option<(Table, usize)> {
     let (header, align) = header(lines, index)?;
     let columns = header.len();
@@ -85,7 +81,6 @@ fn body_line(text: &str) -> bool {
     text.contains('|') && !breaks_table(text)
 }
 
-/// A line that starts some other block.
 fn breaks_table(text: &str) -> bool {
     let bytes = text.as_bytes();
     match bytes.first() {
@@ -99,7 +94,6 @@ fn trim(line: Line) -> Line {
     line.trim_start().trim_end()
 }
 
-/// The cells of a row, without its outer pipes. A `\|` stays in its cell.
 fn split(line: Line) -> Vec<Line> {
     let mut row = line;
     if row.text.starts_with('|') {

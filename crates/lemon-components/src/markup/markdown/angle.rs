@@ -1,5 +1,3 @@
-//! What a `<…>` tag is: a custom emoji, a timestamp, a mention or a link.
-
 use std::ops::Range;
 
 use super::TimestampStyle;
@@ -7,15 +5,12 @@ use crate::markup::link;
 
 #[derive(Debug, PartialEq)]
 pub enum Tag {
-    /// `<:name:id>` or `<a:name:id>`.
     Emoji(u64, bool),
     Timestamp(i64, TimestampStyle),
     Mention,
-    /// The URL's range inside the tag.
     Link(Range<usize>),
 }
 
-/// Reads `tag`, which runs from a `<` through the first `>` after it.
 pub fn read(tag: &str) -> Option<Tag> {
     let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
     if let Some((id, animated)) = emoji(inner) {

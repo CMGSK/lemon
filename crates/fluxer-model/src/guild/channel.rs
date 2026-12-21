@@ -1,5 +1,3 @@
-//! The channels of a guild or a DM, and how a guild groups them.
-
 use std::collections::HashMap;
 
 use serde::Deserialize;
@@ -41,14 +39,12 @@ pub struct Channel {
     pub id: ChannelId,
     #[serde(rename = "type")]
     pub kind: ChannelKind,
-    /// Only gateway events say it, and only for a guild's channel.
     #[serde(default)]
     pub guild_id: Option<GuildId>,
     pub name: Option<String>,
     pub parent_id: Option<ChannelId>,
     #[serde(default)]
     pub position: i32,
-    /// The mic bitrate of a voice channel, unset on older ones.
     #[serde(default)]
     pub bitrate: Option<i64>,
     #[serde(default, deserialize_with = "crate::lenient::list")]
@@ -72,18 +68,14 @@ pub struct ChannelTree {
     pub categories: Vec<Category>,
 }
 
-/// What a gateway event did to a guild's channels.
 #[derive(Debug, Clone)]
 pub enum ChannelChange {
-    /// These are new, or replace what was known of them.
     Upserted(Vec<Channel>),
-    /// Deleted, or hidden from us.
     Removed(ChannelId),
 }
 
 #[derive(Debug, Clone)]
 pub struct Category {
-    /// The category itself, which is a channel too.
     pub channel: Channel,
     pub channels: Vec<Channel>,
 }
@@ -126,8 +118,6 @@ impl ChannelTree {
         }
     }
 
-    /// Applies `change` and sorts every channel into its place again. The
-    /// channels of a removed category stay, outside any.
     pub fn apply(&mut self, change: &ChannelChange) {
         let mut channels = std::mem::take(self).into_channels();
         match change {

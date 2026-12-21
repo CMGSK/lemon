@@ -1,6 +1,3 @@
-//! The way the app showed a share before the stream surface: each frame is
-//! converted to BGRA on the CPU and handed to GPUI as a new image.
-
 use std::sync::Arc;
 
 use gpui_kit::RenderImage;

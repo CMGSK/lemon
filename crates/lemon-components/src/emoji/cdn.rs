@@ -1,6 +1,3 @@
-//! Message emoji, which Fluxer draws as SVG images from its static CDN
-//! rather than with the system font.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -14,16 +11,13 @@ use super::pixels;
 use super::schedule_refresh;
 use super::segment::codepoints;
 
-/// `TWEMOJI_VERSION` in Fluxer's `EmojiUtils.ts`.
 const VERSION: u32 = 2;
 
-/// Maximum distinct CDN emoji kept in memory (and GPU atlas tiles).
 const MAX_ENTRIES: usize = 512;
 
 pub enum Svg {
     Loading,
     Ready(Arc<RenderImage>),
-    /// No CDN, or it has no image for this emoji.
     Missing,
 }
 
@@ -32,7 +26,6 @@ struct Cdn {
     base: Option<Arc<str>>,
     epoch: u64,
     trees: HashMap<String, Fetch>,
-    /// Per-emoji rasterized sizes; an emoji typically appears at 1–2 pixel sizes.
     images: HashMap<String, Vec<(u32, Raster)>>,
     order: VecDeque<String>,
 }
@@ -49,7 +42,6 @@ enum Raster {
 
 impl Global for Cdn {}
 
-/// The instance's static CDN, from `.well-known/fluxer`.
 pub fn set_cdn(base: Option<&str>, cx: &mut App) {
     let base = base.map(|base| Arc::from(base.trim_end_matches('/')));
     let next_epoch = if let Some(cdn) = cx.try_global::<Cdn>() {
@@ -84,8 +76,6 @@ pub fn set_cdn(base: Option<&str>, cx: &mut App) {
     schedule_refresh(cx);
 }
 
-/// The emoji drawn in a `side` by `side` device-pixel square; fetches and
-/// rasterizes off the main thread, coalescing redraws once ready.
 pub fn image(emoji: &str, side: u32, cx: &mut App) -> Svg {
     let side = side.max(1);
     let Some(cdn) = cx.try_global::<Cdn>() else {

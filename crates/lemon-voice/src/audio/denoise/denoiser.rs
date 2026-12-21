@@ -1,15 +1,8 @@
-//! Runs the microphone through DPDFNet, 10 ms at a time, directly on
-//! normalized `[-1.0, 1.0]` `f32` samples.
-
 use super::model::Dpdfnet;
 use super::stft::Stft;
 use super::vocal_guard::VocalGuard;
 
-/// Digital silence threshold (mean square energy below `-100 dBFS`, e.g.
-/// hardware-muted mic).
 const SILENCE_ENERGY: f32 = 1e-10;
-/// Number of consecutive silent 10 ms hops (120 ms) to flush through the STFT
-/// and recurrent state before bypassing ONNX inference completely.
 const SILENCE_TAIL_HOPS: u32 = 12;
 
 pub struct Denoiser {
@@ -17,7 +10,6 @@ pub struct Denoiser {
     stft: Stft,
     vocal_guard: VocalGuard,
     silent_hops: u32,
-    /// Set once something stops it, so it says why only once.
     stopped: bool,
 }
 
@@ -34,12 +26,6 @@ impl Denoiser {
         }
     }
 
-    /// Processes one 10 ms hop of normalized `[-1.0, 1.0]` audio in place.
-    /// Returns `true` if DPDFNet processed the hop, or `false` if it passed
-    /// through untouched (another sample rate/block size, or after a failure).
-    /// When `preserve_vocals` is `true` (`Natural` mode), `VocalGuard` blends
-    /// phase-aligned dry signal back in when loud sustained vocal bursts are
-    /// aggressively muted by the model.
     pub fn process(
         &mut self,
         samples: &mut [f32],
@@ -117,15 +103,12 @@ mod tests {
             rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
             ((rng >> 8) as f32 / (1u32 << 24) as f32) * 2.0 - 1.0
         };
-        // Simple 1-pole low-pass so synthetic noise sits in the vocal band
-        // (like breathy vocal bursts / room hum rather than pure 24 kHz hiss).
         let mut lp = 0.0f32;
         let mut vocal_noise = || {
             lp += (next_noise() - lp) * 0.22;
             lp
         };
 
-        // 1. 400 ms of quiet room noise (-42 dBFS) -> must stay suppressed.
         let mut room_in = 0.0f64;
         let mut room_out = 0.0f64;
         for frame in 0..40 {
@@ -140,8 +123,6 @@ mod tests {
         }
         let room_db = 10.0 * (room_out / room_in.max(1e-12)).log10();
 
-        // 2. 500 ms breathy vocal burst (5 Hz modulation, ~-16 dBFS).
-        // Without VocalGuard, DPDFNet crushed this by -82 dB.
         let mut burst_in = 0.0f64;
         let mut burst_out = 0.0f64;
         for frame in 0..50 {

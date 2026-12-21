@@ -1,6 +1,3 @@
-//! The bar over a hovered message's top right corner: the latest emoji to
-//! react with in one click, the picker for any other, and deleting.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -19,17 +16,12 @@ use lemon_components::emoji::EmojiGlyph;
 use lemon_theme::surface::{Tip as _, icon_button_sized, plain_button_sized, press_guard, raised};
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// Emoji the bar offers before the picker.
 const QUICK: usize = 3;
 const BUTTON: Pixels = px(30.);
 const GLYPH: Pixels = px(20.);
 const PAD: f32 = 3.;
-/// How far the bar rises over the row above.
 const RISE: Pixels = px(16.);
 
-/// Splits a row's hover handler in two, one for the row and one for its bar,
-/// that report hovered while the pointer is over either. The bar rises out
-/// of the row's bounds, so pointing at it leaves the row's own hitbox.
 pub fn share_hover(
     key: ElementId,
     on_hover: HoverHandler,
@@ -72,7 +64,6 @@ impl HoverToolbar {
         self
     }
 
-    /// Offers deleting it, as the menu does: Shift skips the confirmation.
     pub fn on_delete(mut self, on_delete: Option<DeleteHandler>) -> Self {
         self.on_delete = on_delete;
         self
@@ -93,7 +84,6 @@ impl RenderOnce for HoverToolbar {
             .right(px(16.))
             .p(px(PAD))
             .rounded(t.radius_around(Radius::Control, PAD))
-            // Keeps the row above from taking the hover under the bar.
             .occlude();
         if let Some(on_hover) = self.on_hover {
             bar = bar.on_hover(on_hover);

@@ -1,6 +1,3 @@
-//! IBM Plex, bundled so text looks the same on every system. Fluxer draws
-//! its UI in Plex too, renamed "Fluxer Sans", "Fluxer Sans SC" and so on.
-
 use std::borrow::Cow;
 use std::sync::{LazyLock, OnceLock};
 
@@ -9,27 +6,15 @@ use gpui_kit::component::Theme;
 use crate::tokens::{Palette, Tokens};
 use gpui_kit::{App, FontFallbacks, SharedString};
 
-/// The system colour emoji font, which emoji glyphs are drawn from.
 pub const EMOJI: &str = "Noto Color Emoji";
 const SANS: &str = "IBM Plex Sans";
 const MONO: &str = "IBM Plex Mono";
-/// The system's monospace family, for code, once it has been looked up.
 static CODE: OnceLock<SharedString> = OnceLock::new();
-/// Lemon mode's font, in place of Plex Sans: Homemade Apple, a loopy
-/// cursive scrawl. It has one weight and covers Latin-1, accents included.
 const SCRAWL: &str = "Homemade Apple";
 
-/// Explicit fallbacks ahead of the OS font stack.
-///
-/// Emoji come first. GPUI paints a glyph in colour only when it comes from
-/// the color emoji font; without it in the chain, the system fallback picks
-/// a font like DejaVu Sans and draws 😳 as a flat outline in the text colour.
-/// That is what plain text, such as the composer's placeholder, showed.
-/// CJK and other scripts fall through to the OS font stack.
+// Emoji first, or GPUI draws them as outlines.
 const FALLBACKS: [&str; 1] = [EMOJI];
 
-/// Bundled Latin, Mono and Homemade Apple TTFs (~1.2 MB), loaded synchronously
-/// before opening the window so first paint uses IBM Plex immediately.
 const PRIMARY_FILES: [&[u8]; 7] = [
     include_bytes!("../fonts/IBMPlexSans-Regular.ttf"),
     include_bytes!("../fonts/IBMPlexSans-Italic.ttf"),
@@ -40,7 +25,6 @@ const PRIMARY_FILES: [&[u8]; 7] = [
     include_bytes!("../fonts/HomemadeApple-Regular.ttf"),
 ];
 
-/// The UI font: Plex Sans, or Homemade Apple in Lemon mode.
 pub fn sans(lemon: bool) -> &'static str {
     if lemon { SCRAWL } else { SANS }
 }
@@ -48,16 +32,12 @@ pub fn sans(lemon: bool) -> &'static str {
 static CACHED_FALLBACKS: LazyLock<FontFallbacks> =
     LazyLock::new(|| FontFallbacks::from_fonts(FALLBACKS.map(Into::into).to_vec()));
 
-/// The font code is drawn in: the system's monospace font, or Plex Mono
-/// until it is known or when there is none.
 pub fn code() -> SharedString {
     CODE.get()
         .cloned()
         .unwrap_or(SharedString::new_static(MONO))
 }
 
-/// Looks up the system's monospace font off the main thread; fontconfig
-/// takes about 10 ms to answer.
 fn find_code_font() {
     std::thread::spawn(|| {
         if let Some(family) = system_mono() {
@@ -76,7 +56,6 @@ fn system_mono() -> Option<String> {
     Some("Consolas".into())
 }
 
-/// What fontconfig gives for `monospace`: always an installed font.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn system_mono() -> Option<String> {
     let output = std::process::Command::new("fc-match")
@@ -88,8 +67,6 @@ fn system_mono() -> Option<String> {
     (output.status.success() && !family.is_empty()).then(|| family.to_owned())
 }
 
-/// Call once the theme exists and before opening a window. Loads the bundled
-/// Latin/Mono faces synchronously; other scripts fall back to the OS fonts.
 pub fn init(cx: &mut App) {
     find_code_font();
     let primary = PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect();
@@ -106,8 +83,6 @@ pub fn init(cx: &mut App) {
     });
 }
 
-/// Apply the explicit emoji fallback only to chat UI. Installing it on
-/// the window root loads the entire color font even for a plain login form.
 pub fn fallbacks() -> FontFallbacks {
     CACHED_FALLBACKS.clone()
 }
@@ -152,9 +127,6 @@ mod tests {
         }
     }
 
-    /// Plain text, such as the composer's placeholder, shapes emoji with the
-    /// color font so GPUI paints them in colour. Skipped where the system has
-    /// no color emoji font.
     #[test]
     fn plain_text_emoji_come_from_the_color_font() {
         let mut system = fontdb::Database::new();
@@ -191,10 +163,6 @@ mod tests {
         assert_eq!(emoji, ["😳general"]);
     }
 
-    /// Typed accents such as ` and ´ are letters of their own and sit after
-    /// the one before them; only combining marks stack on it. Plex Sans ships
-    /// its spacing accents in the mark-attachment lookup, which drew a`l` as
-    /// "à l̀", so the bundled files are patched to leave them out.
     #[test]
     fn spacing_accents_sit_after_the_letter() {
         let text_system = gpui_kit::platform::current_platform(true).text_system();
@@ -222,7 +190,6 @@ mod tests {
                     }],
                 )
             };
-            // Whether the accent is drawn past the middle of the letter.
             let stands_apart = |letter: char, accent: char| {
                 let line = layout(&format!("{letter}{accent}"));
                 let accent_x = line.runs.iter().flat_map(|run| &run.glyphs).nth(1).unwrap();
@@ -234,7 +201,6 @@ mod tests {
                     "{letter}{accent} in {family} {weight}"
                 );
             }
-            // Homemade Apple has no combining marks; they come from the fallbacks.
             if family == SANS {
                 assert!(
                     !stands_apart('q', '\u{301}'),

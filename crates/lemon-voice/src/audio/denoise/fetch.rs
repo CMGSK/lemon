@@ -1,5 +1,3 @@
-//! The DPDFNet model file, downloaded once into the cache.
-
 use std::path::PathBuf;
 
 use anyhow::Context as _;
@@ -9,7 +7,6 @@ const NAME: &str = "dpdfnet2_48khz_hr.onnx";
 const URL: &str = "https://huggingface.co/Ceva-IP/DPDFNet/resolve/main/onnx/dpdfnet2_48khz_hr.onnx";
 const SHA256: &str = "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b";
 
-/// The model's path, downloading it first if it is missing or damaged.
 pub async fn model() -> anyhow::Result<PathBuf> {
     let dir = dirs::cache_dir()
         .context("no cache directory")?

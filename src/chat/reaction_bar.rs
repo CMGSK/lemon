@@ -1,9 +1,3 @@
-//! The reactions under a message: a chip per emoji with its count, and a
-//! button to add another. A chip springs in, jellies when its count rises
-//! and dips when it falls, its count rolls to the new number, and a chip
-//! that drops to nothing shrinks away. Your own reaction also bursts sparks
-//! and a ring, and sweeps the accent tint in.
-
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
@@ -28,16 +22,11 @@ pub(crate) const CHIP_HEIGHT: Pixels = px(26.);
 pub(crate) const GLYPH: Pixels = px(16.);
 const COUNT_LINE: Pixels = px(16.);
 const GAP: Pixels = px(4.);
-/// The emoji's center within a chip, where sparks fly from.
 const GLYPH_CENTER: (f32, f32) = (16., 12.);
-/// How long a chip's spring and its count's roll take.
 const POP: Duration = Duration::from_millis(620);
-/// How long your own reaction's sparks and ring take.
 const BURST: Duration = Duration::from_millis(560);
-/// How long your tint takes to sweep in or out.
 const TINT: Duration = Duration::from_millis(240);
 const SPARKS: usize = 8;
-/// The most the emoji grows past its size, which it rasterizes for up front.
 const HEADROOM: f32 = 1.6;
 
 #[derive(IntoElement)]
@@ -56,13 +45,11 @@ impl ReactionBar {
         }
     }
 
-    /// Makes the chips toggle and the add button open the picker.
     pub fn actions(mut self, actions: Option<ReactActions>) -> Self {
         self.actions = actions;
         self
     }
 
-    /// Where custom emoji pictures come from.
     pub fn media(mut self, media: Option<Media>) -> Self {
         self.media = media;
         self
@@ -97,16 +84,11 @@ impl RenderOnce for ReactionBar {
     }
 }
 
-/// How a chip looks at this frame.
 struct Pose {
-    /// The emoji's size against its rest.
     scale: f32,
     opacity: f32,
-    /// How far toward your accent tint the chip is, 0 to 1.
     tint: f32,
-    /// The count before the change, and how far it has rolled to the new one.
     roll: Option<(u32, f32)>,
-    /// How far your reaction's sparks and ring have flown, 0 to 1.
     burst: Option<f32>,
 }
 
@@ -137,7 +119,6 @@ impl Pose {
         let t = motion::progress(at, POP, window, cx);
         let ease = 1. - (1. - t).powi(3);
         let mut pose = Self::rest(chip);
-        // Yours springs further, so your own reaction lands with more weight.
         let (overshoot, jelly) = if mine { (0.45, 0.6) } else { (0.25, 0.35) };
         pose.scale = if fresh {
             spring_in(t, overshoot)
@@ -163,8 +144,6 @@ impl Pose {
     }
 }
 
-/// A damped spring from 0 to 1 that overshoots by about `overshoot` once,
-/// wobbles back and settles by `t` = 1.
 fn spring_in(t: f32, overshoot: f32) -> f32 {
     let wobble = 3.5 * PI;
     let damping = -overshoot.ln() * wobble / PI;
@@ -229,8 +208,6 @@ fn render_chip(
         .into_any_element()
 }
 
-/// A chip that dropped to nothing: it fades, its emoji shrinks and its place
-/// closes up, so its neighbours slide over instead of jumping.
 fn render_leaving(
     index: usize,
     leaving: &Leaving,
@@ -251,7 +228,6 @@ fn render_leaving(
     div()
         .flex_none()
         .w(width * (1. - p))
-        // Closes the gap after it too, so the row ends where it will rest.
         .mr(-GAP * p)
         .h(CHIP_HEIGHT)
         .overflow_hidden()
@@ -266,7 +242,6 @@ fn render_leaving(
         .into_any_element()
 }
 
-/// A ring that swells off your chip and fades.
 fn render_ring(burst: f32, t: &Tokens) -> impl IntoElement {
     let p = (burst / 0.75).min(1.);
     let spread = px(7. * (1. - (1. - p).powi(2)));
@@ -281,13 +256,11 @@ fn render_ring(burst: f32, t: &Tokens) -> impl IntoElement {
         .border_color(t.accent.opacity(0.5 * (1. - p)))
 }
 
-/// Sparks that fly out from your emoji and burn out.
 fn render_sparks(burst: f32, t: &Tokens) -> Vec<AnyElement> {
     let travel = 1. - (1. - burst).powi(3);
     let (cx, cy) = GLYPH_CENTER;
     (0..SPARKS)
         .map(|index| {
-            // Alternate long and short sparks, tilted off the axes.
             let long = index % 2 == 0;
             let angle = index as f32 / SPARKS as f32 * TAU - PI / 2. + 0.2;
             let reach = if long { 20. } else { 14. };
@@ -306,8 +279,6 @@ fn render_sparks(burst: f32, t: &Tokens) -> Vec<AnyElement> {
         .collect()
 }
 
-/// The count, rolling up from the number before when it rose and down when
-/// it fell.
 fn render_count(count: u32, roll: Option<(u32, f32)>, ink: Hsla) -> impl IntoElement {
     let number = |value: u32| {
         div()
@@ -362,7 +333,6 @@ fn add_button(actions: ReactActions, cx: &App) -> impl IntoElement {
     )
 }
 
-/// What a chip's tooltip names: the shortcode, or the custom emoji's name.
 fn label(emoji: &ReactionEmoji) -> SharedString {
     match emojis::get(&emoji.name).and_then(|known| known.shortcode()) {
         Some(code) => format!(":{code}:").into(),

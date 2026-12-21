@@ -23,7 +23,6 @@ fn with(id: u64, kind: u8) -> Relationship {
         .expect("relationship")
 }
 
-/// A relationship as the ready payload sends it, its user listed apart.
 fn bare(id: u64, kind: u8) -> Relationship {
     serde_json::from_value(json!({"id": id.to_string(), "type": kind})).expect("relationship")
 }

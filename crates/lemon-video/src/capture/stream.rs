@@ -1,6 +1,3 @@
-//! Reads the portal's cast from PipeWire: DMA-BUFs converted on the GPU when
-//! it can, shared memory converted on the CPU otherwise.
-
 use std::cell::RefCell;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
@@ -20,17 +17,12 @@ use super::formats::{self, Format};
 use super::gpu::{DmaBufImage, GpuConverter, Region};
 use super::publisher::Publisher;
 
-/// What the capture thread is told from outside the PipeWire loop.
 pub enum Control {
-    /// The share no longer wants frames.
     Stop,
-    /// The cast was ended from outside, such as from the compositor.
     Ended,
-    /// Negotiate again, for a new frame rate or after the GPU gave up.
     Reconnect,
 }
 
-/// Captures until stopped or the cast ends.
 pub fn run(
     remote: OwnedFd,
     node: u32,
@@ -78,32 +70,17 @@ pub fn run(
     capture.mainloop.run();
 }
 
-/// What the stream's callbacks share.
 struct State {
     publisher: Publisher,
-    /// `None` when the GPU cannot convert frames, so only shared memory is
-    /// asked for.
     gpu: Option<GpuConverter>,
     cpu: CpuConverter,
     format: Option<Format>,
-    /// The frame rate the stream was connected with.
     fps: u32,
-    /// Drops excess compositor frames before GPU/CPU conversion.
     gate: FrameGate,
-    /// Whether PipeWire was asked to `mmap` buffers (`MAP_BUFFERS`).
     mapped_buffers: bool,
-    /// Set while the stream disconnects to connect again, which is not the
-    /// cast ending.
     reconnecting: bool,
 }
 
-/// Rate-limits incoming PipeWire frames to the configured share FPS before
-/// running GPU or CPU color conversion and scaling.
-///
-/// Uses a phase-locked deadline with a 10% jitter margin so non-integer
-/// refresh ratios (e.g. 144 Hz -> 60 fps or 30 fps) hit the exact target
-/// cadence without dropping to 48 fps, while clamping after idle pauses so
-/// frames never burst.
 #[derive(Debug, Default)]
 pub(crate) struct FrameGate {
     next_due: Option<Instant>,
@@ -120,7 +97,6 @@ impl FrameGate {
         (period / 10).min(Duration::from_millis(2))
     }
 
-    /// Returns `true` if a frame arriving at `now` should be converted.
     #[inline]
     pub(crate) fn is_due(&self, now: Instant, fps: u32) -> bool {
         let Some(due) = self.next_due else {
@@ -130,7 +106,6 @@ impl FrameGate {
         now >= due.checked_sub(margin).unwrap_or(due)
     }
 
-    /// Advances the gate after a frame at `now` was converted and sent.
     #[inline]
     pub(crate) fn record(&mut self, now: Instant, fps: u32) {
         let period = Self::period(fps);
@@ -162,8 +137,7 @@ impl FrameGate {
     }
 }
 
-/// Everything PipeWire needs kept alive while capturing. Fields drop in
-/// order, and a listener must go before the object it listens to.
+// Fields drop in order: listeners before what they listen to.
 struct Capture {
     _listener: pw::stream::StreamListener<()>,
     stream: StreamRc,
@@ -203,8 +177,7 @@ impl Capture {
                         StreamState::Error(error) if state.gpu.take().is_some() => {
                             eprintln!("voice: GPU cast negotiation failed ({error}); retrying in shared memory");
                             state.reconnecting = true;
-                            // Reconnect may synchronously enter this callback while
-                            // PipeWire holds the control channel mutex.
+                            // Reconnecting can re-enter this callback under PipeWire's lock.
                             let retry = retry.clone();
                             std::thread::spawn(move || retry.send(Control::Reconnect).ok());
                             return;
@@ -262,8 +235,7 @@ impl Capture {
                 }
             })
             .register()?;
-        // Connecting runs the state callback, so the state must not stay
-        // borrowed.
+        // Connecting runs the state callback, so release the borrow first.
         let (fps, dmabuf) = {
             let mut state = state.borrow_mut();
             let dmabuf = state.dmabuf_layouts();
@@ -296,7 +268,6 @@ enum SendOutcome {
 }
 
 impl State {
-    /// What DMA-BUFs to ask for: none once the GPU gave up.
     fn dmabuf_layouts(&self) -> Vec<(PixelFormat, Vec<u64>)> {
         self.gpu
             .as_ref()
@@ -304,8 +275,6 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// Sends the newest frame when due and drops older or rate-limited ones,
-    /// returning them to the compositor without running conversion.
     fn process(&mut self, stream: &Stream) -> Next {
         let mut newest = None;
         while let Some(buffer) = stream.dequeue_buffer() {
@@ -450,8 +419,6 @@ impl State {
     }
 }
 
-/// Connects again with the current frame rate, and without DMA-BUFs once
-/// the GPU gave up.
 fn reconnect(stream: &Stream, node: u32, state: &RefCell<State>) -> Result<(), pw::Error> {
     let (fps, dmabuf) = {
         let mut state = state.borrow_mut();
@@ -463,15 +430,12 @@ fn reconnect(stream: &Stream, node: u32, state: &RefCell<State>) -> Result<(), p
         state.mapped_buffers = dmabuf.is_empty();
         (state.fps, dmabuf)
     };
-    // Both run the state callback, so the state must not be borrowed here.
+    // Both run the state callback, so the state must not be borrowed.
     stream.disconnect()?;
     connect(stream, node, fps, &dmabuf)
 }
 
-/// Only ask PipeWire to `mmap()` buffers on the shared-memory CPU path.
-/// Passing `MAP_BUFFERS` for DMA-BUFs forces the DRM driver to map VRAM
-/// buffers into CPU address space even though `vapostproc`/`glupload` only
-/// needs the file descriptor.
+// MAP_BUFFERS on a DMA-BUF maps VRAM into CPU memory.
 pub(crate) fn connect_flags(dmabuf: &[(PixelFormat, Vec<u64>)]) -> StreamFlags {
     if dmabuf.is_empty() {
         StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS
@@ -533,7 +497,6 @@ mod tests {
     fn frame_gate_absorbs_matching_refresh_jitter() {
         let mut gate = FrameGate::default();
         let start = Instant::now();
-        // Alternating -1.2 ms / +1.2 ms jitter around 60 Hz (16.67 ms).
         let mut accepted = 0u32;
         for i in 0..60u32 {
             let nominal_ms = f64::from(i) * (1000.0 / 60.0);
@@ -557,10 +520,8 @@ mod tests {
         let mut gate = FrameGate::default();
         let t0 = Instant::now();
         assert!(gate.allow(t0, 30));
-        // 5 seconds of idle screen, then rapid 240 Hz burst.
         let t_resume = t0 + Duration::from_secs(5);
         assert!(gate.allow(t_resume, 30));
-        // 4 ms later (240 Hz tick) must be rejected — no catch-up burst.
         assert!(!gate.allow(t_resume + Duration::from_millis(4), 30));
         assert!(!gate.allow(t_resume + Duration::from_millis(20), 30));
         assert!(gate.allow(t_resume + Duration::from_millis(33), 30));
@@ -627,7 +588,6 @@ mod bench {
         for (i, b) in pixels.iter_mut().enumerate() {
             *b = (i.wrapping_mul(31) & 0xff) as u8;
         }
-        // Warm up CPU caches / allocator.
         let mut warm = CpuConverter::default();
         black_box(
             warm.convert(

@@ -9,11 +9,8 @@ use super::font::EmojiFont;
 use super::raster::{Glyph, Metrics};
 use super::schedule_refresh;
 
-/// Maximum distinct system-font emoji kept in memory (and GPU atlas tiles).
 const MAX_GLYPHS: usize = 96;
 
-/// Emoji loaded so far from the system color emoji font, loaded and rasterized
-/// off the main thread with bounded eviction.
 struct Emoji {
     font: Arc<EmojiFont>,
     metrics_epoch: u64,
@@ -40,8 +37,6 @@ impl Global for Emoji {}
 struct FontRequested;
 impl Global for FontRequested {}
 
-/// Finds the emoji font off the main thread. Until it's found, emoji draw
-/// as plain text.
 pub fn init(cx: &mut App) {
     if cx.has_global::<FontRequested>() {
         return;
@@ -65,21 +60,15 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// Monotonically increases whenever the system emoji font or any glyph's
-/// metrics become available.
 pub fn metrics_epoch(cx: &App) -> u64 {
     cx.try_global::<Emoji>()
         .map_or(0, |emoji| emoji.metrics_epoch)
 }
 
-/// `None` when the font isn't loaded, lacks this emoji, or is still loading it
-/// off the main thread.
 pub fn metrics(emoji: &str, cx: &mut App) -> Option<Metrics> {
     metrics_internal(emoji, None, cx)
 }
 
-/// Like [`metrics`], but also pre-rasterizes the emoji at `em_px` device
-/// pixels in the same background job when loading a cache miss.
 pub fn metrics_for_size(emoji: &str, em_px: f32, cx: &mut App) -> Option<Metrics> {
     metrics_internal(emoji, Some(em_px), cx)
 }
@@ -100,8 +89,6 @@ fn metrics_internal(emoji: &str, em_px: Option<f32>, cx: &mut App) -> Option<Met
     }
 }
 
-/// The emoji drawn at `width` by `height` device pixels; rasterizes off the
-/// main thread on a cache miss and refreshes once ready.
 pub fn image(emoji: &str, width: u32, height: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
     let size = (width.max(1), height.max(1));
     let Some(store) = cx.try_global::<Emoji>() else {

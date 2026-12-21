@@ -11,7 +11,6 @@ use super::pipeline::{Options, Pipeline, Signal};
 use super::sound::Sound;
 use super::state::{Effect, Event, PlayerState, Progress};
 
-/// A clip's state machine and the pipeline it drives, without any UI.
 pub struct Player {
     uri: String,
     options: Options,
@@ -21,13 +20,9 @@ pub struct Player {
     signals: UnboundedSender<Signal>,
     sound: Sound,
     seeking: Seeking,
-    /// Cleared once the GPU scaler refused this clip, so it reopens and
-    /// stays on the CPU.
     gpu: bool,
 }
 
-/// Seeks run one at a time. A drag asks for many, so only the newest waits
-/// behind the one in flight.
 #[derive(Default)]
 struct Seeking {
     in_flight: bool,
@@ -35,7 +30,6 @@ struct Seeking {
 }
 
 impl Player {
-    /// The receiver yields what the pipeline reports once it opens.
     pub fn new(uri: String, options: Options, sound: Sound) -> (Self, UnboundedReceiver<Signal>) {
         let (signals, receiver) = mpsc::unbounded();
         let player = Self {
@@ -61,8 +55,6 @@ impl Player {
     }
 
     pub fn handle(&mut self, event: Event) {
-        // A seek always drains and refills the network buffer; its own
-        // settling says when the data is back.
         if matches!(event, Event::Buffering(_)) && self.seeking.in_flight {
             return;
         }
@@ -80,9 +72,6 @@ impl Player {
         }
     }
 
-    /// Reads the position. While a seek runs, the pipeline still reports
-    /// where it was, so the requested spot stands until it lands. Returns
-    /// whether the state changed.
     pub fn poll(&mut self) -> bool {
         if self.seeking.in_flight || self.seeking.next.is_some() {
             return false;
@@ -97,7 +86,6 @@ impl Player {
         changed
     }
 
-    /// Seeks to `fraction` of the duration, once it is known.
     pub fn seek(&mut self, fraction: f32) {
         let Some(progress) = self.state.progress() else {
             return;
@@ -116,7 +104,6 @@ impl Player {
         }));
     }
 
-    /// The pipeline settled: start the seek that waited, if any.
     pub fn settled(&mut self) {
         self.seeking.in_flight = false;
         if let Some(position) = self.seeking.next.take() {
@@ -134,8 +121,6 @@ impl Player {
         self.with_pipeline(|pipeline| pipeline.set_gain(sound.gain()));
     }
 
-    /// Frames come at `size` from now on. A paused clip seeks where it stands
-    /// so its still is redrawn at the new size.
     pub fn resize(&mut self, size: (u32, u32)) {
         if self.options.size == size {
             return;
@@ -150,8 +135,6 @@ impl Player {
         }
     }
 
-    /// The GPU scaler refused this clip: reopen it on the CPU, keeping its
-    /// state, so it plays instead of failing.
     pub fn fall_back_to_cpu(&mut self) {
         if !self.gpu || matches!(self.state, PlayerState::Failed(_)) {
             return;
@@ -195,16 +178,12 @@ impl Player {
         });
     }
 
-    /// Installs a pipeline opened on the background pool, reconciling any
-    /// sound, resize, or pause changes that arrived while it was opening.
     pub fn finish_open(&mut self, result: Result<Pipeline>, opened_size: (u32, u32)) {
         match result {
             Ok(pipeline) => {
                 if matches!(self.state, PlayerState::Failed(_)) {
                     return;
                 }
-                // Opened on the GPU before it refused the clip; the CPU one
-                // is on its way.
                 if !self.gpu && pipeline.on_gpu() {
                     return;
                 }

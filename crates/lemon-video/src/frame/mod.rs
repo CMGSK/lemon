@@ -1,5 +1,3 @@
-//! What a captured or decoded frame is: its size, colors and GPU planes.
-
 pub(crate) mod nv12;
 
 use std::os::fd::RawFd;
@@ -12,7 +10,6 @@ pub struct VideoResolution {
     pub height: u32,
 }
 
-/// One plane of a zero-copy GPU DMA-BUF NV12 frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DmaBufPlane {
     pub fd: RawFd,
@@ -21,14 +18,12 @@ pub struct DmaBufPlane {
     pub modifier: u64,
 }
 
-/// YUV-to-RGB color matrix of a video frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorMatrix {
     Bt601,
     Bt709,
 }
 
-/// Color space metadata of a decoded NV12 frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Colorimetry {
     pub matrix: ColorMatrix,
@@ -46,8 +41,6 @@ impl Colorimetry {
         full_range: false,
     };
 
-    /// Standard WebRTC/ITU default when the bitstream omits colorimetry:
-    /// BT.709 for HD (`>= 720p`) and BT.601 for SD.
     pub fn default_for_height(height: u32) -> Self {
         if height >= 720 {
             Self::BT709_LIMITED
@@ -56,8 +49,6 @@ impl Colorimetry {
         }
     }
 
-    /// Returns `[y_offset, y_scale, rv, gu, gv, bu]` with range scaling folded
-    /// into the chroma coefficients for single-pass YUV→RGB conversion.
     pub fn yuv_to_rgb_coeffs(self) -> [f32; 6] {
         let (y_offset, y_scale, c_scale) = if self.full_range {
             (0.0, 1.0, 1.0)
@@ -79,7 +70,6 @@ impl Colorimetry {
     }
 }
 
-/// Decoded NV12 frame living in GPU video memory as two DMA-BUF planes (Y and UV).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DmaBufFrame {
     pub width: i32,

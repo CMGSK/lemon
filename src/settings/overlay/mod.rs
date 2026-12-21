@@ -41,7 +41,6 @@ pub(crate) use profile_preview::ProfileSource;
 use theme_importer::{ThemeImporter, ThemeImporterClosed};
 use theme_picker::{OpenThemeImporter, ThemePicker};
 
-/// Keeps controls lined up across Voice & Audio and Links.
 const FIELD_WIDTH: Pixels = px(260.);
 const SIDEBAR_WIDTH: Pixels = px(248.);
 const CONTENT_MAX_WIDTH: Pixels = px(740.);
@@ -236,7 +235,6 @@ impl SettingsOverlay {
         }
     }
 
-    /// You, at the head of the nav: opens the Profile page.
     fn profile_item(&self, query: &str, glide: &Glide, cx: &mut Context<Self>) -> AnyElement {
         let t = Tokens::get(cx);
         let (hover, ink, faint) = (t.hover, t.ink, t.ink_faint);
@@ -362,7 +360,6 @@ impl SettingsOverlay {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // Each page, and the search results, fades in as it replaces the last.
         let key = if query.is_empty() {
             ElementId::from(("settings-page", self.page as usize))
         } else {

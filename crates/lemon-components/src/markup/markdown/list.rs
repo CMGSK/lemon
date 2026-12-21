@@ -1,23 +1,18 @@
-//! Ordered and unordered lists, nested by two spaces a level.
-
 use std::ops::Range;
 
 use super::lines::{Joined, Line};
 use super::{Block, Inline, Item, code, inline};
 
-/// How deep lists nest.
 const DEPTH: usize = 9;
 
 pub struct Marker<'a> {
     pub ordered: bool,
-    /// Two leading spaces a level.
     level: usize,
     marker: Range<usize>,
     ordinal: Option<u64>,
     pub content: Line<'a>,
 }
 
-/// `- item`, `* item` or `3. item`, indented or not.
 pub fn marker(line: Line<'_>) -> Option<Marker<'_>> {
     let indent = line.indent();
     let rest = line.skip(indent);
@@ -50,7 +45,6 @@ pub fn marker(line: Line<'_>) -> Option<Marker<'_>> {
     })
 }
 
-/// The list starting at `lines[index]`, and the line after it.
 pub fn parse(lines: &[Line], index: usize) -> Option<(Block, usize)> {
     let first = marker(lines[index])?;
     Some(list(lines, index, first.ordered, first.level, 0))
@@ -157,7 +151,6 @@ fn line_inline(line: Line) -> Vec<Inline> {
     inline::parse(&Joined::new(&[line]))
 }
 
-/// A line under an item that carries on its text.
 fn continue_item(item: &mut Item, content: Vec<Inline>) {
     if content.is_empty() {
         return;

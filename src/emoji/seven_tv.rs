@@ -1,6 +1,3 @@
-//! 7TV emotes, through its v4 API: names ranked by how many channels use
-//! them, emote and emote set links, and the CDN files to import.
-
 use std::cmp::Reverse;
 use std::time::Duration;
 
@@ -17,19 +14,13 @@ const FIELDS: &str = "id defaultName flags { animated }
     owner { mainConnection { platformDisplayName } }
     scores { topAllTime trendingWeek }
     images { url mime size height frameCount }";
-/// How many matches 7TV ranks for us. A page costs one search however long
-/// it is, and 7TV orders it by name relevance as much as by use.
 const CANDIDATES: u32 = 100;
-/// How many of the best we show.
 const SHOWN: usize = 30;
 
-/// How a name search ranks its results.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Sort {
-    /// The most channels ever.
     #[default]
     Top,
-    /// The most new channels this week.
     Trending,
 }
 
@@ -167,8 +158,6 @@ async fn lookup_link(link: &str) -> Result<Vec<Emote>> {
         .collect())
 }
 
-/// Runs a GraphQL query and reads the value at `pointer`, or says why 7TV
-/// had none.
 async fn gql<T: DeserializeOwned>(query: &str, variables: Value, pointer: &str) -> Result<T> {
     let mut response: Value = client()?
         .post(API)
@@ -185,7 +174,6 @@ async fn gql<T: DeserializeOwned>(query: &str, variables: Value, pointer: &str) 
     }
 }
 
-/// Why 7TV answered without results, in words for the person searching.
 fn failure(response: &Value) -> Error {
     let Some(errors) = response["errors"].as_array().filter(|e| !e.is_empty()) else {
         return invalid("7TV has no emote or set at that link.");
@@ -218,12 +206,10 @@ impl Emote {
         Some(&connection.platform_display_name)
     }
 
-    /// About how many channels use it.
     pub fn channels(&self) -> u64 {
         self.scores.top_all_time
     }
 
-    /// CDN files of a format, moving or still.
     fn files(&self, mime: &str, moving: bool) -> impl Iterator<Item = &Image> {
         self.images.iter().filter(move |image| {
             image.mime == mime && image.url.starts_with(CDN) && (image.frame_count > 1) == moving
@@ -237,8 +223,6 @@ impl Emote {
         Some(file.url.clone())
     }
 
-    /// The smallest variant that stays sharp at emoji size on a HiDPI screen,
-    /// or the largest one when none is that tall. Moving for animated emotes.
     pub fn animation(&self) -> Option<String> {
         let files = || self.files("image/webp", self.animated());
         let file = files()

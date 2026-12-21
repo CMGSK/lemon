@@ -1,7 +1,3 @@
-//! The server the form signs into, shown the way the guild rail shows a
-//! server: its own icon on a glass squircle, its name, and whether it
-//! answers.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,12 +7,9 @@ use super::probe::{Probe, Signal};
 use lemon_theme::tokens::Tokens;
 use lemon_theme::{brand, tokens::hue};
 
-/// The guild rail's tile size and corner, so the server looks the same
-/// before and after signing in.
 const TILE: f32 = 42.;
 const TILE_RADIUS: f32 = 13.;
 
-/// The instance as people say it: no scheme, no trailing slash.
 pub(super) fn host(instance: &str) -> &str {
     let rest = instance
         .trim()
@@ -25,8 +18,6 @@ pub(super) fn host(instance: &str) -> &str {
     rest.trim_end_matches('/')
 }
 
-/// The server's tile, name and status, with `change`, if any, at the end of
-/// the row.
 pub(super) fn header(host: &str, probe: &Probe, change: Option<impl IntoElement>, cx: &App) -> Div {
     let t = Tokens::get(cx);
     let name = probe.identity().and_then(|identity| identity.name.clone());
@@ -77,8 +68,6 @@ pub(super) fn header(host: &str, probe: &Probe, change: Option<impl IntoElement>
         .children(change)
 }
 
-/// The server's icon once it has said what it is; its initials on its own
-/// tint when it has none; the lemon until it answers.
 fn tile(host: &str, probe: &Probe, cx: &App) -> AnyElement {
     let t = Tokens::get(cx);
     let radius = px(TILE_RADIUS);
@@ -114,7 +103,6 @@ fn tile(host: &str, probe: &Probe, cx: &App) -> AnyElement {
         .rounded(radius)
         .overflow_hidden()
         .child(picture)
-        // Over the picture, so the bevel sits on icons too, as on the rail.
         .child(
             div()
                 .absolute()

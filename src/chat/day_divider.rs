@@ -1,11 +1,8 @@
-//! The day stamp between messages from different days.
-
 use gpui_kit::*;
 
 use lemon_theme::surface::capsule;
 use lemon_theme::tokens::Tokens;
 
-/// A centered day label riding on a rule that fades out toward the edges.
 #[derive(IntoElement)]
 pub struct DayDivider {
     label: SharedString,

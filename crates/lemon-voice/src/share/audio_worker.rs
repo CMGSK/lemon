@@ -1,8 +1,6 @@
-//! Prepare the capture and codec before advertising a desktop audio track.
 use super::*;
 use crate::audio::desktop_audio::Chunk;
 use crate::lifecycle::Worker;
-/// Fluxer's stream audio bitrate.
 const AUDIO_BITRATE: u64 = 128_000;
 
 pub(super) struct AudioInput {
@@ -51,7 +49,7 @@ impl AudioInput {
         let thread = std::thread::Builder::new()
             .name("lemon-desktop-opus".into())
             .spawn(move || {
-                let frame_len = FRAME_SAMPLES * 2; // 20 ms stereo
+                let frame_len = FRAME_SAMPLES * 2;
                 let mut pcm = PendingPcm::new(Instant::now());
                 while !cancel.is_cancelled() {
                     let Some(chunk) = pcm_rx.blocking_recv() else {
@@ -98,8 +96,6 @@ impl AudioWorker {
     }
 }
 
-// Capture begins before signaling. Never send pre-publication PCM or
-// splice a partial old frame into the first frame after a stall.
 struct PendingPcm {
     started: Instant,
     oldest: Instant,

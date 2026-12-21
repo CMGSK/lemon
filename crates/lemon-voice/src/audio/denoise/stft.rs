@@ -1,28 +1,17 @@
-//! A streaming short-time Fourier transform: each hop of audio in comes out
-//! one hop later, after its spectrum was changed in between.
-
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
-/// Half-overlapping frames of `window` samples, each under a Vorbis window
-/// on the way in and again on the way out, which sums back to the input.
 pub struct Stft {
     window: Vec<f32>,
-    /// Pre-scaled synthesis window (`window[i] / n`) to avoid multiplying by
-    /// `1 / n` on every sample during overlap-add.
     synth_window: Vec<f32>,
     forward: Arc<dyn RealToComplex<f32>>,
     inverse: Arc<dyn ComplexToReal<f32>>,
-    /// Pre-allocated FFT scratch buffers so `process` performs zero heap
-    /// allocations on the 100 Hz mic audio path.
     forward_scratch: Vec<Complex32>,
     inverse_scratch: Vec<Complex32>,
-    /// The last `window` samples in.
     input: Vec<f32>,
-    /// The overlapping frames out, not yet complete past the first hop.
     output: Vec<f32>,
     frame: Vec<f32>,
     spectrum: Vec<Complex32>,
@@ -57,8 +46,6 @@ impl Stft {
         self.window.len() / 2
     }
 
-    /// Takes the next hop of audio and replaces it with the hop that came
-    /// out, after `change` has rewritten the spectrum of the latest frame.
     pub fn process(&mut self, hop: &mut [f32], change: impl FnOnce(&mut [Complex32])) {
         let n = self.window.len();
         debug_assert_eq!(hop.len(), n / 2);
@@ -77,7 +64,6 @@ impl Stft {
 
         change(&mut self.spectrum);
 
-        // A real signal's DC and Nyquist bins have no imaginary part.
         self.spectrum[0].im = 0.0;
         if let Some(last) = self.spectrum.last_mut() {
             last.im = 0.0;
@@ -103,7 +89,6 @@ impl Stft {
     }
 }
 
-/// Its square and its square half a window over sum to one.
 fn vorbis(window: usize) -> Vec<f32> {
     let half = window as f32 / 2.0;
     (0..window)

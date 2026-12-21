@@ -1,6 +1,3 @@
-//! Release benchmark for PR 7: STFT, MakeUpGain, PlaybackMixer (10 speakers),
-//! Speaking detection, desktop_audio Graph routing, and optional DPDFNet.
-
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -16,7 +13,6 @@ use crate::types::TrackSid;
 #[test]
 #[ignore]
 fn denoise_and_mixer_benchmark() {
-    // 1. STFT: 10,000 hops (100 seconds of 48 kHz mono mic audio, 480 samples/hop)
     let mut stft = Stft::new(960);
     let base_hop: Vec<f32> = (0..480).map(|i| (i as f32 * 0.037).sin() * 0.3).collect();
     let mut hop = base_hop.clone();
@@ -30,7 +26,6 @@ fn denoise_and_mixer_benchmark() {
     }
     let stft_10k_ms = t_stft.elapsed().as_secs_f64() * 1e3;
 
-    // 2. MakeUpGain: 50,000 hops (500 seconds of audio)
     let mut gain = MakeUpGain::new(480, 48_000);
     let t_gain = Instant::now();
     for _ in 0..50_000 {
@@ -40,8 +35,6 @@ fn denoise_and_mixer_benchmark() {
     }
     let gain_50k_ms = t_gain.elapsed().as_secs_f64() * 1e3;
 
-    // 3. PlaybackMixer: 10 active remote speakers, 2,500 x 20 ms stereo packets
-    //    pushed + mixed in 256-sample PipeWire callbacks (50 seconds simulated).
     let mixer = PlaybackMixer::default();
     let sids: Vec<TrackSid> = (0..10)
         .map(|i| TrackSid::from(format!("TR_speaker_{i}")))
@@ -52,8 +45,7 @@ fn denoise_and_mixer_benchmark() {
     let packet_pcm: Vec<i16> = (0..1920)
         .map(|i| ((i as f32 * 0.05).sin() * 12_000.0) as i16)
         .collect();
-    let mut out_buf = [0.0f32; 512]; // 256 stereo frames = 5.33 ms callback
-    // Pre-fill jitter buffer
+    let mut out_buf = [0.0f32; 512];
     for _ in 0..3 {
         for sid in &sids {
             mixer.push_remote_pcm(sid, &packet_pcm);
@@ -64,7 +56,6 @@ fn denoise_and_mixer_benchmark() {
         for sid in &sids {
             mixer.push_remote_pcm(sid, &packet_pcm);
         }
-        // ~4 callbacks per 20 ms packet (4 * 512 = 2048 >= 1920)
         for _ in 0..3 {
             out_buf.fill(0.0);
             mixer.mix(&mut out_buf);
@@ -76,7 +67,6 @@ fn denoise_and_mixer_benchmark() {
     }
     let mixer_10spk_ms = t_mix.elapsed().as_secs_f64() * 1e3;
 
-    // 4. Speaking detection: 10 speakers x 5,000 packets (100 seconds of audio)
     let speaking = Speaking::default();
     let handles: Vec<_> = (0..10)
         .map(|i| speaking.register(&format!("conn_{i}")))
@@ -89,7 +79,6 @@ fn denoise_and_mixer_benchmark() {
     }
     let speaking_50k_ms = t_speak.elapsed().as_secs_f64() * 1e3;
 
-    // 5. desktop_audio::routing::Graph::links with 50 nodes + 200 ports x 5,000 calls
     let mut graph = Graph::default();
     let mk = |pairs: &[(&str, &str)]| -> Props {
         pairs
@@ -153,13 +142,11 @@ fn denoise_and_mixer_benchmark() {
     }
     let routing_5k_ms = t_route.elapsed().as_secs_f64() * 1e3;
 
-    // 6. Optional DPDFNet benchmark if the cached model is present on disk
     let model_path = dirs::cache_dir().map(|d| d.join("lemon/models/dpdfnet2_48khz_hr.onnx"));
     let (dpdf_speech_ms, dpdf_silence_ms) = match model_path.filter(|p| p.is_file()) {
         Some(path) => {
             let model = Dpdfnet::load(&path).expect("load cached DPDFNet");
             let mut denoiser = Denoiser::new(model);
-            // Warmup
             for _ in 0..5 {
                 hop.copy_from_slice(&base_hop);
                 denoiser.process(&mut hop, 48_000, true);

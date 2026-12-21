@@ -1,8 +1,3 @@
-//! A room's level meter: bars that sway while someone talks and lie flat
-//! when nobody does. Flat bars don't animate, so a quiet call asks for no
-//! frames. Rendered in its own leaf view with a single animation and canvas so
-//! speaking animates only the meter, never the enclosing voice panel.
-
 use std::f32::consts::TAU;
 use std::time::Duration;
 
@@ -18,7 +13,6 @@ pub struct Waveform {
     talking: bool,
     bars: usize,
     height: f32,
-    /// Keeps element ids apart when two meters are on screen.
     id: &'static str,
 }
 
@@ -103,8 +97,6 @@ fn paint_bars(
     }
 }
 
-/// One bar's height at a point in the loop: a few out-of-phase waves under an
-/// envelope, so it reads like speech rather than a sine.
 fn level(i: usize, bars: usize, delta: f32, height: f32) -> f32 {
     let x = i as f32;
     let phase = delta * TAU;

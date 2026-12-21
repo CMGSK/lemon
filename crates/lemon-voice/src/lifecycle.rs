@@ -1,5 +1,3 @@
-//! Local transmission permission is independent of signaling. A queued packet
-//! must still belong to the same unmuted capture epoch when it reaches RTP.
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -48,9 +46,6 @@ impl Transmission {
     }
 }
 
-/// Join only after the owner has signalled shutdown. The join runs on a
-/// blocking worker, off the call loop. Dropping a worker without joining
-/// detaches its thread, which then finishes on its own.
 pub(super) struct Worker(std::thread::JoinHandle<()>);
 
 impl Worker {
@@ -74,8 +69,6 @@ impl Worker {
     }
 }
 
-/// Limit repeated audio startup failures while allowing a healthy worker
-/// to recover from a later, unrelated device or codec failure.
 #[derive(Clone, Copy, Default)]
 pub(super) struct AudioRetry {
     attempts: u8,

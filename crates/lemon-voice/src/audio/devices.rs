@@ -1,5 +1,3 @@
-//! Audio input/output device enumeration directly via PipeWire.
-
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -7,7 +5,6 @@ use std::rc::Rc;
 use pipewire as pw;
 use pw::types::ObjectType;
 
-/// The names of the devices that can be chosen in Voice Settings.
 #[derive(Default, Clone, Debug)]
 pub struct AudioDevices {
     pub inputs: Vec<String>,
@@ -15,7 +12,6 @@ pub struct AudioDevices {
 }
 
 impl AudioDevices {
-    /// Queries PipeWire for all `Audio/Source` and `Audio/Sink` nodes.
     pub fn list() -> Result<Self, String> {
         pw::init();
         let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;

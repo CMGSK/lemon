@@ -1,5 +1,3 @@
-//! Fallback when the desktop portal is unavailable (e.g. non-Wayland desktop).
-
 use tokio::sync::watch;
 
 use super::publisher::Publisher;

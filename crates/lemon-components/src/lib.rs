@@ -1,7 +1,3 @@
-//! Widgets Lemon draws everywhere: text with emoji and markup, avatars,
-//! smooth scrolling, overlays and covers. They know the theme, never the chat
-//! state or the client. Callers hand them what to show, such as image URLs.
-
 pub mod avatar;
 pub mod emoji;
 pub mod markup;

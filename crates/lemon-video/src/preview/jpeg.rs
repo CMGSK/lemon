@@ -1,5 +1,3 @@
-//! A still frame of our share, as the JPEG uploaded for its preview.
-
 use image::codecs::jpeg::JpegEncoder;
 use image::{ExtendedColorType, RgbImage};
 
@@ -15,8 +13,6 @@ const QUALITY_STEP: u8 = 15;
 const SIDE_STEP: f64 = 0.8;
 const ATTEMPTS: usize = 6;
 
-/// `frame` as a JPEG of at most 1 MB with no side over 640 pixels, trading
-/// quality before size. `None` when no attempt fits.
 pub fn preview_jpeg(frame: &PreviewFrame) -> Option<Vec<u8>> {
     encode_within(frame, MAX_BYTES)
 }
@@ -41,7 +37,6 @@ fn encode_within(frame: &PreviewFrame, max_bytes: usize) -> Option<Vec<u8>> {
     None
 }
 
-/// The longest side and quality of each attempt.
 fn attempts() -> impl Iterator<Item = (u32, u8)> {
     std::iter::successors(Some((MAX_SIDE, QUALITY)), |&(side, quality)| {
         Some(if quality >= MIN_QUALITY + QUALITY_STEP {

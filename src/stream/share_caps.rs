@@ -1,13 +1,8 @@
-//! What a screen share can usefully send: no more than the server allows,
-//! and no taller or faster than your best display shows.
-
 use gpui_kit::*;
 
 use fluxer_model::ShareLimits;
 use lemon_video::{FrameRate, Resolution, StreamQuality};
 
-/// The tallest and fastest of your displays. `None` where the platform
-/// doesn't say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DisplayCaps {
     pub height: Option<u32>,
@@ -15,9 +10,6 @@ pub struct DisplayCaps {
 }
 
 impl DisplayCaps {
-    /// Displays report logical sizes, so this scales them by the window's
-    /// scale rounded up: overshooting only keeps an option open, while
-    /// undershooting would lock away one the screen really shows.
     pub fn probe(window: &Window, cx: &App) -> Self {
         let scale = window.scale_factor().ceil();
         let displays = cx.displays();
@@ -34,7 +26,6 @@ impl DisplayCaps {
     }
 }
 
-/// Why an option is locked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Block {
     Server,
@@ -49,7 +40,6 @@ impl Block {
         }
     }
 
-    /// The short marker beside a locked option.
     pub fn tag(self) -> &'static str {
         match self {
             Self::Server => "server",
@@ -60,7 +50,6 @@ impl Block {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Caps {
-    /// Unknown outside a call.
     pub server: Option<ShareLimits>,
     pub display: DisplayCaps,
 }
@@ -75,7 +64,6 @@ impl Caps {
             .height
             .zip(height(quality.resolution))
             .is_some_and(|(display, wanted)| wanted > display);
-        // A few hertz of slack, so a 59.94 Hz panel still offers 60 fps.
         let too_fast = self
             .display
             .hz
@@ -83,7 +71,6 @@ impl Caps {
         (too_tall || too_fast).then_some(Block::Display)
     }
 
-    /// Said only when the server locks something away.
     pub fn server_note(self, shown: StreamQuality) -> Option<String> {
         let limits = self.server?;
         (!best(shown).fits(limits)).then(|| {
@@ -96,7 +83,6 @@ impl Caps {
         })
     }
 
-    /// Said only when your displays lock something away.
     pub fn display_note(self, shown: StreamQuality) -> Option<String> {
         let only_display = Caps {
             server: None,
@@ -124,7 +110,6 @@ impl Caps {
     }
 }
 
-/// The most a stream can ask for, keeping `shown`'s encoder.
 fn best(shown: StreamQuality) -> StreamQuality {
     StreamQuality {
         resolution: Resolution::Source,
@@ -133,7 +118,6 @@ fn best(shown: StreamQuality) -> StreamQuality {
     }
 }
 
-/// Source is whatever the screen is, so it never outgrows it.
 fn height(resolution: Resolution) -> Option<u32> {
     match resolution {
         Resolution::P480 => Some(480),

@@ -1,4 +1,3 @@
-//! Choose the encoder once for both capture planning and pipeline creation.
 use std::sync::OnceLock;
 
 use crate::settings::Encoder;
@@ -44,8 +43,6 @@ pub(super) fn nv_encoder_factory(codec: Codec) -> Option<&'static str> {
     }
 }
 
-/// Whether `setting` will run on a VA-API hardware encoder (and can therefore
-/// ingest zero-copy NV12 `memory:VAMemory` frames straight from `vapostproc`).
 pub fn will_encode_on_gpu(setting: Encoder) -> bool {
     Backend::select(setting).is_vaapi()
 }

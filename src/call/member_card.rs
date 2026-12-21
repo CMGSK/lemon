@@ -19,25 +19,18 @@ use lemon_theme::tokens::{Radius, Tokens};
 use lemon_theme::{controls::button, motion};
 use lemon_voice::ParticipantIdentity;
 
-/// Width over height.
 pub const ASPECT_RATIO: f32 = 16. / 9.;
 const AVATAR: f32 = 80.;
 const OUTLINE: f32 = 3.;
-/// Darkens a live preview under the button and the name.
 const SCRIM: f32 = 0.35;
-/// Darkens our frozen share under the message that it is paused.
 const PAUSED_SCRIM: f32 = 0.6;
 const PAUSE_ICON: f32 = 40.;
 
 enum Stream {
     Theirs(ClickHandler),
-    /// Paused while the window is in the background.
-    Ours {
-        paused: bool,
-    },
+    Ours { paused: bool },
 }
 
-/// What a live member tile is showing.
 #[derive(Clone, PartialEq, Eq)]
 pub enum CardStream {
     None,
@@ -45,19 +38,12 @@ pub enum CardStream {
     Ours,
 }
 
-/// Isolated leaf view for a member tile in `VoiceView`.
-///
-/// Observes `SpeakingState`, `StreamPreviews`, `SelfView`, and `WindowFocus`
-/// directly and calls `cx.notify()` ONLY when this tile's own speaking ring,
-/// preview frame, or paused state changes — so 10 Hz speaking ticks and live
-/// screen-share preview frames never re-render `VoiceView` or sibling tiles.
 pub struct LiveVoiceMemberCard {
     member: VoiceMember,
     show_watch_stream: bool,
     stream: CardStream,
     speaking: bool,
     paused: bool,
-    /// Whether you muted them for yourself, so other settings changes pass by.
     locally_muted: bool,
     preview: Option<Arc<RenderImage>>,
     call: Entity<VoiceCall>,
@@ -212,15 +198,12 @@ fn same_image(a: &Option<Arc<RenderImage>>, b: &Option<Arc<RenderImage>>) -> boo
     }
 }
 
-/// Someone in the call, as a tile in the call view.
 #[derive(IntoElement)]
 pub struct VoiceMemberCard {
     member: VoiceMember,
     speaking: bool,
     show_watch_stream: bool,
-    /// Set while they share their screen.
     stream: Option<Stream>,
-    /// Their stream's latest still, drawn behind the button.
     preview: Option<Arc<RenderImage>>,
 }
 
@@ -235,7 +218,6 @@ impl VoiceMemberCard {
         }
     }
 
-    /// Shows them as live, with a button that watches their stream.
     pub fn on_watch(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -244,13 +226,11 @@ impl VoiceMemberCard {
         self
     }
 
-    /// Shows us as live, our share moving as the preview unless `paused`.
     pub fn own_stream(mut self, paused: bool) -> Self {
         self.stream = Some(Stream::Ours { paused });
         self
     }
 
-    /// Shown only while they are live.
     pub fn preview(mut self, preview: Option<Arc<RenderImage>>) -> Self {
         self.preview = preview;
         self
@@ -280,7 +260,6 @@ impl RenderOnce for VoiceMemberCard {
             window,
             cx,
         );
-        // The tile takes its avatar's colour, eased in once the picture loads.
         let tinted = motion::fade(
             ElementId::NamedChild(
                 Arc::new(ElementId::from(self.member.connection_id.clone())),
@@ -345,9 +324,7 @@ impl RenderOnce for VoiceMemberCard {
             .shadow(vec![t.edge()])
             .when(shown < 1., |card| card.opacity(shown));
         let card = match self.stream {
-            // Fluxer shows the button where the avatar was.
             Some(stream) => {
-                // Over a preview the text is white, else it follows the theme.
                 let ink = if self.preview.is_some() {
                     white()
                 } else {
@@ -366,7 +343,6 @@ impl RenderOnce for VoiceMemberCard {
 }
 
 impl Stream {
-    /// How much to darken the preview behind this stream's overlay.
     fn scrim(&self) -> f32 {
         match self {
             Stream::Theirs(_) => SCRIM,
@@ -375,7 +351,6 @@ impl Stream {
         }
     }
 
-    /// What sits in the middle of the tile.
     fn action(self, ink: Hsla, cx: &App) -> AnyElement {
         match self {
             Stream::Theirs(on_watch) => {
@@ -392,7 +367,6 @@ impl Stream {
     }
 }
 
-/// The preview filling the tile, darkened by `scrim`.
 fn backdrop(preview: Arc<RenderImage>, scrim: f32, radius: Pixels) -> [AnyElement; 2] {
     [
         img(preview)
@@ -454,7 +428,6 @@ fn paused_notice(ink: Hsla) -> Div {
         )
 }
 
-/// Their avatar, ringed while they speak. `ring` fades the ring in and out.
 fn avatar(author: &Author, speaking: bool, ring: f32, cx: &App) -> Div {
     div()
         .relative()

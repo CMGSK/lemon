@@ -1,5 +1,3 @@
-//! What an instance says about itself before anyone signs in.
-
 mod identity;
 
 use serde::Deserialize;
@@ -18,7 +16,6 @@ pub struct WellKnown {
     pub app_public: AppPublic,
 }
 
-/// What the server shows anyone, signed in or not.
 #[derive(Debug, Default, Deserialize)]
 pub struct AppPublic {
     #[serde(default)]
@@ -36,7 +33,6 @@ pub struct Endpoints {
     pub api: String,
     pub media: String,
     pub gateway: String,
-    /// Serves standard emoji images; older instances may not list one.
     #[serde(default)]
     pub static_cdn: Option<String>,
 }

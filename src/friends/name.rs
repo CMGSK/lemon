@@ -1,7 +1,3 @@
-//! Reads what was typed into the add-friend field: a username, or a full tag
-//! such as `lemon#1234`.
-
-/// The username and, for a full tag, its number. `Err` says what is wrong.
 pub(super) fn parse(typed: &str) -> Result<Option<(String, Option<String>)>, &'static str> {
     let typed = typed.trim();
     if typed.is_empty() {

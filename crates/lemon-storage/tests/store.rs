@@ -34,7 +34,6 @@ async fn fresh() -> (TempDir, Store) {
     (dir, store)
 }
 
-/// A second connection to the same file, to see what is really on disk.
 async fn raw(path: &Path) -> SqlitePool {
     SqlitePool::connect_with(SqliteConnectOptions::new().filename(path))
         .await

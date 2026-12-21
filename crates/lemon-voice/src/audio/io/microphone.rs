@@ -1,4 +1,3 @@
-//! Capture and processing share only the input gain, permission and level.
 use super::{ActiveStream, audio_format};
 use crate::audio::{
     denoise::{self, MakeUpGain},
@@ -13,18 +12,13 @@ use std::sync::{
 };
 use tokio::sync::mpsc;
 
-/// 10 ms hop at 48 kHz — exact frame size DPDFNet expects.
 const DENOISE_HOP: usize = 480;
 
 pub(super) struct MicrophoneInput {
-    /// Input gain (`1.0` = 100%), applied after leveling. Stored as `f32::to_bits`.
     input_gain_bits: AtomicU32,
     gate: MicrophoneGate,
-    /// Bumped whenever the user switches microphones so the leveler resets.
     device_generation: AtomicU32,
-    /// Latest local mic RMS (`f32::to_bits`), read by `Speaking`.
     mic_rms_bits: AtomicU32,
-    /// How loudly you talk while the gate is muted, for the UI only.
     muted_voice: MutedVoice,
 }
 
@@ -67,7 +61,6 @@ impl MicrophoneInput {
     }
 }
 
-/// Per-call microphone DSP state owned by the mic encoder thread.
 pub(crate) struct MicProcessor {
     leveler: MakeUpGain,
     device_generation: u32,
@@ -81,7 +74,6 @@ impl MicProcessor {
         }
     }
 
-    /// Make-up gain the leveler is currently applying.
     pub(crate) fn leveler_gain(&self) -> f32 {
         self.leveler.gain()
     }
@@ -154,8 +146,6 @@ impl MicFrame {
     }
 }
 
-/// Leaves samples within `[-0.90, 0.90]` untouched and smoothly compresses
-/// peaks above `0.90` toward `0.99` so hot input volume never hard-clips.
 #[inline]
 fn soft_limit(sample: f32) -> f32 {
     const KNEE: f32 = 0.90;
@@ -169,8 +159,6 @@ fn soft_limit(sample: f32) -> f32 {
     }
 }
 
-/// Cuts captured samples into 20 ms frames for the encoder. While the gate is
-/// muted no frame is built or sent, and samples only feed the local level.
 struct Capture {
     shared: Arc<MicrophoneInput>,
     mic_tx: mpsc::Sender<MicFrame>,
@@ -232,7 +220,6 @@ impl Capture {
     }
 }
 
-/// Measures 20 ms of muted audio at a time without keeping any of it.
 #[derive(Default)]
 struct MutedMeter {
     power: f32,
@@ -338,14 +325,12 @@ mod tests {
         let shared = Arc::new(MicrophoneInput::new(100, gate, MutedVoice::default()));
         let mut processor = MicProcessor::new();
 
-        // Let the leveler settle at 100% input volume.
         let mut at_100 = [0.0f32; FRAME_SAMPLES];
         for _ in 0..200 {
             at_100 = frame(&shared, 0.03).process(&mut processor).unwrap();
         }
         let rms_100 = rms(&at_100);
 
-        // Raising input volume to 200% must stay louder (not undone by the leveler).
         shared.set_input_volume(200);
         let mut at_200 = [0.0f32; FRAME_SAMPLES];
         for _ in 0..100 {
@@ -357,7 +342,6 @@ mod tests {
             rms(&at_200)
         );
 
-        // Lowering input volume to 50% must stay quieter.
         shared.set_input_volume(50);
         let at_50 = frame(&shared, 0.03).process(&mut processor).unwrap();
         assert!(
@@ -366,7 +350,6 @@ mod tests {
             rms(&at_50)
         );
 
-        // 0% mutes cleanly and reports zero mic RMS.
         shared.set_input_volume(0);
         let at_0 = frame(&shared, 0.03).process(&mut processor).unwrap();
         assert!(at_0.iter().all(|&s| s == 0.0));
@@ -413,7 +396,6 @@ mod tests {
         let shared = Arc::new(MicrophoneInput::new(100, gate.clone(), muted_voice.clone()));
         let (mic_tx, mut mic_rx) = mpsc::channel(256);
         let mut capture = Capture::new(shared, mic_tx);
-        // 10 ms buffers, as PipeWire delivers them: a quiet room, then talking.
         for _ in 0..50 {
             capture.push(&pipewire_bytes(0.0005, 480));
         }

@@ -1,4 +1,3 @@
-//! Session audio owns the microphone publication and remote decoder lifetimes.
 use super::*;
 use crate::lifecycle::{AudioRetry, Worker};
 use crate::rtc::room::TrackPublishTimeout;
@@ -44,7 +43,6 @@ async fn start_microphone(
     mut pcm_rx: MicReceiver,
     bitrate: &Arc<AtomicU64>,
 ) -> Option<MicState> {
-    // Drop audio captured while publishing was pending.
     for _ in 0..pcm_rx.len() {
         let _ = pcm_rx.try_recv();
     }
@@ -317,8 +315,6 @@ impl SessionAudio {
     pub(super) async fn tick(&mut self, active: bool) {
         if let Some(engine) = &self.audio {
             let status = engine.status();
-            // PipeWire reports Connecting before its first format negotiation.
-            // Avoid flashing an outage warning during ordinary startup.
             if self.device_status != Some(status)
                 && (self.device_status.is_some()
                     || status.output && status.input != Some(false)
@@ -391,8 +387,6 @@ impl SessionAudio {
     }
 
     async fn recover_decoders(&mut self, now: Instant) {
-        // A closed channel covers startup errors, panics and runtime failures.
-        // Never retire a replacement because an older worker for the SID exited.
         let failed: Vec<_> = self
             .remote_audio
             .extract_if(|_, worker| worker.packet_tx.is_closed())
@@ -587,7 +581,6 @@ async fn failed_decoder_retries_only_while_subscribed() {
     assert!(audio.decoder(&sid).is_none());
     audio.recover_decoders(now + Duration::from_secs(1)).await;
     assert!(audio.decoder(&sid).is_some());
-    // Simulate another failed worker, then remove the track during backoff.
     audio.remote_audio.get_mut(&sid).unwrap().packet_tx = tokio_mpsc::channel(1).0;
     audio.recover_decoders(now + Duration::from_secs(2)).await;
     assert!(audio.pending_decoders.contains_key(&sid));

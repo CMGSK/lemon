@@ -9,8 +9,6 @@ use crate::media::player::{FrameCanvas, PlayerState};
 
 const GROUP: &str = "clip";
 
-/// A clip the viewer starts, with its controls, in a box of `size`: its
-/// frames once they come, the still until then. A click plays or pauses.
 #[derive(IntoElement)]
 pub struct WatchedClip {
     id: ElementId,
@@ -36,7 +34,6 @@ impl WatchedClip {
         }
     }
 
-    /// Shown until the first frame.
     pub fn still(mut self, still: SharedString) -> Self {
         self.still = Some(still);
         self
@@ -64,7 +61,6 @@ impl RenderOnce for WatchedClip {
         let overlay = match &state {
             PlayerState::Idle | PlayerState::Ended => play_overlay(cx).into_any_element(),
             PlayerState::Loading(None) => loading().into_any_element(),
-            // A refill mid-play keeps the controls, so a drag along them goes on.
             PlayerState::Loading(Some(_)) => div()
                 .absolute()
                 .inset_0()

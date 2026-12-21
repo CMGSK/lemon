@@ -10,19 +10,14 @@ use lemon_theme::tokens::Tokens;
 pub const TILE: f32 = 42.;
 pub const RADIUS: f32 = 13.;
 
-/// What a rail tile shows.
 pub enum Face {
-    /// A server: its icon, or its initials on its own tint.
     Guild {
         icon: Option<SharedString>,
         hue: f32,
     },
-    /// The lemon, which opens friends and direct messages.
     Home,
 }
 
-/// A rail tile as a glass squircle, with a marker pill that springs open
-/// while what it opens is open.
 #[derive(IntoElement)]
 pub struct GuildButton {
     id: ElementId,
@@ -98,7 +93,6 @@ impl RenderOnce for GuildButton {
                     .rounded(radius)
                     .overflow_hidden()
                     .child(picture)
-                    // Drawn over the picture, so the bevel sits on icons too.
                     .child(
                         div()
                             .absolute()

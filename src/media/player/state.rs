@@ -4,18 +4,13 @@ use gpui_kit::SharedString;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Playback {
-    /// Muted and looping, with no controls, like an animated picture.
     Loop,
-    /// Started by the viewer, with sound and controls.
     Watch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerState {
-    /// Nothing opened yet.
     Idle,
-    /// Waiting for the first frame, or for the network buffer to refill once
-    /// playback has started.
     Loading(Option<Progress>),
     Playing(Progress),
     Paused(Progress),
@@ -29,28 +24,22 @@ pub struct Progress {
     pub duration: Option<Duration>,
 }
 
-/// What the viewer asks for, or what the pipeline reports.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Play,
     Pause,
-    /// The pipeline reached its playing state.
     Started,
-    /// Percent of the network buffer filled.
     Buffering(u8),
     Progress(Progress),
     Ended,
     Failed(SharedString),
 }
 
-/// What the pipeline must do after a transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Build the pipeline and run it.
     Open,
     Run,
     Hold,
-    /// Seek to the start and run.
     Rewind,
 }
 
@@ -64,7 +53,6 @@ impl PlayerState {
             (Idle, Event::Play) => (Loading(None), Some(Effect::Open)),
             (Idle, _) => (Idle, None),
 
-            // A paused loop stays put: the hover that paused it is gone.
             (state @ (Playing(_) | Loading(_)), Event::Ended) if playback == Playback::Loop => {
                 (state, Some(Effect::Rewind))
             }

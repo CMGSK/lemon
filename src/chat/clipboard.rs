@@ -5,23 +5,14 @@ use clipboard_rs::{Clipboard, ClipboardContext};
 use gpui_kit::ImageFormat;
 use reqwest::Url;
 
-// Some GNOME systems use a different format. This is not supported yet. Maybe not ever. Lol.
 const URI_LIST: &str = "text/uri-list";
 
-// Give each thread a slot for clipboard to run the clipboard handler.
-//
-// On X11, each new clipboard context created by the clipboard_rs crate starts a
-// background worker that can stay alive after the paste action finishes, because
-// they hold its own reference to the context internal state, so dropping caller's
-// context doesn't stop them.
-// Multiple paste attempts could accumulate workers indefinitely.
-//
-// Ref. https://docs.rs/crate/clipboard-rs/0.3.6/source/src/platform/x11.rs#396 XD!!!!
+// Reused: on X11 every new context leaks a worker thread.
 thread_local! {
     static CLIPBOARD: OnceCell<Option<ClipboardContext>> = const { OnceCell::new() };
 }
 
-/// GPUI's X11 writer only offers text to other apps, so publish the image MIME type directly.
+// GPUI's X11 writer only offers text.
 pub(crate) fn write_image(format: ImageFormat, bytes: Vec<u8>) -> anyhow::Result<()> {
     CLIPBOARD.with(|context| {
         let clipboard = context
@@ -34,16 +25,13 @@ pub(crate) fn write_image(format: ImageFormat, bytes: Vec<u8>) -> anyhow::Result
     })
 }
 
-/// GPUI reads text and images on Linux, but does not expose file-manager clipboard formats.
-/// An empty list means a file offer was detected but should paste nothing.
+// An empty list means files were offered but none can be pasted.
 pub(super) fn copied_paths() -> Option<Vec<PathBuf>> {
     CLIPBOARD.with(|context| {
         let clipboard = context
             .get_or_init(|| ClipboardContext::new().ok())
             .as_ref()?;
         let formats = clipboard.available_formats().ok()?;
-        // Only read the standard file-list format. A failed file read
-        // must not fall through to plain text
         if !formats.iter().any(|offered| offered == URI_LIST) {
             return None;
         }

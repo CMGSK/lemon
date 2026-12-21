@@ -11,17 +11,12 @@ use tokio_util::task::AbortOnDropHandle;
 use crate::runtime::RUNTIME;
 use lemon_storage::{DiskCache, disk_cache};
 
-/// In-memory hot cache for small repeated media fetches (avatars, icons, SVGs)
-/// so cache hits avoid `spawn_blocking` and filesystem syscalls altogether.
 const MEM_CACHE_BUDGET: usize = 4 * 1024 * 1024;
 const MEM_CACHE_MAX_ITEM: usize = 64 * 1024;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a download may go without a byte arriving. A slow one that keeps
-/// moving has no limit.
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Least recently used first, so eviction pops the front.
 #[derive(Default)]
 struct MemCacheInner {
     entries: LinkedHashMap<String, Bytes>,
@@ -58,8 +53,6 @@ impl MemCache {
     }
 }
 
-/// Lets GPUI's `img` load `https://` sources, such as avatars, through
-/// reqwest on the same runtime as the API.
 pub struct ImageClient {
     http: reqwest::Client,
     cache: Option<Arc<DiskCache>>,
@@ -161,7 +154,6 @@ impl HttpClient for ImageClient {
             }
             anyhow::Ok(builder.body(AsyncBody::from_bytes(bytes))?)
         });
-        // An evicted GPUI load must also stop its Tokio download.
         let response = AbortOnDropHandle::new(response);
         Box::pin(async move { response.await? })
     }
@@ -279,7 +271,6 @@ mod bench {
             mem: Arc::new(MemCache::default()),
         });
 
-        // Warm once so an in-memory cache layer is populated on the hot-hit pass.
         RUNTIME.block_on(async {
             for url in &urls {
                 let req = Request::get(url).body(AsyncBody::empty()).unwrap();
@@ -306,8 +297,6 @@ mod bench {
         );
     }
 
-    /// Small items fill the 4 MiB budget with thousands of entries, which is
-    /// where eviction cost shows.
     #[test]
     #[ignore]
     fn mem_cache_benchmark() {

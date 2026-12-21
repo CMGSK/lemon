@@ -1,10 +1,5 @@
-//! Shortcuts pressed while no focused element binds them, such as Copy or
-//! Paste with nothing focused after a click in the chat blurred the composer.
-
 use gpui_kit::*;
 
-/// Whether `event`, in `window`, pressed `action`'s shortcut and nothing
-/// focused handled it.
 pub fn pressed_unhandled(
     action: &dyn Action,
     event: &KeystrokeEvent,

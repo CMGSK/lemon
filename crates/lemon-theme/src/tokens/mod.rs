@@ -1,7 +1,3 @@
-//! The palette, radii and elevation. Lemon paints from here, and
-//! [`install`](super::install) derives the component library's theme from it,
-//! so a mode, theme, or glass change is one swap of this global.
-
 use gpui_kit::{App, BoxShadow, Global, Hsla, Pixels, hsla, point, px, rgb};
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +15,6 @@ pub enum Mode {
     Light,
 }
 
-/// Dark themes Lemon ships with: the neutral default and all three Gruvbox
-/// Dark contrast levels (hard, medium, soft).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum DarkTheme {
     #[default]
@@ -42,8 +36,6 @@ impl DarkTheme {
     }
 }
 
-/// Light themes Lemon ships with: the neutral default and all three Gruvbox
-/// Light contrast levels (hard, medium, soft).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum LightTheme {
     #[default]
@@ -65,7 +57,6 @@ impl LightTheme {
     }
 }
 
-/// RGB colors (each stored as `0xRRGGBB`) for an imported custom theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CustomPalette {
     pub window: u32,
@@ -83,8 +74,6 @@ pub struct CustomPalette {
     pub link: u32,
 }
 
-/// A user-imported theme from Open VSX, a VS Code theme JSON/VSIX, or a
-/// Lemon JSON theme.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CustomTheme {
     pub id: String,
@@ -110,11 +99,7 @@ impl CustomTheme {
 pub enum Palette {
     Dark(DarkTheme),
     Light(LightTheme),
-    Custom {
-        mode: Mode,
-        palette: CustomPalette,
-    },
-    /// The joke theme. See [`lemon`](super::lemon).
+    Custom { mode: Mode, palette: CustomPalette },
     Lemon,
 }
 
@@ -128,7 +113,6 @@ impl Palette {
     }
 }
 
-/// How user avatars are masked, independent of `corner_radius`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AvatarShape {
@@ -148,13 +132,6 @@ impl AvatarShape {
     }
 }
 
-/// Paint flags the user picks. `glass` lets the compositor's blur through the
-/// window; off, every surface is opaque. `corner_radius` scales every box
-/// (sheets, cards, popovers, buttons, rows, fields and chat media) in percent
-/// of its designed [`Radius`]; 0 is square. Shapes whose outline is the control
-/// itself (switches, sliders, pills, dots, play buttons), avatars, guild icons,
-/// the brand mark and the window frame keep their shape. `avatar_shape`
-/// controls user avatar masking independently of `corner_radius`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     pub palette: Palette,
@@ -171,58 +148,39 @@ impl Look {
 
 pub struct Tokens {
     pub look: Look,
-    /// The window itself: the frost the rail and sidebar sit on.
     pub window: Hsla,
-    /// The content sheet and inspector floating inside the window.
     pub sheet: Hsla,
-    /// Popovers, the composer, the palette: things above the sheet.
     pub raised: Hsla,
-    /// Wells sunk into a surface: code blocks, the search field.
     pub well: Hsla,
-    /// The lit capsule behind a selected row or segment.
     pub capsule: Hsla,
     pub ink: Hsla,
     pub ink_muted: Hsla,
     pub ink_faint: Hsla,
-    /// Translucent content ink for hover, so fills work on any surface.
     pub hover: Hsla,
     pub hairline: Hsla,
-    /// The 1px light catching the top edge of glass.
     pub rim_light: Hsla,
     pub accent: Hsla,
-    /// The accent when it colors text: darker in light mode so it reads on white.
     pub accent_text: Hsla,
     pub accent_ink: Hsla,
-    /// A faint accent fill: messages and reactions that concern you.
     pub accent_wash: Hsla,
     pub online: Hsla,
     pub idle: Hsla,
     pub danger: Hsla,
-    /// Theme-matched hyperlink color for message URLs and bio links.
     pub link: Hsla,
 }
 
 pub const WINDOW_RADIUS: f32 = 16.;
 
-/// The corner every box picks from. Pills, circles, avatars, guild icons, the
-/// brand mark and the window frame are shapes rather than boxes and stay out
-/// of this scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Radius {
-    /// The content sheet and inspector.
     Sheet,
-    /// Cards, popovers, the composer, embeds, chat media.
     Card,
-    /// Buttons, rows, fields, tiles.
     Control,
-    /// Tags, tiny icon buttons, thumbnails, miniatures.
     Chip,
 }
 
 impl Radius {
-    /// `Look::corner_radius` at the designed shape.
     pub const DEFAULT_SCALE: u8 = 100;
-    /// The roundest `Look::corner_radius` the settings offer.
     pub const MAX_SCALE: u8 = 150;
 
     const fn base(self) -> f32 {
@@ -234,24 +192,13 @@ impl Radius {
         }
     }
 }
-/// The one gap between floating panels, the window edge, and the bars inset
-/// in a panel.
 pub const GUTTER: f32 = 8.;
-/// How wide the channel list starts, and the narrowest and widest it can be
-/// dragged, in pixels.
 pub const SIDEBAR_WIDTH: u16 = 252;
 pub const SIDEBAR_MIN_WIDTH: u16 = 240;
 pub const SIDEBAR_MAX_WIDTH: u16 = 440;
-/// The server header and the pane header share this height, so their bottom
-/// edges run as one line across the window.
 pub const HEADER_HEIGHT: f32 = 52.;
-/// The user dock and the composer share this height and sit on one line
-/// across the window, as they do in other chat apps.
 pub const BAR_HEIGHT: f32 = 54.;
 
-// How much of the blurred desktop each layer of glass lets through. Sheets
-// and bars stack on the window frost, so each stays thin enough that the
-// stack still reads as glass.
 const DARK_WINDOW: f32 = 0.60;
 const DARK_SHEET: f32 = 0.30;
 const LIGHT_WINDOW: f32 = 0.66;
@@ -265,8 +212,6 @@ impl Tokens {
         cx.global::<Self>()
     }
 
-    /// Bars that rest on the glass, the composer and the user dock: the
-    /// raised color, thinned under glass so the blur still shows through.
     pub fn bar(&self) -> Hsla {
         if self.look.glass {
             self.raised.opacity(BAR)
@@ -306,8 +251,6 @@ impl Tokens {
                 }
             }
             Palette::Light(LightTheme::Default) => {
-                // Lemon paper: warm sand behind cream sheets, so the yellow
-                // accent belongs instead of fighting a cold white.
                 let ink = hsla(28. / 360., 0.30, 0.13, 1.);
                 Self {
                     look,
@@ -392,8 +335,6 @@ impl Tokens {
         self.look.palette == Palette::Lemon
     }
 
-    /// The one knob every box corner scales by: 0 is square, 1 is the
-    /// designed shape.
     fn roundness(&self) -> f32 {
         f32::from(self.look.corner_radius) / f32::from(Radius::DEFAULT_SCALE)
     }
@@ -402,26 +343,18 @@ impl Tokens {
         px(role.base() * self.roundness())
     }
 
-    /// The corner of a pill `height` tall: fully round at the designed
-    /// shape, squarer as the roundness setting goes down.
     pub fn pill(&self, height: Pixels) -> Pixels {
         height / 2. * self.roundness().min(1.)
     }
 
-    /// The corner of a shell that wraps a `role` shape across `pad` of
-    /// padding, so the two curves stay concentric.
     pub fn radius_around(&self, role: Radius, pad: f32) -> Pixels {
         px((role.base() + pad) * self.roundness())
     }
 
-    /// The corner of a shape nested `pad` inside a `role` shell, so the two
-    /// curves stay concentric.
     pub fn radius_within(&self, role: Radius, pad: f32) -> Pixels {
         px((role.base() - pad).max(0.) * self.roundness())
     }
 
-    /// The top-edge highlight every piece of glass gets, so it reads as a
-    /// material instead of a flat fill.
     pub fn bevel(&self) -> BoxShadow {
         BoxShadow {
             color: self.rim_light,
@@ -432,7 +365,6 @@ impl Tokens {
         }
     }
 
-    /// A faint inner outline, crisper than a border on translucent glass.
     pub fn edge(&self) -> BoxShadow {
         BoxShadow {
             color: if self.is_dark() {
@@ -447,10 +379,6 @@ impl Tokens {
         }
     }
 
-    /// The sheet's lift off the window frost.
-    ///
-    /// Blur radii stay compact so GPUI's un-dithered 8-bit shadows don't band
-    /// across dark surfaces.
     pub fn sheet_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
             return lemon::sticker(3.);
@@ -464,8 +392,6 @@ impl Tokens {
         ]
     }
 
-    /// Popovers, floating bars, and modals: deeper than the sheet, kept tight
-    /// enough to avoid 8-bit gradient banding on dark themes.
     pub fn float_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
             return lemon::sticker(5.);
@@ -479,8 +405,6 @@ impl Tokens {
         ]
     }
 
-    /// Inline cards inside a sheet, such as link embeds: crisp rim light with
-    /// a short, subtle lift so they never cast wide dark halos over chat.
     pub fn card_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
             return lemon::sticker(3.);
@@ -494,7 +418,6 @@ impl Tokens {
         ]
     }
 
-    /// Small lit controls: a selected row, a segment, a round button.
     pub fn capsule_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
             return lemon::sticker(2.);
@@ -503,8 +426,6 @@ impl Tokens {
         vec![self.bevel(), shadow(0., 1., 3., 0., strength)]
     }
 
-    /// A tinted identity for avatars, server tiles and embeds: a quiet fill
-    /// and the ink that sits on it.
     pub fn tint(&self, hue: f32) -> (Hsla, Hsla) {
         if self.is_lemon() {
             return lemon::tint(hue);

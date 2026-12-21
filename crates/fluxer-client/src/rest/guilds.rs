@@ -1,5 +1,3 @@
-//! A guild's channels, roles and emoji.
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Method;
 use serde_json::json;

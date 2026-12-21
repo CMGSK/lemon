@@ -1,6 +1,3 @@
-//! Characterization of the wire format over sanitized payloads shaped like
-//! the ones Fluxer sends.
-
 use fluxer_model::{
     Channel, ChannelId, Guild, GuildId, GuildRole, Message, MessageId, MessageKind,
     OverwriteTarget, Permissions, RoleId, UserId, VoiceState,
@@ -45,7 +42,6 @@ fn guild_permissions_keep_unknown_high_bits_and_odd_values_read_as_none() {
         ids,
         [1, 2, 3].map(|n| GuildId::new(1_453_600_000_000_000_000 + n))
     );
-    // 2^53 + 1: a float on the way would round it.
     assert_eq!(
         guilds[0].permissions.map(|bits| bits.bits()),
         Some(9_007_199_254_740_993)

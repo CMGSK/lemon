@@ -11,24 +11,17 @@ use crate::members::member_directory::GuildDirectoryUpdated;
 use fluxer_client::MemberSearch;
 use fluxer_model::{PermissionOverwrite, Permissions};
 
-/// Typing pauses this long before the server is asked in the background, so a
-/// burst of keys makes one search (matching Fluxer's 200ms debounce).
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
-/// Identical non-empty queries are not re-requested from the server within this
-/// window (matching Fluxer's `MEMBER_FETCH_DEDUPE_MS`).
 const FETCH_DEDUPE: Duration = Duration::from_secs(60);
 
-/// What mention completion needs to know about a guild channel.
 pub struct MentionContext {
     pub permissions: ChannelPermissions,
     pub search: MemberSearch,
 }
 
-/// What an `@query` in the composer could mention, and which one is chosen.
 pub struct MentionCompletion {
     permissions: ChannelPermissions,
     search: MemberSearch,
-    /// Unique non-webhook recent authors in this channel, newest first.
     recent_speakers: Vec<MentionTarget>,
     recent_fetches: HashMap<String, Instant>,
     query: Option<Query>,
@@ -71,7 +64,6 @@ impl MentionCompletion {
         }
     }
 
-    /// The channel's permissions changed.
     pub fn set_overwrites(
         &mut self,
         overwrites: Arc<[PermissionOverwrite]>,
@@ -95,7 +87,6 @@ impl MentionCompletion {
         self.selected
     }
 
-    /// Updates the channel's recent speakers (newest first, deduplicated).
     pub fn set_recent_speakers(&mut self, speakers: Vec<MentionTarget>, cx: &mut Context<Self>) {
         if self.recent_speakers == speakers {
             return;
@@ -106,8 +97,6 @@ impl MentionCompletion {
         }
     }
 
-    /// Promotes a single newly-received tail author to the front of `recent_speakers`
-    /// without scanning the full timeline or allocating a `HashSet`.
     pub fn push_recent_speaker(
         &mut self,
         speaker: MentionTarget,
@@ -181,7 +170,6 @@ impl MentionCompletion {
         }
     }
 
-    /// The query to replace and what replaces it, closing the picker.
     pub fn accept(
         &mut self,
         index: usize,

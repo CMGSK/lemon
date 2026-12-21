@@ -1,6 +1,3 @@
-//! Swaps links to sites that embed poorly for hosts that embed them well,
-//! like `x.com` for `fxtwitter.com`, before a message is sent.
-
 use serde::{Deserialize, Serialize};
 
 use lemon_components::markup::link;
@@ -21,7 +18,6 @@ impl Site {
         }
     }
 
-    /// The hosts its links are written with. Their subdomains count too.
     fn domains(self) -> &'static [&'static str] {
         match self {
             Self::Twitter => &["x.com", "twitter.com"],
@@ -29,7 +25,6 @@ impl Site {
         }
     }
 
-    /// Hosts known to serve its links with working embeds.
     pub(crate) fn presets(self) -> &'static [&'static str] {
         match self {
             Self::Twitter => &["fxtwitter.com", "fixupx.com", "vxtwitter.com", "fixvx.com"],
@@ -37,9 +32,6 @@ impl Site {
         }
     }
 
-    /// The subdomain kept when a link on `host` is swapped, if it is one of
-    /// this site's. `www.` and the mobile site are dropped, while others like
-    /// TikTok's `vm.` short links carry over.
     fn subdomain(self, host: &str) -> Option<&str> {
         self.domains().iter().find_map(|domain| {
             let subdomain = host.strip_suffix(domain)?;
@@ -52,22 +44,17 @@ impl Site {
     }
 }
 
-/// What a site's links turn into.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", content = "host", rename_all = "snake_case")]
 pub(crate) enum Replacement {
     #[default]
     Off,
     Preset(String),
-    /// A different preset for every link.
     Random,
-    /// A host typed in by hand, as written.
     Custom(String),
 }
 
 impl Replacement {
-    /// The host the next link to `site` goes to, or `None` to leave it alone.
-    /// A typed host may carry a scheme or a trailing slash.
     fn host(&self, site: Site) -> Option<&str> {
         let host = match self {
             Self::Off => return None,
@@ -107,8 +94,6 @@ impl LinkSettings {
     }
 }
 
-/// `text` with every link to a site sent through its chosen host. Code spans
-/// and blocks stay as written.
 pub(crate) fn rewrite(text: &str, links: &LinkSettings) -> String {
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
@@ -134,8 +119,6 @@ pub(crate) fn rewrite(text: &str, links: &LinkSettings) -> String {
     out
 }
 
-/// The length of the code span or block `rest` starts with: a run of
-/// backticks up to the next run as long.
 fn code(rest: &str) -> Option<usize> {
     let ticks = rest.len() - rest.trim_start_matches('`').len();
     let fence = &rest[..ticks];
@@ -143,7 +126,6 @@ fn code(rest: &str) -> Option<usize> {
     Some(ticks + body + ticks)
 }
 
-/// `url` on its site's chosen host, if it is a link to one of the sites.
 fn swap(url: &str, links: &LinkSettings) -> Option<String> {
     let scheme = url.find("://")? + 3;
     let rest = &url[scheme..];

@@ -1,6 +1,3 @@
-//! The emoji picker: a search, a rail of categories and a grid of emoji,
-//! beside what opened it.
-
 mod catalog;
 pub mod recents;
 mod search;
@@ -33,16 +30,12 @@ const TILE: Pixels = px(36.);
 const GLYPH: Pixels = px(24.);
 const GRID_PADDING: Pixels = px(8.);
 const RAIL: Pixels = px(44.);
-/// Eleven tiles: room for the rail's recent picks, the community and the
-/// nine groups.
 const GRID_HEIGHT: Pixels = px(396.);
 const GAP: Pixels = px(8.);
-/// The hand the skin-tone button shows, in the chosen tone.
 const TONE_SAMPLE: &str = "✋";
 
 pub type OnPick = Box<dyn Fn(ReactionEmoji, &mut Window, &mut App)>;
 
-/// The community whose emoji the picker offers beside the unicode ones.
 pub(crate) struct Server {
     pub emotes: Entity<GuildEmotes>,
     pub name: SharedString,
@@ -51,15 +44,11 @@ pub(crate) struct Server {
 
 pub(crate) struct EmojiPicker {
     beside: Bounds<Pixels>,
-    /// True when dismissed by pressing down on what opened it, so the click
-    /// that follows closes the picker instead of opening it again.
     dismissed_on_trigger: bool,
     focus: FocusHandle,
     search: Entity<InputState>,
     scroll: UniformListScrollHandle,
     sections: Vec<Section>,
-    /// The categories the rail lists, kept from browsing while a search shows
-    /// its results.
     rail: Vec<(SharedString, Mark)>,
     layout: Layout,
     hovered: Option<Tile>,
@@ -190,7 +179,6 @@ impl EmojiPicker {
         self.rebuild(cx);
     }
 
-    /// The section whose rows are at the top of the grid.
     fn current_section(&self) -> usize {
         let offset = self.scroll.0.borrow().base_handle.offset().y;
         let top = (-offset / TILE).max(0.) as usize;
@@ -379,7 +367,6 @@ impl EmojiPicker {
             .into_any_element()
     }
 
-    /// A tile's emoji: drawn from the font or CDN, or the community's picture.
     fn glyph(&self, tile: &Tile, size: Pixels) -> EmojiGlyph {
         match tile {
             Tile::Custom(emoji) => {

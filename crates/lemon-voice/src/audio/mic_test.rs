@@ -1,10 +1,3 @@
-//! Local microphone test & loopback for Settings → Voice.
-//!
-//! Runs the exact same PipeWire capture, DPDFNet + `VocalGuard`, `MakeUpGain`,
-//! input volume, and playout mixer as a live call so users can see their level
-//! and hear `Off` / `Natural` / `Strong` noise suppression without joining a
-//! voice channel.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -18,31 +11,25 @@ use crate::lifecycle::{MicrophoneGate, Worker};
 use crate::types::TrackSid;
 
 const LOOPBACK_TRACK: &str = "lemon-mic-test-loopback";
-// Enough 20 ms frames to fill a wide settings window with bars.
 const PEAK_HISTORY: usize = 256;
 
 #[derive(Clone, Copy)]
 pub struct MicMeterFrame {
     pub captured_at: Instant,
     pub peak: f32,
-    /// Peak with noise suppression bypassed, at the same leveler gain and
-    /// input volume, so it matches `peak` wherever nothing was removed.
     pub raw_peak: f32,
     pub rms: f32,
-    /// RMS with noise suppression bypassed, scaled like `raw_peak`.
     pub raw_rms: f32,
 }
 
 pub struct MicTrace {
     pub frames: [Option<MicMeterFrame>; PEAK_HISTORY],
-    /// Sequence number of the newest frame; each older frame counts down by one.
     pub newest: i64,
 }
 
 impl MicTrace {
     pub const FRAMES_PER_SECOND: f64 = SAMPLE_RATE as f64 / FRAME_SAMPLES as f64;
 
-    /// Frames oldest to newest, each with its sequence number.
     pub fn sequenced(&self) -> impl Iterator<Item = (i64, &MicMeterFrame)> {
         let oldest = self.newest + 1 - PEAK_HISTORY as i64;
         (oldest..)
@@ -82,8 +69,6 @@ impl MeterHistory {
     }
 }
 
-/// Running local mic test session. Stops capture and loopback automatically
-/// when dropped.
 pub struct MicTest {
     stop: Arc<AtomicBool>,
     gate: MicrophoneGate,
@@ -180,7 +165,6 @@ impl MicTest {
         })
     }
 
-    /// Peak and RMS for each processed frame, oldest to newest.
     pub fn trace(&self) -> Option<MicTrace> {
         Some(self.history.lock().ok()?.trace())
     }
@@ -190,7 +174,6 @@ impl MicTest {
         (status.input == Some(true), status.output)
     }
 
-    /// Applies updated audio settings live without restarting the test.
     pub fn apply_settings(&mut self, settings: &AudioSettings) {
         if settings.input.device != self.settings.input.device {
             self.engine.set_input_device(settings.input.device.clone());

@@ -1,13 +1,7 @@
-//! Loss, keyframe requests and decoder fallback use a single per-viewer clock.
 use super::*;
-/// How often to ask for a keyframe while the stream has not decoded yet.
 const KEYFRAME_RETRY: Duration = Duration::from_secs(1);
-/// Minimum interval between PLIs triggered by packet gaps, so brief loss never
-/// floods the sender with back-to-back keyframe stalls.
 const PLI_COOLDOWN: Duration = Duration::from_millis(500);
 
-// Silence, a hidden view or an idle publisher is not a decoder failure.
-// Only count a continuous run of submitted frames without a single output.
 #[derive(Default)]
 struct DecodeProgress {
     last: Option<Instant>,

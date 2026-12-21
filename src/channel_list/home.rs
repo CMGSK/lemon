@@ -1,6 +1,3 @@
-//! The sidebar while Home is open: the way to your friends, and where direct
-//! messages will be listed.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;

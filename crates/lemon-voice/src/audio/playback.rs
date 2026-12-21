@@ -1,16 +1,12 @@
-//! How loud a call plays.
-
 use serde::{Deserialize, Serialize};
 
 use crate::audio::io::AudioEngine;
 use crate::rtc::room::RemotePublication;
 use crate::types::TrackSource;
 
-/// Per-user local playback level and mute, remembered across calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct UserAudio {
-    /// Percent, up to [`MAX_VOLUME`](Self::MAX_VOLUME).
     pub volume: u8,
     pub muted: bool,
 }
@@ -34,7 +30,6 @@ impl Default for UserAudio {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamAudio {
-    /// Percent, up to 100.
     pub volume: u8,
     pub muted: bool,
 }
@@ -48,7 +43,6 @@ impl Default for StreamAudio {
     }
 }
 
-/// Updates the local mixer independently of the stream's server subscription.
 pub(crate) fn apply(
     audio: &AudioEngine,
     publication: &RemotePublication,
@@ -69,8 +63,6 @@ pub(crate) fn apply(
     );
 }
 
-/// Fluxer's curve, under which each step sounds about as loud as the last:
-/// 100% plays audio as sent, and 200% four times as loud.
 pub(crate) fn gain(percent: u8) -> f64 {
     let above_full = (f64::from(percent) - 100.0) / 100.0;
     match percent {

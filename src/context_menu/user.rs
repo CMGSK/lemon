@@ -15,8 +15,6 @@ use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::Tokens;
 use lemon_voice::UserAudio;
 
-/// The signed-in user's ID, so user menus know not to show per-user volume
-/// controls on yourself.
 pub(crate) struct CurrentUser(pub UserId);
 
 impl Global for CurrentUser {}
@@ -81,8 +79,6 @@ impl UserMenu {
     }
 }
 
-/// Where you stand with `user`, and the step that moves you closer. Nothing
-/// on yourself, or on someone you blocked.
 fn friend_item(user: &UserId, cx: &App) -> Option<PopupMenuItem> {
     if CurrentUser::is_me(user, cx) {
         return None;
@@ -114,8 +110,6 @@ fn friend_item(user: &UserId, cx: &App) -> Option<PopupMenuItem> {
     }))
 }
 
-/// Interactive per-user volume slider inside a context menu. Stops click
-/// propagation so dragging or resetting the volume doesn't dismiss the menu.
 fn user_volume_control(user: &UserId, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let key = SharedString::from(format!("user-volume-slider-{}", user));
     let slider_user = *user;

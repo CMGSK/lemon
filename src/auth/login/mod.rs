@@ -1,9 +1,3 @@
-//! Signing in: a sheet on the left, and a big dithered lemon on the right
-//! that the pointer lights. The sheet shows the server, then asks who you
-//! are and your password together, then a two-factor code when the account
-//! wants one. Signing in lights the lemon head-on, and `reveal` breaks it
-//! apart over the app.
-
 mod action;
 mod code;
 mod dither;
@@ -47,8 +41,6 @@ use steps::Body;
 const DEFAULT_INSTANCE: &str = "https://chat.lyly.moe";
 const ENTRANCE: Duration = Duration::from_millis(280);
 const SHAKE: Duration = Duration::from_millis(420);
-/// How long the sheet takes to fade while the light swings to the front,
-/// before the app takes over.
 const LEAVE: Duration = Duration::from_millis(260);
 const PANE_WIDTH: f32 = 460.;
 const FORM_WIDTH: f32 = 360.;
@@ -62,15 +54,12 @@ pub struct LoginView {
     step: Step,
     error: Option<SharedString>,
     request: Option<Task<()>>,
-    /// The server shows as an editable field instead of a chip.
     editing_instance: bool,
     probe: Probe,
     probing: Option<Task<()>>,
     light: Rc<RefCell<Light>>,
     entrance: Entrance,
-    /// Bumped on every failure so the form shakes once more.
     shakes: usize,
-    /// Signed in, and fading out since then.
     leaving: Option<Instant>,
     _subscriptions: Vec<Subscription>,
 }
@@ -118,7 +107,6 @@ impl LoginView {
                 &username,
                 window,
                 |this, input, event: &InputEvent, window, cx| {
-                    // Enter with no password yet moves on to it.
                     if matches!(event, InputEvent::PressEnter { .. })
                         && this.password.read(cx).value().is_empty()
                     {
@@ -184,9 +172,6 @@ impl LoginView {
         cx.notify();
     }
 
-    /// Connects to the chosen server in the background, to show whether it
-    /// answers and how it is branded, and to have a client ready for
-    /// signing in.
     fn check_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let instance = self.instance.read(cx).value();
         self.probe = Probe::Checking;
@@ -305,8 +290,6 @@ impl LoginView {
         cx.notify();
     }
 
-    /// Fades the sheet while the light swings round to face the lemon, then
-    /// hands over. With motion reduced it hands over at once.
     fn leave(&mut self, signed_in: SignedIn, window: &mut Window, cx: &mut Context<Self>) {
         if cx.reduce_motion() {
             return cx.emit(signed_in);
@@ -316,7 +299,6 @@ impl LoginView {
         let front =
             Lemon::framed((0., 0.), (extent.width.into(), extent.height.into()), None).center();
         self.light.borrow_mut().aim(front, true);
-        // Holding the task keeps the form busy until the hand-over.
         self.request = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(LEAVE).await;
             this.update(cx, |_, cx| cx.emit(signed_in)).ok();
@@ -334,8 +316,6 @@ impl LoginView {
         self.entrance = Entrance::new(ENTRANCE);
     }
 
-    /// Goes back to signing in as someone else, dropping the pending code
-    /// and the password that led to it.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.enter(Step::SignIn);
         self.error = None;
@@ -364,8 +344,6 @@ impl LoginView {
             .into()
     }
 
-    /// Lights the lemon from the pointer without re-rendering the login form;
-    /// the stage canvas steps the spring directly each animation frame.
     fn follow(&mut self, pointer: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         if self.leaving.is_some() {
             return;
@@ -403,7 +381,6 @@ impl Render for LoginView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.request.is_some();
         let entered = self.entrance.progress(window, cx);
-        // 1 while the sheet is up, falling to 0 as it leaves.
         let shown = self.leaving.map_or(entered, |since| {
             window.request_animation_frame();
             1. - (since.elapsed().as_secs_f32() / LEAVE.as_secs_f32()).min(1.)
@@ -459,7 +436,6 @@ impl Render for LoginView {
             })
             .children(rows)
             .child(div().mt(px(2.)).flex().justify_center().child(below));
-        // A fresh id per failure restarts the shake.
         let form = if self.shakes == 0 {
             form.into_any_element()
         } else {

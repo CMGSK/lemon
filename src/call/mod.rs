@@ -1,7 +1,3 @@
-//! The call as the UI sees it: GPUI entities over a `lemon_voice`
-//! connection, the self view, stream previews and the mute and deafen
-//! switches.
-
 pub(crate) mod controls;
 pub(crate) mod lobby;
 pub(crate) mod member_card;

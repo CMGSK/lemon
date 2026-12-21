@@ -1,5 +1,3 @@
-//! The two ways in: image files from this computer, and emotes from 7TV.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, spinner::Spinner, v_flex};
@@ -282,8 +280,6 @@ pub(super) fn notice_line(text: String, color: Hsla) -> Div {
         .child(text)
 }
 
-/// An emote's picture, playing when it is animated and motion is allowed, and
-/// its still thumbnail until the first frame arrives.
 pub(super) fn emote_image(
     emote: &Emote,
     key: ElementId,
@@ -302,7 +298,6 @@ pub(super) fn emote_image(
         .or_else(|| emote.thumbnail().map(ImageSource::from))
 }
 
-/// "PepeLaugh by mistrzu · 125K channels"
 fn tile_tip(emote: &Emote) -> String {
     let by = emote
         .owner()
@@ -315,7 +310,6 @@ fn tile_tip(emote: &Emote) -> String {
     )
 }
 
-/// 950, 1.2K, 124K, 3.4M
 fn short_count(count: u64) -> String {
     let (value, unit) = match count {
         0..1_000 => return count.to_string(),

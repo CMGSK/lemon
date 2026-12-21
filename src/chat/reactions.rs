@@ -1,19 +1,13 @@
-//! A message's reaction tally, and how live events and this account's own
-//! toggles change it. Each change stamps the chip it touched, so the row can
-//! play its pop, and a chip that drops to nothing lingers a moment to leave.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fluxer_model::{Reaction, ReactionChange, ReactionEmoji, UserId};
 
-/// How long a chip that dropped to nothing takes to leave.
 pub const LEAVE: Duration = Duration::from_millis(320);
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Reactions {
     chips: Arc<Vec<Chip>>,
-    /// Chips on their way out, still drawn until [`LEAVE`] has passed.
     leaving: Arc<Vec<Leaving>>,
 }
 
@@ -21,28 +15,21 @@ pub struct Reactions {
 pub struct Chip {
     pub emoji: ReactionEmoji,
     pub count: u32,
-    /// Whether this account reacted with it.
     pub me: bool,
-    /// The latest change, which the row animates.
     pub bump: Option<Bump>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Bump {
     pub at: Instant,
-    /// The count went up rather than down.
     pub rose: bool,
-    /// The chip appeared with this change.
     pub fresh: bool,
-    /// This account made the change, which earns the bigger celebration.
     pub mine: bool,
 }
 
-/// A chip that dropped to nothing, as it last read.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Leaving {
     pub chip: Chip,
-    /// Where it stood among the chips, so it leaves from its own place.
     pub slot: usize,
     pub at: Instant,
 }
@@ -66,12 +53,10 @@ impl Reactions {
         }
     }
 
-    /// Whether no chip stands, leaving ones aside.
     pub fn is_empty(&self) -> bool {
         self.chips.is_empty()
     }
 
-    /// Whether there is anything to draw: a chip, or one still leaving.
     pub fn shows_anything(&self) -> bool {
         !self.is_empty() || self.leaving().next().is_some()
     }
@@ -80,12 +65,10 @@ impl Reactions {
         &self.chips
     }
 
-    /// The chips still on their way out.
     pub fn leaving(&self) -> impl Iterator<Item = &Leaving> {
         self.leaving.iter().filter(|it| it.at.elapsed() < LEAVE)
     }
 
-    /// Whether the tally reads the same as `reactions`, ignoring motion.
     pub fn matches(&self, reactions: &[Reaction]) -> bool {
         let live = reactions.iter().filter(|reaction| reaction.count > 0);
         self.chips.len() == live.clone().count()
@@ -101,19 +84,15 @@ impl Reactions {
         self.position(emoji).is_some_and(|at| self.chips[at].me)
     }
 
-    /// Someone else reacted. Returns whether anything changed.
     pub fn add(&mut self, emoji: ReactionEmoji) -> bool {
         self.grow(emoji, false);
         true
     }
 
-    /// Someone else took a reaction back.
     pub fn remove(&mut self, emoji: &ReactionEmoji) -> bool {
         self.shrink(emoji, false)
     }
 
-    /// Sets whether this account reacted with `emoji`. Idempotent, so the
-    /// gateway's echo of our own toggle changes nothing.
     pub fn set_mine(&mut self, emoji: &ReactionEmoji, mine: bool) -> bool {
         if self.mine(emoji) == mine {
             return false;
@@ -126,8 +105,6 @@ impl Reactions {
         }
     }
 
-    /// Applies a live event. This account's own changes go through
-    /// [`Self::set_mine`], so the echo of a toggle already shown is a no-op.
     pub fn apply(&mut self, change: ReactionChange, me: &UserId) -> bool {
         match change {
             ReactionChange::Added { user, emoji } if &user == me => self.set_mine(&emoji, true),
@@ -157,7 +134,6 @@ impl Reactions {
 
     fn grow(&mut self, emoji: ReactionEmoji, mine: bool) {
         let at = Instant::now();
-        // Back before it finished leaving: it pops in fresh instead.
         if self.leaving.iter().any(|it| it.chip.emoji == emoji) {
             Arc::make_mut(&mut self.leaving).retain(|it| it.chip.emoji != emoji);
         }
@@ -210,7 +186,6 @@ impl Reactions {
         true
     }
 
-    /// Takes the chip at `slot` out of the tally and sends it on its way.
     fn leave(&mut self, slot: usize) {
         let chip = Arc::make_mut(&mut self.chips).remove(slot);
         let leaving = Arc::make_mut(&mut self.leaving);

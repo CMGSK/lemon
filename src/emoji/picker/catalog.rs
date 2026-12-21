@@ -1,22 +1,14 @@
-//! What the picker lists: its tiles, the sections and the rows of tiles they
-//! lay out into.
-
 use emojis::{Emoji, Group, SkinTone};
 use gpui_kit::SharedString;
 use gpui_kit::assets::IconName;
 
 use fluxer_model::ReactionEmoji;
 
-/// Tiles in a row.
 pub const COLUMNS: usize = 9;
 
-/// One emoji in the grid: a unicode one, a regional indicator letter, or one
-/// of the community's own.
 #[derive(Clone)]
 pub enum Tile {
     Unicode(&'static Emoji),
-    /// The regional indicator for this lowercase ASCII letter, which the
-    /// emoji list leaves out because it only pairs them into flags.
     Letter(char),
     Custom(ReactionEmoji),
 }
@@ -38,7 +30,6 @@ impl Tile {
         }
     }
 
-    /// The characters a unicode tile draws.
     pub fn text(&self) -> Option<String> {
         match self {
             Self::Unicode(emoji) => Some(emoji.as_str().to_owned()),
@@ -50,9 +41,6 @@ impl Tile {
         }
     }
 
-    /// The names a search matches and the footer shows, the primary first:
-    /// the shortcodes, with a gender ahead as in `man_genie`, and a country's
-    /// flag as `flag_` and its letters.
     pub fn names(&self) -> Vec<String> {
         match self {
             Self::Unicode(emoji) => {
@@ -71,7 +59,6 @@ impl Tile {
         }
     }
 
-    /// What it is, in words.
     pub fn description(&self) -> String {
         match self {
             Self::Unicode(emoji) => emoji.name().to_owned(),
@@ -80,8 +67,6 @@ impl Tile {
         }
     }
 
-    /// The weaker words a search also matches: the description, and the
-    /// shortcodes as the emoji list spells them.
     pub fn keywords(&self) -> Vec<String> {
         let mut keywords = vec![self.description()];
         if let Self::Unicode(emoji) = self {
@@ -91,9 +76,6 @@ impl Tile {
     }
 }
 
-/// A shortcode with its gender ahead, as chat apps spell them: `genie_man`
-/// as `man_genie`, so the men and women don't crowd out searches for what
-/// they are.
 fn gendered_first(code: &str) -> String {
     ["man", "woman"]
         .iter()
@@ -104,7 +86,6 @@ fn gendered_first(code: &str) -> String {
         .unwrap_or_else(|| code.to_owned())
 }
 
-/// A country flag's two letters, from the regional indicators it is made of.
 fn country(emoji: &Emoji) -> Option<String> {
     let letters: Option<String> = emoji
         .as_str()
@@ -117,16 +98,13 @@ fn country(emoji: &Emoji) -> Option<String> {
     letters.filter(|it| it.len() == 2)
 }
 
-/// The regional indicator letters, A to Z.
 pub(super) fn letters() -> impl Iterator<Item = Tile> {
     ('a'..='z').map(Tile::Letter)
 }
 
-/// What stands for a section on the rail.
 #[derive(Clone, Copy)]
 pub enum Mark {
     Icon(IconName),
-    /// The community's own picture.
     Community,
 }
 
@@ -137,20 +115,15 @@ pub struct Section {
 }
 
 pub enum Row {
-    /// The title of the section at this index.
     Header(usize),
     Tiles(Vec<Tile>),
 }
 
-/// The sections cut into rows of [`COLUMNS`], each under its title.
 pub struct Layout {
     pub rows: Vec<Row>,
-    /// The row each section's title is on.
     pub starts: Vec<usize>,
 }
 
-/// The newest emoji version the CDN and the system font both draw. Newer
-/// emoji would show as blank tiles.
 const NEWEST: (u32, u32) = (15, 1);
 
 pub(super) fn drawable(emoji: &&'static Emoji) -> bool {
@@ -158,7 +131,6 @@ pub(super) fn drawable(emoji: &&'static Emoji) -> bool {
     (version.major(), version.minor()) <= NEWEST
 }
 
-/// The skin tones the picker cycles through, in order.
 pub const TONES: [SkinTone; 6] = [
     SkinTone::Default,
     SkinTone::Light,
@@ -175,14 +147,11 @@ pub fn tone(index: u8) -> SkinTone {
         .unwrap_or(SkinTone::Default)
 }
 
-/// The community's emoji, as the picker shows them: under its name.
 pub struct Community {
     pub name: SharedString,
     pub emojis: Vec<ReactionEmoji>,
 }
 
-/// The recent picks when there are any, the community's emoji, then every
-/// group. Emoji that come in skin tones come in `tone`.
 pub fn sections(recent: &[String], community: Option<Community>, tone: SkinTone) -> Vec<Section> {
     let recent: Vec<_> = recent
         .iter()
@@ -236,7 +205,6 @@ pub fn layout(sections: &[Section]) -> Layout {
     Layout { rows, starts }
 }
 
-/// `emoji` in `tone`, when it comes in skin tones.
 pub(super) fn toned(emoji: &'static Emoji, tone: SkinTone) -> &'static Emoji {
     match tone {
         SkinTone::Default => emoji,

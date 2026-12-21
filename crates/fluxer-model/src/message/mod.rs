@@ -1,5 +1,3 @@
-//! Messages and what they carry: attachments, embeds and reactions.
-
 mod attachment;
 mod embed;
 mod reaction;
@@ -42,40 +40,30 @@ pub struct Message {
     #[serde(rename = "type")]
     pub kind: MessageKind,
     pub author: User,
-    /// Set when a webhook sent it, and then the author is no real user.
     #[serde(default)]
     pub webhook_id: Option<String>,
     pub content: String,
     pub timestamp: jiff::Timestamp,
-    /// When it was last edited, which orders versions of it.
     #[serde(default)]
     pub edited_timestamp: Option<jiff::Timestamp>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     #[serde(default, deserialize_with = "crate::lenient::list")]
     pub embeds: Vec<Embed>,
-    /// The users the content's `<@id>` tags notify.
     #[serde(default)]
     pub mentions: Vec<User>,
     #[serde(default)]
     pub mention_everyone: bool,
-    /// The mentioned channels that `@everyone` can see.
     #[serde(default)]
     pub mention_channels: Option<Vec<ChannelMention>>,
-    /// Users the content tags without notifying them.
     #[serde(default)]
     pub users: Option<Vec<User>>,
-    /// Echoes the nonce this client sent, which ties a live event to a
-    /// pending send.
     #[serde(default)]
     pub nonce: Option<String>,
     #[serde(default, deserialize_with = "crate::lenient::or_default")]
     pub reactions: Vec<Reaction>,
-    /// The message a reply answers.
     #[serde(default)]
     pub message_reference: Option<MessageReference>,
-    /// That message as it is now: `Some(None)` once it was deleted, and
-    /// `None` when the server left it out.
     #[serde(default, deserialize_with = "present")]
     pub referenced_message: Option<Option<Box<Message>>>,
 }
@@ -85,15 +73,12 @@ pub struct MessageReference {
     pub message_id: MessageId,
 }
 
-/// What a message being sent answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyTo {
     pub message: MessageId,
-    /// Whether its author gets pinged.
     pub mention: bool,
 }
 
-/// Tells a field that was sent as `null` from one that was left out.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {

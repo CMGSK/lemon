@@ -19,8 +19,6 @@ const MAX_WIDTH: Pixels = px(432.);
 const PADDING: Pixels = px(12.);
 const GROUP: &str = "embed-card";
 
-/// A link preview: the site, who wrote it, what it says and shows, in a
-/// card no wider than it needs.
 #[derive(IntoElement)]
 pub struct EmbedCard {
     id: ElementId,

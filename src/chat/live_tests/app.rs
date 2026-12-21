@@ -1,6 +1,3 @@
-//! The headless app signed in to a local HTTP server that holds each sent
-//! message until the test answers it.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,7 +22,6 @@ use fluxer_client::Client;
 use fluxer_model::ChannelKind;
 use lemon_components::emoji;
 
-/// The app's window and the server's side of the conversation.
 pub(super) struct Fixture {
     pub(super) window: AnyWindowHandle,
     pub(super) main: Entity<MainView>,
@@ -35,7 +31,6 @@ pub(super) struct Fixture {
     pub(super) guilds: Guilds,
 }
 
-/// Runs `scenario` in a fresh app, failing it after ten seconds.
 pub(super) fn run(scenario: impl AsyncFnOnce(&mut Fixture, &mut AsyncApp) -> Result<()> + 'static) {
     let (sender, posts) = mpsc::unbounded_channel();
     let (reacting, reactions) = mpsc::unbounded_channel();
@@ -142,7 +137,6 @@ pub(super) async fn wait_for_deliveries(
     assert_eq!(deliveries, expected);
 }
 
-/// This account turning a reaction on (`PUT`) or off (`DELETE`).
 pub(super) struct Reacting {
     pub(super) method: String,
     response: oneshot::Sender<u16>,
@@ -202,7 +196,6 @@ pub(super) fn sent(id: &str, channel: &str, content: &str, nonce: &str) -> Value
     })
 }
 
-/// Each channel's messages as the server has them, oldest first.
 #[derive(Clone, Default)]
 pub(super) struct History(Arc<Mutex<HashMap<String, Vec<Value>>>>);
 
@@ -227,7 +220,6 @@ impl History {
     }
 }
 
-/// The servers the account is in, as the server lists them.
 #[derive(Clone, Default)]
 pub(super) struct Guilds(Arc<Mutex<Vec<Value>>>);
 

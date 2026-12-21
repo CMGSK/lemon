@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs the ChannelList + VoiceMembers headless GPUI benchmark in release mode.
-# `nix develop -c bench/channel_list.sh [out.jsonl] [repeats]`
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/channel_list.jsonl}

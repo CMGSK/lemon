@@ -1,5 +1,3 @@
-//! Frames lemon sends: focus, member lists, member search and voice state.
-
 use serde_json::{Value, json};
 
 use fluxer_model::{ChannelId, GuildId, MemberRange, StreamKey};
@@ -23,7 +21,7 @@ pub(super) fn member_list_subscription(
         subscriptions[guild.to_string()]["member_list_channels"][channel.to_string()] =
             json!(ranges);
     }
-    // Fluxer merges this map. An empty range explicitly clears the old channel.
+    // Fluxer merges this map; an empty range clears the old channel.
     if let Some((previous_guild, previous_channel)) = previous
         && (previous_guild != guild
             || members.is_none_or(|(channel, _)| channel != previous_channel))
@@ -41,7 +39,6 @@ pub(super) fn request_members(guild: &GuildId, query: &str, nonce: &str) -> Valu
     }})
 }
 
-/// lemon talks, mutes, watches and streams its screen, but publishes no camera.
 pub(super) fn voice_state(voice: &Voice) -> Value {
     let VoiceJoin {
         guild,
@@ -65,8 +62,7 @@ pub(super) fn voice_state(voice: &Voice) -> Value {
     }})
 }
 
-/// Before the server assigns a connection id, a null guild and channel end
-/// every voice connection of this session, and lemon opens only one.
+// A null guild and channel leave every voice connection of the session.
 pub(super) fn leave(voice: &Voice) -> Value {
     let guild = voice.connection_id.as_ref().map(|_| voice.join.guild);
     json!({"op": 4, "d": {

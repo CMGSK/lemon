@@ -1,11 +1,3 @@
-//! Fetching ahead of being asked, so a view that opens finds what it shows
-//! already in, or at least on its way.
-//!
-//! A request is a [`Pending`]: started once, shared by everyone who waits on
-//! it, and readable without waiting once it lands. A [`Prefetch`] keeps the
-//! recent ones by key, so a hover can start one and the click after it picks
-//! the same one up instead of sending another.
-
 pub(crate) mod lookahead;
 pub(crate) mod remembered;
 use std::future::Future;
@@ -18,11 +10,8 @@ use crate::prefetch::remembered::Remembered;
 use crate::runtime::RUNTIME;
 use fluxer_client as api;
 
-/// A request on its way, or its result once in, through [`Shared::peek`].
 pub type Pending<T> = Shared<BoxFuture<'static, Result<T, SharedString>>>;
 
-/// Sends `request` on the API runtime. It runs to the end whether anyone
-/// waits on it or not.
 pub fn request<T>(request: impl Future<Output = api::Result<T>> + Send + 'static) -> Pending<T>
 where
     T: Clone + Send + Sync + 'static,
@@ -36,23 +25,17 @@ where
     }
     .boxed()
     .shared();
-    // `Shared` records the result only when polled, and `peek` reads that.
+    // `Shared` only stores the result once polled, and `peek` reads that.
     RUNTIME.spawn(pending.clone());
     pending
 }
 
-/// A request already answered with `value`.
 fn landed<T: Clone + Send + Sync + 'static>(value: T) -> Pending<T> {
     let pending = futures::future::ready(Ok(value)).boxed().shared();
-    // Polled once, so `peek` finds the result.
     pending.clone().now_or_never();
     pending
 }
 
-/// Hands `pending`'s result to `apply` on the view: right away when it is
-/// already in, so nothing shows as loading for even a frame, or else once it
-/// lands through the returned task. Dropping that task drops the result
-/// unseen.
 pub fn deliver<V: 'static, T: Clone + 'static>(
     view: &mut V,
     pending: Pending<T>,
@@ -69,8 +52,6 @@ pub fn deliver<V: 'static, T: Clone + 'static>(
     }))
 }
 
-/// The latest requests by key. One sent less than `max_age` ago, or still
-/// on its way, is reused rather than sent again.
 pub struct Prefetch<K, V> {
     max_age: Duration,
     slots: Remembered<K, Slot<V>>,
@@ -79,9 +60,7 @@ pub struct Prefetch<K, V> {
 struct Slot<V> {
     pending: Pending<V>,
     sent: Instant,
-    /// The answer may be older than what is known since.
     outdated: bool,
-    /// What the request this one replaced brought, until this one lands.
     previous: Option<V>,
 }
 
@@ -93,8 +72,6 @@ impl<K: PartialEq, V: Clone> Prefetch<K, V> {
         }
     }
 
-    /// The request for `key`, sent with `fetch` unless a fresh one is in or
-    /// on its way.
     pub fn get(&mut self, key: K, fetch: impl FnOnce() -> Pending<V>) -> Pending<V> {
         if let Some(slot) = self.slots.get(&key)
             && self.reusable(slot)
@@ -115,8 +92,6 @@ impl<K: PartialEq, V: Clone> Prefetch<K, V> {
         pending
     }
 
-    /// The latest value in for `key`, however old, to show while a fresher
-    /// one is fetched.
     pub fn last(&self, key: &K) -> Option<V> {
         let slot = self.slots.get(key)?;
         match slot.pending.peek() {
@@ -125,13 +100,10 @@ impl<K: PartialEq, V: Clone> Prefetch<K, V> {
         }
     }
 
-    /// Drops what is known for `key`, once it is known to be out of date.
     pub fn forget(&mut self, key: &K) {
         self.slots.take(key);
     }
 
-    /// Brings what is known for `key` up to date with `revision`. An answer still
-    /// on its way may or may not have it, so the next `get` asks again.
     pub fn revise(&mut self, key: &K, revision: impl FnOnce(&mut V))
     where
         V: Send + Sync + 'static,
@@ -151,7 +123,6 @@ impl<K: PartialEq, V: Clone> Prefetch<K, V> {
         }
     }
 
-    /// Has every `get` ask again, keeping what is known to show meanwhile.
     pub fn outdate(&mut self) {
         for slot in self.slots.values_mut() {
             slot.outdated = true;
@@ -170,18 +141,14 @@ impl<K: PartialEq, V: Clone> Prefetch<K, V> {
     }
 }
 
-/// How long the pointer rests on something before that counts as heading
-/// for it. Sweeping across a list then starts no requests.
 const SETTLE: Duration = Duration::from_millis(90);
 
-/// The pointer came onto `at`, or left it.
 #[derive(Clone, Debug)]
 pub struct Pointing<K> {
     pub at: K,
     pub entered: bool,
 }
 
-/// Acts on what the pointer heads for, once it settles there.
 pub struct Intent<K>(Option<(K, Task<()>)>);
 
 impl<K> Default for Intent<K> {
@@ -191,9 +158,6 @@ impl<K> Default for Intent<K> {
 }
 
 impl<K: Clone + PartialEq + 'static> Intent<K> {
-    /// Has `act` run on what `pointing` reports the pointer on, unless the
-    /// pointer moves on before it settles. Leaving forgets the aim, so coming
-    /// back acts again.
     pub fn follow<V: 'static>(
         &mut self,
         pointing: &Pointing<K>,

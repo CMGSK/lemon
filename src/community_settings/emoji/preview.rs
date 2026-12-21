@@ -1,13 +1,9 @@
-//! How a drafted emoji will look in chat: on a reaction, inline in a message,
-//! and jumbo in a message of only emoji.
-
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::chat::reaction_bar::{CHIP_HEIGHT, GLYPH};
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// A message's body text size, as `message_row` draws it.
 const BODY_TEXT: f32 = 14.5;
 
 pub(super) fn strip(source: Option<ImageSource>, window: &Window, cx: &App) -> Div {

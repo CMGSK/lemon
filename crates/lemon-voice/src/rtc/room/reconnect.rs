@@ -1,4 +1,3 @@
-//! Recovery decisions are independent of sockets, timers and the room driver.
 use super::{Terminated, leave_action, proto};
 use proto::leave_request::Action;
 use std::time::Duration;
@@ -11,7 +10,6 @@ pub(super) struct ReconnectPolicy {
 impl ReconnectPolicy {
     pub(super) fn leave(&self, leave: &proto::LeaveRequest, restoring: bool) -> Action {
         match leave_action(leave) {
-            // A partially restored peer may have an unanswered offer.
             Action::Resume if restoring => Action::Reconnect,
             action => action,
         }
@@ -25,7 +23,6 @@ impl ReconnectPolicy {
         self.failed_restorations = 0;
     }
 
-    /// A failed restoration consumes a separate budget from dial failures.
     pub(super) fn rejoin(&mut self, restoring: bool) -> Option<impl Iterator<Item = Duration>> {
         self.failed_restorations += u32::from(restoring);
         let failures = self.failed_restorations;

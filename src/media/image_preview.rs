@@ -18,12 +18,9 @@ const IMAGE_DRAG_THRESHOLD: f64 = 4.0;
 const CLOSE_BUTTON: Pixels = px(36.);
 const CLOSE_INSET: Pixels = px(16.);
 
-/// A picture grown from its thumbnail to the middle of the window, which
-/// shrinks back into it before the overlay goes.
 pub(crate) struct ImagePreviewOverlay {
     image: ImagePreview,
     images: Entity<ImageLru>,
-    /// The picture's size: the full image's once decoded.
     natural: Size<Pixels>,
     zoomed: bool,
     pan_offset: Point<Pixels>,
@@ -64,8 +61,6 @@ impl ImagePreviewOverlay {
         }
     }
 
-    /// Shrinks back into the thumbnail, wherever it is now; the overlay goes
-    /// once it lands.
     fn close(&mut self, cx: &mut Context<Self>) {
         if self.zoom.is_closing() {
             return;
@@ -76,8 +71,6 @@ impl ImagePreviewOverlay {
         cx.notify();
     }
 
-    /// Magnifies about `pointer`, so the spot clicked stays under it, or
-    /// fits the picture back.
     fn toggle_zoom(&mut self, pointer: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         if self.zoom.is_closing() {
             return;
@@ -122,8 +115,6 @@ impl ImagePreviewOverlay {
         }
     }
 
-    /// Moves the zoom on by the time since the last frame, and lets the
-    /// overlay go once it has closed.
     fn step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         self.zoom.advance(now - self.last_frame);
@@ -202,8 +193,6 @@ impl Render for ImagePreviewOverlay {
             .occlude()
             .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
 
-        // An `img` with no size of its own takes the image's pixel size, so a
-        // big screenshot would spill out of the box; `size_full` holds it in.
         let picture = |source: Arc<RenderImage>| {
             img(source)
                 .absolute()
@@ -226,8 +215,6 @@ impl Render for ImagePreviewOverlay {
             .h(shape.size.height)
             .occlude()
             .opacity(pose.opacity)
-            // The thumbnail shows while the full size loads, and stays
-            // under it: `img` draws nothing for its first moments.
             .children(still.map(|still| picture(still).id("preview-still")))
             .children(full)
             .when(loading, |this| {
@@ -250,7 +237,6 @@ impl Render for ImagePreviewOverlay {
             } else {
                 let follow =
                     || cx.listener(move |this, event, _, cx| this.pan(event, pan_limit, cx));
-                // Keep panning if the pointer moves off the image onto the backdrop.
                 backdrop = backdrop.on_mouse_move(follow());
                 content = content
                     .on_mouse_move(follow())

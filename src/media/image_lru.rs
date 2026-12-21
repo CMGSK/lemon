@@ -10,17 +10,9 @@ use gpui_kit::{
     Resource, Task, WeakEntity, Window, hash,
 };
 
-/// About 17 standard 400 × 300 thumbnails. Images in use can exceed
-/// this budget on dense displays. DiskCache backs older history.
 const BUDGET_BYTES: u64 = 8 * 1024 * 1024;
-/// Tighter sub-budget for multi-frame animated images (GIFs/WebPs) so hovered
-/// GIFs never evict static thumbnails or avatars.
 const ANIMATED_BUDGET_BYTES: u64 = 6 * 1024 * 1024;
-/// Maximum off-screen in-flight downloads kept alive while scrolling fast;
-/// older scrolled-past loads are cancelled before they finish decoding.
 const MAX_INFLIGHT_PENDING: usize = 4;
-/// Recheck interval while visible/hovered images exceed budget or downloads
-/// are still in flight, freeing off-screen images even if the window goes idle.
 const RECHECK_DELAY: Duration = Duration::from_secs(1);
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -36,8 +28,6 @@ unsafe extern "C" {
 pub struct ImageLru {
     this: WeakEntity<Self>,
     items: HashMap<u64, ImageCacheItem>,
-    /// Loads not yet sized. They can finish while scrolled out of view, where
-    /// `load` never sees them again.
     pending: HashSet<u64>,
     lru: ByteLru<u64>,
     sweep_scheduled: bool,
@@ -74,7 +64,6 @@ impl ImageLru {
         cache
     }
 
-    /// Runs before a frame is built, so no scene holds an evicted image.
     fn sweep(&mut self, window: &mut Window, cx: &mut App) {
         self.sweep_scheduled = false;
         let (items, lru) = (&self.items, &mut self.lru);
@@ -86,15 +75,12 @@ impl ImageLru {
                     false
                 }
                 Some(Some(Err(_))) => {
-                    // A negative entry also retains its error and task. Give
-                    // it an eviction cost so dead links cannot grow forever.
+                    // Failed loads need a cost too, or dead links pile up.
                     lru.set_entry(*key, 4096, false);
                     false
                 }
                 None => false,
             });
-        // Cancel oldest off-screen in-flight downloads when scrolling fast so
-        // dozens of scrolled-past images don't decode concurrently on workers.
         if self.pending.len() > MAX_INFLIGHT_PENDING {
             let mut stale: Vec<(u64, u64)> = self
                 .pending
@@ -133,8 +119,7 @@ impl ImageLru {
                 self.last_trim = Some(Instant::now());
                 cx.background_executor()
                     .spawn(async {
-                        // SAFETY: glibc `malloc_trim(0)` is MT-safe and returns
-                        // freed per-thread arena pages back to the OS.
+                        // SAFETY: `malloc_trim` is thread-safe.
                         unsafe {
                             malloc_trim(0);
                         }
@@ -149,9 +134,6 @@ impl ImageLru {
         }
     }
 
-    /// Schedules a 1-shot recheck while visible/hovered images hold the cache
-    /// over budget or background loads remain pending, freeing them promptly
-    /// once they finish or leave view even if the window goes idle.
     fn schedule_recheck(&mut self, window: &Window, cx: &mut App) {
         if self.recheck.is_some() {
             return;
@@ -222,8 +204,6 @@ pub(crate) struct ByteLru<K> {
     animated_used: u64,
     tick: u64,
     swept_at: u64,
-    /// Set to `false` when a sweep found zero evictable entries (e.g. visible
-    /// GIFs alone exceed the budget), preventing a 60 Hz `O(M log M)` spin.
     sweep_needed: bool,
     entries: HashMap<K, Entry>,
 }
@@ -322,8 +302,6 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
         self.over_budget() && self.sweep_needed
     }
 
-    /// Unsized ones hold nothing yet, and evicting them would only
-    /// cancel their load.
     pub(crate) fn evict_over_budget(&mut self) -> Vec<K> {
         let swept_at = std::mem::replace(&mut self.swept_at, self.tick);
         if !self.over_budget() {
@@ -332,8 +310,6 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
         }
         let mut evicted = Vec::new();
 
-        // Phase 1: trim off-screen multi-frame animated entries down to
-        // `animated_budget` first so large GIFs don't evict static thumbnails.
         if self.animated_used > self.animated_budget {
             let mut animated_by_age: Vec<(u64, K)> = self
                 .entries
@@ -355,7 +331,6 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
             }
         }
 
-        // Phase 2: trim remaining off-screen entries down to total `budget`.
         if self.used > self.budget {
             let evictable = self
                 .entries
@@ -467,14 +442,12 @@ mod tests {
     fn evicts_offscreen_animated_gifs_without_touching_static_images() {
         let mut lru = ByteLru::with_animated_budget(100, 30);
         lru.touch(1);
-        lru.set_entry(1, 40, false); // static thumbnail
+        lru.set_entry(1, 40, false);
         lru.touch(2);
-        lru.set_entry(2, 50, true); // hovered GIF exceeding 30 animated budget
-        // First sweep: GIF is still visible on current frame -> kept, total 90 <= 100.
+        lru.set_entry(2, 50, true);
         assert!(lru.evict_over_budget().is_empty());
         assert!(lru.over_budget());
 
-        // Next frame: user unhovered GIF; only static thumbnail is drawn.
         lru.touch(1);
         assert_eq!(lru.evict_over_budget(), vec![2]);
         assert!(!lru.over_budget());

@@ -1,6 +1,3 @@
-//! Minimal, bounded ZIP/VSIX reader for extracting VS Code color themes from
-//! Open VSX `.vsix` archives without pulling in heavy archive crates.
-
 use std::collections::HashMap;
 use std::io::Read as _;
 
@@ -82,8 +79,6 @@ pub fn extract_themes_from_vsix(bytes: &[u8], source_id: &str) -> anyhow::Result
             contrib.ui_theme.as_deref(),
             Some(source_id),
         ) {
-            // Prefer the manifest's user-facing `label` when present (VS Code
-            // theme JSONs often omit `name` or use an internal identifier).
             if let Some(label) = contrib
                 .label
                 .as_deref()
@@ -193,7 +188,6 @@ impl<'a> ZipArchive<'a> {
             bail!("Not a valid ZIP/VSIX archive.");
         }
 
-        // Find End of Central Directory record (0x06054b50).
         let search_start = data.len().saturating_sub(65_535 + 22);
         let eocd_pos = (search_start..=data.len() - 22)
             .rev()
@@ -317,13 +311,12 @@ mod tests {
             } else {
                 (0, content.to_vec())
             };
-            // Local file header
             out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
             out.extend_from_slice(&20u16.to_le_bytes());
             out.extend_from_slice(&0u16.to_le_bytes());
             out.extend_from_slice(&method.to_le_bytes());
-            out.extend_from_slice(&0u32.to_le_bytes()); // time/date
-            out.extend_from_slice(&0u32.to_le_bytes()); // crc
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
             out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
             out.extend_from_slice(&(content.len() as u32).to_le_bytes());
             out.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -331,7 +324,6 @@ mod tests {
             out.extend_from_slice(name.as_bytes());
             out.extend_from_slice(&payload);
 
-            // Central directory header
             central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
             central.extend_from_slice(&20u16.to_le_bytes());
             central.extend_from_slice(&20u16.to_le_bytes());
@@ -353,7 +345,6 @@ mod tests {
         let cd_offset = out.len() as u32;
         let cd_size = central.len() as u32;
         out.extend_from_slice(&central);
-        // EOCD
         out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());

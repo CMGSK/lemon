@@ -1,6 +1,4 @@
-//! One outstanding UI frame per viewer. A stopped gate rejects late callbacks.
 use super::*;
-/// The latest decoded frame of the watched stream.
 #[derive(Clone)]
 pub struct Frame {
     pub streamer: ParticipantIdentity,
@@ -16,14 +14,10 @@ impl Frame {
         self.gate.id
     }
 
-    /// Call once the frame is on screen: it counts as shown, and the next
-    /// one is handed over.
     pub fn request_next(&self) {
         self.gate.request_next();
     }
 
-    /// Reports display pacing diagnostics (unexpected freeze stall and current
-    /// adaptive jitter cushion) for Stats for Nerds.
     pub fn record_pacing(&self, freeze: Option<Duration>, jitter_buffer: Duration, uploaded: u64) {
         let c = &self.gate.counters;
         c.presented_at.store(c.now(), Ordering::Relaxed);
@@ -36,8 +30,6 @@ impl Frame {
     }
 }
 
-/// Demand-paced handoff directly from the decoder callback to the presenter's
-/// `watch` channel, with zero intermediate Tokio task hops.
 pub(super) struct Gate {
     id: u64,
     streamer: ParticipantIdentity,
@@ -66,7 +58,6 @@ impl Gate {
             counters,
             stopped: AtomicBool::new(false),
             state: Mutex::new(GateState {
-                // Permit the first frame immediately before the view calls `request_next()`.
                 ready: true,
                 pending: None,
             }),
@@ -86,8 +77,6 @@ impl Gate {
                 state.ready = false;
                 Some(planes)
             } else {
-                // Drop any superseded unshown frame right away so its VA-API
-                // surface returns to the decoder pool immediately.
                 if state.pending.replace(planes).is_some() {
                     self.counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
                 }
@@ -155,12 +144,8 @@ impl Gate {
     }
 }
 
-/// A watched frame's streamer and size, which change far less often than
-/// the frames.
 pub type FrameSize = Option<(ParticipantIdentity, (u32, u32))>;
 
-/// Follows `frames` off the UI thread, so the UI wakes only when the frame
-/// size changes or the stream comes or goes.
 pub fn frame_sizes(
     runtime: &tokio::runtime::Handle,
     mut frames: watch::Receiver<Option<Frame>>,

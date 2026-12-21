@@ -1,41 +1,25 @@
-//! A picture growing from where it sat to the viewer and shrinking back: a
-//! spring carries it between the two shapes without running past either.
-//! Reduce motion fades it in place instead, and a thumbnail that is gone when
-//! it closes makes it fade and shrink where it is.
-//!
-//! The caller passes the time each frame took, so the motion is pure.
-
 use std::time::Duration;
 
 use gpui_kit::{Bounds, Pixels, point, size};
 
 use super::glide::lerp;
 
-/// Critically damped both ways, so the picture lands without running past.
 const STIFFNESS: f32 = 500.;
 const DAMPING: f32 = 45.;
-/// The integration step: small enough to stay stable at this stiffness.
 const STEP: f32 = 1. / 240.;
-/// A long frame moves the spring this far at most, so a stall never jumps it.
 const MAX_FRAME: f32 = 0.032;
 const REST_SPEED: f32 = 0.002;
 const REST_DISTANCE: f32 = 0.0015;
-/// Reduce motion's fade, both ways.
 const FADE: f32 = 0.16;
-/// How long a picture whose thumbnail is gone takes to fade out.
 const SHRINK: f32 = 0.14;
-/// The scale it fades out to.
 const SHRUNK: f32 = 0.9;
 
-/// A rounded rectangle, in window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub bounds: Bounds<Pixels>,
     pub radius: Pixels,
 }
 
-/// What a frame draws: the picture's shape, its opacity, and how far the
-/// rest of the app has dimmed, both 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub shape: Shape,
@@ -45,15 +29,12 @@ pub struct Pose {
 
 #[derive(Clone, Copy, Debug)]
 enum Motion {
-    /// Morphs from `origin` at 0 to the viewer at 1.
     Spring {
         origin: Shape,
         x: f32,
         velocity: f32,
         target: f32,
     },
-    /// Fades in place from `from` to `to`, scaled down as it fades when
-    /// `shrinks`.
     Fade {
         from: f32,
         to: f32,
@@ -70,8 +51,6 @@ pub struct Zoom {
 }
 
 impl Zoom {
-    /// Opens from the thumbnail's shape, or fades in when there is none or
-    /// motion is reduced.
     pub fn open(origin: Option<Shape>, reduce_motion: bool) -> Self {
         let motion = match origin.filter(|_| !reduce_motion) {
             Some(origin) => Motion::Spring {
@@ -88,8 +67,6 @@ impl Zoom {
         }
     }
 
-    /// Heads back into the thumbnail at its shape now, or fades out when it
-    /// is gone or motion is reduced.
     pub fn close(&mut self, origin: Option<Shape>, reduce_motion: bool) {
         if self.closing {
             return;
@@ -115,7 +92,6 @@ impl Zoom {
         self.closing
     }
 
-    /// Whether it has come to rest, open or closed.
     pub fn settled(&self) -> bool {
         match self.motion {
             Motion::Spring { x, target, .. } => x == target,
@@ -125,7 +101,6 @@ impl Zoom {
         }
     }
 
-    /// Whether it has finished closing, so the viewer can go.
     pub fn closed(&self) -> bool {
         self.closing && self.settled()
     }
@@ -158,7 +133,6 @@ impl Zoom {
         }
     }
 
-    /// The pose to draw, given the viewer's shape this frame.
     pub fn pose(&self, viewer: Shape) -> Pose {
         match self.motion {
             Motion::Spring { origin, x, .. } => {
@@ -191,7 +165,6 @@ impl Zoom {
         }
     }
 
-    /// How far a fade has come, eased out.
     fn value(&self) -> f32 {
         match self.motion {
             Motion::Spring { x, .. } => x.clamp(0., 1.),
@@ -219,7 +192,6 @@ fn fade(from: f32, to: f32, duration: f32, shrinks: bool) -> Motion {
     }
 }
 
-/// `bounds` scaled about its center.
 fn scaled(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
     let shrunk = size(bounds.size.width * scale, bounds.size.height * scale);
     let center = bounds.center();
@@ -255,7 +227,6 @@ mod tests {
         shape(200., 100., 800., 600., 18.)
     }
 
-    /// Runs frames until it settles, returning every pose on the way.
     fn run(zoom: &mut Zoom) -> Vec<Pose> {
         let mut poses = Vec::new();
         for _ in 0..600 {

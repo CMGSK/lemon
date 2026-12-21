@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Runs the screen share pipeline benchmark once per setup and appends each
-# result to a JSON lines file. Needs the dev shell: `nix develop -c bench/codecs.sh`.
-#
-#   bench/codecs.sh [out.jsonl] [repeats]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/codecs.jsonl}
@@ -49,12 +45,10 @@ run() {
 
 for height in 1080 1440; do
   common=(LEMON_BENCH_HEIGHT=$height LEMON_BENCH_SECONDS=${LEMON_BENCH_SECONDS:-10})
-  # What each encoder costs, decoded on the GPU with the observed output memory recorded.
   run "h264 gpu-enc gpu-dec ${height}p" "${common[@]}" LEMON_BENCH_ENCODER=h264-gpu
   run "h264 cpu-enc gpu-dec ${height}p" "${common[@]}" LEMON_BENCH_ENCODER=h264-cpu
   run "av1 gpu-enc gpu-dec ${height}p" "${common[@]}" LEMON_BENCH_ENCODER=av1
   run "av1 cpu-enc gpu-dec ${height}p" "${common[@]}" LEMON_BENCH_ENCODER=av1 LK_DISABLE_VAAPI_ENCODER=1 LK_DISABLE_NVENC=1
-  # What each decoder costs, encoded on the GPU.
   for codec in h264-gpu av1; do
     name=${codec%-gpu}
     run "$name gpu-enc gpu-dec-readback ${height}p" "${common[@]}" LEMON_BENCH_ENCODER=$codec LK_VAAPI_NO_DMABUF=1

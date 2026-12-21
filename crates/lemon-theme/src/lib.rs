@@ -1,6 +1,3 @@
-//! Lemon's look: frosted glass over themed surfaces, floating sheets, and
-//! the controls drawn on them. `docs/design.md` explains the decisions.
-
 pub mod brand;
 pub mod controls;
 pub mod fonts;
@@ -17,14 +14,11 @@ use gpui_kit::{App, Hsla, WindowBackgroundAppearance, px};
 
 use tokens::{Look, Mode, Palette, Radius, Tokens, WINDOW_RADIUS};
 
-/// How long scrollbars stay visible after scrolling stops before fading out.
 const SCROLLBAR_IDLE: Duration = Duration::from_millis(900);
 const SCROLLBAR_ENTER: Duration = Duration::from_millis(120);
 const SCROLLBAR_EXIT: Duration = Duration::from_millis(250);
 const SCROLLBAR_EXPAND: Duration = Duration::from_millis(180);
 
-/// Makes `look` current: the tokens global, the component library's theme
-/// colors that match it, and every window's compositor backdrop.
 pub fn install(look: Look, cx: &mut App) {
     let tokens = Tokens::new(look);
     Theme::change(
@@ -39,17 +33,13 @@ pub fn install(look: Look, cx: &mut App) {
         theme.font_family = crate::fonts::sans(look.palette == Palette::Lemon).into();
         theme.focus_ring = false;
         theme.shadow = false;
-        // The library squares its pills (slider track and thumb) whenever this
-        // is zero, so square mode keeps it a hair above zero: boxes still read
-        // square and pills stay round.
+        // A radius of zero also squares the slider and switch pills.
         theme.radius = tokens.radius(Radius::Control).max(px(0.01));
         theme.radius_lg = tokens.radius(Radius::Card);
         theme.window_radius = px(WINDOW_RADIUS);
         theme.scrollbar_mode = ScrollbarMode::Scrolling;
         let opaque = |color: Hsla| Hsla { a: 1., ..color };
         let colors = &mut theme.colors;
-        // Library surfaces such as dialogs and the settings page paint this, so
-        // it stays opaque; the window frost is `Tokens::window`.
         colors.background = opaque(tokens.raised);
         colors.foreground = tokens.ink;
         colors.muted = tokens.hover;
@@ -109,8 +99,6 @@ pub fn install(look: Look, cx: &mut App) {
     }
 }
 
-/// What the compositor draws behind the window: the blurred desktop under
-/// glass, nothing otherwise.
 pub fn backdrop(look: Look) -> WindowBackgroundAppearance {
     if look.glass {
         WindowBackgroundAppearance::Blurred

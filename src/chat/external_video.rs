@@ -4,7 +4,6 @@ use super::picture::Picture;
 use super::picture_frame::PictureFrame;
 use super::play_button::play_overlay;
 
-/// A video's still that opens `url` in the browser.
 #[derive(IntoElement)]
 pub struct ExternalVideo {
     id: ElementId,

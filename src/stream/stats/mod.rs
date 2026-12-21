@@ -1,6 +1,3 @@
-//! The decoder badge and the telemetry-driven "Stats for nerds" panel drawn
-//! over a watched screen share.
-
 use std::collections::VecDeque;
 
 use gpui_kit::assets::IconName;
@@ -20,7 +17,6 @@ const UNKNOWN: &str = "—";
 const HISTORY_LEN: usize = 36;
 const SPARK_HEIGHT: f32 = 28.;
 
-/// Rolling 1 Hz sample buffers powering the live sparklines in the stats panel.
 #[derive(Default)]
 pub struct StatsHistory {
     track_sid: Option<TrackSid>,
@@ -33,8 +29,6 @@ pub struct StatsHistory {
 }
 
 impl StatsHistory {
-    /// Records one stats sample. Switching tracks (or stopping the stream)
-    /// resets the graphs so old stream history doesn't bleed into a new one.
     pub fn record(&mut self, stats: Option<&StreamStats>) {
         let Some(stats) = stats else {
             self.clear();
@@ -98,7 +92,6 @@ fn short_codec(video: Option<&VideoStats>) -> &str {
         .unwrap_or(UNKNOWN)
 }
 
-/// `AV1 · 1920×1080 · 60 fps`, the badge after the decoder kind.
 fn badge_details(video: Option<&VideoStats>) -> String {
     let codec = short_codec(video);
     let resolution = known(video.and_then(|video| video.resolution).map(resolution));
@@ -146,7 +139,6 @@ pub struct Group {
     rows: Vec<(&'static str, String)>,
 }
 
-/// Compact detail rows shown below the live graphs and pipeline strip.
 fn detail_groups(stats: Option<&StreamStats>, streamer: &str) -> Vec<Group> {
     let video = stats.and_then(|stats| stats.video.as_ref());
     let v = |field: fn(&VideoStats) -> Option<String>| known(video.and_then(field));
@@ -219,8 +211,6 @@ fn detail_groups(stats: Option<&StreamStats>, streamer: &str) -> Vec<Group> {
     groups
 }
 
-/// `GPU · AV1 · 1920×1080 · 60 fps`, green on the GPU and amber on the CPU.
-/// Clicking toggles the full "Stats for nerds" telemetry HUD.
 pub fn badge(
     video: Option<&VideoStats>,
     active: bool,
@@ -295,7 +285,6 @@ pub fn panel(
     let connection = stats.and_then(|s| s.connection.as_ref());
 
     let chip_r = t.radius(Radius::Chip);
-    // Header pills: hardware decode + zero-copy output + codec.
     let hw_pill = video.and_then(|v| v.hardware).map(|hw| {
         let (label, color) = if hw { ("GPU", online) } else { ("CPU", idle) };
         status_pill(label, color, chip_r)
@@ -322,7 +311,6 @@ pub fn panel(
             .child(short_codec(video).to_owned())
     });
 
-    // 1. FPS metric card
     let shown_fps = video.and_then(|v| v.shown_fps.or(v.decoded_fps));
     let recv_fps = video.and_then(|v| v.received_fps);
     let fps_value = shown_fps.map_or_else(|| UNKNOWN.to_owned(), |f| format!("{f:.0} fps"));
@@ -345,7 +333,6 @@ pub fn panel(
         cx,
     );
 
-    // 2. Bitrate metric card
     let bitrate_value = video
         .and_then(|v| v.bitrate)
         .map_or_else(|| UNKNOWN.to_owned(), bitrate);
@@ -371,8 +358,6 @@ pub fn panel(
         cx,
     );
 
-    // 3. Decode latency card (push → pop pipeline latency; 1-frame HW buffering
-    //    at 60 fps sits around ~17 ms and is completely healthy).
     let decode_val = video.and_then(|v| v.decode_ms);
     let decode_str = decode_val.map_or_else(|| UNKNOWN.to_owned(), ms);
     let decode_color = match decode_val {
@@ -410,7 +395,6 @@ pub fn panel(
         cx,
     );
 
-    // 4. Network jitter card
     let jitter_val = video.map(|v| v.jitter_ms);
     let jitter_str = jitter_val.map_or_else(|| UNKNOWN.to_owned(), ms);
     let jitter_color = match jitter_val {
@@ -449,10 +433,8 @@ pub fn panel(
         cx,
     );
 
-    // Received → decoded → shown, one sparkline per stage.
     let pipeline = frame_pipeline::card(video, history, mono.clone(), cx);
 
-    // Health counters strip
     let dropped = video.map(|v| v.frames_dropped);
     let freezes = video.map(|v| (v.freezes, v.freeze_duration));
     let loss = video.map(|v| (v.packets_lost, v.loss_percent));
@@ -613,7 +595,6 @@ fn status_pill(label: &'static str, color: Hsla, radius: Pixels) -> Div {
         .child(label)
 }
 
-/// Bar color for a frames-per-second sample.
 fn fps_bar_color(t: &Tokens, fps: f64) -> Hsla {
     if fps < 18. {
         t.danger
@@ -624,7 +605,6 @@ fn fps_bar_color(t: &Tokens, fps: f64) -> Hsla {
     }
 }
 
-/// Sparkline ceiling for fps buffers: at least 60, or the highest sample.
 fn fps_scale<'a>(samples: impl IntoIterator<Item = &'a f64>) -> f64 {
     samples.into_iter().copied().fold(60.0_f64, f64::max)
 }
@@ -656,7 +636,6 @@ fn metric_card(
         .child(sparkline(samples, HISTORY_LEN, scale_max, bar_color, cx))
 }
 
-/// The recessed well every stats card sits in.
 fn card(cx: &App) -> Div {
     let t = Tokens::get(cx);
     v_flex()
@@ -692,7 +671,6 @@ fn card_header(title: &'static str, subtitle: String, mono: SharedString, cx: &A
         )
 }
 
-/// Bars for the newest `slots` samples, left-padded with empty stubs.
 fn sparkline(
     samples: &VecDeque<f64>,
     slots: usize,

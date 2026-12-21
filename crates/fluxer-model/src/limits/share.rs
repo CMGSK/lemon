@@ -1,4 +1,3 @@
-//! How large, fast and rich a screen share may be.
 use super::MatchedRules;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

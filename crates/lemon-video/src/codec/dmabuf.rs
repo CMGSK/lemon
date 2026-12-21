@@ -1,4 +1,3 @@
-//! Validate per-plane layout before exporting descriptors from a decoded sample.
 use std::time::{Duration, Instant};
 
 use crate::frame::{DmaBufFrame, DmaBufPlane};
@@ -7,9 +6,6 @@ use gstreamer_allocators as gst_alloc;
 use gstreamer_video as gst_video;
 
 impl DmaBufFrame {
-    /// VA-API can return a recycled surface before decoding has overwritten
-    /// its previous contents. Vulkan imports don't wait on implicit DMA-BUF
-    /// fences. POLLIN signals that the producer has finished writing.
     pub fn wait_readable(&self, timeout: Duration) -> bool {
         let start = Instant::now();
         let [y, uv] = &self.planes;
@@ -21,7 +17,7 @@ impl DmaBufFrame {
             };
             let remaining = timeout.saturating_sub(start.elapsed());
             let millis = i32::try_from(remaining.as_millis()).unwrap_or(i32::MAX);
-            // SAFETY: entry is one writable pollfd and the sample owns the fd.
+            // SAFETY: `entry` is one writable pollfd and the sample owns the fd.
             let count = unsafe { libc::poll(&mut entry, 1, millis) };
             count == 1 && entry.revents == libc::POLLIN
         };
@@ -46,8 +42,6 @@ pub(super) fn extract_dmabuf_frame(
     height: u32,
 ) -> Option<DmaBufFrame> {
     let buf = sample.buffer()?;
-    // Plane offsets are buffer-relative, even when the planes use different
-    // descriptors. Reject negative strides and spans crossing a memory block.
     let meta = buf.meta::<gst_video::VideoMeta>()?;
     let plane = |index: usize, row_bytes: u32, rows: u32| -> Option<DmaBufPlane> {
         let start = *meta.offset().get(index)?;

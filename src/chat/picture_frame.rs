@@ -8,7 +8,6 @@ use crate::context_menu::{MessageActions, image_menu};
 use lemon_components::picture;
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// A picture in the box it was sized for, animating while `playing`.
 #[derive(IntoElement)]
 pub struct PictureFrame {
     id: ElementId,
@@ -55,15 +54,11 @@ impl PictureFrame {
         self
     }
 
-    /// The corners the picture shows, when something drawn over it rounds it
-    /// rather than the frame. The viewer opens from and closes into them.
     pub fn shown_radius(mut self, radius: Pixels) -> Self {
         self.shown_radius = Some(radius);
         self
     }
 
-    /// Whether to tag the picture "GIF". Animated pictures are tagged unless
-    /// told otherwise, for when whatever holds the frame tags itself.
     pub fn gif_badge(mut self, show: bool) -> Self {
         self.gif_badge = Some(show);
         self
@@ -110,15 +105,12 @@ impl RenderOnce for PictureFrame {
         let animated = (self.playing && self.picture.animated)
             .then(|| self.picture.thumbnail(window.scale_factor(), true));
         let Picture { name, full, .. } = self.picture;
-        // `overflow_hidden` clips to a rectangle, so the image rounds itself.
         let image = move |source: ImageSource| {
             img(source)
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .rounded(radius)
         };
-        // The animation plays over the still, which shows through while it
-        // loads: `img` draws nothing for its first moments.
         let playing = animated
             .and_then(|url| picture::frame(self.id, &url, window, cx)?.ok())
             .map(|frame| image(frame.into()).id("playing").absolute().inset_0());

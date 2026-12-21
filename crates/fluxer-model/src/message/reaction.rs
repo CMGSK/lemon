@@ -1,12 +1,8 @@
-//! Message reactions: the emoji a reaction is made of, the tally a message
-//! carries, and the live events that change it.
-
 use serde::Deserialize;
 
 use crate::lenient::or_default;
 use crate::{ChannelId, MessageId, UserId};
 
-/// A unicode emoji, or a custom one when `id` is set.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReactionEmoji {
     #[serde(default)]
@@ -26,8 +22,6 @@ impl ReactionEmoji {
         }
     }
 
-    /// The emoji as the reaction routes name it, percent-encoded: the
-    /// character itself, or `name:id` for a custom one.
     pub fn path_segment(&self) -> String {
         let raw = match &self.id {
             Some(id) => format!("{}:{id}", self.name),
@@ -37,8 +31,6 @@ impl ReactionEmoji {
     }
 }
 
-/// Custom emoji match by id, since a rename keeps the emoji; unicode ones by
-/// the character.
 impl PartialEq for ReactionEmoji {
     fn eq(&self, other: &Self) -> bool {
         match (&self.id, &other.id) {
@@ -51,30 +43,19 @@ impl PartialEq for ReactionEmoji {
 
 impl Eq for ReactionEmoji {}
 
-/// One emoji's tally on a message.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Reaction {
     pub emoji: ReactionEmoji,
     #[serde(default, deserialize_with = "or_default")]
     pub count: u32,
-    /// Whether this account is among those who reacted.
     #[serde(default, deserialize_with = "or_default")]
     pub me: bool,
 }
 
-/// A live change to a message's reactions.
 pub enum ReactionChange {
-    Added {
-        user: UserId,
-        emoji: ReactionEmoji,
-    },
-    Removed {
-        user: UserId,
-        emoji: ReactionEmoji,
-    },
-    /// Every reaction of this emoji went.
+    Added { user: UserId, emoji: ReactionEmoji },
+    Removed { user: UserId, emoji: ReactionEmoji },
     ClearedEmoji(ReactionEmoji),
-    /// Every reaction went.
     Cleared,
 }
 
@@ -161,7 +142,6 @@ impl From<ClearedReactions> for ReactionEvent {
     }
 }
 
-/// Percent-encodes everything but the characters a URI component keeps.
 fn encode_component(raw: &str) -> String {
     let mut encoded = String::with_capacity(raw.len() * 3);
     for byte in raw.bytes() {

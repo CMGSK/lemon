@@ -1,8 +1,3 @@
-//! The sign-in backdrop: a big lemon in dithered cells, lit by a light the
-//! caller places, over a clean darkroom canvas with a warm golden aura,
-//! spring-driven pointer wake, and click shockwaves. Veiled, it also covers
-//! what lies beneath and falls away cell by cell.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -15,34 +10,21 @@ use super::light::{Light, PointerState, RIPPLE_LIFE};
 use super::shading::{Lemon, Point, Spot};
 use lemon_theme::tokens::Tokens;
 
-/// The side of one cell, in pixels.
 const CELL: f32 = 6.;
 const CELL_PX: usize = 6;
-/// The peel's 8-step citrus ramp, deep umber shadow to bright cream glint.
 const PEEL: [u32; 8] = [
     0x140e00, 0x3b2600, 0x734b00, 0xb57c00, 0xe8b400, 0xffd836, 0xfff07a, 0xffffe6,
 ];
-/// The citrus leaf's 5-step botanical green ramp.
 const LEAF: [u32; 5] = [0x0b1d10, 0x183d20, 0x2d6b34, 0x52a648, 0x9ce878];
-/// The woody stem's 3-step olive-bark ramp.
 const STEM: [u32; 3] = [0x24190c, 0x543c20, 0x8c693d];
-/// How much the peel's grain jitters its brightness.
 const GRAIN: f32 = 0.065;
-/// How far the halo around the light reaches, squared, in pixels.
 const HALO_REACH: f32 = 7_200.;
-/// How fast the splash's light circles the lemon, in radians per second.
 const ORBIT_SPEED: f32 = 0.9;
-/// How much of a veil's fall order comes from the dither instead of the
-/// distance from the lemon, so its edge breaks up instead of drawing a
-/// clean circle.
 const SCATTER: f32 = 0.3;
-/// How wide the lit rim along the veil's falling edge is, in fall order.
 pub(super) const RIM: f32 = 0.06;
 
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// GPUI keeps the full texture's CPU backing. Rasterize a strip at a time
-/// so our scratch space depends on width alone.
 const STRIP_ROWS: usize = 12;
 
 #[derive(Default)]
@@ -55,8 +37,6 @@ struct StageSurface {
 
 impl Global for StageSurface {}
 
-/// The splash and reveal share the sign-in texture. Once both are gone,
-/// release GPUI's pixel backing along with our scratch space.
 pub fn release_stage(window: &mut Window, cx: &mut App) {
     if cx.has_global::<StageSurface>()
         && let Some((texture, _, owner)) = cx.remove_global::<StageSurface>().texture
@@ -66,26 +46,17 @@ pub fn release_stage(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Where the stage's light comes from.
 #[derive(Clone)]
 pub(super) enum Lamp {
-    /// Live spring-simulated pointer light, stepped directly during paint so
-    /// the enclosing login view never re-renders on mouse movement.
     Pointer(Rc<RefCell<Light>>),
-    /// Circling the lemon on its own, for the splash.
     Orbit,
-    /// Straight in front, so the whole peel lights up at once.
     Front,
 }
 
-/// The lemon lit by `lamp`, over the window's own background.
 pub(super) fn stage(lamp: Lamp, cx: &App) -> impl IntoElement {
     cells(lamp, None, cx)
 }
 
-/// The lemon lit head-on over an opaque cover, with every cell whose turn
-/// in the fall order is below `fallen` already gone. Cells fall from the
-/// lemon's middle outward, and the ones about to go light up.
 pub(super) fn veil(fallen: f32, cx: &App) -> impl IntoElement {
     cells(Lamp::Front, Some(fallen), cx)
 }
@@ -265,24 +236,19 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
             }
             let (texture, _, _) = surface.texture.expect("created above");
 
-            // Compute tight active cell bounding box for the non-veil fast path,
-            // skipping ~70% of completely empty darkroom cells in O(1).
             let (row_start, row_end, col_start, col_end) = if has_veil {
                 (0, rows, 0, columns)
             } else {
                 let (mut min_x, mut min_y, mut max_x, mut max_y) = lemon.bounds(toward);
-                // Expand by aura.
                 min_x = min_x.min(aura_center.0 - aura_rad);
                 min_y = min_y.min(aura_center.1 - aura_rad);
                 max_x = max_x.max(aura_center.0 + aura_rad);
                 max_y = max_y.max(aura_center.1 + aura_rad);
-                // Expand by pointer halo + spotlight cone.
                 let cone_pad = (22. + half_len * 0.55).max(halo_rad);
                 min_x = min_x.min(light.0 - cone_pad);
                 min_y = min_y.min(light.1 - cone_pad);
                 max_x = max_x.max(light.0 + cone_pad);
                 max_y = max_y.max(light.1 + cone_pad);
-                // Expand by active comet wake knots.
                 if has_trail {
                     for knot in &pstate.trail {
                         if knot.energy > 0.02 {
@@ -293,7 +259,6 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
                         }
                     }
                 }
-                // Expand by active click ripples.
                 if has_ripples {
                     for r in &pstate.ripples {
                         if r.active {
@@ -320,7 +285,6 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
                 standing.fill(true);
             }
 
-            // Include the previous band so a moving light leaves no stale cells.
             let previous = std::mem::replace(&mut surface.previous_rows, row_start..row_end);
             let start = if previous.is_empty() {
                 row_start
@@ -391,7 +355,6 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
                                 (floor, usize::from(depth < 0.45))
                             }
                             Spot::Floor(_) | Spot::Air => {
-                                // 1. Expanding golden shockwave ripples on click.
                                 let mut ripple_hit = None;
                                 if has_ripples {
                                     for r in &pstate.ripples {
@@ -422,7 +385,6 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
                                 if let Some(hit) = ripple_hit {
                                     hit
                                 } else {
-                                    // 2. Velocity-reactive lamp halo + decaying comet wake.
                                     let dx = middle.0 - light.0;
                                     let mut glow = if row_in_halo {
                                         let near = dx.mul_add(dx, dy2);
@@ -506,8 +468,6 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
             let draw_bounds = Bounds::new(bounds.origin, size(px(tex_w as f32), px(tex_h as f32)));
             let _ = window.paint_dynamic_texture(draw_bounds, texture);
 
-            // Sparse multi-depth parallax citrus pollen sparks painted directly as
-            // 20 tiny GPU quads so they never expand the dynamic texture's dirty rect.
             if !has_veil && columns > 4 && rows > 4 {
                 const MOTES: usize = 20;
                 for i in 0..MOTES {
@@ -551,7 +511,6 @@ fn cells(lamp: Lamp, fallen: Option<f32>, cx: &App) -> impl IntoElement {
     .size_full()
 }
 
-/// How far the stage's farthest corner is from `center`.
 fn farthest(center: Point, origin: Point, extent: Point) -> f32 {
     let dx = (center.0 - origin.0).max(origin.0 + extent.0 - center.0);
     let dy = (center.1 - origin.1).max(origin.1 + extent.1 - center.1);

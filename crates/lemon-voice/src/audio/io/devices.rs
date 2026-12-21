@@ -1,4 +1,3 @@
-//! PipeWire main loop and device switching. Stream callbacks keep only their endpoint.
 use super::{ActiveStream, Endpoints, MicFrame, microphone::open_mic_stream, open_playout_stream};
 use crate::lifecycle::Worker;
 use pipewire::{self as pw, types::ObjectType};
@@ -9,7 +8,6 @@ const RETRY: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceStatus {
-    // Listen-only calls intentionally have no input.
     pub input: Option<bool>,
     pub output: bool,
 }
@@ -105,7 +103,6 @@ impl Drop for DeviceManager {
     }
 }
 
-/// Maps human-readable device labels (`node.description` / `node.nick`) to PipeWire `node.name`.
 #[derive(Default)]
 struct DeviceLookup {
     inputs: HashMap<String, String>,
@@ -189,8 +186,6 @@ fn run_audio_thread(
         })
         .register();
 
-    // Keep callbacks on the PipeWire loop. Reopen only the failed side,
-    // preserving the working stream and the selected devices across retries.
     let mut input: Option<ActiveStream> = None;
     let mut output: Option<ActiveStream> = None;
     let refresh = Rc::new(RefCell::new(move |command: Option<Control>| {
@@ -289,7 +284,6 @@ fn devices_recover_after_pipewire_restart() {
         process::{Child, Command},
         time::Instant,
     };
-    // Isolate both libpipewire's process-global configuration and the daemon.
     const CHILD: &str = "LEMON_PRIVATE_PIPEWIRE_TEST";
     if std::env::var_os(CHILD).is_none() {
         let dir = tempfile::tempdir().unwrap();

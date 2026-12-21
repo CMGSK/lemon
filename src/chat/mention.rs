@@ -26,7 +26,6 @@ pub struct Mention {
     pub color: Option<u32>,
 }
 
-/// A user a draft mentions, named as its pill reads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Named {
     pub id: UserId,
@@ -34,8 +33,6 @@ pub struct Named {
 }
 
 impl Named {
-    /// The user a composer pill stands for: its `<@id>` wire text, and its
-    /// `@name` label.
     pub fn pill(wire: &str, label: &str) -> Option<Self> {
         let (Tag::User(id), len) = parse(wire)? else {
             return None;
@@ -47,15 +44,12 @@ impl Named {
     }
 }
 
-/// The users and channels a text's tags can name, by id.
 pub struct Names<'a> {
     users: Vec<(UserId, &'a str)>,
     channels: Vec<(ChannelId, &'a str)>,
 }
 
 impl<'a> Names<'a> {
-    /// What a sent message names: the server lists who and what its tags
-    /// stand for.
     pub fn sent(message: &'a fluxer_model::Message) -> Self {
         Self {
             users: message
@@ -73,8 +67,6 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// What a draft names: the users its pills stood for, so it reads the
-    /// same before the server answers.
     pub fn drafted(users: &'a [Named]) -> Self {
         Self {
             users: users
@@ -101,8 +93,6 @@ fn find<'a, Id: PartialEq>(names: &[(Id, &'a str)], id: Id) -> Option<&'a str> {
         .map(|(_, name)| *name)
 }
 
-/// The mention `text` starts with: the label to show, padded for its pill,
-/// and how much of `text` it replaces.
 pub fn mention(text: &str, names: &Names, roles: &Roles) -> Option<Mention> {
     let (tag, len) = parse(text)?;
     let (text, color) = label(tag, names, roles);
@@ -121,8 +111,6 @@ fn parse(text: &str) -> Option<(Tag, usize)> {
         }
     }
     let inner = text.strip_prefix('<')?;
-    // A valid snowflake mention (`<@&12345678901234567890>`) is at most 24
-    // bytes between `<` and `>`; cap the scan to avoid O(N^2) on unmatched `<`.
     let close = inner.bytes().take(24).position(|byte| byte == b'>')?;
     let inner = &inner[..close];
     let (tag, id) = if let Some(id) = inner.strip_prefix("@&") {
@@ -195,7 +183,6 @@ pub(super) mod tests {
         .expect("message")
     }
 
-    /// A label as it reads, without the padding that shapes its pill.
     pub fn unpadded(label: &str) -> String {
         label
             .chars()

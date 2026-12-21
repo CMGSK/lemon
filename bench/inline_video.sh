@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Runs the inline video playback benchmark in release mode and appends each
-# result to a JSON lines file. Needs the dev shell:
-# `nix develop -c bench/inline_video.sh`.
-#
-#   bench/inline_video.sh [out.jsonl] [repeats]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/inline_video.jsonl}

@@ -1,7 +1,3 @@
-//! The unified stream panel above the share capsule's chevron: status and
-//! start/stop at the top, presets and resolution/frame-rate radios in the
-//! middle, and Screen share settings at the foot.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::{Icon, Selectable, h_flex, v_flex};
@@ -20,7 +16,6 @@ use lemon_video::StreamQuality;
 
 const WIDTH: f32 = 308.;
 
-/// `sharing` is `None` while the call is not live, which can't share yet.
 pub fn popover(
     call: &Entity<VoiceCall>,
     sharing: Option<Sharing>,

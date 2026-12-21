@@ -14,13 +14,8 @@ const SCORE_EXACT_PREFIX: u8 = 10;
 const SCORE_CONTAINS: u8 = 5;
 const SCORE_FUZZY: u8 = 1;
 
-/// Emitted when a guild's cached member directory changes.
 pub struct GuildDirectoryUpdated(pub GuildId);
 
-/// Client-side directory of known guild members across guilds, populated from
-/// `READY`, `GUILD_CREATE`, `GUILD_MEMBER_LIST_UPDATE`, `GUILD_MEMBERS_CHUNK`,
-/// `GUILD_MEMBER_UPDATE` and `VOICE_STATE_UPDATE`. Powers instant local fuzzy mention search without
-/// waiting for gateway round-trips.
 pub struct MemberDirectory {
     media: Media,
     guilds: HashMap<GuildId, GuildDirectory>,
@@ -39,7 +34,6 @@ struct CachedMember {
     avatar_hash: Option<Box<str>>,
     presence: Presence,
     roles: Vec<RoleId>,
-    /// Display name first, so its normalized form doubles as the sort key.
     forms: Box<[SearchForm]>,
 }
 
@@ -100,8 +94,6 @@ impl MemberDirectory {
         }
     }
 
-    /// Ingests initial members, presences, voice-state members, and owner id
-    /// from a `READY` or `GUILD_CREATE` payload.
     pub fn ingest_guild_snapshot(
         &mut self,
         guild_id: &GuildId,
@@ -131,7 +123,6 @@ impl MemberDirectory {
         }
     }
 
-    /// Ingests members from a `GUILD_MEMBER_LIST_UPDATE` sync payload.
     pub fn ingest_member_list(&mut self, update: &MemberListUpdate, cx: &mut Context<Self>) {
         let entry = self.guilds.entry(update.guild_id).or_default();
         let mut changed = false;
@@ -143,7 +134,6 @@ impl MemberDirectory {
         }
     }
 
-    /// Ingests members returned by a `GUILD_MEMBERS_CHUNK` (op 8) search.
     pub fn ingest_members(
         &mut self,
         guild_id: &GuildId,
@@ -163,14 +153,12 @@ impl MemberDirectory {
         }
     }
 
-    /// Ingests a member attached to a `VOICE_STATE_UPDATE`.
     pub fn ingest_voice_state(&mut self, state: &VoiceState, cx: &mut Context<Self>) {
         if let (Some(guild_id), Some(member)) = (&state.guild_id, &state.member) {
             self.ingest_member(guild_id, member, cx);
         }
     }
 
-    /// Ingests a member that came without a presence, which stays as it was.
     pub fn ingest_member(
         &mut self,
         guild_id: &GuildId,
@@ -196,8 +184,6 @@ impl MemberDirectory {
             .map(|member| member.roles.as_slice())
     }
 
-    /// Resolves a user id into a guild `MentionTarget` carrying their guild
-    /// nickname, live presence, and avatar when known.
     pub fn resolve(&self, guild_id: &GuildId, user_id: &UserId) -> Option<MentionTarget> {
         self.guilds
             .get(guild_id)
@@ -205,17 +191,10 @@ impl MemberDirectory {
             .map(|member| member.to_target(user_id, &self.media))
     }
 
-    /// Up to `limit` cached guild members ordered alphabetically by display
-    /// name. Used only as a fallback when an empty `@` query has no recent
-    /// channel speakers.
     pub fn fallback_members(&self, guild_id: &GuildId, limit: usize) -> Vec<MentionTarget> {
         self.ranked(guild_id, None, &[], limit)
     }
 
-    /// Fuzzy-searches cached guild members (plus any `extra_speakers` not yet in
-    /// the directory), matching Fluxer's `MemberSearchWorker`:
-    /// exact prefix (10) > substring contains (5) > fuzzy subsequence (1),
-    /// tie-broken alphabetically by display name.
     pub fn search(
         &self,
         guild_id: &GuildId,
@@ -288,8 +267,6 @@ impl MemberDirectory {
     }
 }
 
-/// Keep only the picker's top results, in stable score/name order. A common
-/// prefix can match an entire guild, but only a handful need avatar URLs.
 fn keep_hit(
     hits: &mut Vec<(u8, String, MentionTarget)>,
     limit: usize,
@@ -362,9 +339,6 @@ fn build_search_forms(
     forms.into_boxed_slice()
 }
 
-/// Inserts or updates a cached guild member, returning `true` only when the
-/// stored entry actually changed (so unchanged re-syncs skip `SearchForm`
-/// rebuilds and `GuildDirectoryUpdated` emissions).
 fn upsert_member(
     guild: &mut GuildDirectory,
     member: &GuildMember,
@@ -426,8 +400,6 @@ fn upsert_member(
     true
 }
 
-/// True when every character of `needle` appears in order in `haystack`
-/// (Fluxer's `MemberSearchWorker.fuzzyMatch`).
 pub(crate) fn fuzzy_match(needle: &str, haystack: &str) -> bool {
     let mut needle_chars = needle.chars();
     let Some(mut want) = needle_chars.next() else {
@@ -444,8 +416,6 @@ pub(crate) fn fuzzy_match(needle: &str, haystack: &str) -> bool {
     false
 }
 
-/// Strips combining diacritical marks and folds common precomposed Latin
-/// accented characters so `"jose"` matches `"José"` and `"nino"` matches `"niño"`.
 fn strip_diacritics(lower: &str) -> String {
     let mut out = String::with_capacity(lower.len());
     for ch in lower.chars() {
@@ -557,7 +527,6 @@ mod tests {
 
         let hits = dir.search(&guild, "mar", &[], 10);
         let names: Vec<&str> = hits.iter().map(MentionTarget::name).collect();
-        // Prefix ("mario") > contains ("calamardo") > fuzzy subsequence ("mandarina zurrandosela")
         assert_eq!(names, ["mario", "calamardo", "mandarina zurrandosela"]);
     }
 

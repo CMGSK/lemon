@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Runs the headless GPUI full-frame EmojiText benchmark in release mode and
-# appends each result to a JSON lines file. Needs the dev shell:
-# `nix develop -c bench/emoji.sh`.
-#
-#   bench/emoji.sh [out.jsonl] [repeats]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/emoji.jsonl}

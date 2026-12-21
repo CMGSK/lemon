@@ -1,12 +1,3 @@
-//! PipeWire voice audio engine:
-//! - Captures the microphone via PipeWire (`48 kHz` mono F32LE), runs Lemon's
-//!   `Dpdfnet` denoiser and make-up gain in 10 ms hops, applies input volume
-//!   with soft limiting, measures local speaking RMS, and emits 20 ms F32LE
-//!   frames for Opus encoding.
-//! - Mixes all subscribed remote audio tracks (microphones + watched screen
-//!   share audio) with per-track volume/mute/deafen, and plays them via
-//!   PipeWire (`48 kHz` stereo F32LE).
-
 mod devices;
 mod microphone;
 mod mixer;
@@ -32,8 +23,6 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    /// Starts PipeWire capture (when `capture_mic` is true) and speaker playout.
-    /// Returns `(engine, mic_20ms_pcm_receiver)`.
     pub fn start(
         capture_mic: bool,
         input_device: Option<String>,
@@ -104,8 +93,6 @@ fn open_playout_stream(
         *pw::keys::MEDIA_ROLE => "Communication",
         "node.name" => "lemon-voice-playback",
         "node.latency" => "480/48000",
-        // PipeWire puts it on the client, not on a native stream's node, and
-        // the share's audio leaves out the nodes carrying lemon's own.
         "application.process.id" => std::process::id().to_string(),
     };
     if let Some(target) = target_object {
@@ -126,7 +113,7 @@ fn open_playout_stream(
             let Some(data) = buffer.datas_mut().first_mut() else {
                 return;
             };
-            let stride = std::mem::size_of::<f32>() * 2; // stereo F32LE
+            let stride = std::mem::size_of::<f32>() * 2;
             let Some(slice) = data.data() else {
                 return;
             };

@@ -1,7 +1,3 @@
-//! Voice channels, from joining one through the gateway to watching the
-//! screen shares in it, or sharing our own — built on `str0m`, PipeWire and
-//! lemon-video. Knows nothing about chat state or rendering.
-
 mod audio;
 mod connection;
 mod lifecycle;

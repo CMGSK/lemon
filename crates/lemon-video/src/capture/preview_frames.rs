@@ -1,15 +1,9 @@
-//! Still frames of the share, handed straight from the capture pipeline
-//! without blocking or copying on the capture thread.
-
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, oneshot};
 
 use super::cpu::{CapturedFrame, FrameData};
 
-/// A captured frame handed to preview consumers (`SelfView`, `PreviewUploader`).
-/// Holds an `Arc<CapturedFrame>` so handing it off on the capture thread is a
-/// single refcount bump with zero VRAM readback or pixel copy.
 #[derive(Debug, Clone)]
 pub struct PreviewFrame(Arc<CapturedFrame>);
 
@@ -25,12 +19,10 @@ impl PreviewFrame {
 
 type Request = oneshot::Sender<PreviewFrame>;
 
-/// Asks the capture for a handle to its next frame.
 #[derive(Debug, Clone)]
 pub struct PreviewFrames(mpsc::Sender<Request>);
 
 impl PreviewFrames {
-    /// `None` once the capture ended, or when the frame could not be read.
     pub async fn next(&self) -> Option<PreviewFrame> {
         let (request, frame) = oneshot::channel();
         self.0.send(request).await.ok()?;
@@ -38,7 +30,6 @@ impl PreviewFrames {
     }
 }
 
-/// Answers [`PreviewFrames`] with the frames passing through the capture.
 #[derive(Clone)]
 pub struct PreviewTap(Arc<Mutex<mpsc::Receiver<Request>>>);
 
@@ -51,7 +42,6 @@ pub fn channel() -> (PreviewFrames, PreviewTap) {
 }
 
 impl PreviewTap {
-    /// Answers all waiting preview requests with `frame` in O(1) (`Arc::clone`).
     pub fn answer(&self, frame: &Arc<CapturedFrame>) {
         let Ok(mut rx) = self.0.lock() else {
             return;

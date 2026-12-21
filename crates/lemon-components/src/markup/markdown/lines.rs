@@ -1,6 +1,3 @@
-//! Lines of the source that remember where they sit in it, so a quote's
-//! content keeps the offsets of the message it came from.
-
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,7 +15,6 @@ impl<'a> Line<'a> {
         self.start..self.end()
     }
 
-    /// The line without its first `bytes`.
     pub fn skip(&self, bytes: usize) -> Line<'a> {
         let bytes = bytes.min(self.text.len());
         Line {
@@ -27,13 +23,11 @@ impl<'a> Line<'a> {
         }
     }
 
-    /// The line without its leading spaces and tabs.
     pub fn trim_start(&self) -> Line<'a> {
         let trimmed = self.text.trim_start_matches([' ', '\t']);
         self.skip(self.text.len() - trimmed.len())
     }
 
-    /// The line without trailing whitespace.
     pub fn trim_end(&self) -> Line<'a> {
         Line {
             start: self.start,
@@ -41,7 +35,6 @@ impl<'a> Line<'a> {
         }
     }
 
-    /// How many spaces the line starts with.
     pub fn indent(&self) -> usize {
         self.text.len() - self.text.trim_start_matches(' ').len()
     }
@@ -51,7 +44,6 @@ impl<'a> Line<'a> {
     }
 }
 
-/// `source` split at line breaks; a `\r` before a break is left out.
 pub fn split(source: &str) -> Vec<Line<'_>> {
     let mut lines = Vec::new();
     let mut start = 0;
@@ -65,10 +57,8 @@ pub fn split(source: &str) -> Vec<Line<'_>> {
     lines
 }
 
-/// Lines joined with `\n` into one text, which can point back at the source.
 pub struct Joined {
     pub text: String,
-    /// Where each line starts: in `text`, and in the source.
     starts: Vec<(usize, usize)>,
 }
 
@@ -86,7 +76,6 @@ impl Joined {
         Self { text, starts }
     }
 
-    /// The source offset of `offset` in the joined text.
     pub fn source(&self, offset: usize) -> usize {
         let line = self.starts.partition_point(|(joined, _)| *joined <= offset);
         match line.checked_sub(1).map(|line| self.starts[line]) {

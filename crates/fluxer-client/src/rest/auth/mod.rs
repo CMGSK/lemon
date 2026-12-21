@@ -1,6 +1,3 @@
-//! Signing in with a password, a captcha when the server asks for one, and
-//! a TOTP code when the account has one.
-
 mod captcha;
 mod login;
 
@@ -16,8 +13,6 @@ pub use captcha::CaptchaError;
 use login::{LoginRequest, LoginResponse, TokenResponse, TotpRequest};
 
 const CAPTCHA_HEADER: &str = "x-captcha-token";
-/// The server sends a new challenge when it rejects a token. Stop after
-/// solving this many.
 const MAX_CAPTCHAS: usize = 2;
 
 pub enum LoginOutcome {

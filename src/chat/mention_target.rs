@@ -9,7 +9,6 @@ use fluxer_model::{GuildRole, RoleId, UserId};
 use lemon_components::avatar::AvatarSource;
 use lemon_state::Presence;
 
-/// Someone a message can mention from the composer.
 #[derive(Clone, PartialEq, Eq)]
 pub enum MentionTarget {
     User {
@@ -28,7 +27,6 @@ pub enum MentionTarget {
     Here,
 }
 
-/// The groups the picker lists, in the order it lists them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MentionSection {
     Members,
@@ -83,7 +81,6 @@ impl MentionTarget {
         }
     }
 
-    /// The text sent for this mention.
     pub fn wire(&self) -> String {
         match self {
             Self::User { id, .. } => format!("<@{}>", id),
@@ -93,8 +90,6 @@ impl MentionTarget {
         }
     }
 
-    /// The pill the composer shows in place of the wire text. @everyone and
-    /// @here already read as written, so they stay plain text.
     pub fn inline_token(&self) -> Option<InlineToken> {
         match self {
             Self::User { .. } | Self::Role { .. } => {

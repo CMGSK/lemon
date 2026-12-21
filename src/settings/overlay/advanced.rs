@@ -1,5 +1,3 @@
-//! Tools for looking under the hood: things most people never need.
-
 use gpui_kit::*;
 
 use super::layout::{matches_query, row, section};

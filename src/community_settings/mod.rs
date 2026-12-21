@@ -1,6 +1,3 @@
-//! Community settings: a page that takes the window like Settings does, its
-//! sidebar on the window frost and the open page on a sheet.
-
 mod emoji;
 
 use std::time::Duration;
@@ -17,7 +14,6 @@ use lemon_theme::motion;
 use lemon_theme::motion::Glide;
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// The community the settings belong to, as the sidebar shows it.
 pub(crate) struct Community {
     pub name: SharedString,
     pub icon: Option<SharedString>,

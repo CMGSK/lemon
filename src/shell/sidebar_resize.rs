@@ -1,13 +1,8 @@
-//! Dragging the channel list wider or narrower by a grip in the gutter on
-//! its trailing edge. The width is saved, and double-clicking the grip puts
-//! it back to the default.
-
 use gpui_kit::*;
 
 use crate::settings::AppSettings;
 use lemon_theme::tokens::{GUTTER, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, Tokens};
 
-/// What a drag of the grip carries, and the nothing it draws under the pointer.
 pub(crate) struct SidebarDrag;
 
 impl Render for SidebarDrag {
@@ -16,13 +11,10 @@ impl Render for SidebarDrag {
     }
 }
 
-/// The saved width, kept within bounds.
 pub(crate) fn width(cx: &App) -> Pixels {
     px(clamp(AppSettings::get(cx).sidebar_width) as f32)
 }
 
-/// Follows the pointer at `x` during a drag, for a list whose leading edge is
-/// at `left`. Returns `true` when the saved width actually changed.
 pub(crate) fn follow(x: Pixels, left: Pixels, cx: &mut App) -> bool {
     let width = clamp(f32::from(x - left).round().max(0.) as u16);
     if width != AppSettings::get(cx).sidebar_width {
@@ -33,8 +25,6 @@ pub(crate) fn follow(x: Pixels, left: Pixels, cx: &mut App) -> bool {
     }
 }
 
-/// The grip: an invisible strip over the gutter that shows a line while
-/// hovered or held. Place it in a `relative` parent the list fills.
 pub(crate) fn grip(cx: &App) -> impl IntoElement {
     let t = Tokens::get(cx);
     let line = t.ink.opacity(0.22);

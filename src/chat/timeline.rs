@@ -34,42 +34,27 @@ pub struct Timeline {
     roles: Arc<Roles>,
 }
 
-/// A message in the timeline: how it was delivered, and how it shows.
 pub type Row = Slot<Entry>;
 
 pub struct Entry {
     pub author: Author,
     author_username: SharedString,
-    /// A webhook has no profile.
     pub by_webhook: bool,
-    /// What it answers, shown above it.
     pub reply: Option<Reply>,
-    /// `None` only when there are attachments or embeds to show instead.
     pub body: Option<Body>,
-    /// Original text, including markup and links that may be replaced by an embed.
     pub source_text: SharedString,
     pub attachments: Arc<[Attachment]>,
     pub embeds: Arc<[EmbedView]>,
     pub mentions: Vec<UserId>,
     pub mentions_everyone: bool,
     pub sent_at: Timestamp,
-    /// The local day it was sent, which the day dividers go by.
     pub day: Date,
-    /// The local time of day, "14:02": the divider above names the day.
     pub clock: SharedString,
-    /// Precomputed "DD/MM/YYYY HH:MM" fallback stamp so older rows allocate
-    /// nothing on render.
     date_stamp: SharedString,
-    /// Precomputed reading order for text selection across messages.
     pub order: u64,
-    /// Precomputed element/hover group id (`"message-{id}"` / `"pending-message-{nonce}"`).
     pub group: SharedString,
-    /// Precomputed on construction so rendering visible rows doesn't re-walk
-    /// attachments and embeds every frame.
     animates: bool,
     pub reactions: Reactions,
-    /// Kept while its text has mention tags, to name them again: when the
-    /// roles load, and when a reply being sent quotes it.
     tagged: Option<Box<Message>>,
 }
 
@@ -80,14 +65,11 @@ pub struct Author {
     pub avatar: Option<AvatarSource>,
 }
 
-/// The message a reply answers.
 #[derive(Clone)]
 pub struct Reply {
     pub id: MessageId,
     pub original: Original,
-    /// Whether the reply pinged its author.
     pub pinged: bool,
-    /// Kept to relabel role mentions in the quote once the roles load.
     mentions_roles: Option<Box<Message>>,
 }
 
@@ -95,16 +77,13 @@ pub struct Reply {
 pub enum Original {
     Shown(Quote),
     Deleted,
-    /// The server left it out.
     Unknown,
 }
 
-/// A message as a reply shows it, on one line.
 #[derive(Clone)]
 pub struct Quote {
     pub author: Author,
     pub by_webhook: bool,
-    /// `None` when it has only attachments or embeds.
     pub text: Option<Rich>,
 }
 
@@ -175,10 +154,6 @@ impl Quote {
     }
 }
 
-/// A message's text on one line, as a reply quotes it, or `None` when it has
-/// none. As in Fluxer, only inline markup renders: block markup such as
-/// `# Title` or `> text` stays as written. Links stay text, so a click on the
-/// quote always jumps to the message.
 fn quote_text(source: &str, names: &Names, roles: &Roles) -> Option<Rich> {
     if source.is_empty() {
         return None;
@@ -195,8 +170,6 @@ fn quote_text(source: &str, names: &Names, roles: &Roles) -> Option<Rich> {
 }
 
 impl Entry {
-    /// Whether this already shows `message` as it is now, so redrawing it
-    /// would change nothing.
     fn shows(&self, message: &Message) -> bool {
         *self.source_text == message.content
             && self.attachments.len() == message.attachments.len()
@@ -204,8 +177,6 @@ impl Entry {
             && self.reactions.matches(&message.reactions)
     }
 
-    /// Timestamp shown in a group header: "Today at 14:02", "Yesterday at 14:02",
-    /// or the precomputed "15/12/2026 14:02" without formatting on every render.
     pub fn header_stamp(&self) -> SharedString {
         match nearby(self.day) {
             Some(name) => format!("{name} at {}", self.clock).into(),
@@ -269,8 +240,6 @@ impl Entry {
         }
     }
 
-    /// `message` in place of `previous`. An edit can leave the original out,
-    /// so the quote already shown stays.
     fn replacing(
         message: Message,
         previous: Option<&mut Self>,
@@ -288,8 +257,6 @@ impl Entry {
         entry
     }
 
-    /// [`Self::replacing`] for an edit, which may leave reactions out: their
-    /// own events keep them.
     fn edited(message: Message, previous: Option<&mut Self>, media: &Media, roles: &Roles) -> Self {
         let Some(previous) = previous else {
             return Self::new(message, media, roles);
@@ -358,7 +325,6 @@ impl Entry {
         self.animates
     }
 
-    /// Mention candidate for this entry's author, or `None` for webhooks.
     pub fn mention_target(&self) -> Option<MentionTarget> {
         (!self.by_webhook).then(|| MentionTarget::User {
             id: self.author.id,
@@ -369,9 +335,7 @@ impl Entry {
         })
     }
 
-    /// How a reply to it shows it, the same as the server's copy will.
     fn quote(&self, roles: &Roles) -> Quote {
-        // Untagged text has nothing to name.
         let text = match &self.tagged {
             Some(message) => quote_text(&message.content, &Names::sent(message), roles),
             None => quote_text(&self.source_text, &Names::drafted(&[]), roles),
@@ -413,14 +377,10 @@ impl Timeline {
         self.log.newest_id()
     }
 
-    /// Discard a contiguous range of delivered messages at the edge away
-    /// from the reader. A send or failed draft must stay in the timeline.
     pub fn trim(&mut self, limit: usize, from_front: bool) -> std::ops::Range<usize> {
         self.log.trim(limit, from_front)
     }
 
-    /// Up to `limit` unique non-webhook authors in this channel, newest message
-    /// first, matching Fluxer's `buildRecentSpeakerOptions`.
     pub fn recent_speakers(&self, limit: usize) -> Vec<MentionTarget> {
         let mut seen: HashSet<&UserId> = HashSet::new();
         let mut speakers = Vec::with_capacity(limit);
@@ -443,7 +403,6 @@ impl Timeline {
         speakers
     }
 
-    /// Relabels role mentions with `roles`, returning the entries it changed.
     pub fn set_roles(&mut self, roles: Arc<Roles>) -> Vec<usize> {
         self.roles = roles;
         let roles = &self.roles;
@@ -482,12 +441,6 @@ impl Timeline {
             .prepend(page, |message| Entry::new(message, media, roles))
     }
 
-    /// Brings the latest messages in line with `page`, the newest ones
-    /// oldest first, for when live events may have been missed. `whole`
-    /// says `page` is the channel's entire history.
-    ///
-    /// `None` when `page` doesn't reach back to a message already here, so
-    /// some may be missing in between: start again from `page` instead.
     pub fn catch_up(
         &mut self,
         page: &[Message],
@@ -501,8 +454,6 @@ impl Timeline {
             })
     }
 
-    /// Starts over from `page`, oldest first, keeping only what is still
-    /// being sent.
     pub fn restart(&mut self, page: Vec<Message>, media: &Media) {
         let roles = &self.roles;
         self.log
@@ -527,8 +478,6 @@ impl Timeline {
         Some(&self.log.item(id)?.reactions)
     }
 
-    /// Applies `change` to the reactions of message `id`, which returns
-    /// whether it changed anything.
     pub fn react(
         &mut self,
         id: &MessageId,
@@ -538,8 +487,6 @@ impl Timeline {
         change(&mut entry.reactions).then_some(Change::Replaced(index))
     }
 
-    /// Shows `original` in the replies to it, or that it was deleted when
-    /// `None`, returning the entries it changed.
     pub fn refresh_replies(
         &mut self,
         id: &MessageId,
@@ -579,7 +526,6 @@ impl Timeline {
         self.log.push_pending(id, send.nonce.clone(), error, entry);
     }
 
-    /// A reply being sent quotes the message as this timeline shows it.
     fn reply_to(&self, reply: &ReplyTo) -> Reply {
         let original = self
             .log
@@ -631,8 +577,6 @@ impl Timeline {
             && entry.sent_at.duration_since(previous.sent_at) < GROUP_WINDOW
     }
 
-    /// Whether the message at `index` is the first of its day, and so gets a
-    /// divider above it.
     pub fn starts_day(&self, index: usize) -> bool {
         let Some(row) = self.log.get(index) else {
             return false;
@@ -727,8 +671,6 @@ fn local(timestamp: Timestamp) -> ZonedDateTime {
 }
 
 thread_local! {
-    /// Cached local calendar date refreshed at most once per second so
-    /// rendering 20–30 visible rows doesn't call `ZonedDateTime::now()` per row.
     static TODAY: RefCell<Option<(Instant, Date)>> = const { RefCell::new(None) };
 }
 
@@ -747,7 +689,6 @@ fn today() -> Date {
     })
 }
 
-/// "Today" or "Yesterday", for days near enough to name.
 fn nearby(day: Date) -> Option<&'static str> {
     let today = today();
     if day == today {
@@ -759,7 +700,6 @@ fn nearby(day: Date) -> Option<&'static str> {
     }
 }
 
-/// A day divider's label: "Today", "Yesterday", or the date.
 pub fn day_label(day: Date) -> SharedString {
     match nearby(day) {
         Some(name) => name.into(),
@@ -768,9 +708,6 @@ pub fn day_label(day: Date) -> SharedString {
 }
 
 #[cfg(test)]
-/// When a message group was sent: "Today at 14:02", "Yesterday at 14:02",
-/// or "15/12/2026 14:02". Worked out as the row renders, so "Today" turns
-/// into "Yesterday" overnight.
 pub fn stamp(day: Date, clock: &str) -> SharedString {
     match nearby(day) {
         Some(name) => format!("{name} at {clock}").into(),
@@ -848,7 +785,6 @@ mod tests {
             .collect()
     }
 
-    /// `id` answering `original`, which the server sent as `referenced`.
     fn reply(id: &str, original: &str, referenced: Option<serde_json::Value>) -> Message {
         let mut reply = json!({
             "id": id, "channel_id": "5", "type": 19, "content": "agreed",
@@ -956,7 +892,6 @@ mod tests {
         assert_eq!(timeline.refresh_replies(&id, Some(&edited), &media), [0]);
         assert_eq!(quote(&timeline, 0).as_deref(), Some("@user2: second"));
 
-        // An edit of the reply that leaves the original out keeps the quote.
         let mut again = reply("2", "1", None);
         again.content = "agreed, edited".into();
         assert_eq!(timeline.update(again, &media), Some(Change::Replaced(0)));
@@ -1067,7 +1002,6 @@ mod tests {
         let changes =
             caught_up(&mut timeline, &[("11", "b edited"), ("13", "d")], false).expect("overlaps");
         assert_eq!(texts(&timeline), ["a", "b edited", "d"]);
-        // What already shows as it is isn't redrawn.
         assert_eq!(changes, [Change::Removed(2)]);
     }
 
@@ -1378,7 +1312,6 @@ mod tests {
     #[test]
     fn the_first_message_of_each_day_gets_a_divider() {
         let mut timeline = Timeline::default();
-        // Noon UTC a day apart lands on different local days in every zone.
         timeline.prepend(
             vec![
                 message("1", "1", "2026-01-01T12:00:00Z", "one"),
@@ -1528,7 +1461,6 @@ mod tests {
             timeline.receive(echo.clone(), &media()),
             Some(Change::Replaced(0))
         );
-        // The send's own response comes back after the echo.
         assert_eq!(timeline.confirm(&nonce, echo.clone(), &media()), None);
         assert_eq!(timeline.receive(echo, &media()), Some(Change::Replaced(0)));
         assert_eq!(texts(&timeline), ["hi"]);

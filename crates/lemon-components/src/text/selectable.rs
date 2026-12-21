@@ -1,6 +1,3 @@
-//! Laid-out text that joins the window's text selection, so a drag across
-//! messages selects them in reading order and copies them as they read.
-
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -14,10 +11,7 @@ use gpui_kit::*;
 
 use crate::window::pressed_unhandled;
 
-/// Copies the window's text selection on the Copy shortcut while nothing in
-/// the window holds focus. `gpui_kit::base::Root` binds Copy under its own
-/// `"Root"` key context, which GPUI only reaches when a descendant is focused;
-/// clicking in the chat blurs the composer, leaving no focused element.
+// `Root` only handles Copy while something inside it has focus.
 pub fn copy_when_unfocused(window: &Window, cx: &mut App) -> Subscription {
     let owner = window.window_handle();
     cx.observe_keystrokes(move |event, window, cx| {
@@ -35,9 +29,6 @@ pub fn copy_when_unfocused(window: &Window, cx: &mut App) -> Subscription {
 use super::copied::copied;
 use super::paint::Placed;
 
-/// `text`, already built over `content`, painted with the part of the
-/// window's selection that falls in it. `order` places it among the other
-/// selectable text in the window.
 pub struct Selectable {
     id: ElementId,
     order: u64,
@@ -47,7 +38,6 @@ pub struct Selectable {
     text: AnyElement,
 }
 
-/// What a copy needs from the last frame painted.
 #[derive(Default)]
 pub struct Selected {
     content: SharedString,
@@ -55,16 +45,13 @@ pub struct Selected {
     range: Option<Range<usize>>,
 }
 
-/// Kept between frames, so a selection outlives the frame that drew it.
 struct Retained {
     handle: TextSelectionHandle,
     selected: Rc<RefCell<Selected>>,
-    // A drag changes the selection without a frame of its own.
     _refresh: Subscription,
 }
 
 impl Selectable {
-    /// `layout` is the layout of `text`, laid out over `content`.
     pub fn new(
         id: ElementId,
         order: u64,
@@ -86,8 +73,6 @@ impl Selectable {
 
 impl Element for Selectable {
     type RequestLayoutState = (TextSelectionHandle, Rc<RefCell<Selected>>);
-    // The whole block, for the selection, then one box per laid-out line,
-    // only as wide as its glyphs, for the text cursor.
     type PrepaintState = (Hitbox, Vec<Hitbox>);
 
     fn id(&self) -> Option<ElementId> {
@@ -186,7 +171,6 @@ impl Element for Selectable {
             placed: self.placed.clone(),
             range,
         };
-        // Before the text paints, so a link's pointer wins over it.
         for line in lines.iter() {
             window.set_cursor_style(CursorStyle::IBeam, line);
         }
@@ -194,8 +178,6 @@ impl Element for Selectable {
     }
 }
 
-/// Where `layout` has glyphs: one box per visual line, from its left edge to
-/// the end of its text, so the space beside a short line is not text.
 fn line_boxes(layout: &TextLayout) -> Vec<Bounds<Pixels>> {
     let (origin, line_height) = (layout.bounds().origin, layout.line_height());
     let mut boxes = Vec::new();
@@ -226,8 +208,6 @@ fn line_boxes(layout: &TextLayout) -> Vec<Bounds<Pixels>> {
     boxes
 }
 
-/// The boxes `range` of `layout` covers: its first line from the start on,
-/// the lines between whole, and its last line up to the end.
 fn highlight(layout: &TextLayout, range: Range<usize>) -> Vec<Bounds<Pixels>> {
     let (Some(start), Some(end)) = (
         layout.position_for_index(range.start),
@@ -370,7 +350,6 @@ mod tests {
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
-            // Dragging outside the composer blurred it, leaving nothing focused.
             assert!(window.focused(cx).is_none());
         });
 
@@ -402,14 +381,12 @@ mod tests {
             window.draw(cx).clear(cx);
         });
 
-        // Pressing Copy with no selection anywhere keeps the clipboard as is.
         cx.simulate_keystrokes(COPY_KEY);
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()),
             Some("kept".to_owned()),
         );
 
-        // Selecting text in the focused composer still copies the composer.
         cx.update(|window, cx| {
             input.update(cx, |state, cx| {
                 state.set_value("draft", window, cx);

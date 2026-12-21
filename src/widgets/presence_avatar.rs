@@ -4,14 +4,12 @@ use lemon_components::avatar::{AvatarSource, UserAvatar};
 use lemon_state::Presence;
 use lemon_theme::tokens::Tokens;
 
-/// An avatar with a dot at its bottom right for the person's presence.
 #[derive(IntoElement)]
 pub struct PresenceAvatar {
     name: SharedString,
     source: Option<AvatarSource>,
     presence: Presence,
     size: Pixels,
-    /// The background behind the avatar, which rings the dot.
     ring: Hsla,
 }
 
@@ -39,7 +37,6 @@ impl RenderOnce for PresenceAvatar {
             .relative()
             .flex_none()
             .child(UserAvatar::new(self.name, self.source).size(self.size))
-            // Hangs just off the corner, so it doesn't eat into the face.
             .child(
                 presence_dot(self.presence, (self.size * 0.4).max(px(8.)), self.ring, cx)
                     .bottom(px(-2.))
@@ -48,7 +45,6 @@ impl RenderOnce for PresenceAvatar {
     }
 }
 
-/// The dot itself, at the bottom right of what it is in.
 pub fn presence_dot(presence: Presence, size: Pixels, ring: Hsla, cx: &App) -> Div {
     let t = Tokens::get(cx);
     let color = match presence {

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs the timeline live-traffic benchmark in release mode.
-# `nix develop -c bench/timeline.sh [out.jsonl] [repeats]`
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/timeline.jsonl}

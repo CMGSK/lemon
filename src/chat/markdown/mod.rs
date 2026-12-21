@@ -1,6 +1,3 @@
-//! A markdown document drawn block by block: headings, quotes, lists, code
-//! boxes, spoilers and tables around its styled text.
-
 mod code_box;
 mod copy_button;
 mod spoilers;
@@ -21,14 +18,12 @@ use lemon_components::text::{EmojiText, EmojiUrl, RevealHandler};
 use lemon_theme::tokens::{Radius, Tokens};
 use spoilers::Spoilers;
 
-/// Space between a block and the next, in rems.
 const BLOCK_GAP: f32 = 0.125;
 
 #[derive(IntoElement)]
 pub struct Markdown {
     id: ElementId,
     document: Document,
-    /// A message's own text, whose lone paragraph of emoji draws them jumbo.
     message: bool,
     order: Option<u64>,
     media: Option<Media>,
@@ -36,7 +31,6 @@ pub struct Markdown {
 }
 
 impl Markdown {
-    /// A message's text.
     pub fn message(id: impl Into<ElementId>, document: Document) -> Self {
         Self {
             id: id.into(),
@@ -58,7 +52,6 @@ impl Markdown {
         self
     }
 
-    /// Text such as an embed's, where emoji stay text-sized.
     pub fn prose(id: impl Into<ElementId>, document: Document) -> Self {
         Self {
             message: false,
@@ -66,8 +59,6 @@ impl Markdown {
         }
     }
 
-    /// Lets a drag select its text; each block takes the orders after
-    /// `order`, so the text reads in order.
     pub fn selectable(mut self, order: u64) -> Self {
         self.order = Some(order);
         self
@@ -105,19 +96,16 @@ impl RenderOnce for Markdown {
     }
 }
 
-/// The theme's colours and shapes a document is drawn in.
 #[derive(Clone)]
 struct Look {
     ink_faint: Hsla,
     ink_muted: Hsla,
     hairline: Hsla,
     well: Hsla,
-    /// What covers a hidden spoiler.
     hidden: Hsla,
     control: Pixels,
     chip: Pixels,
     mono: SharedString,
-    /// Each alert kind's colour.
     alerts: [Hsla; 5],
 }
 
@@ -137,9 +125,7 @@ impl Look {
     }
 }
 
-/// What drawing a document keeps track of as it goes.
 struct Draw {
-    /// The document's id, under which its code boxes keep their state.
     id: Arc<ElementId>,
     look: Look,
     spoilers: Option<Entity<Spoilers>>,
@@ -147,7 +133,6 @@ struct Draw {
     jumbo: bool,
     media: Option<Media>,
     emotes: Option<Entity<GuildEmotes>>,
-    /// The next text's number, for its id and selection order.
     next: usize,
     size: Pixels,
     line_height: Pixels,
@@ -385,7 +370,6 @@ fn reveal(spoilers: &Entity<Spoilers>, index: usize, cx: &mut App) {
     });
 }
 
-/// Each alert kind's hue and title.
 const ALERTS: [(AlertKind, f32, &str); 5] = [
     (AlertKind::Note, 210., "Note"),
     (AlertKind::Tip, 140., "Tip"),

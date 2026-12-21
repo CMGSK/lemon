@@ -1,5 +1,3 @@
-//! What messages parse to, written as an outline of the tree.
-
 use super::*;
 
 fn outline(source: &str) -> String {

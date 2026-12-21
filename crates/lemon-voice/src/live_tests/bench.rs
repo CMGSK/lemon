@@ -1,9 +1,3 @@
-//! End-to-end screen share benchmark on the pure-Rust WebRTC stack.
-//!
-//! ```sh
-//! LEMON_BENCH_ENCODER=av1 cargo test --release -- --ignored --nocapture live_tests::bench
-//! ```
-
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 

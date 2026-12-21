@@ -1,11 +1,8 @@
-//! When each new frame reached the screen's renderer, and how evenly.
-
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-/// A gap this long at 60 fps means at least one frame was skipped.
 const LATE: Duration = Duration::from_micros(25_000);
 
 #[derive(Default)]
@@ -22,7 +19,6 @@ impl Pacing {
         self.shown.lock().unwrap().len()
     }
 
-    /// Frame rate and the gaps between frames shown from `from` to `to`.
     pub fn between(&self, from: Instant, to: Instant) -> serde_json::Value {
         let shown: Vec<Instant> = self
             .shown

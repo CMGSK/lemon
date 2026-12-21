@@ -8,8 +8,6 @@ pub enum Startup {
     SignIn { notice: Option<String> },
 }
 
-/// Without a database every call does nothing, and the user signs in on
-/// each launch.
 #[derive(Clone)]
 pub struct Sessions {
     store: Option<Store>,
@@ -43,7 +41,6 @@ impl Sessions {
                     notice: Some(error.to_string()),
                 }
             }
-            // Probably offline: keep the token so the next launch can retry.
             Err(error) => Startup::SignIn {
                 notice: Some(format!("Couldn't sign you back in: {error}")),
             },

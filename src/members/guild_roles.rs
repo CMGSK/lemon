@@ -11,23 +11,18 @@ use fluxer_model::{
     UserId,
 };
 
-/// Everything that decides what we may do in one guild channel.
 #[derive(Clone)]
 pub struct ChannelPermissions {
     pub guild: GuildId,
     pub me: UserId,
     pub owner_id: Option<UserId>,
-    /// Our permissions in the guild as the server last said, for while our
-    /// roles aren't known.
     pub guild_permissions: Option<Permissions>,
     pub overwrites: Arc<[PermissionOverwrite]>,
     pub roles: Entity<GuildRoles>,
-    /// Knows our roles, and the owner when `owner_id` doesn't.
     pub directory: Entity<MemberDirectory>,
 }
 
 impl ChannelPermissions {
-    /// Whether we have `permission` in this channel.
     pub fn can(&self, permission: Permissions, cx: &App) -> bool {
         let directory = self.directory.read(cx);
         let owner_id = self
@@ -46,7 +41,6 @@ impl ChannelPermissions {
     }
 }
 
-/// A guild's roles, shared by the member list, message labels and mentions.
 pub struct GuildRoles {
     session: Session,
     guild: GuildId,
@@ -68,8 +62,6 @@ impl GuildRoles {
         &self.roles
     }
 
-    /// Seeds roles straight from a `READY` or `GUILD_CREATE` gateway snapshot so
-    /// mentions and role colors don't wait for an HTTP round-trip.
     pub fn seed(&mut self, roles: Vec<GuildRole>, cx: &mut Context<Self>) {
         if roles.is_empty() {
             return;
@@ -81,7 +73,6 @@ impl GuildRoles {
 
     pub fn change(&mut self, change: &RoleChange, cx: &mut Context<Self>) {
         if self.request.is_some() {
-            // The answer on its way may have left before this.
             self.request = None;
             self.load(cx);
         }
@@ -93,8 +84,6 @@ impl GuildRoles {
         }
     }
 
-    /// Fetches the roles unless they are loaded or loading, so a failed fetch
-    /// is retried by the next caller.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         if self.roles.loaded || self.request.is_some() {
             return;
@@ -121,9 +110,7 @@ impl GuildRoles {
 pub struct Roles {
     loaded: bool,
     by_id: HashMap<RoleId, GuildRole>,
-    /// Highest first, without @everyone, whose id is the guild's.
     mentionable: Vec<GuildRole>,
-    /// Every non-@everyone role highest first, for users with MENTION_EVERYONE.
     non_everyone: Vec<GuildRole>,
 }
 
@@ -152,8 +139,6 @@ impl Roles {
         self.by_id.get(&id)
     }
 
-    /// Roles this user can mention: all non-@everyone roles when they have
-    /// `MENTION_EVERYONE`, otherwise only roles flagged `mentionable`.
     pub fn mentionable_for(&self, can_mention_everyone: bool) -> &[GuildRole] {
         if can_mention_everyone {
             &self.non_everyone
@@ -183,7 +168,6 @@ impl Roles {
         fallback.unwrap_or(everyone)
     }
 
-    /// Whether `me` has `permission` in a channel with `overwrites`,
     #[allow(clippy::too_many_arguments)]
     pub fn can(
         &self,
@@ -317,7 +301,6 @@ mod tests {
         };
         assert!(!can(&[]));
         assert!(can(&[RoleId::new(2)]));
-        // Managing messages doesn't let one mention everyone.
         assert!(!roles.can(
             Permissions::MENTION_EVERYONE,
             &guild,
@@ -342,7 +325,6 @@ mod tests {
                 role_with_perms("3", "admin", 5, false, Permissions::ADMINISTRATOR),
             ],
         );
-        // Guild owner can always mention everyone.
         assert!(roles.can(
             Permissions::MENTION_EVERYONE,
             &guild,
@@ -352,7 +334,6 @@ mod tests {
             None,
             &[]
         ));
-        // Regular member without role cannot.
         assert!(!roles.can(
             Permissions::MENTION_EVERYONE,
             &guild,
@@ -362,7 +343,6 @@ mod tests {
             None,
             &[]
         ));
-        // Member with MENTION_EVERYONE role can.
         assert!(roles.can(
             Permissions::MENTION_EVERYONE,
             &guild,
@@ -372,7 +352,6 @@ mod tests {
             None,
             &[],
         ));
-        // Channel overwrite denying MENTION_EVERYONE blocks non-admin...
         let deny = PermissionOverwrite {
             target: OverwriteTarget::Role(RoleId::new(1)),
             allow: Permissions::empty(),
@@ -387,7 +366,6 @@ mod tests {
             None,
             std::slice::from_ref(&deny),
         ));
-        // ...but ADMINISTRATOR bypasses channel overwrites.
         assert!(roles.can(
             Permissions::MENTION_EVERYONE,
             &guild,

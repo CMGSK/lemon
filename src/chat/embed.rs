@@ -8,19 +8,13 @@ use super::timeline::time_label;
 use fluxer_model::{Embed, EmbedAuthor, EmbedField, EmbedKind, EmbedMedia};
 use lemon_components::markup::{Document, Reader, Rich, inline, link};
 
-/// The attachment box, so a link to a picture shows like the picture.
 const MEDIA: Frame = Frame::Fit(400, 300);
-/// The card's 432px less 12px of padding each side: media sits inside the
-/// padding.
 const CARD_WIDTH: u32 = 408;
 const CARD_MEDIA: Frame = Frame::Fit(CARD_WIDTH, 340);
-/// Gallery cells sit 2px apart.
 const GALLERY_CELL: Frame = Frame::Fill((CARD_WIDTH - 2) / 2, 160);
 const GALLERY_WIDE: Frame = Frame::Fill(CARD_WIDTH, 220);
 const GALLERY_MAX: usize = 10;
 const THUMBNAIL: Frame = Frame::Fill(80, 80);
-/// Fluxer shows a thumbnail beside the text below this width, and as the
-/// card's picture above it.
 const SMALL_THUMBNAIL: u32 = 300;
 const AUTHOR_ICON: Frame = Frame::Fill(20, 20);
 const FOOTER_ICON: Frame = Frame::Fill(16, 16);
@@ -28,9 +22,7 @@ const INLINE_FIELDS: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EmbedView {
-    /// A link that is only a picture, shown as one.
     Media(Picture),
-    /// A gifv without text, looping in place.
     Clip(Clip),
     Card(Arc<Card>),
 }
@@ -42,7 +34,6 @@ pub struct Card {
     pub author: Option<Byline>,
     pub title: Option<SharedString>,
     pub description: Document,
-    /// Rows of fields, several to a row when they are inline.
     pub fields: Vec<Vec<Field>>,
     pub thumbnail: Option<Picture>,
     pub media: Option<CardMedia>,
@@ -72,11 +63,7 @@ pub struct Field {
 pub enum CardMedia {
     Picture(Picture),
     Clip(Clip),
-    /// A video only its page can play: a still that opens `url`.
-    External {
-        still: Picture,
-        url: SharedString,
-    },
+    External { still: Picture, url: SharedString },
     Gallery(Vec<Picture>),
 }
 
@@ -87,8 +74,6 @@ pub struct Footer {
     pub time: Option<SharedString>,
 }
 
-/// What a message's embeds show. Embeds that repeat an earlier one's URL
-/// are the rest of its gallery, as fxtwitter sends a post's pictures.
 pub fn views(embeds: &[Embed]) -> Vec<EmbedView> {
     embeds
         .iter()
@@ -106,8 +91,6 @@ pub fn views(embeds: &[Embed]) -> Vec<EmbedView> {
         .collect()
 }
 
-/// How many `EmbedView`s [`views`] would produce, without parsing markdown or
-/// allocating cards.
 pub fn view_count(embeds: &[Embed]) -> usize {
     embeds
         .iter()
@@ -125,8 +108,6 @@ pub fn view_count(embeds: &[Embed]) -> usize {
         .count()
 }
 
-/// Whether `content` is just a link whose embed shows it as a picture, so
-/// the link itself need not show.
 pub fn replaces_text(content: &str, embeds: &[Embed]) -> bool {
     let content = content.trim();
     if link::bare(content, None) != Some(content.len()) {
@@ -174,7 +155,6 @@ fn view<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Opti
     Some(EmbedView::Card(Arc::new(card(embed, siblings))))
 }
 
-/// Fluxer's `hasRichEmbedContent`.
 fn has_text(embed: &Embed) -> bool {
     let named = |author: &Option<EmbedAuthor>| author.as_ref().is_some_and(|a| !a.name.is_empty());
     embed.title.is_some()
@@ -185,8 +165,6 @@ fn has_text(embed: &Embed) -> bool {
         || (named(&embed.provider) && embed.kind != EmbedKind::Gifv)
 }
 
-/// The picture an embed without text stands for, if it is one: a gifv's
-/// thumbnail loops like the video does.
 fn media_only(embed: &Embed) -> Option<&EmbedMedia> {
     if has_text(embed) || (embed.video.is_some() && embed.kind != EmbedKind::Gifv) {
         return None;
@@ -246,8 +224,6 @@ fn card<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Card
     }
 }
 
-/// Fluxer's `RichEmbed`: a video wins, then a gallery, then the image, and
-/// a thumbnail sits beside the text when it is small.
 fn media<'a>(
     embed: &'a Embed,
     siblings: impl Iterator<Item = &'a Embed>,
@@ -355,8 +331,6 @@ fn source(media: &EmbedMedia) -> Source<'_> {
     }
 }
 
-/// Whether `video` is a media file rather than a page to embed. Fluxer
-/// proxies YouTube's player page too, but gives it no content type.
 fn playable(video: &EmbedMedia) -> bool {
     video
         .content_type
@@ -421,7 +395,6 @@ mod tests {
         }
     }
 
-    /// A post with two pictures, as fxtwitter sends it.
     fn fxtwitter() -> serde_json::Value {
         let post = "https://x.com/ann/status/1";
         json!([
@@ -459,7 +432,6 @@ mod tests {
         assert_eq!(views.len(), 1);
         let card = card(&views[0]);
         assert_eq!(card.url.as_deref(), Some("https://x.com/ann/status/1"));
-        // No provider: the link above the card already names the site.
         assert_eq!(card.site, None);
         let author = card.author.as_ref().expect("author");
         assert_eq!(

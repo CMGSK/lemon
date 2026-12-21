@@ -1,4 +1,3 @@
-//! One stats snapshot and one reporting task per subscription.
 use super::*;
 const NO_JITTER_BUFFER: u64 = u64::MAX;
 

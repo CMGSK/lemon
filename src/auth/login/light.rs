@@ -1,60 +1,42 @@
-//! The light that follows the pointer with spring physics, leaving a
-//! decaying dithered comet wake and launching expanding ripples on click.
-
 use std::time::Instant;
 
 use super::shading::Point;
 
-/// Spring stiffness and damping for the light's follow-through.
 const STIFFNESS: f32 = 165.;
 const DAMPING: f32 = 19.;
-/// Closer than this (pixels) and slower than `STILL_SPEED` (px/s), the
-/// spring has settled.
 const NEAR: f32 = 0.5;
 const STILL_SPEED: f32 = 8.;
-/// Number of decaying wake knots in the pointer's comet trail.
 pub(super) const TRAIL_LEN: usize = 8;
-/// Minimum travel (pixels) before dropping a new wake knot.
 const TRAIL_STEP: f32 = 14.;
-/// How fast wake knots fade out (per second).
 const TRAIL_DECAY: f32 = 3.2;
-/// Maximum simultaneous click ripples.
 pub(super) const MAX_RIPPLES: usize = 3;
-/// How long a click ripple lives, in seconds.
 pub(super) const RIPPLE_LIFE: f32 = 0.85;
-/// How long a poke wobble rings on the lemon, in seconds.
 const POKE_LIFE: f32 = 0.75;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct TrailKnot {
     pub at: Point,
-    /// Remaining brightness in `0..=1`.
     pub energy: f32,
 }
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Ripple {
     pub origin: Point,
-    /// Age in seconds (`0.` = just clicked, `>= RIPPLE_LIFE` = inactive).
     pub age: f32,
     pub active: bool,
 }
 
-/// Read-only snapshot of the interactive light state passed to the stage
-/// renderer each frame.
 #[derive(Clone, Copy, Default)]
 pub(super) struct PointerState {
     pub at: Option<Point>,
     pub vel: Point,
     pub trail: [TrailKnot; TRAIL_LEN],
     pub ripples: [Ripple; MAX_RIPPLES],
-    /// Signed poke wobble offset in `-1..=1` (0 when calm).
     pub wobble: f32,
 }
 
 #[derive(Default)]
 pub(super) struct Light {
-    /// Where the light is, once the pointer has moved at all.
     at: Option<Point>,
     aim: Option<Point>,
     vel: Point,
@@ -91,9 +73,6 @@ impl Light {
         }
     }
 
-    /// Points the light at `target`. Returns whether the simulation was at
-    /// rest so the caller knows to start stepping it. The first aim, or any
-    /// under reduced motion, lands at once.
     pub(super) fn aim(&mut self, target: Point, glide: bool) -> bool {
         let was_still = !self.moving();
         self.aim = Some(target);
@@ -105,9 +84,6 @@ impl Light {
         was_still && self.moving()
     }
 
-    /// Launches an expanding dithered ripple at `origin` and gives the lemon
-    /// a playful spring wobble. Returns whether the caller should start
-    /// stepping.
     pub(super) fn pulse(&mut self, origin: Point, glide: bool) -> bool {
         if !glide {
             return false;
@@ -128,8 +104,6 @@ impl Light {
         was_still && self.moving()
     }
 
-    /// Advances the spring, wake trail, ripples, and poke wobble. Returns
-    /// whether anything is still in motion.
     pub(super) fn step(&mut self, now: Instant) -> bool {
         let dt = self
             .last_step
@@ -137,7 +111,6 @@ impl Light {
         self.last_step = Some(now);
 
         if let (Some(at), Some(aim)) = (self.at, self.aim) {
-            // Semi-implicit Euler integration of a damped harmonic spring.
             let ax = (aim.0 - at.0) * STIFFNESS - self.vel.0 * DAMPING;
             let ay = (aim.1 - at.1) * STIFFNESS - self.vel.1 * DAMPING;
             self.vel.0 += ax * dt;
@@ -161,7 +134,6 @@ impl Light {
             }
         }
 
-        // Decay wake knots.
         let decay = TRAIL_DECAY * dt;
         for knot in &mut self.trail {
             if knot.energy > 0. {
@@ -169,7 +141,6 @@ impl Light {
             }
         }
 
-        // Advance ripples.
         for ripple in &mut self.ripples {
             if ripple.active {
                 ripple.age += dt;
@@ -179,7 +150,6 @@ impl Light {
             }
         }
 
-        // Advance poke wobble.
         if let Some(age) = self.poke_age {
             let next = age + dt;
             self.poke_age = (next < POKE_LIFE).then_some(next);

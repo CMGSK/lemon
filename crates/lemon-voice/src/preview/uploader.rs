@@ -1,5 +1,3 @@
-//! Keeping the preview of our live share current for those not watching it.
-
 use std::time::Duration;
 
 use std::{
@@ -17,12 +15,10 @@ use lemon_video::preview_jpeg;
 const REFRESH: Duration = Duration::from_secs(60);
 const JITTER: Duration = Duration::from_secs(10);
 
-/// Uploads a preview from the share's frames until dropped, then deletes it.
 pub struct PreviewUploader {
     _stop: oneshot::Sender<()>,
 }
 
-// Reserve a place synchronously so even a stop/start in one UI turn is ordered.
 type Pending = HashMap<StreamKey, oneshot::Receiver<()>>;
 static CLEANUP: LazyLock<Mutex<Pending>> = LazyLock::new(Default::default);
 
@@ -48,7 +44,6 @@ impl PreviewUploader {
                     _ = &mut stopped => break,
                     jpeg = prepare(&frames) => jpeg,
                 };
-                // Once sent, finish the request before issuing a delete.
                 let uploaded = if let Some(jpeg) = jpeg {
                     session
                         .upload_stream_preview(&stream, &channel, &jpeg)
@@ -81,7 +76,6 @@ impl PreviewUploader {
     }
 }
 
-/// Waits for the share's next frame, which on a still screen may be a while.
 async fn prepare(frames: &PreviewFrames) -> Option<Vec<u8>> {
     let Some(frame) = frames.next().await else {
         eprintln!("voice: no frame for the stream preview");

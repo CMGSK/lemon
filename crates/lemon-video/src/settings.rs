@@ -3,8 +3,6 @@ use str0m::format::Codec;
 
 use fluxer_model::ShareLimits;
 
-/// What the user asks a share to look like, saved across launches. A call
-/// lowers it to what its server allows without forgetting the wish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct StreamQuality {
@@ -24,7 +22,6 @@ impl Default for StreamQuality {
 }
 
 impl StreamQuality {
-    /// Whether a server with `limits` would send it as asked.
     pub fn fits(self, limits: ShareLimits) -> bool {
         ShareSettings::new(self, limits).quality() == self
     }
@@ -78,7 +75,6 @@ const BITRATE_1080P60: f64 = 12_000_000.0;
 const MIN_BITRATE: f64 = 1_000_000.0;
 
 impl ShareSettings {
-    /// Bits per second for frames of this size, at most the server's limit.
     pub fn bitrate(&self, width: u32, height: u32) -> u64 {
         let pixels = f64::from(width) * f64::from(height) / (1920.0 * 1080.0);
         let rate = (f64::from(self.frame_rate.fps()) / 60.0).sqrt();
@@ -98,8 +94,6 @@ pub enum Resolution {
 }
 
 impl Resolution {
-    /// Scales a captured frame down to fit, keeping its shape. Sizes are
-    /// even, as the encoders keep a chroma sample per two pixels.
     pub fn fit(self, width: u32, height: u32) -> (u32, u32) {
         let (max_width, max_height) = match self {
             Self::P480 => (854, 480),
@@ -150,12 +144,9 @@ impl FrameRate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Encoder {
-    /// Falls back to the CPU where the GPU cannot encode H264.
     H264Gpu,
     H264Cpu,
-    /// On the GPU where it encodes VP9 (VA-API on Intel), else libvpx.
     Vp9,
-    /// On the GPU where it encodes AV1 (VA-API), else libaom.
     Av1,
 }
 
@@ -170,8 +161,6 @@ impl Encoder {
         }
     }
 
-    /// The share of H264's bitrate this codec needs to look about as good.
-    /// Rough figures for hardware encoders on screen content.
     fn efficiency(self) -> f64 {
         match self {
             Self::H264Gpu | Self::H264Cpu => 1.0,
@@ -183,7 +172,6 @@ impl Encoder {
 
 #[cfg(test)]
 impl ShareSettings {
-    /// A synthetic instance that permits the full benchmark matrix.
     pub(crate) fn for_test_instance() -> Self {
         Self::new(
             StreamQuality::default(),

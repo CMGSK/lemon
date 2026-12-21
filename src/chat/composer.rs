@@ -38,13 +38,8 @@ use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 pub struct Composer {
     input: Entity<TextareaState>,
     attachments: Vec<DraftAttachment>,
-    /// Isolated leaf view owning the tray's physics animation so tile motion
-    /// doesn't re-render `Composer` (`InputGroup`, `Textarea`, buttons) at
-    /// 60–144 FPS.
     tray: Entity<AttachmentTray>,
-    /// Whether files from outside are being dragged over the window.
     files_dragged: bool,
-    /// Where dropped files that are still loading were let go, in tray space.
     dropped_at: Option<(f32, f32)>,
     limits: AttachmentLimits,
     next_attachment_id: usize,
@@ -52,26 +47,20 @@ pub struct Composer {
     checking_attachments: Option<Task<()>>,
     attachment_error: Option<SharedString>,
     mentions: Option<Mentions>,
-    /// The text's length in bytes, to tell typing from deleting.
     typed: usize,
     reply: Option<Replying>,
     window: AnyWindowHandle,
     _input_events: Subscription,
 }
 
-/// The message the draft answers.
 pub struct Replying {
     pub id: MessageId,
     pub author: SharedString,
-    /// Whether its author gets pinged, or `None` when they can't be: it is
-    /// their own message, or a webhook sent it.
     pub mention: Option<bool>,
 }
 
 pub enum ReplyEvent {
-    /// The reply bar was clicked, to show the message it answers.
     Jump(MessageId),
-    /// A reply started, ended or was sent.
     Changed,
 }
 
@@ -80,7 +69,6 @@ impl EventEmitter<ReplyEvent> for Composer {}
 struct AttachmentTray {
     composer: WeakEntity<Composer>,
     tray: Tray,
-    /// Removed or sent files, drawn until they finish hopping away.
     leaving: Vec<DraftAttachment>,
     bounds: TrayBounds,
     last_frame: Option<Instant>,
@@ -251,7 +239,6 @@ enum AttachmentBatch {
 pub struct Submit {
     pub text: SharedString,
     pub uploads: Vec<AttachmentUpload>,
-    /// The users its pills named, so it reads the same while it sends.
     pub mentioned: Vec<Named>,
     pub reply: Option<ReplyTo>,
 }
@@ -262,12 +249,10 @@ pub(super) struct EmojiPickRequested(pub Bounds<Pixels>);
 
 impl EventEmitter<EmojiPickRequested> for Composer {}
 
-/// Text was typed or pasted into the composer.
 pub struct Typed;
 
 impl EventEmitter<Typed> for Composer {}
 
-/// The draft said the words that pour Lemon mode in or out, and was sent.
 pub struct LemonWish {
     pub lemon: bool,
 }
@@ -275,12 +260,9 @@ pub struct LemonWish {
 impl EventEmitter<LemonWish> for Composer {}
 
 const MAX_ROWS: usize = 10;
-/// The attach plus leads the bar, a size up from the actions at its end.
 const ATTACH_ICON: f32 = 22.;
 const ACTION_ICON: f32 = 19.;
 
-/// How a draft saying the Lemon mode words looks: dark on lemon yellow, so
-/// it reads in every theme.
 const LEMON_WORDS: HighlightStyle = HighlightStyle {
     color: Some(Hsla {
         h: 0.13,
@@ -366,7 +348,6 @@ impl Composer {
 
     pub fn set_placeholder(&self, placeholder: String, cx: &mut Context<Self>) {
         let (input, window) = (self.input.clone(), self.window);
-        // The input wants a window, which live events come without.
         cx.defer(move |cx| {
             window
                 .update(cx, |_, window, cx| {
@@ -386,7 +367,6 @@ impl Composer {
         }
     }
 
-    /// Makes the draft answer a message, replacing any reply already set.
     pub fn reply_to(&mut self, replying: Replying, window: &mut Window, cx: &mut Context<Self>) {
         self.set_reply(Some(replying), cx);
         self.focus(window, cx);
@@ -396,7 +376,6 @@ impl Composer {
         self.reply.as_ref().map(|reply| &reply.id)
     }
 
-    /// Drops the reply when it answers `id`, as when that message is deleted.
     pub fn stop_replying_to(&mut self, id: &MessageId, cx: &mut Context<Self>) {
         if self.replying_to() == Some(id) {
             self.set_reply(None, cx);
@@ -416,7 +395,6 @@ impl Composer {
         }
     }
 
-    /// Escape closes the mention list first, then the reply.
     fn escape(&mut self, cx: &mut Context<Self>) {
         if self.open_mentions(cx).is_some() {
             self.dismiss_mentions(cx);
@@ -430,13 +408,11 @@ impl Composer {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Focuses the input and pastes into it, as Paste does inside it.
     pub fn paste(&self, window: &mut Window, cx: &mut App) {
         self.focus(window, cx);
         window.dispatch_action(Paste.boxed_clone(), cx);
     }
 
-    /// Suggests whom to mention while an `@query` is typed.
     pub fn suggest_mentions(
         &mut self,
         completion: Entity<MentionCompletion>,
@@ -500,8 +476,6 @@ impl Composer {
         }
     }
 
-    /// Styles the draft's markdown and links the way they read once sent, or
-    /// lights the whole draft up lemon yellow when it says the Lemon mode words.
     fn decorate(&mut self, value: &str, lemon: bool, cx: &mut Context<Self>) {
         let decorations = match wish(value, lemon) {
             Some(_) => vec![TextDecoration::new(0..value.len(), LEMON_WORDS)],
@@ -511,7 +485,6 @@ impl Composer {
             .update(cx, |input, cx| input.set_decorations(decorations, cx));
     }
 
-    /// The open picker, which takes the keys it handles from the input.
     fn open_mentions(&self, cx: &App) -> Option<&Mentions> {
         self.mentions
             .as_ref()
@@ -528,8 +501,6 @@ impl Composer {
         }
     }
 
-    /// Shift+Enter in a quote: carry the quote onto the new line, or end it
-    /// on an empty quote line.
     fn continue_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.input.read(cx);
         let range = input.selected_range();
@@ -645,7 +616,6 @@ impl Composer {
             .iter()
             .filter_map(|pill| Named::pill(pill.token().text(), pill.token().label()))
             .collect();
-        // Files go in the order they sit on the tray, then fly off it.
         {
             let tray = &self.tray.read(cx).tray;
             self.attachments.sort_by_key(|file| tray.slot(file.id));
@@ -802,7 +772,6 @@ impl Composer {
         cx.notify();
     }
 
-    /// Stages files dropped on the chat; they fall from where they were let go.
     pub fn drop_files(
         &mut self,
         paths: Vec<PathBuf>,
@@ -812,7 +781,6 @@ impl Composer {
     ) {
         self.files_dragged = false;
         if !paths.is_empty() && !self.attachment_task_pending() {
-            // Measured now: an empty tray closes once the drag ends.
             self.dropped_at = self.tray.read(cx).bounds.get().map(|tray| {
                 (
                     f32::from(at.x - tray.left()),
@@ -824,8 +792,6 @@ impl Composer {
         cx.notify();
     }
 
-    /// Puts new tiles on the tray: from the drop point when there was one,
-    /// else straight down into the next slots.
     fn land(&mut self, files: &[DraftAttachment], cx: &mut Context<Self>) {
         let dropped_at = self.dropped_at.take();
         self.tray.update(cx, |tray, cx| {
@@ -856,8 +822,6 @@ impl Composer {
         }
     }
 
-    /// Fluxer's reply bar: who the draft answers, whether they get pinged,
-    /// and a way out. It caps the composer card, a hairline above the text.
     fn render_reply(
         &self,
         reply: &Replying,
@@ -889,7 +853,6 @@ impl Composer {
             )
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ReplyEvent::Jump(id))));
         let mention = reply.mention.map(|on| {
-            // Lit in the accent while on, as other switched-on buttons are.
             let Lit {
                 fill,
                 hover_fill,
@@ -965,7 +928,6 @@ impl Render for Composer {
             self.tray.read(cx).bounds.set(None);
         }
         let t = Tokens::get(cx);
-        // A filled field inside the sheet, so no frame or lift of its own.
         let mut shadow = Vec::new();
         if self.files_dragged {
             shadow.push(BoxShadow {
@@ -1047,9 +1009,6 @@ impl Render for Composer {
         });
         let input = div()
             .relative()
-            // GPUI leaves focus where it was when a click lands on something
-            // that can't take it, so let go of it ourselves. A click on the
-            // mention picker lands outside too, and accepting refocuses.
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 if this.input.read(cx).focus_handle(cx).is_focused(window) {
                     window.blur(cx);
@@ -1109,7 +1068,6 @@ impl Render for Composer {
     }
 }
 
-/// Replaces the `@query` with the mention and a space to type on after.
 fn insert_mention(
     input: &mut TextareaState,
     query: Query,
@@ -1176,7 +1134,7 @@ impl AttachmentPicker {
             .context("Couldn't open the file picker")?;
         let selection = match request.response() {
             Ok(selection) => selection,
-            // GPUI also treats an unsuccessful portal response as dismissal.
+            // A failed portal response also counts as a dismissal.
             Err(ashpd::Error::Response(_)) => return Ok(Vec::new()),
             Err(error) => return Err(error).context("Couldn't select files"),
         };
@@ -1228,7 +1186,6 @@ impl AttachmentBatch {
                 .enumerate()
                 .map(|(index, path)| {
                     let file = DraftAttachment::load(first_id + index, path, max_file_size)?;
-                    // Picker filters are advisory.
                     anyhow::ensure!(
                         !media_only
                             || file.thumbnail.is_some()

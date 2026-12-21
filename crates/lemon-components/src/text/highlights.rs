@@ -6,25 +6,19 @@ use gpui_kit::{
 
 use crate::markup::{Span, SpanKind};
 
-/// The styles that depend on the theme.
 pub struct Styles {
     pub mention: HighlightStyle,
     pub link: HighlightStyle,
     pub code: HighlightStyle,
     pub timestamp: HighlightStyle,
-    /// A revealed spoiler.
     pub shown: HighlightStyle,
-    /// The block a hidden spoiler draws over its text.
     pub hidden: Hsla,
 }
 
-/// gpui wants highlights that never overlap, but a link can sit in bold
-/// text, so each stretch gets every style that covers it.
 pub fn highlights(spans: &[Span], styles: &Styles) -> Vec<(Range<usize>, HighlightStyle)> {
     if spans.is_empty() {
         return Vec::new();
     }
-    // Mentions and links never nest, so most text needs no combining.
     if spans
         .windows(2)
         .all(|pair| pair[0].range.end <= pair[1].range.start)
@@ -35,8 +29,6 @@ pub fn highlights(spans: &[Span], styles: &Styles) -> Vec<(Range<usize>, Highlig
             .map(|span| (span.range.clone(), combine([&span.kind], styles)))
             .collect();
     }
-    // Sweep-line over non-empty span endpoints: O(S log S + S * D) where D is
-    // nesting depth, preserving original span precedence.
     let mut events: Vec<(usize, bool, usize)> = Vec::with_capacity(spans.len() * 2);
     for (idx, span) in spans.iter().enumerate() {
         if !span.range.is_empty() {
@@ -78,7 +70,6 @@ pub fn highlights(spans: &[Span], styles: &Styles) -> Vec<(Range<usize>, Highlig
     result
 }
 
-/// Every style of `kinds` over one stretch, a hidden spoiler over them all.
 fn combine<'a>(kinds: impl IntoIterator<Item = &'a SpanKind>, styles: &Styles) -> HighlightStyle {
     let mut hidden = false;
     let combined = kinds
@@ -284,7 +275,6 @@ mod tests {
             span(30..40, SpanKind::Bold),
             span(30..40, SpanKind::Link("https://b.test".into())),
         ];
-        // Reference O(S^2) cut-based computation over non-empty spans
         let mut cuts: Vec<usize> = spans
             .iter()
             .filter(|s| !s.range.is_empty())

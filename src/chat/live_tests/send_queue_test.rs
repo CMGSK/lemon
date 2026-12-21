@@ -1,5 +1,3 @@
-//! Runs the chat view against a local HTTP server with controlled send responses.
-
 use std::path::Path;
 
 use anyhow::{Result, ensure};
@@ -44,8 +42,6 @@ async fn run_scenario(fixture: &mut Fixture, upload_path: &Path, cx: &mut AsyncA
     submit("other channel", None, window, main, cx)?;
     submit("other follow-up", None, window, main, cx)?;
 
-    // Alpha's response is held. Beta must reach the server first, and
-    // neither alpha follow-up may go out early.
     let beta = next_post(requests, "20").await?;
     let beta_nonce = beta.nonce("other channel")?;
     beta.respond(200, sent("21", "20", "other channel", &beta_nonce))?;
@@ -71,10 +67,8 @@ async fn run_scenario(fixture: &mut Fixture, upload_path: &Path, cx: &mut AsyncA
     let second = next_post(requests, "10").await?;
     let second_nonce = second.nonce("second follow-up")?;
 
-    // The failed send and the in-flight send both survive reopening alpha.
     select_channel("10", "alpha", main, cx);
     wait_for_deliveries(main, &["sent", "failed", "sending"], cx).await;
-    // What was sent goes above what was not.
     second.respond(200, sent("12", "10", "second follow-up", &second_nonce))?;
     wait_for_deliveries(main, &["sent", "sent", "failed"], cx).await;
 

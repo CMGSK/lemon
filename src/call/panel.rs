@@ -1,10 +1,3 @@
-//! "Voice connected": where your call is, how long it has run, a meter that
-//! moves while you talk, and hang up; then noise suppression and screen
-//! sharing with its stream settings.
-//!
-//! Its own view, so speaking changes and the clock re-render the panel, not
-//! the dock.
-
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
@@ -25,13 +18,9 @@ const ACTION_HEIGHT: f32 = 30.;
 
 pub struct VoicePanel {
     call: Entity<VoiceCall>,
-    /// The server the call is in, which can differ from the one open.
     guild: SharedString,
-    /// Isolated leaf views so the 1 Hz elapsed clock, and the
-    /// 60-144 Hz waveform never re-render the surrounding panel.
     clock: Entity<CallClock>,
     waveform: Entity<Waveform>,
-    /// The one setting the panel shows, so other settings changes pass by.
     suppress: NoiseSuppression,
     _subscriptions: [Subscription; 3],
 }
@@ -84,7 +73,6 @@ impl Render for CallClock {
     }
 }
 
-/// Asks to show the call in the content sheet.
 pub struct ShowCall;
 
 impl EventEmitter<ShowCall> for VoicePanel {}
@@ -99,8 +87,6 @@ impl VoicePanel {
                 this.sync_waveform(cx);
                 cx.notify();
             }),
-            // Speaking updates only drive the waveform leaf view, so
-            // `VoicePanel` stays clean.
             cx.observe(&speaking, |this, _, cx| {
                 this.sync_waveform(cx);
             }),
@@ -124,7 +110,6 @@ impl VoicePanel {
         this
     }
 
-    /// The meter moves only while you talk, and never while you're muted.
     fn sync_waveform(&self, cx: &mut Context<Self>) {
         let state = self.call.read(cx);
         let speaking = state.speaking_state().read(cx);
@@ -160,7 +145,6 @@ impl Render for VoicePanel {
         let (danger, hover) = (t.danger, t.hover);
         let leave = self.call.clone();
 
-        // A live call shows its meter where the signal would be.
         let badge = div()
             .flex()
             .flex_none()
@@ -264,8 +248,6 @@ impl Render for VoicePanel {
     }
 }
 
-/// One of the call's equal-width actions: a lit capsule that turns green
-/// while its switch is on.
 fn action(
     id: &'static str,
     icon: IconName,
@@ -281,7 +263,6 @@ fn action(
     toggled(tile, id, on, online, rest, window, cx)
 }
 
-/// `m:ss`, or `h:mm:ss` past an hour.
 fn clock(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);

@@ -1,5 +1,3 @@
-//! Where the media server keeps avatars, icons, emoji and banners.
-
 use std::sync::Arc;
 
 use fluxer_model::{Guild, GuildId, Profile, ProfileBanner, ReactionEmoji, User, UserId};
@@ -7,19 +5,15 @@ use fluxer_model::{Guild, GuildId, Profile, ProfileBanner, ReactionEmoji, User, 
 #[derive(Clone)]
 pub struct Media(Arc<str>);
 
-/// An uploaded image as a still, and as a GIF too when it was uploaded
-/// animated.
 pub struct ImageUrls {
     pub still: String,
     pub animated: Option<String>,
 }
 
 impl ImageUrls {
-    /// The image at `base`, named by `hash`, sized to `pixels`.
     fn of(base: &str, hash: &str, pixels: u32) -> Self {
         Self {
             still: format!("{base}.webp?size={pixels}&animated=false"),
-            // An `a_` hash marks an animated upload.
             animated: hash
                 .starts_with("a_")
                 .then(|| format!("{base}.gif?size={pixels}")),

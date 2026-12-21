@@ -1,7 +1,3 @@
-//! What each step of signing in shows: the server, then who you are and
-//! your password together, then a two-factor code if the account asks for
-//! one. Each step fills the sheet and puts one side path under it.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::Input;
@@ -14,7 +10,6 @@ use lemon_theme::controls::toggle_switch;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::Tokens;
 
-/// A step's contents: what goes on the sheet, and the link under it.
 pub(super) struct Body {
     pub sheet: Vec<AnyElement>,
     pub below: AnyElement,
@@ -147,8 +142,6 @@ impl LoginView {
         }
     }
 
-    /// The server as a header, or as a field while it's being changed.
-    /// Only the first step lets you change it.
     fn server(
         &self,
         busy: bool,

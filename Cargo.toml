@@ -6,9 +6,7 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 
-# Versions live here; each crate picks the features it needs.
 [workspace.dependencies]
-# Workspace crates.
 fluxer-model = { path = "crates/fluxer-model" }
 fluxer-client = { path = "crates/fluxer-client" }
 lemon-state = { path = "crates/lemon-state" }
@@ -18,14 +16,12 @@ lemon-theme = { path = "crates/lemon-theme" }
 lemon-video = { path = "crates/lemon-video" }
 lemon-voice = { path = "crates/lemon-voice" }
 
-# gpui-fast: retained rendering, and native window composition for stream video.
 gpui-kit = { version = "1.0.0", default-features = false }
 reqwest = { version = "0.12", default-features = false }
 mime_guess = "2"
 bytes = "1"
 flate2 = "1"
 tokio-util = "0.7"
-# O(1) LRU for the image memory cache; the version sqlx already uses.
 hashlink = "0.11"
 serde = "1"
 serde_json = "1"
@@ -37,17 +33,14 @@ base64 = "0.22"
 tokio = "1"
 anyhow = "1"
 futures = "0.3"
-# Picks a host for each link when they are sent through a random one.
 fastrand = "2.5"
 jiff = "1"
 tokio-tungstenite = "0.30.0"
 sqlx = { version = "0.9.1", default-features = false }
 dirs = "7.0.0"
 sha2 = "0.10"
-# Suppresses noise on the microphone with DPDFNet; see crates/lemon-voice/src/denoise.
 ort = { version = "2.0.0-rc.15", default-features = false }
 realfft = "3.5.1"
-# WebRTC transport (str0m over OpenSSL) and LiveKit protobuf signaling.
 str0m = { version = "0.26.0", default-features = false }
 turn = "0.17.3"
 async-trait = "0.1"
@@ -57,27 +50,20 @@ webpki-roots = "1"
 webrtc-util = { version = "0.17", default-features = false }
 livekit-protocol = "0.11.0"
 prost = "0.14"
-# LiveKit FrameCryptor E2EE (AES-128-GCM + PBKDF2-HMAC-SHA256); already used by rustls.
 ring = "0.17"
 image = { version = "0.25", default-features = false }
 emojis = "0.9.1"
 unicode-segmentation = "1.13.3"
-# Draws emoji from the system color emoji font; the versions cosmic-text already uses.
 swash = "0.2.10"
 fontdb = "0.23"
-# Draws message emoji from the SVGs on Fluxer's CDN; the version GPUI already uses.
 resvg = "0.49.0"
 libc = "0.2"
 clipboard-rs = { version = "0.3.6", default-features = false }
 pipewire = "0.10"
-# file_chooser: file picker filters on system windows. screencast: screen capture.
 ashpd = { version = "0.13.13", default-features = false }
-# Converts captured screens that the GPU does not to NV12.
 yuv = "0.8.23"
-# Draws the watched stream on its own composition surface; the wgpu GPUI uses.
 wgpu = { version = "31.0.1", default-features = false }
 raw-window-handle = "0.6"
-# Plays videos/gifv inline, and encodes/decodes voice Opus + VA-API screen shares.
 gstreamer = "0.24"
 gstreamer-allocators = "0.24"
 gstreamer-app = "0.24"
@@ -142,8 +128,6 @@ gstreamer-video.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "test-support"] }
 tempfile.workspace = true
 
-# Dependencies do the per-frame work (layout, text shaping, rendering), so
-# optimize them even in dev builds; lemon itself stays fast to rebuild.
 [profile.dev.package."*"]
 opt-level = 3
 

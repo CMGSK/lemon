@@ -42,8 +42,6 @@ pub enum Error {
 }
 
 impl Error {
-    /// Recover local attachment errors that reqwest wraps while streaming a
-    /// multipart request, without changing how other requests handle errors.
     pub(super) fn from_upload_request(error: Self) -> Self {
         let Self::Network(request) = &error else {
             return error;
@@ -99,7 +97,6 @@ impl fmt::Display for ApiError {
         if self.has_field_code("INVALID_LOGIN_OR_PASSWORD") {
             return f.write_str("Wrong username or password.");
         }
-        // Thank you, Fluxer, not misleading at all (ref. https://docs.fluxer.com/http-api/errors/)
         if self.code.as_deref() == Some("NO_USERS_WITH_FLUXERTAG_EXIST") {
             return f.write_str("No user found with that username or tag.");
         }

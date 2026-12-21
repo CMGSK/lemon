@@ -1,9 +1,3 @@
-//! LiveKit Room built on `str0m`, `livekit-protocol`, and direct WebSocket
-//! signaling (`signal.rs`).
-//!
-//! Manages dual PeerConnections (publisher + subscriber), remote participant/publication
-//! snapshots, optional LiveKit E2EE (`FrameCryptor`), and automatic reconnect/rejoin.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -105,7 +99,6 @@ struct RoomState {
 struct RoomShared {
     url: String,
     session: std::sync::Mutex<Session>,
-    /// Ours, which LiveKit also lists in participant updates.
     local_identity: String,
     auto_subscribe: bool,
     e2ee: Option<Arc<FrameCryptor>>,
@@ -114,13 +107,10 @@ struct RoomShared {
     publisher: Arc<PublicationManager>,
 }
 
-/// A live connection to a LiveKit room built on `str0m` and direct signaling.
 #[derive(Clone)]
 pub struct LiveKitRoom {
     shared: Arc<RoomShared>,
     driver_cancel: CancellationToken,
-    /// Stops the driver when the last handle goes, so a room dropped without
-    /// `close` still leaves.
     _driver: Arc<DropGuard>,
 }
 
@@ -131,8 +121,6 @@ impl LiveKitRoom {
         auto_subscribe: bool,
         e2ee_key: Option<&str>,
     ) -> Result<(Self, mpsc::UnboundedReceiver<RoomEvent>)> {
-        // Run 100k-iteration PBKDF2-HMAC-SHA256 on a blocking worker
-        // concurrently with the TLS/WebSocket signaling handshake.
         let e2ee_fut = async {
             match e2ee_key {
                 Some(key) => {
@@ -347,10 +335,6 @@ impl LiveKitRoom {
             .write_frame(track, rtp_time, data, permission);
     }
 
-    /// Decrypts a received E2EE video frame on the caller's worker thread so
-    /// large keyframe bursts never stall audio/signaling in `room::driver`.
-    /// Returns `Ok(None)` when E2EE is disabled, `Ok(Some(plain))` on success,
-    /// or `Err(())` when decryption failed.
     pub fn decrypt_video(&self, codec: Codec, data: &[u8]) -> Result<Option<bytes::Bytes>, ()> {
         match &self.shared.e2ee {
             Some(cryptor) => cryptor
@@ -366,7 +350,6 @@ impl LiveKitRoom {
         }
     }
 
-    /// The bandwidth str0m estimates the publisher can send, once known.
     pub fn egress_estimate(&self) -> Option<u64> {
         self.shared.publisher.egress_estimate()
     }
@@ -393,9 +376,6 @@ impl RoomShared {
         anyhow::ensure!(!sid.is_empty(), "no session to resume");
         let (client, events) =
             SignalClient::resume(&self.url, &token, self.auto_subscribe, &sid).await?;
-        // Each subscription edit holds the read guard until it records intent
-        // and selects its socket. Include all pre-swap edits in the first
-        // message, then let later edits use the replacement socket.
         let mut st = self.state.write().await;
         let sync = self
             .session

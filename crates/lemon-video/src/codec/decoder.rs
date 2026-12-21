@@ -15,15 +15,11 @@ use super::dmabuf::{extract_dmabuf_frame, parse_drm_modifier};
 use super::keyframe::is_vp9_keyframe;
 use crate::frame::{ColorMatrix, Colorimetry, DmaBufFrame};
 
-/// A decoded frame held directly in GPU video memory as zero-copy NV12 DMA-BUF
-/// planes (with its `gst::Sample` keeping the fds alive), or in system memory NV12.
 pub struct DecodedVideoFrame {
     pub sample: gst::Sample,
     pub width: u32,
     pub height: u32,
     pub colorimetry: Colorimetry,
-    /// Media timestamp in nanoseconds (from the RTP 90 kHz clock), used by the
-    /// stream surface presenter to smooth jitter bursts.
     pub pts_ns: Option<u64>,
     pub dmabuf: Option<DmaBufFrame>,
     pub decode_time: Duration,
@@ -36,8 +32,6 @@ struct Submission {
     received: Instant,
 }
 
-/// Cached immutable metadata parsed from the latest `gst::Caps` pointer so we
-/// don't re-parse strings (`colorimetry`, `drm-format`) 60 times a second.
 #[derive(Clone, Copy)]
 struct CachedCaps {
     ptr: usize,
@@ -47,21 +41,12 @@ struct CachedCaps {
     modifier: Option<u64>,
 }
 
-/// GStreamer VA-API (with automatic software fallback) video decoder.
-///
-/// Decoded frames are pushed directly from `appsink`'s `new_sample` callback so
-/// non-emitting packets (parameter sets, AV1 hidden frames, DPB reorder) never
-/// stall the decode thread on a polling timeout.
 pub struct VideoDecoder {
     pipeline: gst::Pipeline,
     appsrc: gst_app::AppSrc,
     implementation: String,
     hardware: bool,
-    /// Maps pushed frame PTS (ns) -> push wallclock for accurate decode latency.
     in_flight: Arc<Mutex<VecDeque<Submission>>>,
-    /// `vp9parse` reads the frame size only from a keyframe. Fed a delta
-    /// first, it announces caps without a size, `vavp9dec` refuses them, and
-    /// the pipeline stops for good. So VP9 waits for its first keyframe.
     awaiting_keyframe: bool,
 }
 
@@ -147,8 +132,6 @@ impl VideoDecoder {
             Software,
         }
 
-        // Prefer native NVDEC over VA-API so NVIDIA machines with
-        // `nvidia-vaapi-driver` installed use NVDEC directly.
         let (dec_backend, dec_name) =
             if !disable_nvdec && gst::ElementFactory::find(nv_dec).is_some() {
                 (DecBackend::Nvdec, nv_dec)
@@ -176,15 +159,10 @@ impl VideoDecoder {
         if decoder.has_property("discard-corrupted-frames") {
             decoder.set_property("discard-corrupted-frames", true);
         }
-        // Enable very-low-latency DPB bumping for Main/High profile WebRTC
-        // H.264 streams without B-frames (`auto` only does this for Baseline).
         if decoder.has_property("compliance") {
             decoder.set_property_from_str("compliance", "flexible");
         }
         if !hardware {
-            // Cap software decoder threads conservatively so fallback never
-            // fights demanding games for every core, and keep H.264 on slice
-            // threading so FFmpeg doesn't buffer N frames (>250 ms at 30 fps).
             let threads = std::thread::available_parallelism()
                 .map(|n| n.get().clamp(2, 4))
                 .unwrap_or(2);
@@ -204,8 +182,6 @@ impl VideoDecoder {
             .field("format", "NV12")
             .build();
         let sink_caps = if zero_copy_dmabuf {
-            // Prefer zero-copy DMA-BUF on VA-API, falling back to NV12 if a
-            // VA-API driver cannot export `DMA_DRM`.
             let mut caps = gst::Caps::builder("video/x-raw")
                 .features([gst_alloc::CAPS_FEATURE_MEMORY_DMABUF])
                 .field("format", "DMA_DRM")
@@ -269,8 +245,6 @@ impl VideoDecoder {
         }
         chain.push(decoder);
         if !hardware {
-            // Software decoders may output I420; convert to NV12 with 2 threads
-            // so high-res software fallback stays under budget without starving games.
             let conv = gst::ElementFactory::make("videoconvert").build()?;
             if conv.has_property("n-threads") {
                 conv.set_property("n-threads", 2u32);
@@ -321,7 +295,6 @@ impl VideoDecoder {
             .is_some()
     }
 
-    /// Feeds one encoded access unit into the decoder without blocking for output.
     #[cfg(test)]
     pub fn push(&mut self, data: impl AsRef<[u8]> + Send + 'static, pts_ns: u64) -> Result<()> {
         self.push_received(data, pts_ns, Instant::now())
@@ -345,9 +318,7 @@ impl VideoDecoder {
             }
             self.awaiting_keyframe = false;
         }
-        // Wrap the owned buffer directly as read-only GstMemory (zero memcpy).
-        // Mark complete AU/TU boundaries with `MARKER` so `h264parse` and
-        // `av1parse` flush immediately instead of waiting for the next packet.
+        // Without `MARKER` the parsers hold each frame until the next packet.
         let mut buf = gst::Buffer::from_slice(data);
         {
             let buf_mut = buf.get_mut().unwrap();
@@ -373,8 +344,6 @@ impl VideoDecoder {
     }
 }
 
-/// Drop frames that step backwards by less than this (stale/reordered frames),
-/// while still allowing a full clock reset after a sender restart or wraparound.
 const ROLLBACK_WINDOW_NS: u64 = 2_000_000_000;
 
 fn finish_decoded_sample(

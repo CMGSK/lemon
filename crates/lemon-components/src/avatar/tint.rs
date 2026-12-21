@@ -5,15 +5,8 @@ use gpui_kit::{App, Asset, Hsla, ImageAssetLoader, Resource, Rgba, SharedString,
 use super::AvatarSource;
 use lemon_theme::tokens::{Tokens, hue};
 
-/// Pixels looked at per picture, spread evenly across it.
 const SAMPLES: usize = 4096;
 
-/// A picture's average colour, as a call tile's fill. Averaging blends the
-/// picture into one soft colour, as Discord's tiles do, where its most common
-/// colour is often just a plain background.
-///
-/// Remembers one colour per picture, so the decoded picture is dropped as
-/// soon as it is sampled.
 enum AvatarTint {}
 
 impl Asset for AvatarTint {
@@ -29,9 +22,6 @@ impl Asset for AvatarTint {
     }
 }
 
-/// The fill behind someone's avatar: their picture's average colour once it has
-/// loaded, or the colour of their initials when they have no picture. `None`
-/// while the picture loads.
 pub fn avatar_tint(
     name: &SharedString,
     source: Option<&AvatarSource>,
@@ -44,7 +34,6 @@ pub fn avatar_tint(
     }
 }
 
-/// The average of the opaque pixels in `bgra`.
 fn average(bgra: &[u8]) -> Option<Hsla> {
     let (mut count, mut sum) = (0u32, [0u32; 3]);
     let pixels = bgra.len() / 4;

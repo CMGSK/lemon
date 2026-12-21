@@ -1,6 +1,3 @@
-//! Lock-free `f32` SPSC ring buffer per remote track + flat snapshot for the
-//! real-time PipeWire playout thread. Only the session edits membership.
-
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -11,32 +8,21 @@ use arc_swap::ArcSwap;
 use crate::audio::opus::SAMPLE_RATE;
 use crate::types::TrackSid;
 
-/// Maximum buffered stereo samples per remote track (~200 ms at 48 kHz stereo)
-/// before older samples are trimmed to bound latency.
 const MAX_TRACK_BUFFER_SAMPLES: usize = (SAMPLE_RATE as usize / 5) * 2;
-/// Pre-buffer target (~40 ms) on a freshly started remote track before playout.
 const JITTER_PREFILL_SAMPLES: usize = (SAMPLE_RATE as usize / 25) * 2;
-/// Power-of-two ring capacity (> `MAX_TRACK_BUFFER_SAMPLES` + room for burst
-/// arrivals without overwriting unread samples while `mix()` runs).
 const RING_CAP: usize = 32_768;
 const RING_MASK: usize = RING_CAP - 1;
 const INV_S16: f32 = 1.0 / 32768.0;
 
 struct TrackPlayback {
     buf: Box<[UnsafeCell<f32>]>,
-    /// Monotonically increasing write cursor (producer: decoder task only).
     write: AtomicUsize,
-    /// Monotonically increasing read cursor (consumer: RT playout thread only).
     read: AtomicUsize,
     primed: AtomicBool,
     gain_bits: AtomicU32,
 }
 
-// SAFETY: `TrackPlayback` is single-producer (`push` on one decoder task per
-// track) and single-consumer (`mix` on the PipeWire RT thread). The producer
-// writes only slots in `[write, read + RING_CAP)` before publishing `write`
-// with `Release`, and the consumer reads only slots in `[read, write)` after
-// observing `write` with `Acquire`.
+// SAFETY: one producer and one consumer, each touching only its own side of `read` and `write`.
 unsafe impl Send for TrackPlayback {}
 unsafe impl Sync for TrackPlayback {}
 
@@ -56,12 +42,10 @@ impl TrackPlayback {
     }
 
     fn push(&self, pcm: &[i16]) {
-        // Keep stereo pairs intact.
         let mut src = &pcm[..pcm.len() & !1];
         if src.is_empty() {
             return;
         }
-        // If a single push exceeds the ring capacity, keep only the newest tail.
         if src.len() > RING_CAP - 2 {
             src = &src[src.len() - (RING_CAP - 2)..];
         }
@@ -71,16 +55,13 @@ impl TrackPlayback {
         let used = write.wrapping_sub(read);
         let free = RING_CAP.saturating_sub(used);
         if n > free {
-            // Playout consumer has stalled past `RING_CAP` (~341 ms). Drop this
-            // packet rather than mutating `self.read` from the producer thread,
-            // preserving strict SPSC ownership of `self.buf` and `self.read`.
+            // Only the consumer may move `read`, so drop the packet.
             return;
         }
 
         let start = write & RING_MASK;
         let first = n.min(RING_CAP - start);
-        // SAFETY: `[start, start + first)` and `[0, n - first)` are exclusively
-        // owned by the single producer until `self.write` is updated with Release.
+        // SAFETY: the producer owns both ranges until `write` is stored.
         unsafe {
             let base = self.buf.as_ptr() as *mut f32;
             let dst1 = std::slice::from_raw_parts_mut(base.add(start), first);
@@ -103,7 +84,6 @@ impl TrackPlayback {
         let mut avail = write.wrapping_sub(read);
 
         if avail > MAX_TRACK_BUFFER_SAMPLES {
-            // Trim oldest stereo pairs to bound playout latency.
             let drop = (avail - MAX_TRACK_BUFFER_SAMPLES) & !1;
             read = read.wrapping_add(drop);
             avail = write.wrapping_sub(read);
@@ -111,7 +91,6 @@ impl TrackPlayback {
 
         if !self.primed.load(Ordering::Relaxed) {
             if avail < JITTER_PREFILL_SAMPLES {
-                // Persist any latency trim even before primed.
                 self.read.store(read, Ordering::Release);
                 return;
             }
@@ -124,9 +103,7 @@ impl TrackPlayback {
         if to_read > 0 {
             let start = read & RING_MASK;
             let first = to_read.min(RING_CAP - start);
-            // SAFETY: `[read, read + to_read)` was published by `self.write`
-            // with `Release` (observed via `Acquire` above) and will not be
-            // overwritten until we advance `self.read` with `Release`.
+            // SAFETY: `write` published this range, and it is ours until `read` is stored.
             unsafe {
                 let base = self.buf.as_ptr() as *const f32;
                 let src1 = std::slice::from_raw_parts(base.add(start), first);
@@ -149,8 +126,6 @@ impl TrackPlayback {
         }
 
         if to_read < output.len() {
-            // Smoothly ramp down to zero on a mid-callback underrun so jitter
-            // spikes do not produce an audible step-to-zero click/crackle.
             if to_read >= 2 && (to_read & 1) == 0 {
                 let fade_frames = ((output.len() - to_read) / 2).min(32);
                 let (last_l, last_r) = last_stereo;
@@ -169,8 +144,6 @@ impl TrackPlayback {
 
 #[derive(Default)]
 struct TrackSnapshot {
-    /// Contiguous slice iterated by the RT PipeWire playout thread (no hash
-    /// table walk on the audio callback).
     flat: Vec<Arc<TrackPlayback>>,
     by_sid: HashMap<TrackSid, Arc<TrackPlayback>>,
 }
@@ -186,8 +159,7 @@ impl TrackSnapshot {
 pub(crate) struct PlaybackMixer {
     deafened: AtomicBool,
     tracks: ArcSwap<TrackSnapshot>,
-    /// Previous snapshots parked here until the next non-RT edit so the
-    /// PipeWire `RT_PROCESS` thread never drops the last `Arc` and calls `free`.
+    // Parked so the realtime thread never frees a snapshot.
     retired: Mutex<Vec<Arc<TrackSnapshot>>>,
 }
 
@@ -205,14 +177,11 @@ impl PlaybackMixer {
         for track in &snap.flat {
             track.mix(output);
         }
-        // Drain queued samples but silence the entire callback, even when
-        // signaling or a track-gain update is still in flight.
         if self.deafened.load(Ordering::Acquire) {
             output.fill(0.0);
         }
     }
 
-    /// Configures playback gain and mute state for a remote audio track.
     pub fn set_track_gain(&self, sid: &TrackSid, gain: f64, enabled: bool) {
         if !enabled || gain <= 0.0 {
             self.remove_remote_track(sid);
@@ -224,8 +193,6 @@ impl PlaybackMixer {
                 .gain_bits
                 .store((gain as f32).to_bits(), Ordering::Relaxed);
         } else {
-            // Only the connection loop changes membership. Decoders can never
-            // recreate an unsubscribed or muted track by delivering late PCM.
             let mut next = snap.by_sid.clone();
             next.insert(sid.clone(), Arc::new(TrackPlayback::new(gain as f32)));
             self.swap_snapshot(Arc::new(TrackSnapshot::from_map(next)));
@@ -252,8 +219,6 @@ impl PlaybackMixer {
     fn swap_snapshot(&self, next: Arc<TrackSnapshot>) {
         let prev = self.tracks.swap(next);
         if let Ok(mut retired) = self.retired.lock() {
-            // Drop any previously retired snapshots whose RT readers have
-            // finished, keeping only snapshots still referenced elsewhere.
             retired.retain(|old| Arc::strong_count(old) > 1);
             retired.push(prev);
         }
@@ -318,7 +283,6 @@ mod tests {
     #[test]
     fn full_ring_preserves_spsc_cursors_and_underrun_fades_smoothly() {
         let track = TrackPlayback::new(1.0);
-        // Push past RING_CAP without consuming: producer must not mutate `read`.
         let block = vec![16384i16; 4096];
         for _ in 0..10 {
             track.push(&block);
@@ -326,9 +290,6 @@ mod tests {
         assert_eq!(track.read.load(Ordering::Acquire), 0);
         assert!(track.write.load(Ordering::Acquire) <= RING_CAP);
 
-        // Drain a smaller freshly primed track into a larger buffer to trigger
-        // mid-callback underrun and verify the tail decays smoothly instead of
-        // stepping straight from 0.5 to 0.0.
         let track2 = TrackPlayback::new(1.0);
         let pcm = vec![16384i16; JITTER_PREFILL_SAMPLES];
         track2.push(&pcm);

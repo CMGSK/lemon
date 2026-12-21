@@ -1,6 +1,3 @@
-//! DPDFNet as an ONNX model: one frame's spectrum in, its enhanced spectrum
-//! out, with the recurrent state carried between frames.
-
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -15,12 +12,9 @@ use realfft::num_complex::Complex32;
 pub struct Dpdfnet {
     session: Session,
     input: Tensor<f32>,
-    /// Alternates which of two pre-allocated state buffers is read and which
-    /// is written, so the recurrent state stays in place between hops.
     bindings: [IoBinding; 2],
     turn: usize,
     pub sample_rate: u32,
-    /// The STFT window, in samples; the hop is half of it.
     pub window: usize,
 }
 
@@ -82,7 +76,6 @@ impl Dpdfnet {
         })
     }
 
-    /// Replaces one frame's spectrum with its enhanced spectrum.
     pub fn enhance(&mut self, spectrum: &mut [Complex32]) -> anyhow::Result<()> {
         let (_, dst) = self.input.extract_tensor_mut();
         anyhow::ensure!(
@@ -111,8 +104,6 @@ impl Dpdfnet {
 fn open_session(path: &Path) -> anyhow::Result<Session> {
     let env = ort_env()?;
     let opt_path = path.with_extension("opt.onnx");
-    // Reuse a previously graph-optimized model when present so startup skips
-    // re-running ORT's full graph optimizer.
     if opt_path.is_file()
         && let Ok(session) = build_session(&env, &opt_path, GraphOptimizationLevel::Disable, None)
     {
@@ -129,9 +120,7 @@ fn build_session(
     opt_level: GraphOptimizationLevel,
     save_opt: Option<&Path>,
 ) -> ort::Result<Session> {
-    // Each hop is 10 ms on the mic thread: one intra-op thread with spinning
-    // off avoids waking helper threads, and flush-denormals-to-zero prevents
-    // 10x-100x x86 subnormal stalls in GRU/RNN layers during silence.
+    // Denormals stall the recurrent layers during silence.
     let mut builder = Session::builder(env)?
         .with_auto_device(AutoDevicePolicy::PreferCPU)?
         .with_optimization_level(opt_level)?
@@ -160,8 +149,6 @@ fn ort_env() -> anyhow::Result<Environment> {
     Ok(env)
 }
 
-/// The model's custom metadata, which says how to frame audio for it and how
-/// its state starts.
 struct Metadata<'a>(&'a ModelMetadata<'a>);
 
 impl Metadata<'_> {
@@ -190,8 +177,6 @@ impl Metadata<'_> {
             .collect()
     }
 
-    /// Zeros, but for the running ERB and spectrum normalizations at the
-    /// start, which begin at their trained means.
     fn initial_state(&self) -> anyhow::Result<Vec<f32>> {
         build_initial_state(
             self.number("state_size")?,
@@ -256,9 +241,6 @@ mod tests {
             })
             .collect();
 
-        // Run past the model's initial lookahead delay so non-zero outputs
-        // emerge, then verify consecutive hops keep evolving across both
-        // ping-pong IoBindings.
         let mut outputs = Vec::new();
         for _ in 0..8 {
             let mut frame = input.clone();

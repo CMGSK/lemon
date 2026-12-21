@@ -8,11 +8,6 @@ pub enum Segment<'a> {
     Emoji(&'a str),
 }
 
-/// Fast-path check for whether `text` could contain any emoji segment.
-///
-/// Rejects ASCII, mention padding (`\u{2005}`, `\u{2060}`, `\u{00A0}`), Latin,
-/// Cyrillic, Arabic, and CJK text without running grapheme segmentation or
-/// querying the emoji table.
 #[inline]
 pub fn may_contain_emoji(text: &str) -> bool {
     if text.is_ascii() {
@@ -38,19 +33,14 @@ fn may_trigger_emoji(c: char) -> bool {
     )
 }
 
-/// Emoji as the browser draws them in plain text: a text-default character
-/// such as © or ☺ is emoji only with U+FE0F.
 pub fn segments(text: &str) -> Vec<Segment<'_>> {
     split(text, is_fully_qualified)
 }
 
-/// Emoji as Fluxer's markdown parser finds them in message content.
 pub fn message_segments(text: &str) -> Vec<Segment<'_>> {
     split(text, is_message_emoji)
 }
 
-/// The image name Fluxer's CDN serves an emoji under: hex code points joined
-/// by dashes, without U+FE0F unless the emoji is a ZWJ sequence.
 pub fn codepoints(emoji: &str) -> String {
     let keep_selectors = emoji.contains('\u{200D}');
     let mut out = String::with_capacity(emoji.len() * 2);
@@ -95,8 +85,6 @@ fn is_fully_qualified(grapheme: &str) -> bool {
     emojis::get(grapheme).is_some_and(|emoji| emoji.as_str() == grapheme)
 }
 
-/// `MarkdownParserWasm.ts`: ™, ©, and ® stay text, and arrows and technical
-/// symbols need U+FE0F, but dingbats such as ☺ and ❤ don't.
 fn is_message_emoji(grapheme: &str) -> bool {
     let Some(first) = grapheme.chars().next() else {
         return false;

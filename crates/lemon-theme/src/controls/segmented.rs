@@ -1,6 +1,3 @@
-//! A segmented pill selector (`Light | Dark`): a recessed track with a lit
-//! capsule that glides to the active choice.
-
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -32,13 +29,11 @@ pub fn segmented<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
 }
 
 impl<T: Copy + PartialEq + 'static> Segmented<T> {
-    /// Dims the choices it gives a reason for, which then can't be picked.
     pub fn blocked(mut self, reason: impl Fn(T) -> Option<&'static str> + 'static) -> Self {
         self.blocked = Some(Box::new(reason));
         self
     }
 
-    /// Fills its parent's width, sharing it out evenly.
     pub fn stretch(mut self) -> Self {
         self.stretch = true;
         self

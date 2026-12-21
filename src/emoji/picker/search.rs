@@ -1,25 +1,17 @@
-//! What a search in the picker finds, best match first.
-
 use emojis::SkinTone;
 use gpui_kit::assets::IconName;
 
 use super::catalog::{Mark, Section, Tile, drawable, letters, toned};
 use fluxer_model::ReactionEmoji;
 
-/// How a tile matches the query, best first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tier {
     Exact,
-    /// The query is a whole part of a name: between `_` or case changes,
-    /// or a plural of one.
     Part,
     Starts,
-    /// A name or keyword holds it anywhere.
     Holds,
 }
 
-/// The community's emoji and every unicode one that match `query`: by tier,
-/// then the recently picked first, then by primary name.
 pub fn search(query: &str, custom: &[ReactionEmoji], recent: &[String], tone: SkinTone) -> Section {
     let query = query
         .trim()
@@ -70,14 +62,10 @@ fn tier(names: &[String], keywords: &[String], query: &str) -> Option<Tier> {
     (lower.iter().any(holds) || keywords.iter().any(holds)).then_some(Tier::Holds)
 }
 
-/// Whether `query` is a whole part of `name`, as in `heart` in `green_heart`
-/// or `Hearts`, or `cat` in `PepeCat`.
 fn is_part(name: &str, query: &str) -> bool {
     let chars: Vec<char> = name.chars().collect();
     let query: Vec<char> = query.chars().collect();
-    // A part starts at the start, after a `_`, or at a capital letter.
     let starts = |at: usize| at == 0 || chars[at - 1] == '_' || chars[at].is_uppercase();
-    // And ends where the next one starts, or at the end.
     let ends = |at: usize| at == chars.len() || chars[at] == '_' || chars[at].is_uppercase();
     if query.len() > chars.len() {
         return false;

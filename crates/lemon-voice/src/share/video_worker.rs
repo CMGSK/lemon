@@ -1,9 +1,6 @@
-//! Screen encoder worker. No publication or SDP operations run here.
 use super::*;
 use crate::lifecycle::Worker;
-/// Extra frames sent at full rate after motion stops so CBR sharpens static text.
 const SETTLE_FRAMES: u8 = 3;
-/// Keepalive encode cadence while the captured screen has not changed at all.
 const IDLE_INTERVAL: Duration = Duration::from_millis(500);
 pub(super) struct VideoWorker {
     track: PublishedTrack,
@@ -17,7 +14,6 @@ pub(super) struct VideoWorker {
 }
 
 impl VideoWorker {
-    /// Applies a bitrate-ceiling-only change in place with zero viewer pause.
     pub(super) fn retune(&mut self, room: &LiveKitRoom, settings: ShareSettings) -> bool {
         if self.settings == settings {
             return true;
@@ -110,7 +106,6 @@ impl VideoWorker {
                 let mut failing = false;
                 let mut last_frame = None;
                 let mut settle_left = 0u8;
-                // Restarted encoders count from zero, and the viewer needs one clock.
                 let epoch = Instant::now();
 
                 while !cancel.is_cancelled() {
@@ -121,10 +116,8 @@ impl VideoWorker {
                         break;
                     }
                     let mut now = Instant::now();
-                    // Grab the freshest captured frame AFTER sleeping, not 16 ms early.
                     let mut frame = rx.borrow_and_update().clone();
                     let Some(mut current) = frame.take() else {
-                        // Wait for the first frame from PipeWire without busy polling.
                         runtime.block_on(async {
                             tokio::select! {
                                 _ = cancel.cancelled() => {}
@@ -147,8 +140,6 @@ impl VideoWorker {
                         if settle_left > 0 {
                             settle_left -= 1;
                         } else {
-                            // Screen is static and CBR has settled: drop to a low
-                            // keepalive rate, waking instantly on new capture or PLI.
                             let idle_until = now + IDLE_INTERVAL;
                             runtime.block_on(async {
                                 tokio::select! {
@@ -178,8 +169,6 @@ impl VideoWorker {
                     }
                     last_frame = Some(current.clone());
 
-                    // Advance on a fixed cadence so timer jitter + encode time
-                    // never drift the frame rate down; re-anchor after idle/stalls.
                     next_at = if now.saturating_duration_since(next_at) > frame_interval * 2 {
                         now + frame_interval
                     } else {

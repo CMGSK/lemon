@@ -1,10 +1,3 @@
-//! Soft light drifting up from the bottom of a pane, in the theme's own link,
-//! online and accent colours, so it belongs to whatever theme is on, custom
-//! and downloaded ones included.
-//!
-//! GPUI has no blur filter, so each blob is an empty ellipse whose shadow,
-//! blurred far past its edge, is the light.
-
 use std::f32::consts::TAU;
 use std::time::Duration;
 
@@ -12,22 +5,17 @@ use gpui_kit::*;
 
 use lemon_theme::tokens::Tokens;
 
-/// How far the blur spreads each blob past its ellipse.
 const BLUR: f32 = 140.;
 
-/// Where a blob rests and how it drifts, all as fractions of the pane.
 struct Blob {
     left: f32,
     top: f32,
     width: f32,
     height: f32,
-    /// The farthest it drifts from where it rests.
     reach: (f32, f32),
-    /// Seconds for one drift out and back.
     period: f32,
 }
 
-/// Two broad blobs low at either side, a third rising between them.
 const BLOBS: [Blob; 3] = [
     Blob {
         left: -0.10,
@@ -55,7 +43,6 @@ const BLOBS: [Blob; 3] = [
     },
 ];
 
-/// The blob's top-left corner `seconds` in, easing out to its reach and back.
 fn drifted(blob: &Blob, seconds: f32) -> (f32, f32) {
     let out = 0.5 - 0.5 * (TAU * seconds / blob.period).cos();
     (
@@ -64,13 +51,8 @@ fn drifted(blob: &Blob, seconds: f32) -> (f32, f32) {
     )
 }
 
-/// How long the light holds each pose. It drifts under 3px a step even across
-/// a wide pane, which a 140px blur hides, so redrawing at the screen's own rate
-/// would rebuild the window several times as often for no visible gain.
 const STEP: Duration = Duration::from_millis(50);
 
-/// How far the light has drifted. It only moves while the pane is drawn, so
-/// it picks up where it stopped instead of jumping after a pause.
 #[derive(Default)]
 struct Clock {
     seconds: f32,
@@ -78,8 +60,6 @@ struct Clock {
 }
 
 impl Clock {
-    /// Moves on one step, unless a step is already coming. Each draw asks
-    /// again, so the light stops when the window is hidden and nothing draws.
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.step.is_some() {
             return;
@@ -98,9 +78,7 @@ impl Clock {
     }
 }
 
-/// Fills its parent, which must be `relative`, from behind its other
-/// children: put it first. It holds still when animations are off or the
-/// window is not in front.
+// The parent must be `relative`.
 #[derive(IntoElement)]
 pub struct Aurora {
     id: ElementId,

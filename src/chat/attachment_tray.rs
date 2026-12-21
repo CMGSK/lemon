@@ -1,6 +1,3 @@
-//! Draws the composer's attachment tray: each staged file as a tile at the
-//! pose the tray physics gave it, and a drop well while files are dragged in.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -12,7 +9,6 @@ use gpui_kit::*;
 use super::tray_physics::{Pose, TILE};
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// The tray's bounds from the last paint, to place a drop in tray space.
 pub(super) type TrayBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 pub(super) struct Tile {
@@ -22,7 +18,6 @@ pub(super) struct Tile {
     pub remove: Option<AnyElement>,
 }
 
-/// Where files being dragged in would land, and whether to say so.
 pub(super) struct Well {
     pub left: f32,
     pub hint: bool,

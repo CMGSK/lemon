@@ -1,6 +1,3 @@
-//! Holds the place of the stream surface in the layout: the frame, letterboxed
-//! into the element's bounds, is where the native surface goes.
-
 use std::rc::Rc;
 
 use gpui_kit::*;
@@ -12,7 +9,6 @@ pub struct StreamSurfaceElement {
     frame: Size<DevicePixels>,
 }
 
-/// Fills its parent, with the stream contained at its `frame` size.
 pub fn stream_surface(
     surface: Rc<StreamSurface>,
     (width, height): (u32, u32),

@@ -1,11 +1,3 @@
-//! Lemon's motion: shared timings and the few shapes every transition takes.
-//! Everything eases through gpui-base's `transition` and `Presence`, so the
-//! "transitions" setting (reduce motion) settles them all at once.
-//!
-//! Animating parts belong in leaf views or rows. A running transition marks
-//! its view as animating, and on the chat view that turns off the GPU scroll
-//! layer.
-
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::motion::{Presence, ReducedMotion, Transition, transition};
@@ -17,19 +9,12 @@ mod zoom;
 pub use glide::Glide;
 pub use zoom::{Pose, Shape, Zoom};
 
-/// Hover and press color fades.
 pub const QUICK: Duration = Duration::from_millis(120);
-/// Fades, pops and short slides.
 pub const STANDARD: Duration = Duration::from_millis(180);
-/// Size changes: folds, panels growing in.
 pub const EXPRESSIVE: Duration = Duration::from_millis(240);
 
-/// A hover listener [`HoverFade::track`] runs after its own.
 pub type OnHover = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
-/// Eases from 0 to 1 as `on` turns true and back as it turns false. The first
-/// render adopts the value without animating. Spatial callers keep the
-/// default, which snaps under reduce motion.
 pub fn ease(
     key: impl Into<ElementId>,
     on: bool,
@@ -46,8 +31,6 @@ pub fn ease(
     )
 }
 
-/// Like [`ease`] for opacity and color alone, which keep their timing under
-/// reduce motion because nothing moves.
 pub fn fade(
     key: impl Into<ElementId>,
     on: bool,
@@ -64,9 +47,6 @@ pub fn fade(
     )
 }
 
-/// Enter and exit for something that mounts and unmounts. Unlike [`ease`],
-/// it animates in on its first render. Returns how visible it is, 0 to 1, or
-/// `None` once it has finished leaving and should not render.
 pub fn presence(
     key: impl Into<ElementId>,
     present: bool,
@@ -80,17 +60,11 @@ pub fn presence(
     sample.should_render().then_some(sample.progress)
 }
 
-/// How far, 0 to 1 eased, a motion that began at `start` has come. For rows
-/// in a virtualized list, whose keyed state resets each time they scroll back
-/// into view: the clock lives with the caller, so a row seen again after the
-/// motion ended renders settled.
 pub fn since(start: Instant, duration: Duration, window: &mut Window, cx: &App) -> f32 {
     let linear = progress(start, duration, window, cx);
     1. - (1. - linear).powi(3)
 }
 
-/// Like [`since`], but linear, for callers that shape their own curve, such
-/// as a spring.
 pub fn progress(start: Instant, duration: Duration, window: &mut Window, cx: &App) -> f32 {
     if cx.reduce_motion() {
         return 1.;
@@ -103,12 +77,7 @@ pub fn progress(start: Instant, duration: Duration, window: &mut Window, cx: &Ap
     linear
 }
 
-/// An eased hover amount, for fading hover styles in and out instead of the
-/// instant `.hover()` swap. Hover comes from the listener, which gpui-fast
-/// holds through wheel scrolling, so the style also stays put while a list
-/// scrolls under a resting pointer.
 pub struct HoverFade {
-    /// 0 at rest, 1 under the pointer.
     pub amount: f32,
     hovered: Entity<bool>,
 }
@@ -121,13 +90,10 @@ impl HoverFade {
         Self { amount, hovered }
     }
 
-    /// `fill` at the current amount.
     pub fn fill(&self, fill: Hsla) -> Hsla {
         fill.opacity(self.amount)
     }
 
-    /// Installs the hover listener that drives the fade on `el`. An element
-    /// holds one hover listener, so `also` runs from it too.
     pub fn track(self, el: Stateful<Div>, also: Option<OnHover>) -> Stateful<Div> {
         let hovered = self.hovered;
         el.on_hover(move |entered, window, cx| {
@@ -144,9 +110,6 @@ impl HoverFade {
     }
 }
 
-/// `to` laid over `from` at `amount` of its own opacity, so fading between
-/// unrelated colors never passes through a third. Unlike `Hsla::blend`, which
-/// keeps the bottom color's alpha, a tint over a clear fill still shows.
 pub fn mix(from: Hsla, to: Hsla, amount: f32) -> Hsla {
     let (below, above) = (Rgba::from(from), Rgba::from(to.opacity(amount)));
     let a = above.a + below.a * (1. - above.a);

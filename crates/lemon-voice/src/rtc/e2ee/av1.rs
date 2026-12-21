@@ -1,11 +1,3 @@
-//! AV1 frame layout of livekit-client's FrameCryptor (`av1Utils.ts`).
-//!
-//! The RTP packetizer parses OBUs, so an AV1 frame keeps its OBU structure:
-//! OBU headers, size fields and the first payload byte of frame / frame-header
-//! OBUs stay clear and form the AAD, the rest of each payload is encrypted in
-//! place. The IV, key index and GCM tag ride in a trailing metadata OBU:
-//! `[0x2A][32]['L']['K'][1][key_index][12B IV][16B tag]`.
-
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -56,7 +48,6 @@ impl Metadata {
     }
 }
 
-/// Splits an encrypted frame into its OBUs and the trailing metadata OBU.
 pub fn split_metadata(frame: &[u8]) -> Option<(&[u8], Metadata)> {
     if let Some(start) = frame.len().checked_sub(METADATA_LEN)
         && frame[start] == METADATA_HEADER
@@ -83,9 +74,6 @@ pub fn split_metadata(frame: &[u8]) -> Option<(&[u8], Metadata)> {
 
 const TEMPORAL_DELIMITER: [u8; 2] = [(OBU_TEMPORAL_DELIMITER << 3) | HAS_SIZE_FIELD, 0];
 
-/// Rewrites an encoder's OBU stream the way libwebrtc's depacketizer hands it
-/// over: one leading temporal delimiter, no tile lists or padding, and every
-/// OBU with a minimal size field. Encrypting anything else breaks the AAD.
 pub fn normalize(frame: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(frame.len() + METADATA_LEN + 8);
     out.extend_from_slice(&TEMPORAL_DELIMITER);
@@ -109,10 +97,7 @@ pub fn normalize(frame: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The RTP packetizer drops the temporal delimiter. libwebrtc's depacketizer
-/// puts it back, str0m's does not, and the sender authenticated it.
-/// Reserves `TAG_LEN` extra bytes so `decrypt_av1` can append the GCM tag
-/// without reallocating and copying the entire video frame.
+// The packetizer drops the temporal delimiter, but the sender authenticated it.
 pub fn with_temporal_delimiter_owned(obus: &[u8]) -> Vec<u8> {
     if obus
         .first()
@@ -128,14 +113,12 @@ pub fn with_temporal_delimiter_owned(obus: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Which bytes of an OBU stream are authenticated and which are encrypted.
 pub struct Layout {
     aad: Vec<Range<usize>>,
     protected: Vec<Range<usize>>,
 }
 
 impl Layout {
-    /// The layout of a stream of OBUs where only the last may lack a size field.
     pub fn of(data: &[u8]) -> Option<Self> {
         let mut layout = Self {
             aad: Vec::new(),
@@ -160,8 +143,6 @@ impl Layout {
         Some(layout)
     }
 
-    /// The single contiguous protected range, when a frame has only one
-    /// encrypted OBU (the common delta-frame case) and can be transformed in place.
     pub fn single_protected(&self) -> Option<Range<usize>> {
         match self.protected.as_slice() {
             [only] => Some(only.clone()),
@@ -169,8 +150,6 @@ impl Layout {
         }
     }
 
-    /// Gathers the authenticated header bytes into `stack` when they fit,
-    /// avoiding a heap allocation on typical AV1 frames.
     pub fn aad_buf<'a>(&self, data: &[u8], stack: &'a mut [u8; 64]) -> Cow<'a, [u8]> {
         let total: usize = self.aad.iter().map(Range::len).sum();
         if total <= stack.len() {
@@ -199,7 +178,6 @@ impl Layout {
         gather(data, &self.protected, extra_cap)
     }
 
-    /// Writes `bytes` back over the protected ranges of `data`.
     pub fn write_protected(&self, data: &mut [u8], bytes: &[u8]) {
         let mut read = 0;
         for range in &self.protected {
@@ -228,7 +206,6 @@ struct Obu {
 }
 
 impl Obu {
-    /// Parses the OBU at `start`; one without a size field runs to the end of `data`.
     fn parse(data: &[u8], start: usize) -> Option<Self> {
         let header = *data.get(start)?;
         if header & 0x81 != 0 {
@@ -261,7 +238,6 @@ impl Obu {
     }
 }
 
-/// Reads a LEB128 value of at most 5 bytes; returns it with its encoded length.
 fn read_leb128(data: &[u8]) -> Option<(usize, usize)> {
     let mut value = 0usize;
     for (i, &byte) in data.iter().take(5).enumerate() {

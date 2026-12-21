@@ -1,5 +1,3 @@
-//! A voice channel we are not in: who is there, and a button to join.
-
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -16,11 +14,9 @@ use lemon_theme::controls::button;
 use lemon_theme::tokens::Tokens;
 use lemon_theme::window_chrome::drag_region;
 
-/// Avatars shown before the rest are counted.
 const FACES: usize = 6;
 const FACE: f32 = 40.;
 
-/// What joining the channel needs.
 #[derive(Clone)]
 pub struct LobbyChannel {
     pub id: ChannelId,
@@ -28,7 +24,6 @@ pub struct LobbyChannel {
     pub bitrate: Option<i64>,
 }
 
-/// Joins the lobby's channel.
 pub type JoinHandler = Rc<dyn Fn(&LobbyChannel, &mut Window, &mut App)>;
 
 pub struct VoiceLobby {
@@ -62,7 +57,6 @@ impl VoiceLobby {
         &self.channel.id
     }
 
-    /// Takes on the channel's new name and bitrate.
     pub fn channel_changed(&mut self, channel: LobbyChannel, cx: &mut Context<Self>) {
         self.channel = channel;
         cx.notify();

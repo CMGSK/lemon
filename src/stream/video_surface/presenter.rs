@@ -1,6 +1,3 @@
-//! Presents the watched stream from its own thread, straight from the decoder,
-//! so a busy UI thread never delays or drops a frame.
-
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -25,10 +22,7 @@ struct Control {
 
 #[derive(Default, Clone, Copy)]
 struct State {
-    /// The surface's size on screen, in device pixels.
     size: (u32, u32),
-    /// The surface moved: present the current frame again, so the new
-    /// position lands with a commit of the surface itself.
     moved: bool,
     closed: bool,
 }
@@ -71,9 +65,6 @@ impl Presenter {
         }
     }
 
-    /// Presents the current frame again after the surface moved. Compositors
-    /// may apply a desynchronized subsurface's new position only with its own
-    /// next commit, which a still stream would not send for a long time.
     pub fn moved(&self) {
         self.update(|state| state.moved = true);
     }
@@ -85,8 +76,6 @@ impl Presenter {
 }
 
 impl Drop for Presenter {
-    /// Waits for the thread, so the renderer lets go of the native surface
-    /// before it is destroyed.
     fn drop(&mut self) {
         self.update(|state| state.closed = true);
         if let Some(thread) = self.thread.take() {
@@ -106,8 +95,6 @@ async fn present(
         .then(Pacing::default);
     let mut pacer = PlayoutPacer::new();
 
-    // Frame waiting for its smoothed playout instant (only non-zero during
-    // burst arrivals so NACK bursts collapse inside `Gate` instead of fast-forwarding).
     let mut pending_draw: Option<(Frame, Instant)> = None;
 
     let draw_sleep = tokio::time::sleep(Duration::ZERO);
@@ -155,10 +142,6 @@ async fn present(
             }
             let (freeze, hold) = pacer.note_shown(frame.planes.pts_ns(), drawn);
             frame.record_pacing(freeze, hold, uploaded);
-            // Request the next frame immediately so steady/jittery streams never
-            // stall behind a double timer; during NACK bursts `pending_draw` still
-            // holds `Gate.ready == false` while spacing the burst frame, collapsing
-            // intermediate stale frames cleanly to live.
             frame.request_next();
             continue;
         }
@@ -193,22 +176,10 @@ async fn present(
     }
 }
 
-/// Smooths receiver-side burst arrivals using the stream's 90 kHz RTP media
-/// timestamps without adding latency or capping frame rate on steady/variable-FPS
-/// streams:
-/// - Normal arrivals present immediately (`0 ms` added delay).
-/// - Burst frames arriving faster than real-time (e.g. released together after
-///   NACK recovery) are spaced at ~1.18× real-time so `Gate` collapses stale
-///   intermediate burst frames straight to live instead of fast-forwarding.
 struct PlayoutPacer {
-    /// Last actually presented `(wall, pts_ns)`.
     last_shown: Option<(Instant, u64)>,
-    /// Smoothed stream frame interval (e.g. ~16.67 ms at 60 fps, ~33.3 ms at 30 fps).
     frame_period: Duration,
-    /// Exponentially smoothed burst hold time reported as jitter buffer in stats.
     hold_ema: Duration,
-    /// Candidate freeze held for one frame so a 1-frame DPB flush after a static
-    /// window/screen pause is not miscounted as a network freeze.
     pending_freeze: Option<Duration>,
 }
 
@@ -226,7 +197,6 @@ impl PlayoutPacer {
         }
     }
 
-    /// Returns when a frame arriving at `now` with `pts_ns` should be drawn.
     fn schedule(&mut self, pts_ns: Option<u64>, now: Instant) -> Instant {
         let Some(pts) = pts_ns else {
             return now;
@@ -236,9 +206,6 @@ impl PlayoutPacer {
             *self = Self::new();
         }
 
-        // Never play burst frames faster than ~1.18x real-time relative to the
-        // previous shown frame's media timestamp. Normal/late arrivals have
-        // `now >= min_wall` and present immediately with 0 ms added latency.
         let min_wall = match self.last_shown {
             Some((last_wall, last_pts)) if pts > last_pts => {
                 let media_dt = Duration::from_nanos(pts - last_pts);
@@ -257,9 +224,6 @@ impl PlayoutPacer {
         due
     }
 
-    /// Records that a frame was drawn at `shown_at` and returns any confirmed
-    /// freeze duration (`>= 150 ms` stall during active motion) plus the smoothed
-    /// playout hold for stats.
     fn note_shown(
         &mut self,
         pts_ns: Option<u64>,
@@ -273,10 +237,6 @@ impl PlayoutPacer {
                 let dt = Duration::from_nanos(pts - prev_pts);
                 let wall_gap = shown_at.saturating_duration_since(prev_wall);
 
-                // Resolve any candidate freeze from the previous frame: if the
-                // immediately following frame jumped in media time by at least half
-                // the stall, the previous frame was just flushed out of a 1-frame
-                // decoder DPB after a legitimate static-screen pause.
                 if let Some(candidate) = self.pending_freeze.take()
                     && dt < candidate / 2
                 {
@@ -299,8 +259,6 @@ impl PlayoutPacer {
     }
 }
 
-/// Prototype instrument: logs presented frames once a second, with the time
-/// spent importing or uploading and presenting them and the longest gap between two.
 #[derive(Default)]
 struct Pacing {
     window: Option<Instant>,
@@ -368,14 +326,12 @@ mod tests {
         let due0 = pacer.schedule(Some(0), start);
         pacer.note_shown(Some(0), due0);
 
-        // Stall 60 ms, then frames 1 and 2 arrive back-to-back 0.2 ms apart.
         let stall = start + Duration::from_millis(60);
         let due1 = pacer.schedule(Some(FRAME_60), stall);
         assert_eq!(due1, stall, "late frame presents immediately");
         let (freeze1, _) = pacer.note_shown(Some(FRAME_60), due1);
         assert!(freeze1.is_none());
 
-        // Frame 2 arriving 0.2 ms later is held to ~14 ms so Gate collapses further burst frames.
         let due2 = pacer.schedule(Some(2 * FRAME_60), stall + Duration::from_micros(200));
         assert!(
             due2 >= stall + Duration::from_millis(14),
@@ -391,14 +347,11 @@ mod tests {
         let due0 = pacer.schedule(Some(0), start);
         pacer.note_shown(Some(0), due0);
 
-        // Direct static screen for 500 ms (media_dt = 500 ms, wall_gap = 500 ms): NOT a freeze.
         let t1 = start + Duration::from_millis(500);
         let due1 = pacer.schedule(Some(500_000_000), t1);
         let (static_freeze, _) = pacer.note_shown(Some(500_000_000), due1);
         assert!(static_freeze.is_none());
 
-        // 1-frame DPB flush after a 400 ms static window pause:
-        // frame N (pts +33 ms) pops out 400 ms later when frame N+1 (pts +433 ms) arrives.
         let t2 = t1 + Duration::from_millis(400);
         let due2 = pacer.schedule(Some(500_000_000 + FRAME_30), t2);
         let (dpb_cand, _) = pacer.note_shown(Some(500_000_000 + FRAME_30), due2);
@@ -411,7 +364,6 @@ mod tests {
             "1-frame DPB flush after static pause must not count as freeze"
         );
 
-        // Real 250 ms network stall during active 30 fps motion: next frame also advances 33 ms.
         let base_pts = 500_000_000 + FRAME_30 + 400_000_000;
         let t4 = t3 + Duration::from_millis(250);
         let due4 = pacer.schedule(Some(base_pts + FRAME_30), t4);

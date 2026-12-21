@@ -1,6 +1,3 @@
-//! What the form tells you beyond its fields: why signing in failed, and
-//! small heads-ups.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
@@ -29,7 +26,6 @@ pub(super) fn notice(message: SharedString, cx: &App) -> Div {
         .child(div().flex_1().min_w_0().child(message))
 }
 
-/// A one-line heads-up under a field, such as Caps Lock being on.
 pub(super) fn hint(icon: IconName, message: &'static str, cx: &App) -> Div {
     let t = Tokens::get(cx);
     div()

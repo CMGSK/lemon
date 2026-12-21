@@ -1,7 +1,3 @@
-//! Minimal RFC 5389 STUN Binding client over a bound UDP socket so `str0m`
-//! peers can gather server-reflexive (`srflx`) ICE candidates for real
-//! internet LiveKit servers behind NAT.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
@@ -13,7 +9,6 @@ const STUN_MAGIC_COOKIE: u32 = 0x2112_A442;
 const ATTR_MAPPED_ADDRESS: u16 = 0x0001;
 const ATTR_XOR_MAPPED_ADDRESS: u16 = 0x0020;
 
-/// Use the route to the signaling host, including VPNs and IPv6 loopback.
 pub async fn local_bind_ip(raw: &str) -> anyhow::Result<IpAddr> {
     let url = reqwest::Url::parse(raw)?;
     let host = url
@@ -43,8 +38,6 @@ pub async fn local_bind_ip(raw: &str) -> anyhow::Result<IpAddr> {
     anyhow::bail!("no route to signaling host")
 }
 
-/// Only consume responses to our binding request. The peer loop owns the
-/// socket and continues to process ICE and RTP during discovery.
 pub struct Probe {
     targets: Vec<SocketAddr>,
     txn_id: [u8; 12],
@@ -67,8 +60,6 @@ pub async fn probe(socket: &UdpSocket, urls: &[String]) -> Option<Probe> {
     let req = build_binding_request(txn_id);
     let want_v4 = socket.local_addr().ok().is_some_and(|a| a.is_ipv4());
 
-    // Resolve all candidate STUN endpoints concurrently so one slow DNS host
-    // cannot starve the 1s probe timeout.
     let mut lookups = futures::stream::FuturesUnordered::new();
     for host_port in urls.iter().filter_map(|url| parse_stun_url(url)).take(6) {
         lookups.push(async move { lookup_host(host_port).await.ok() });
@@ -155,7 +146,6 @@ pub fn parse_binding_response(pkt: &[u8], expected_txn: [u8; 12]) -> Option<Sock
         } else if attr_type == ATTR_MAPPED_ADDRESS && fallback.is_none() {
             fallback = decode_mapped(val);
         }
-        // STUN attributes are padded to 4-byte boundaries.
         pos += (attr_len + 3) & !3;
     }
     fallback
@@ -218,7 +208,6 @@ mod tests {
         resp.extend_from_slice(&12u16.to_be_bytes());
         resp.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
         resp.extend_from_slice(&txn);
-        // XOR-MAPPED-ADDRESS for 203.0.113.42:54321
         resp.extend_from_slice(&ATTR_XOR_MAPPED_ADDRESS.to_be_bytes());
         resp.extend_from_slice(&8u16.to_be_bytes());
         resp.push(0);

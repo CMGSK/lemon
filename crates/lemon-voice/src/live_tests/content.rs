@@ -1,6 +1,3 @@
-//! A screen that scrolls like a page of text, producing tightly-packed NV12
-//! frames so every frame changes and the encoder sees realistic desktop detail.
-
 const SCROLL: usize = 6;
 
 pub struct ScrollingPage {

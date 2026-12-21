@@ -1,12 +1,9 @@
-//! What sits above a channel's first message.
-
 use gpui_kit::*;
 
 use fluxer_model::ChannelKind;
 use lemon_components::text::EmojiText;
 use lemon_theme::tokens::Tokens;
 
-/// The channel's name, large, over a line saying this is where it begins.
 #[derive(IntoElement)]
 pub struct ChannelWelcome {
     name: SharedString,

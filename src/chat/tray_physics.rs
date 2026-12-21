@@ -1,9 +1,3 @@
-//! The springs and gravity behind the attachment tray: files fall onto its
-//! floor, bounce, shove their neighbours and slide into slots ordered by
-//! where they landed. Positions are pixels; `x` runs from the tray's left
-//! edge and `y` is the tile's bottom edge measured down from the floor, so a
-//! tile in the air has a negative `y`.
-
 pub const TILE: f32 = 72.;
 const GAP: f32 = 8.;
 const GRAVITY: f32 = 2600.;
@@ -24,19 +18,15 @@ struct Body {
     vy: f32,
     squash: f32,
     squash_v: f32,
-    /// Set by the first touch of the floor; from then on it seeks `target`.
     landed: bool,
     target: f32,
-    /// Opacity while it hops away; `None` while it stays.
     leaving: Option<f32>,
 }
 
-/// Where and how to draw one tile this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub id: usize,
     pub left: f32,
-    /// The bottom edge, measured down from the floor.
     pub bottom: f32,
     pub width: f32,
     pub height: f32,
@@ -51,7 +41,6 @@ impl Tray {
         }
     }
 
-    /// Fans the tiles closer together once they no longer fit.
     pub fn set_width(&mut self, width: f32) {
         if (width - self.width).abs() > 0.5 {
             self.width = width;
@@ -59,8 +48,6 @@ impl Tray {
         }
     }
 
-    /// Tosses a tile in from under the cursor, given relative to the floor's
-    /// left end.
     pub fn drop_at(&mut self, id: usize, cursor_x: f32, cursor_y: f32) {
         self.spawn(Body {
             x: cursor_x - TILE / 2.,
@@ -71,7 +58,6 @@ impl Tray {
         });
     }
 
-    /// Lets a tile fall into the next free slot from just above it.
     pub fn drop_in(&mut self, id: usize) {
         let slot = self.staying().count();
         self.spawn(Body {
@@ -81,13 +67,11 @@ impl Tray {
         });
     }
 
-    /// Sends a tile hopping off the tray; the rest close the gap.
     pub fn remove(&mut self, id: usize) {
         self.leave(id, -520.);
         self.relayout();
     }
 
-    /// Flings every tile up toward the chat, as a sent message.
     pub fn throw_all(&mut self) {
         let ids: Vec<_> = self.staying().map(|body| body.id).collect();
         for id in ids {
@@ -95,7 +79,6 @@ impl Tray {
         }
     }
 
-    /// Advances by `dt` seconds and returns the tiles that finished leaving.
     pub fn step(&mut self, dt: f32) -> Vec<usize> {
         let mut left = dt.min(MAX_FRAME);
         while left > 0. {
@@ -122,13 +105,11 @@ impl Tray {
         self.bodies.is_empty()
     }
 
-    /// Where the next tile would land, for the drop well.
     pub fn next_slot(&self) -> f32 {
         let count = self.staying().count();
         count as f32 * self.spacing(count + 1)
     }
 
-    /// Left-to-right rank of a staying tile, which is the order it sends in.
     pub fn slot(&self, id: usize) -> Option<usize> {
         let at = self.staying().find(|body| body.id == id)?.rest();
         Some(self.staying().filter(|body| body.rest() < at).count())
@@ -160,8 +141,6 @@ impl Tray {
         self.bodies.iter().filter(|body| body.leaving.is_none())
     }
 
-    /// Room per tile: a full tile and gap, or less once `count` would
-    /// overflow the tray.
     fn spacing(&self, count: usize) -> f32 {
         let full = TILE + GAP;
         if count < 2 {
@@ -171,7 +150,6 @@ impl Tray {
             .max(TILE / 4.)
     }
 
-    /// Gives each landed tile a slot by where it sits now.
     fn relayout(&mut self) {
         let count = self
             .bodies
@@ -213,7 +191,6 @@ impl Tray {
         self.collide();
     }
 
-    /// Keeps landed tiles from passing through each other on the floor.
     fn collide(&mut self) {
         let mut landed: Vec<_> = self
             .bodies
@@ -241,7 +218,6 @@ impl Tray {
         }
     }
 
-    /// Snaps tiles that have stopped exactly into place.
     fn settle(&mut self) {
         for body in &mut self.bodies {
             if !body.is_moving() {
@@ -270,7 +246,6 @@ impl Body {
         }
     }
 
-    /// Moves one substep; true on the tile's first touch of the floor.
     fn advance(&mut self, dt: f32) -> bool {
         self.vy += GRAVITY * dt;
         self.y += self.vy * dt;
@@ -314,13 +289,11 @@ impl Body {
             || self.squash_v.abs() > 0.05
     }
 
-    /// Where it will come to rest, which orders tiles still in the air.
     fn rest(&self) -> f32 {
         if self.landed { self.target } else { self.x }
     }
 
     fn pose(&self) -> Pose {
-        // A fast fall reads as a stretch, since a tile can't tilt.
         let stretch = if self.y < 0. {
             (self.vy.abs() / 4000.).min(0.12)
         } else {

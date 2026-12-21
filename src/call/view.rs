@@ -23,8 +23,6 @@ use lemon_voice::LiveStream;
 
 const TILE_GAP: f32 = 12.;
 
-/// How many columns of tiles, and how wide, fit `count` tiles in `area` at
-/// their largest. Ties go to fewer columns.
 fn tile_layout(count: usize, area: Size<Pixels>) -> (usize, f32) {
     let (width, height) = (f32::from(area.width), f32::from(area.height));
     let mut best = (1, 0.);
@@ -41,20 +39,14 @@ fn tile_layout(count: usize, area: Size<Pixels>) -> (usize, f32) {
     best
 }
 
-/// Shows a voice call: who is in it, who is sharing their screen, the stream
-/// being watched, and the controls for our mic, sound, share and leaving.
 pub struct VoiceView {
     call: Entity<VoiceCall>,
     voice: Entity<VoiceMembers>,
     stream_volume: Entity<StreamVolume>,
-    /// Kept while switching streams.
     show_stats: bool,
     stats_overlay: Entity<StreamStatsOverlay>,
     video: Option<Entity<StreamVideo>>,
-    /// Our tile pauses a moment after the window goes to the background.
     focus: Entity<WindowFocus>,
-    /// Isolated leaf views for call tiles so speaking and preview updates only
-    /// re-render the affected tile.
     cards: HashMap<SharedString, Entity<LiveVoiceMemberCard>>,
     mute: Entity<MuteButton>,
     _subscriptions: [Subscription; 2],
@@ -116,8 +108,6 @@ impl VoiceView {
         this
     }
 
-    /// Reconciles cached tile entities with current call members and streams.
-    /// Returns `true` if tiles were added or removed (changing the grid layout).
     fn sync_cards(&mut self, cx: &mut Context<Self>) -> bool {
         let (members, current_conn, live_share, streams, speaking, previews, self_view) = {
             let call = self.call.read(cx);
@@ -195,14 +185,10 @@ impl VoiceView {
         cx.notify();
     }
 
-    /// Hands the live stream video off to another presenter (such as PiP) when
-    /// the call pane moves out of sight.
     pub(crate) fn take_video(&mut self) -> Option<Entity<StreamVideo>> {
         self.video.take()
     }
 
-    /// Receives a live stream video back (e.g. when returning from PiP),
-    /// keeping the existing surface and subscription alive without a blink.
     pub(crate) fn give_video(
         &mut self,
         video: Option<Entity<StreamVideo>>,
@@ -237,8 +223,6 @@ impl VoiceView {
             .update(cx, |overlay, cx| overlay.set_streamer(streamer, cx));
     }
 
-    /// A card for everyone in the call, as large as the pane allows, with a
-    /// short last row centered.
     fn render_members(&self, _streams: &[LiveStream], cx: &Context<Self>) -> AnyElement {
         let call = self.call.read(cx);
         let members = self.voice.read(cx).in_call(call);
@@ -265,16 +249,12 @@ impl VoiceView {
         div().size_full().p_4().child(grid).into_any_element()
     }
 
-    /// The watched stream with its clickable decoder badge and optional stats
-    /// for nerds HUD.
     fn render_watching(
         &self,
         watching: &Watching,
         video: &Entity<StreamVideo>,
         _cx: &Context<Self>,
     ) -> AnyElement {
-        // Native video covers hitboxes in the base layer. Put the menu's
-        // trigger above it without moving the video itself.
         let menu_trigger = deferred(stream_menu(
             div()
                 .id(("watched-stream", video.entity_id()))
@@ -298,9 +278,6 @@ impl VoiceView {
 
 type ToggleStatsFn = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// Isolated overlay view for the decoder badge and "Stats for nerds" panel.
-/// Observes `Entity<StreamStatsState>` directly so 1 Hz stats updates never
-/// re-render `VoiceView`, `StreamVideo`, or `ChannelList`.
 struct StreamStatsOverlay {
     stats: Entity<StreamStatsState>,
     history: stats::StatsHistory,

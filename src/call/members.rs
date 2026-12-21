@@ -10,14 +10,10 @@ use crate::settings::AppSettings;
 use fluxer_client::Media;
 use fluxer_model::{ChannelId, GuildId, UserId, VoiceState};
 
-/// Who is in which voice channel. Keyed by voice connection, since one user
-/// can connect more than once, and indexed by channel so per-channel lookups
-/// are O(1) slice borrows instead of scanning every guild.
 #[derive(Default)]
 pub struct VoiceMembers {
     local_author: Option<Author>,
     connections: HashMap<String, Connected>,
-    /// Pre-sorted by `(author.name, connection_id)` for each channel.
     by_channel: HashMap<ChannelId, Vec<VoiceMember>>,
 }
 
@@ -27,13 +23,11 @@ struct Connected {
     author: Author,
 }
 
-/// Whether you turned `user` off for yourself. You are never muted to you.
 pub fn locally_muted(user: UserId, cx: &App) -> bool {
     !CurrentUser::is_me(&user, cx)
         && AppSettings::try_get(cx).is_some_and(|s| s.audio.user_audio(user).muted)
 }
 
-/// Someone connected to a voice channel.
 #[derive(Clone)]
 pub struct VoiceMember {
     pub connection_id: SharedString,
@@ -43,12 +37,8 @@ pub struct VoiceMember {
     pub streaming: bool,
 }
 
-/// Emitted whenever voice channel membership changes so views can ignore
-/// unrelated guilds or channels without re-rendering.
 pub struct VoiceMembersChanged {
     pub guild: Option<GuildId>,
-    /// `None` means guild-wide (e.g. `replace_guild`); `Some` lists the
-    /// affected channel(s) for a single `VoiceState` update.
     pub channels: Option<Vec<ChannelId>>,
 }
 
@@ -136,8 +126,6 @@ impl VoiceMembers {
         }
     }
 
-    /// Returns `Some((guild, old_channel, new_channel))` when the membership map
-    /// actually changed.
     fn update_connection(
         &mut self,
         state: VoiceState,
@@ -194,8 +182,6 @@ impl VoiceMembers {
         Some((guild, old_channel, Some(channel)))
     }
 
-    /// Whoever is in the channel, sorted by `(author.name, connection_id)`.
-    /// O(1) slice borrow with zero allocations.
     pub fn in_channel(&self, channel: &ChannelId) -> &[VoiceMember] {
         self.by_channel
             .get(channel)
@@ -344,7 +330,6 @@ mod tests {
         assert_eq!(names, vec!["Alice", "Zoe"]);
         assert_eq!(vm.in_channel(&vc2).len(), 1);
 
-        // Move Zoe from vc1 to vc2
         vm.update_connection(state(1, Some(2), "c2", "Zoe"), &media, true);
         assert_eq!(vm.in_channel(&vc1).len(), 1);
         let vc2_names: Vec<_> = vm
@@ -354,7 +339,6 @@ mod tests {
             .collect();
         assert_eq!(vc2_names, vec!["Bob", "Zoe"]);
 
-        // Leave vc1
         vm.update_connection(state(1, None, "c1", "Alice"), &media, true);
         assert!(vm.in_channel(&vc1).is_empty());
         assert!(!vm.by_channel.contains_key(&vc1));

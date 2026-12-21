@@ -1,7 +1,3 @@
-//! Our own tracks. A rejoin starts a session that knows none of them, so
-//! each keeps the request that published it, and callers hold a handle that
-//! outlives the session's `Mid`s.
-
 use std::collections::HashMap;
 
 use livekit_protocol as proto;
@@ -10,7 +6,6 @@ use str0m::media::{MediaKind, Mid, Pt};
 
 use crate::types::{TrackSid, TrackSource};
 
-/// Stays valid across rejoins until the track is unpublished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PublishedTrack(u64);
 
@@ -120,7 +115,6 @@ impl TrackRequest {
     }
 }
 
-/// Where the current session takes a track's frames.
 #[derive(Debug, Clone)]
 pub struct Route {
     pub sid: TrackSid,
@@ -137,7 +131,6 @@ pub struct Unrouted {
 }
 
 impl Unrouted {
-    /// LiveKit matches a session's `AddTrack` to its `TrackPublished` by cid.
     pub fn cid(&self) -> String {
         cid(self.track, &self.request)
     }
@@ -154,7 +147,6 @@ pub fn cid(track: PublishedTrack, request: &TrackRequest) -> String {
 struct Entry {
     request: TrackRequest,
     muted: bool,
-    /// `None` from a rejoin until the new session publishes it again.
     route: Option<Route>,
 }
 
@@ -192,12 +184,10 @@ impl Publications {
         Some((entry.route.as_ref()?, entry.request.codec()))
     }
 
-    /// The route the track still holds in this session, if any.
     pub fn remove(&mut self, track: PublishedTrack) -> Option<Route> {
         self.tracks.remove(&track)?.route
     }
 
-    /// The sid to tell LiveKit about, while the track is in this session.
     pub fn set_muted(&mut self, track: PublishedTrack, muted: bool) -> Option<TrackSid> {
         let entry = self.tracks.get_mut(&track)?;
         entry.muted = muted;
@@ -225,7 +215,6 @@ impl Publications {
             .map(|(track, _)| *track)
     }
 
-    /// Forgets the old session's routes and lists what to publish again.
     pub fn unroute_all(&mut self) -> Vec<Unrouted> {
         self.tracks
             .iter_mut()
@@ -240,7 +229,6 @@ impl Publications {
             .collect()
     }
 
-    /// Hands the route back when the track was unpublished meanwhile.
     pub fn reroute(&mut self, track: PublishedTrack, route: Route) -> Option<Route> {
         match self.tracks.get_mut(&track) {
             Some(entry) => {

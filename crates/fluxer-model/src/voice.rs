@@ -1,11 +1,7 @@
-//! Who is connected to which voice channel, and the screen shares there.
-
 use serde::Deserialize;
 
 use crate::{ChannelId, GuildId, GuildMember};
 
-/// Names a screen share: the guild and channel it is in, and the voice
-/// connection sharing it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StreamKey(String);
 
@@ -19,17 +15,14 @@ impl StreamKey {
     }
 }
 
-/// One voice connection. A `None` channel means it left.
 #[derive(Debug, Deserialize)]
 pub struct VoiceState {
     pub guild_id: Option<GuildId>,
     pub channel_id: Option<ChannelId>,
     pub connection_id: Option<String>,
     pub member: Option<GuildMember>,
-    /// Set by a moderator.
     #[serde(default, rename = "mute")]
     pub guild_mute: bool,
-    /// Set by a moderator.
     #[serde(default, rename = "deaf")]
     pub guild_deaf: bool,
     #[serde(default)]

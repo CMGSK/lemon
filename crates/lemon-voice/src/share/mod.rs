@@ -1,6 +1,3 @@
-//! Our own screen share: the captured screen and desktop audio, encoded with
-//! GStreamer VA-API / Opus and published straight to `LiveKitRoom`.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -28,7 +25,6 @@ pub(crate) mod rate_controller;
 mod video_worker;
 use audio_worker::{AudioInput, AudioWorker};
 use video_worker::VideoWorker;
-/// Groups the video and audio so viewers play them in sync.
 const STREAM: &str = "screen_share";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -40,7 +36,6 @@ impl ShareId {
     }
 }
 
-/// Dropping it stops capturing at once and unpublishes the tracks.
 pub struct Share {
     settings: watch::Sender<ShareSettings>,
     keyframe_tx: watch::Sender<Option<PublishedTrack>>,
@@ -215,8 +210,7 @@ impl Publisher {
             let _ = self.room.unpublish_track(track).await;
             return Ok(());
         }
-        // Keep `minimum = 0` so str0m doesn't flood the uplink with dummy
-        // padding packets on static screens; `desired` still drives probing.
+        // Above zero, str0m pads a still screen with dummy packets.
         self.room
             .set_publisher_bwe(0, RateController::probe_target(bitrate));
 

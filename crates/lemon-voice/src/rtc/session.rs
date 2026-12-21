@@ -1,4 +1,3 @@
-//! Signaling state that survives a socket resume, but not a fresh ICE session.
 use livekit_protocol as proto;
 use proto::leave_request::Action;
 use std::collections::HashSet;

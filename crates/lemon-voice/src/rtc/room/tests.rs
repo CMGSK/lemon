@@ -1,4 +1,3 @@
-//! Exercise the real WebSocket driver and both peers without using audio devices.
 use super::*;
 use futures::{SinkExt, StreamExt};
 use prost::Message as _;
@@ -179,7 +178,6 @@ async fn failed_republication_retries_and_mute_targets_the_replacement_sid() {
             panic!("expected retry")
         };
         assert!(add.muted);
-        // A delayed reply for an unrelated CID must leave the retry pending.
         send(
             &mut retry,
             Response::TrackPublished(proto::TrackPublishedResponse {
@@ -336,7 +334,6 @@ async fn media_only_failure_rejoins_but_a_server_rejection_stops_retries() {
             events.recv().await,
             Some(RoomEvent::Connected { .. })
         ));
-        // Simulate the peer exiting after the ICE grace period. Signaling stays open.
         room.shared.state.read().await.subscriber.shutdown();
         assert!(matches!(events.recv().await, Some(RoomEvent::Reconnecting)));
         let mut ws = accept_async(listener.accept().await.unwrap().0)
@@ -391,7 +388,6 @@ async fn resume_includes_subscription_and_visibility_edits_during_handshake() {
     .unwrap()
 }
 
-/// Keep the server socket alive while a worker test exercises a local peer.
 pub(crate) async fn loopback_room() -> (LiveKitRoom, Server) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -407,7 +403,6 @@ async fn dropping_the_room_without_closing_it_still_leaves() {
     timeout(Duration::from_secs(5), async {
         let (room, mut ws) = loopback_room().await;
         drop(room);
-        // Pings may still be in flight; the socket must end after them.
         while let Some(Ok(message)) = ws.next().await {
             if message.is_close() {
                 break;

@@ -1,5 +1,3 @@
-//! The open guild's channels as they load, and as the gateway changes them.
-
 use std::sync::Arc;
 
 use gpui_kit::Context;
@@ -11,8 +9,6 @@ use crate::widgets::loadable::Loadable;
 use fluxer_model::{ChannelChange, ChannelTree, GuildId};
 
 impl ChannelList {
-    /// Shows `tree` once it lands. Channels already shown stay until then, and
-    /// stay over an error.
     pub(crate) fn load_channels(
         &mut self,
         tree: Pending<Arc<ChannelTree>>,
@@ -29,8 +25,6 @@ impl ChannelList {
             let changes = guild.changed_meanwhile.take().unwrap_or_default();
             match result {
                 Ok(mut tree) => {
-                    // The answer may have left before these changes came in,
-                    // and applying one it already has does nothing.
                     for change in &changes {
                         Arc::make_mut(&mut tree).apply(change);
                     }

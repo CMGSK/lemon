@@ -1,7 +1,3 @@
-//! Share screen and its quality as one split capsule: the wide half starts
-//! and stops sharing, the chevron opens the share menu above it. Only the
-//! share half lights up while live; the chevron stays a plain segment.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Selectable};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -12,9 +8,6 @@ use crate::stream::share_menu;
 use lemon_theme::surface::{self, Tip as _, plain_button, toggled};
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// The halves paint only their tint and hover: the capsule under them
-/// carries the resting fill once, as the well and capsule fills are
-/// see-through and would darken where they stack.
 const CLEAR: Hsla = Hsla {
     h: 0.,
     s: 0.,
@@ -22,12 +15,9 @@ const CLEAR: Hsla = Hsla {
     a: 0.,
 };
 
-/// Where the capsule sits, which sets its size and the fill it rests on.
 #[derive(Clone, Copy)]
 pub enum Place {
-    /// The call bar under a call: square, on a well.
     Bar,
-    /// The voice card in the dock: one of its equal-width tiles.
     Dock,
 }
 
@@ -62,7 +52,6 @@ impl Place {
     }
 }
 
-/// `sharing` is `None` while the call is not live, which can't share yet.
 pub fn share_split(
     call: &Entity<VoiceCall>,
     sharing: Option<Sharing>,
@@ -131,7 +120,6 @@ pub fn share_split(
         ))
 }
 
-/// The chevron half, which the share menu holds pressed while it is open.
 #[derive(IntoElement)]
 struct Chevron {
     open: bool,

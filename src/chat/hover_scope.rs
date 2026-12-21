@@ -1,20 +1,9 @@
-//! Content that draws its hover from its own hover listener, in a leaf view.
-//!
-//! gpui-fast hides `.hover()` styles in every frame drawn within a moment of
-//! a wheel event, whatever drew it: a playing GIF, a voice indicator lighting
-//! up as someone talks. So `.hover()` looks flicker off mid-scroll even when
-//! the list cannot move. Hover listeners are held still through the wheel, so
-//! a look driven by one stays put, and as a view of its own a hover change
-//! re-renders only the scope.
-
 use std::rc::Rc;
 
 use gpui_kit::*;
 
 use crate::widgets::HoverHandler;
 
-/// Builds the content, hovered or not. It must hang the handler on the
-/// element whose hover counts.
 type Content = Rc<dyn Fn(bool, HoverHandler, &mut Window, &mut App) -> AnyElement>;
 
 #[derive(IntoElement)]
@@ -37,8 +26,6 @@ impl HoverScope {
 
 impl RenderOnce for HoverScope {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Kept in element state without subscribing the enclosing view, so
-        // a hover change never re-renders it.
         let view = window.with_global_id(self.id, |global_id, window| {
             window.with_element_state(global_id, |state: Option<Entity<ScopeView>>, _| {
                 let view = state.unwrap_or_else(|| {
@@ -50,7 +37,6 @@ impl RenderOnce for HoverScope {
                 (view.clone(), view)
             })
         });
-        // The enclosing view renders this one again whenever it renders.
         view.update(cx, |view, _| view.content = self.content);
         view
     }
@@ -120,8 +106,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(seen.get(), Some(true));
 
-        // Something else in the window draws a frame right after the wheel
-        // turns: a playing GIF, a voice indicator.
         cx.simulate_event(ScrollEvent {
             position: over,
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),

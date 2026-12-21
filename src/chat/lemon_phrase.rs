@@ -1,17 +1,10 @@
-//! The words that pour Lemon mode in and out from the composer. "When life
-//! gives you lemons" (or "if life gives you lemons") pours it in; once in,
-//! "make lemonade" pours it out. Case, punctuation and spacing don't matter.
-
 const POUR_IN: [&[&str]; 2] = [
     &["when", "life", "gives", "you", "lemons"],
     &["if", "life", "gives", "you", "lemons"],
 ];
 const POUR_OUT: &[&str] = &["make", "lemonade"];
-/// Upper bound on byte length so long drafts reject in O(1) without scanning.
 const MAX_BYTES: usize = 128;
 
-/// The Lemon mode `draft` asks for, given whether it is on now: `None` when
-/// the draft is just a message.
 pub(super) fn wish(draft: &str, lemon: bool) -> Option<bool> {
     if draft.is_empty() || draft.len() > MAX_BYTES {
         return None;
@@ -23,8 +16,6 @@ pub(super) fn wish(draft: &str, lemon: bool) -> Option<bool> {
     }
 }
 
-/// Zero-allocation comparison of `draft`'s alphanumeric lowercased words against
-/// `expected`.
 fn matches_phrase(draft: &str, expected: &[&str]) -> bool {
     let mut words = draft
         .split_whitespace()

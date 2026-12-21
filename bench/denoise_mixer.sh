@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs the audio DSP, PlaybackMixer, Speaking, and routing benchmark in release mode.
-# `nix develop -c bench/denoise_mixer.sh [out.jsonl] [repeats]`
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/denoise_mixer.jsonl}

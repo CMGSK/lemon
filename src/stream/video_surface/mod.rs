@@ -1,6 +1,3 @@
-//! The watched stream's own window surface: a native subsurface the GPUI
-//! window composites, drawn by a presenter thread with its own GPU device.
-
 mod dmabuf;
 mod presenter;
 mod renderer;
@@ -21,7 +18,7 @@ use presenter::Presenter;
 use renderer::Target;
 
 pub struct StreamSurface {
-    // Declared first so the presenter lets go of the surface before it goes.
+    // Declared first so it drops before the surface.
     presenter: RefCell<Option<Presenter>>,
     surface: WindowCompositionSurface,
     window: AnyWindowHandle,
@@ -47,7 +44,6 @@ impl StreamSurface {
             .downcast::<RawWindowHandle>()
             .ok()
             .context("the native surface has no window handle")?;
-        // GPUI keeps handling clicks over the video.
         composition.on_input(surface.id(), |_| DispatchEventResult {
             propagate: true,
             default_prevented: false,
@@ -66,8 +62,6 @@ impl StreamSurface {
         })
     }
 
-    /// Shows the stream at `bounds`, in window device pixels. Call while
-    /// prepainting, so GPUI stacks the surface with its element.
     pub fn place(&self, bounds: Bounds<DevicePixels>) {
         let bounds_changed = self.last_bounds.get() != Some(bounds);
         let showing = !self.visible.get();
@@ -75,10 +69,7 @@ impl StreamSurface {
             return;
         }
         let placed = self.surface.platform_surface().and_then(|surface| {
-            // Re-map before setting bounds: on Wayland, `set_visible(true)`
-            // re-attaches the subsurface via `apply_order()`, which resets
-            // geometry to the composition layer's initial origin until
-            // `set_bounds` runs afterward.
+            // On Wayland, showing the surface resets its position, so set the bounds after.
             if showing {
                 surface.set_visible(true)?;
             }
@@ -112,7 +103,6 @@ impl StreamSurface {
         }
     }
 
-    /// Stops presenting and takes the surface out of the window.
     pub fn close(&self, cx: &mut App) {
         drop(self.presenter.take());
         let (surface, window) = (&self.surface, self.window);

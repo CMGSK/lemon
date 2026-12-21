@@ -9,11 +9,8 @@ use super::picture_frame::PictureFrame;
 use crate::context_menu::MessageActions;
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// Matches the 2px the gallery cells leave between them.
 const GAP: Pixels = px(2.);
 
-/// A card's picture, video or gallery, inset in the card with rounded
-/// corners.
 #[derive(IntoElement)]
 pub struct EmbedMedia {
     pub media: CardMedia,
@@ -64,14 +61,6 @@ impl RenderOnce for EmbedMedia {
     }
 }
 
-/// Rounds whatever sits under it, by covering its corners in the card's
-/// `color`. A video frame is a texture that can't round itself, so a gallery,
-/// a still and the video playing over it are rounded the same way.
-///
-/// It is a ring whose inner edge is the media's rounded outline. It has to
-/// reach the media's square corner, `radius * (√2 - 1)` beyond the curve. The
-/// media clips it, so only the corners get painted and the translucent card
-/// around the media is not painted twice.
 fn corners(radius: Pixels, color: Hsla) -> Div {
     let ring = radius * 0.5 + px(1.);
     div()

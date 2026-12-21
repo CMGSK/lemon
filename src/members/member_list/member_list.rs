@@ -27,12 +27,9 @@ pub enum Row {
 }
 
 pub struct MemberRow {
-    /// Named as the guild knows them.
     pub user: Author,
     pub element_id: SharedString,
     pub roles: Vec<RoleId>,
-    /// Precomputed highest non-zero role color (0xRRGGBB), refreshed when
-    /// `GuildRoles` loads or changes so rendering doesn't re-scan `roles`.
     pub color: Option<u32>,
     pub presence: Presence,
 }
@@ -64,10 +61,8 @@ impl MemberList {
                     .sum::<usize>()
     }
 
-    /// Take a member list update from Fluxer API and update the client side list
     pub fn apply(&mut self, update: MemberListUpdate, media: &Media, roles: &Roles) {
         self.member_count = Some(update.member_count);
-        // Fluxer omits large offline groups. Use update.groups instead of member_count.
         self.row_count = update
             .groups
             .into_iter()
@@ -78,7 +73,6 @@ impl MemberList {
         self.rows.retain(|&index, _| index < self.row_count);
 
         for op in update.ops {
-            // Take only sync ops
             let MemberListOp::Sync {
                 range: [start, end],
                 items,
@@ -94,7 +88,6 @@ impl MemberList {
                 self.rows.remove(&index);
             }
 
-            // Pair items with corresponding rows
             for (index, item) in (start..=end).zip(items) {
                 if index >= self.row_count || !contains(&self.ranges, index) {
                     continue;

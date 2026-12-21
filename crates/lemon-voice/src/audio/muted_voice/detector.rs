@@ -1,26 +1,13 @@
-//! Tells sustained talking from clicks and room noise on raw, muted mic
-//! frames, and turns it into a smoothed 0 to 1 level.
-
-/// Quieter than this is never voice, whatever the room. Raw mic audio, before
-/// the make-up gain that lifts quiet mics by up to 24 dB once you unmute.
 const MIN_RMS: f32 = 0.0015;
-/// How far above the room's noise floor a frame must be to count as voice.
 const OVER_FLOOR: f32 = 2.;
-/// The floor follows a quieter room within a few frames and a louder one
-/// over about ten seconds, so talking barely lifts it.
 const FLOOR_FALL: f32 = 0.5;
 const FLOOR_RISE: f32 = 0.002;
-/// Voiced frames add one and others take one away. About 160 ms of mostly
-/// voiced frames turn the cue on, and it stays on until the count runs out.
 const ONSET: u8 = 8;
 const MOST: u8 = 25;
-/// Per-frame smoothing: quick to rise, about half a second to fade.
 const ATTACK: f32 = 0.4;
 const RELEASE: f32 = 0.12;
-/// Level at the voice threshold, and how many dB above it reach full level.
 const QUIETEST: f32 = 0.6;
 const FULL_RANGE_DB: f32 = 24.;
-/// Below this a fading level settles to exactly zero.
 const SILENT: f32 = 0.02;
 
 #[derive(Default)]
@@ -32,7 +19,6 @@ pub struct MutedVoiceDetector {
 }
 
 impl MutedVoiceDetector {
-    /// Takes one 20 ms frame's RMS and returns the level to show.
     pub fn frame(&mut self, rms: f32) -> f32 {
         let floor = self.floor.get_or_insert(rms);
         let threshold = (*floor * OVER_FLOOR).max(MIN_RMS);
@@ -103,7 +89,6 @@ mod tests {
     #[test]
     fn typing_never_shows() {
         let mut detector = settled();
-        // Ten keys a second, each loud for one or two 20 ms frames.
         let key = [CLICK, CLICK * 0.5, ROOM, ROOM, ROOM];
         let levels = run(&mut detector, key.iter().copied().cycle().take(5 * 40));
         assert!(levels.iter().all(|&l| l == 0.), "{levels:?}");
@@ -136,8 +121,6 @@ mod tests {
 
     #[test]
     fn quiet_talking_into_a_quiet_mic_shows_clearly() {
-        // Around -48 dBFS raw: normal speech on a quiet mic, which make-up
-        // gain lifts to full level once you unmute.
         let mut detector = MutedVoiceDetector::default();
         run(&mut detector, [0.0004; 50]);
         let levels = run(&mut detector, [0.004; 15]);

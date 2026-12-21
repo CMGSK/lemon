@@ -1,11 +1,3 @@
-//! Smooth vertical scrolling for any `gpui-kit` scrollable element
-//! (`ListState`, `UniformListScrollHandle`, or `ScrollHandle`).
-//!
-//! Wheel notches glide along a short ease-out [`Curve`] that never slows when
-//! more notches arrive, stepped by whole display frames ([`Cadence`])
-//! and drawn on whole device pixels, so motion is even and text stays crisp.
-//! Trackpads already scroll smoothly and move 1:1.
-
 mod cadence;
 mod curve;
 
@@ -23,23 +15,10 @@ use gpui_kit::{
 use cadence::Cadence;
 use curve::Curve;
 
-/// How far one wheel notch scrolls.
 const LINE_HEIGHT: f32 = 48.;
-/// Drift above this between what we applied and what the handle reports means
-/// something outside `SmoothScroll` moved the list (a scrollbar drag, a
-/// programmatic jump, or newly measured / prepended rows). Exceeds
-/// `ListState`'s 1px snap-to-tail tolerance so tiny upward ticks don't cancel.
 const EXTERNAL_DRIFT_PX: f32 = 2.0;
-/// How far past an edge the wheel may aim, in notches of [`LINE_HEIGHT`].
-/// Spinning into the top while older history loads keeps that intent, so the
-/// glide carries on into the new rows instead of stopping at the seam.
 const EDGE_CARRY_LINES: f32 = 9.;
 
-/// Which `SmoothScroll` under the pointer owns the current wheel event.
-///
-/// Capture listeners run outside-in, so each wrapper that can scroll writes
-/// itself here before painting its children; the innermost wrapper wins and
-/// runs first in the post-child capture listener.
 #[derive(Default)]
 struct SmoothScrollOwner(Option<HitboxId>);
 
@@ -54,8 +33,6 @@ fn claimed_scroll(cx: &App) -> Option<HitboxId> {
         .and_then(|owner| owner.0)
 }
 
-/// Clears the claim once its owner handled the event, so the next event starts
-/// unclaimed.
 fn release_scroll(cx: &mut App) {
     cx.default_global::<SmoothScrollOwner>().0 = None;
 }
@@ -64,12 +41,9 @@ fn max_scroll_extent(handle: &dyn ScrollbarHandle) -> Pixels {
     (handle.content_size().height - handle.viewport_bounds().size.height).max(px(0.))
 }
 
-/// Vertical wheel input, positive downward.
 #[derive(Clone, Copy, Debug)]
 enum WheelDelta {
-    /// Notches of a mouse wheel.
     Lines(f32),
-    /// A trackpad's own smooth pixels.
     Pixels(f32),
 }
 
@@ -85,8 +59,6 @@ fn vertical_wheel_delta(delta: ScrollDelta) -> Option<WheelDelta> {
     }
 }
 
-/// Rounds `offset` to the nearest device pixel, so glyphs never land between
-/// pixels mid-glide.
 fn snap_to_device(offset: f32, scale: f32) -> f32 {
     if scale > 0. {
         (offset * scale).round() / scale
@@ -97,8 +69,6 @@ fn snap_to_device(offset: f32, scale: f32) -> f32 {
 
 type ScrollCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Wraps a scrollable element (`list`, `uniform_list`, or `div().overflow_y_scroll()`)
-/// to glide discrete mouse-wheel scrolling.
 pub struct SmoothScroll {
     id: ElementId,
     handle: Rc<dyn ScrollbarHandle>,
@@ -120,8 +90,6 @@ impl SmoothScroll {
         }
     }
 
-    /// Runs after the handle's offset changes from wheel input or an animation
-    /// step, deferred out of prepaint so observers can safely mutate entities.
     pub fn on_scroll(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_scroll = Some(Rc::new(handler));
         self
@@ -129,30 +97,20 @@ impl SmoothScroll {
 }
 
 struct SmoothState {
-    /// The glide in flight, if any.
     glide: Option<Curve>,
-    /// Where the wheel is aiming, unclamped by up to [`EDGE_CARRY_LINES`]
-    /// past either edge. The glide heads for this clamped to the content.
     wanted: f32,
-    /// Where the list rests while no glide runs.
     resting: f32,
     max: f32,
     cadence: Cadence,
     last_tick: Option<Instant>,
-    /// Positive top-down pixel offset we last wrote to the handle.
     last_applied: Option<f32>,
-    /// `max_scroll_extent` when we last synced or wrote to the handle.
     last_max: Option<f32>,
-    /// Guards against scheduling more than one `on_next_frame` pump at a time.
     tick_scheduled: bool,
 }
 
 enum WheelOutcome {
-    /// Already at the edge and idle; nothing to draw.
     Noop,
-    /// Immediate offset update (trackpad pixel scroll or reduced motion).
     Immediate(f32),
-    /// A glide is now running; step it on the next frame.
     Animate,
 }
 
@@ -185,7 +143,6 @@ impl SmoothState {
         self.last_max = None;
     }
 
-    /// Ends any glide with the list resting at `offset`.
     fn stop_at(&mut self, offset: f32) {
         self.glide = None;
         self.resting = offset;
@@ -193,22 +150,12 @@ impl SmoothState {
         self.last_applied = None;
     }
 
-    /// Jumps a running glide to where it was headed.
     fn settle(&mut self) {
         if let Some(glide) = self.glide {
             self.stop_at(glide.target());
         }
     }
 
-    /// Reconciles the glide with the handle's real offset and max extent.
-    ///
-    /// - When idle, follows the handle so external jumps are kept.
-    /// - When gliding and `actual` drifted while `max` also changed (e.g. a
-    ///   `ListState` measured new rows or prepended history), shifts the glide
-    ///   with the content so it carries on without a stutter.
-    /// - When gliding and `actual` jumped while `max` stayed fixed (e.g. a
-    ///   scrollbar drag or `scroll_to_end`), cancels the glide so we never
-    ///   fight the user.
     fn sync_external(&mut self, actual: f32, max: f32) {
         let max = max.max(0.);
         let actual = actual.clamp(0., max);
@@ -292,9 +239,6 @@ impl SmoothState {
         }
     }
 
-    /// Advances the glide by the display frames since the last tick, on whole
-    /// device pixels at `scale`. Returns
-    /// `Some((new_offset, still_animating))` when the handle should move.
     fn advance(&mut self, actual: f32, max: f32, scale: f32, now: Instant) -> Option<(f32, bool)> {
         self.glide.as_ref()?;
         self.sync_external(actual, max);
@@ -311,12 +255,10 @@ impl SmoothState {
     }
 }
 
-/// Whether wheel notches glide. They do until this says otherwise.
 struct Enabled(bool);
 
 impl Global for Enabled {}
 
-/// Turns gliding on or off. Off, or with reduced motion, each notch jumps.
 pub fn set_enabled(enabled: bool, cx: &mut App) {
     cx.set_global(Enabled(enabled));
 }
@@ -325,13 +267,6 @@ fn instant_scroll(cx: &App) -> bool {
     cx.reduce_motion() || cx.try_global::<Enabled>().is_some_and(|on| !on.0)
 }
 
-/// Drives smooth scrolling from `window.on_next_frame` instead of calling
-/// `window.request_animation_frame` inside `prepaint`.
-///
-/// That keeps `gpui-fast`'s `owner_animating` false AND updates the scroll
-/// handle before `take_offsets_set()` runs at frame start, so `gpui-fast`
-/// composites the GPU-cached scroll layer instead of re-laying out and
-/// repainting every row on every scroll frame.
 fn schedule_tick(
     state: Rc<RefCell<SmoothState>>,
     handle: Rc<dyn ScrollbarHandle>,
@@ -366,9 +301,6 @@ fn schedule_tick(
             let mut offset = before;
             offset.y = px(-next);
             handle.set_offset(offset);
-            // Refresh the window without dirtying the enclosing view so
-            // `gpui-fast` composites its scroll layer instead of rebuilding
-            // the entire parent element tree at 60-144 Hz.
             window.refresh();
             if let Some(handler) = &on_scroll {
                 handler(window, cx);
@@ -440,7 +372,6 @@ impl Element for SmoothScroll {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // Outer-to-inner claim in Capture phase so nested scroll areas win.
         {
             let hitbox = prepaint.hitbox.id;
             let handle = self.handle.clone();
@@ -457,7 +388,6 @@ impl Element for SmoothScroll {
 
         self.child.paint(window, cx);
 
-        // Registered after children so inner scroll areas act first.
         let state = prepaint.state.clone();
         let hitbox = prepaint.hitbox.id;
         let handle = self.handle.clone();
@@ -469,12 +399,7 @@ impl Element for SmoothScroll {
             let Some(delta) = vertical_wheel_delta(event.delta) else {
                 return;
             };
-            // A vertical wheel under a wrapper is never left to the wrapped
-            // element: a `List` notifies its view on every wheel event, even
-            // one that can't move it, and that redraw during gpui-fast's hover
-            // freeze hides the hovered row. So the owner takes the event, and
-            // when nothing under the pointer can scroll the innermost wrapper
-            // swallows it.
+            // A `List` redraws on every wheel event, which hides gpui-fast's hovered row.
             match claimed_scroll(cx) {
                 Some(owner) if owner == hitbox => release_scroll(cx),
                 Some(_) => return,
@@ -526,7 +451,6 @@ mod tests {
 
     const FRAME: Duration = Duration::from_micros(6944);
 
-    /// Runs a glide to rest, feeding back what the handle would report.
     fn glide_to_rest(state: &mut SmoothState, mut offset: f32, max: f32, scale: f32) -> Vec<f32> {
         let mut t = Instant::now();
         let mut path = Vec::new();
@@ -621,7 +545,6 @@ mod tests {
             .expect("first frame");
         assert!(animating && mid > 0.);
 
-        // User drags scrollbar to 800 while max stayed 1000.
         let res = state.advance(800., 1000., 1., t0 + FRAME * 2);
         assert!(res.is_none());
         assert!(!state.is_animating());
@@ -639,7 +562,6 @@ mod tests {
         assert!(animating && mid < 400.);
         let remaining = state.glide.unwrap().target() - mid;
 
-        // Older messages prepend 500px above: both max and actual shift by +500.
         let (after, still) = state
             .advance(mid + 500., 1500., 1., t0 + FRAME * 2)
             .expect("should keep gliding");
@@ -653,14 +575,12 @@ mod tests {
     fn spinning_into_the_top_carries_on_into_prepended_history() {
         let t0 = Instant::now();
         let mut state = SmoothState::new();
-        // Four notches up from 100px: the wheel aims well past the top.
         let _ = state.on_wheel(WheelDelta::Lines(-4.), 100., 1000., false);
         let (mid, _) = state
             .advance(100., 1000., 1., t0 + FRAME)
             .expect("first frame");
         assert_eq!(state.glide.unwrap().target(), 0.);
 
-        // Older history lands 2000px above mid-glide.
         let (after, still) = state
             .advance(mid + 2000., 3000., 1., t0 + FRAME * 2)
             .expect("should keep gliding");
@@ -698,7 +618,6 @@ mod tests {
             let Some((next, animating)) = state.advance(offset, max, 1., t) else {
                 break;
             };
-            // Simulate `ListState::set_offset_from_scrollbar`'s 1px tail snap.
             offset = if next >= max - 1. { max } else { next };
             if !animating {
                 break;

@@ -1,5 +1,3 @@
-//! A guild and what it holds: channels, members, roles, permissions and emoji.
-
 mod channel;
 mod emoji;
 mod members;

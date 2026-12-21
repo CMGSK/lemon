@@ -1,7 +1,3 @@
-//! "Loading older messages…" pill, isolated in its own leaf view so toggling
-//! it and its spinning icon never re-render `ChannelView` or mark it as
-//! animating, which would cost `gpui-fast`'s GPU scroll layer mid-scroll.
-
 use gpui_kit::component::{Sizable as _, h_flex, spinner::Spinner};
 use gpui_kit::*;
 
@@ -27,7 +23,6 @@ impl HistoryPill {
 
 impl Render for HistoryPill {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Drops in and fades as loading starts, and back out as it ends.
         let Some(shown) =
             motion::presence("history-pill", self.shown, motion::STANDARD, window, cx)
         else {

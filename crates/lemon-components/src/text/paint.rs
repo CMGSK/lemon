@@ -1,5 +1,3 @@
-//! Draws each emoji over its placeholder once the text is laid out.
-
 use gpui_kit::*;
 
 use super::layout::EmojiLayout;
@@ -10,20 +8,14 @@ pub struct Placed {
     pub emoji: SharedString,
     pub draw: Draw,
     pub start: usize,
-    /// The placeholder's last space, which must share a line with its first.
     pub last: usize,
 }
 
 #[derive(Clone, Copy)]
 pub enum Draw {
-    /// A glyph from the color emoji font, placed by its metrics.
     Glyph(emoji::Metrics),
-    /// An image filling a square that sits on its bottom edge.
     Image,
-    Custom {
-        id: u64,
-        animated: bool,
-    },
+    Custom { id: u64, animated: bool },
 }
 
 pub fn paint(
@@ -36,7 +28,6 @@ pub fn paint(
 ) {
     let line_height = text.line_height();
     for emoji in placed {
-        // Skips an emoji cut by truncation or split across lines.
         let (Some(pen), Some(last)) = (
             text.position_for_index(emoji.start),
             text.position_for_index(emoji.last),
@@ -73,7 +64,6 @@ pub fn paint(
     }
 }
 
-/// `pen` is on the baseline.
 fn paint_glyph(
     emoji: &str,
     metrics: emoji::Metrics,
@@ -98,8 +88,6 @@ fn paint_glyph(
     draw(window, origin, width, height, image);
 }
 
-/// `pen` is on the text's baseline. Until the image arrives the square stays
-/// empty, as a loading `img` does; without one, the font's glyph fills it.
 fn paint_image(
     emoji: &str,
     pen: Point<Pixels>,
@@ -133,7 +121,6 @@ fn paint_image(
     }
 }
 
-/// `width` and `height` are in device pixels.
 fn draw(
     window: &mut Window,
     origin: Point<Pixels>,

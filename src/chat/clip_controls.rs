@@ -11,22 +11,12 @@ use crate::media::player::{MediaPlayer, PlayerState, Sound};
 
 const HEIGHT: Pixels = px(36.);
 const BUTTON: Pixels = px(28.);
-/// The gap between the clip's edges and the pill and corner button floating
-/// over it.
 const INSET: Pixels = px(8.);
-/// The seek track's box: thin to see, tall enough to grab.
 const SEEK_HEIGHT: Pixels = px(16.);
 const VOLUME: Pixels = px(56.);
-/// From this width the bottom pill has room for the elapsed time, and from
-/// `ROOMY` for the length too.
 const SNUG: Pixels = px(180.);
 const ROOMY: Pixels = px(280.);
 
-/// Controls floating over a watched clip: sound (mute and volume) in a
-/// top-left pill, an optional "open in browser" disc in the top-right, and a
-/// bottom pill with play, time, a seek track, and fullscreen. The bottom pill
-/// keeps only the time that fits the clip's width so narrow portrait clips
-/// retain a usable seek track.
 #[derive(IntoElement)]
 pub struct ClipControls {
     stage: Stage,
@@ -34,20 +24,15 @@ pub struct ClipControls {
     group: Option<SharedString>,
 }
 
-/// Says a clip failed, with a way out to the browser.
 #[derive(IntoElement)]
 pub struct ClipFailure {
     page: Option<SharedString>,
 }
 
-/// How much of the bottom bar fits across a clip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
-    /// Play, seek and fullscreen.
     Tight,
-    /// Adds the elapsed time.
     Snug,
-    /// Adds the total length.
     Roomy,
 }
 
@@ -70,7 +55,6 @@ impl Fit {
 }
 
 impl ClipControls {
-    /// Controls for a clip shown `width` wide.
     pub fn new(stage: Stage, width: Pixels) -> Self {
         Self {
             stage,
@@ -79,7 +63,6 @@ impl ClipControls {
         }
     }
 
-    /// Shows the controls only while the pointer is over `group`.
     pub fn on_hover_of(mut self, group: impl Into<SharedString>) -> Self {
         self.group = Some(group.into());
         self
@@ -94,8 +77,6 @@ impl ClipFailure {
 
 impl RenderOnce for ClipControls {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // GPUI drops hover styles while the pointer is held, and a drag may
-        // leave the clip, so a held track keeps the controls up by itself.
         let held = window.use_keyed_state(
             ElementId::NamedInteger("clip-held".into(), self.stage.player.entity_id().as_u64()),
             cx,
@@ -226,9 +207,6 @@ impl RenderOnce for ClipFailure {
     }
 }
 
-/// The dark ringed pane the controls sit on, like the play button's disc, so
-/// they read over a dark frame as well as a light one. Clicks on it stay off
-/// the clip beneath.
 fn glass() -> Div {
     div()
         .bg(black().opacity(0.6))
@@ -240,7 +218,6 @@ fn glass() -> Div {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// `glass` as a capsule floating just above the clip's bottom edge.
 fn pill() -> Div {
     glass()
         .absolute()
@@ -274,7 +251,6 @@ fn control(
         .child(Icon::new(icon).size_4().text_color(white()))
 }
 
-/// Fills the screen with the clip, or brings it back inline.
 fn fullscreen(stage: Stage, cx: &App) -> Stateful<Div> {
     match Theater::stage(cx).is_some_and(|shown| shown.player == stage.player) {
         true => control("fullscreen", IconName::Minimize, Theater::leave),
@@ -288,8 +264,6 @@ fn open(page: SharedString) -> Stateful<Div> {
     control("open", IconName::ExternalLink, move |cx| cx.open_url(&page))
 }
 
-/// A track that drives `player`, tells it of a press and its lift, and keeps
-/// the bar up while it is held.
 fn track(
     name: &'static str,
     player: &Entity<MediaPlayer>,
@@ -322,7 +296,6 @@ fn volume_icon(sound: Sound) -> IconName {
     }
 }
 
-/// `m:ss`.
 fn clock(time: Duration) -> String {
     let seconds = time.as_secs();
     format!("{}:{:02}", seconds / 60, seconds % 60)

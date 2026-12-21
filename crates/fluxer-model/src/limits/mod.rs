@@ -1,6 +1,3 @@
-//! Fluxer's instance limit rules from discovery, and which of them apply to
-//! an account in a guild.
-
 mod account;
 mod attachment;
 mod share;
@@ -19,8 +16,6 @@ pub struct LimitConfig {
     rules: Vec<Rule>,
 }
 
-/// Rules this client cannot read fall back to the defaults, so a newer
-/// instance format never blocks sign-in.
 pub fn lenient<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<LimitConfig>, D::Error> {
@@ -46,13 +41,10 @@ struct Filters {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum Values {
-    /// Discovery v2 omits values equal to the defaults.
     Delta { overrides: HashMap<String, f64> },
-    /// Older snapshots apply only the keys present on the rule.
     Snapshot { limits: HashMap<String, f64> },
 }
 
-/// The rules that apply to one account in one guild, least specific first.
 pub struct MatchedRules<'a>(Vec<(usize, &'a Values)>);
 
 impl LimitConfig {
@@ -82,8 +74,6 @@ impl LimitConfig {
 }
 
 impl MatchedRules<'_> {
-    /// A rule with no filters replaces the value; a matching filtered rule
-    /// can only raise it. Negative values are ignored.
     pub fn value(&self, key: &str, default: i64) -> i64 {
         let mut value = default;
         for &(specificity, values) in &self.0 {

@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# Runs the window benchmark in a headless gamescope, once per setup, and
-# appends each result to a JSON lines file. Needs the dev shell:
-# `nix develop -c bench/window.sh`.
-#
-#   bench/window.sh [out.jsonl] [repeats] [ui=binary ...]
-#
-# Each `ui=binary` is a build of examples/window_bench to compare, such as
-# `gpui-pre=/path/to/head/window_bench`. Today's tree is built and run as
-# `gpui-fast` when none is given.
+# bench/window.sh [out.jsonl] [repeats] [ui=binary ...]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/window.jsonl}
@@ -44,7 +36,6 @@ run() {
 }
 
 for ((i = 1; i <= repeats; i++)); do
-  # Interleaves the builds so drift in the machine hits each the same.
   for height in 1080 1440; do
     for path in image hidden; do
       for build in "${builds[@]}"; do

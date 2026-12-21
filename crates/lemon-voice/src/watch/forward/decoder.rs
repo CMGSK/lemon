@@ -1,4 +1,3 @@
-//! Blocking decoder worker. The receive queue owns each media lease until submission.
 use super::recovery::Recovery;
 use super::*;
 pub(super) fn spawn(
@@ -40,8 +39,6 @@ pub(super) fn spawn(
                         continue;
                     }
                 };
-                // Until a frame decodes, keep asking: one request may reach the
-                // sender before the SFU forwards it, and screen shares send keyframes rarely.
                 let now = Instant::now();
                 let expired =
                     now.saturating_duration_since(lease.received) > Duration::from_millis(150);
@@ -56,7 +53,6 @@ pub(super) fn spawn(
                 counters.received_frames.fetch_add(1, Ordering::Relaxed);
                 let codec = md.params.spec().codec;
 
-                // Decrypt E2EE video frames off the signaling/audio driver loop.
                 let plain = match room.decrypt_video(codec, &md.data) {
                     Ok(plain) => plain,
                     Err(()) => {
@@ -73,7 +69,6 @@ pub(super) fn spawn(
                 let payload_slice: &[u8] = plain.as_deref().unwrap_or(&md.data);
                 let keyframe = lemon_video::is_keyframe(codec, payload_slice);
                 if expired || !recovery.admit(now, keyframe) {
-                    // Pre-first-keyframe delta frames on stream join aren't real drops.
                     if expired || has_decoded {
                         counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
                     }
@@ -81,7 +76,6 @@ pub(super) fn spawn(
                 }
                 let needs_new = decoder.as_ref().is_none_or(|(c, _)| *c != codec);
                 if needs_new {
-                    // Drop the previous pipeline before opening a replacement.
                     drop(decoder.take());
                     decoded_any.store(false, Ordering::Release);
                     let cb_counters = counters.clone();

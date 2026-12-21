@@ -1,25 +1,19 @@
-//! The emoji this account reacts with most lately, kept in the settings.
-
 use gpui_kit::App;
 
 use crate::settings::AppSettings;
 
-/// What the quick reactions offer before anything was picked.
 const STARTERS: [&str; 4] = ["👍", "❤️", "😂", "🔥"];
 const KEPT: usize = 27;
 
-/// The latest picks, topped up with the starters to `count`.
 pub fn quick(count: usize, cx: &App) -> Vec<String> {
     let recent = AppSettings::try_get(cx).map_or(&[][..], |settings| &settings.recent_emoji[..]);
     topped_up(recent, count)
 }
 
-/// The latest picks alone, for the picker's first section.
 pub fn recent(cx: &App) -> Vec<String> {
     AppSettings::try_get(cx).map_or_else(Vec::new, |settings| settings.recent_emoji.clone())
 }
 
-/// Moves `emoji` to the front of the recent ones.
 pub fn remember(emoji: &str, cx: &mut App) {
     let Some(settings) = AppSettings::try_get(cx) else {
         return;

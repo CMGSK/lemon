@@ -1,5 +1,3 @@
-//! One session owns the call from dialing through shutdown. User actions
-//! revoke local transmission synchronously, including while signaling waits.
 use super::audio::SessionAudio;
 use super::*;
 
@@ -127,8 +125,6 @@ impl VoiceSession {
             crate::audio::denoise::enable(&tokio::runtime::Handle::current());
         }
         let _ = self.events.unbounded_send(VoiceEvent::Connected);
-        // Cancelling setup or a slow command drops all local workers before
-        // the bounded network close. No request has to wait for negotiation.
         let run = async {
             let audio = SessionAudio::open(
                 room.clone(),
@@ -301,7 +297,6 @@ mod tests {
         let second = call.start_share().unwrap();
         assert!(first.is_cancelled());
         assert!(call.transition(Phase::Recovering));
-        // Each failed restoration can leave temporary routes to invalidate.
         assert!(call.transition(Phase::Recovering));
         assert!(call.transition(Phase::Active));
         assert!(!second.is_cancelled());

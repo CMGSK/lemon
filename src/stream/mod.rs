@@ -1,6 +1,3 @@
-//! Screen shares: what yours sends and how it is set up, and the streams you
-//! watch, in the call grid or a picture-in-picture window.
-
 pub(crate) mod pip;
 pub(crate) mod presets;
 pub(crate) mod quality;

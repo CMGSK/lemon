@@ -7,15 +7,12 @@ use fluxer_model::GuildRole;
 pub const MAX_MEMBERS: usize = 10;
 const MAX_ROLES: usize = 10;
 
-/// The `@name` being typed, as byte offsets into the composer's text.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Query {
     pub range: Range<usize>,
     pub text: String,
 }
 
-/// The query from an `@` that starts a word up to the cursor, unless it holds
-/// whitespace or touches a pill, whose text holds `@` too.
 pub fn active_query(text: &str, cursor: usize, pills: &[Range<usize>]) -> Option<Query> {
     let before = text.get(..cursor)?;
     let at = before.rfind('@')?;
@@ -37,9 +34,6 @@ pub fn active_query(text: &str, cursor: usize, pills: &[Range<usize>]) -> Option
     })
 }
 
-/// Members (already filtered & ranked), then `@everyone` and `@here` (when
-/// allowed), then matching roles sorted by hierarchy: the order and matching
-/// rules Fluxer uses.
 pub fn suggestions(
     query: &str,
     roles: &[GuildRole],
@@ -79,8 +73,6 @@ pub fn suggestions(
         .collect()
 }
 
-/// The title over the suggestions, as Fluxer picks it: members win, then
-/// roles.
 pub fn heading(suggestions: &[MentionTarget]) -> &'static str {
     let has = |section| suggestions.iter().any(|target| target.section() == section);
     if has(MentionSection::Members) {
@@ -164,14 +156,12 @@ mod tests {
             ["Hana", "here", "Helpers"]
         );
         assert_eq!(names(&suggestions("MO", &roles, &[], true)), ["mods"]);
-        // Substring (CONTAINS) matching for roles & special mentions, like Fluxer.
         assert_eq!(
             names(&suggestions("on", &roles, &[], true)),
             ["everyone", "maric on"]
         );
         assert_eq!(names(&suggestions("ic", &roles, &[], true)), ["maric on"]);
         assert_eq!(names(&suggestions("ere", &roles, &[], true)), ["here"]);
-        // Without MENTION_EVERYONE, @everyone and @here are omitted.
         assert_eq!(
             names(&suggestions("he", &roles, &members, false)),
             ["Hana", "Helpers"]

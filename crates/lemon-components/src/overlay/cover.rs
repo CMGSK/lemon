@@ -1,16 +1,9 @@
-//! Fades the app out behind a page that takes the whole window, such as
-//! settings, and back in when the page closes. The page then sits on the
-//! window's own frost: gpui can't blur what it draws, so glass under a page
-//! only works with the app out of the way.
-
 use std::time::{Duration, Instant};
 
 use gpui_kit::Global;
 
 const FADE: Duration = Duration::from_millis(180);
 
-/// Whether a page hides the app outright, for things drawn outside GPUI,
-/// such as a stream's native surface, that would show through its glass.
 #[derive(Clone, Copy, Default)]
 pub struct PageCovered(pub bool);
 
@@ -18,7 +11,6 @@ impl Global for PageCovered {}
 
 pub struct PageCover {
     since: Instant,
-    /// How much of the app showed when the fade began.
     from: f32,
     covering: bool,
 }
@@ -32,14 +24,12 @@ impl PageCover {
         }
     }
 
-    /// Turns a cover back the other way from wherever it has got to.
     pub fn uncover(&mut self, now: Instant, reduce_motion: bool) {
         self.from = self.app_shown(now, reduce_motion);
         self.since = now;
         self.covering = false;
     }
 
-    /// How much of the app shows, from 0 (hidden) to 1 (all of it).
     pub fn app_shown(&self, now: Instant, reduce_motion: bool) -> f32 {
         let target = if self.covering { 0. } else { 1. };
         if reduce_motion {
@@ -51,12 +41,10 @@ impl PageCover {
         self.from + (target - self.from) * eased
     }
 
-    /// Whether the fade is over and the app is back in full.
     pub fn lifted(&self, now: Instant, reduce_motion: bool) -> bool {
         !self.covering && self.app_shown(now, reduce_motion) >= 1.
     }
 
-    /// Whether the fade still has frames to draw.
     pub fn moving(&self, now: Instant, reduce_motion: bool) -> bool {
         let shown = self.app_shown(now, reduce_motion);
         if self.covering {

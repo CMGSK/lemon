@@ -1,5 +1,3 @@
-//! Servers joined, renamed and left elsewhere, and their roles as they change.
-
 use std::time::Duration;
 
 use fluxer_client::GatewayEvent;
@@ -26,7 +24,6 @@ fn guild(id: &str, name: &str) -> Value {
     json!({"id": id, "name": name})
 }
 
-/// Waits for the rail to list `rail` with `open` as the open server.
 async fn wait_for_servers(
     rail: &[&str],
     open: Option<&str>,

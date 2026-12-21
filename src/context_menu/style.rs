@@ -1,6 +1,3 @@
-//! How lemon's context menus look: a wide card of roomy rows, each a
-//! sentence-case label with its icon at the far end.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -13,12 +10,10 @@ const MIN_WIDTH: f32 = 220.;
 const ROW_PADDING_Y: f32 = 7.;
 const ICON_SIZE: f32 = 16.;
 
-/// Sizes a menu so its rows don't crowd their icons.
 pub(crate) fn card(menu: PopupMenu) -> PopupMenu {
     menu.min_w(px(MIN_WIDTH))
 }
 
-/// One action in a context menu, finished by `on_click` or `disabled`.
 pub(crate) struct Row {
     label: SharedString,
     icon: IconName,
@@ -34,7 +29,6 @@ pub(crate) fn row(label: impl Into<SharedString>, icon: IconName) -> Row {
 }
 
 impl Row {
-    /// Marks an action that destroys something, drawn in the danger color.
     pub fn danger(mut self) -> Self {
         self.danger = true;
         self
@@ -47,7 +41,6 @@ impl Row {
         self.item(true).on_click(handler)
     }
 
-    /// An action that doesn't work yet.
     pub fn disabled(self) -> PopupMenuItem {
         self.item(false).disabled(true)
     }
@@ -58,7 +51,6 @@ impl Row {
             icon,
             danger,
         } = self;
-        // A disabled row takes the menu's muted ink, danger or not.
         let red = danger && enabled;
         PopupMenuItem::element({
             let label = label.clone();

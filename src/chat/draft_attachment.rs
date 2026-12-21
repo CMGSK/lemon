@@ -12,7 +12,6 @@ use fluxer_client::AttachmentUpload;
 const BYTES_PER_MB: u64 = 1024 * 1024;
 const THUMBNAIL_SIZE: u32 = 144;
 
-/// A file staged in the composer, with a thumbnail when it is an image.
 pub(super) struct DraftAttachment {
     pub id: usize,
     pub upload: AttachmentUpload,
@@ -27,7 +26,7 @@ impl DraftAttachment {
             .context("The selected file has no filename")?
             .to_string_lossy()
             .into_owned();
-        // Check before opening so a copied named pipe cannot block staging.
+        // Opening a named pipe would block.
         let metadata =
             std::fs::metadata(path).with_context(|| format!("Couldn't open {filename}"))?;
         anyhow::ensure!(metadata.is_file(), "{filename} is not a regular file");
@@ -90,7 +89,6 @@ impl DraftAttachment {
             .ok()?
             .thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE)
             .into_rgba8();
-        // GPUI render images use BGRA.
         for pixel in pixels.pixels_mut() {
             pixel.0.swap(0, 2);
         }

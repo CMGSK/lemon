@@ -1,5 +1,3 @@
-//! Quick clicks on a reaction, against a server that holds each request.
-
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -64,7 +62,6 @@ fn quick_clicks_reach_the_server_in_order_and_end_on_the_last() {
         click(fixture, cx)?;
         assert!(!shown(&fixture.main, cx));
 
-        // The gateway reports the first click after the later ones.
         let echo = GatewayEvent::Message(MessageEvent::Reacted(ReactionEvent {
             channel_id: ChannelId::new(10),
             message_id: MESSAGE,
@@ -109,7 +106,6 @@ fn a_refused_click_shows_what_the_server_has() {
         let on = fixture.reactions.recv().await.context("no request")?;
         on.respond(204)?;
 
-        // Refused after an earlier click went through: it stays on.
         cx.background_executor()
             .timer(Duration::from_millis(50))
             .await;

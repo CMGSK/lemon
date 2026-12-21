@@ -1,10 +1,3 @@
-//! Runs Lemon's pure-Rust `VoiceConnection` against a local `livekit-server`
-//! while a second pure-Rust participant streams a screen share.
-//!
-//! ```sh
-//! cargo test -- --ignored --test-threads=1 voice::live_tests
-//! ```
-
 mod bench;
 mod content;
 mod metrics;
@@ -34,12 +27,10 @@ use fluxer_client::VoiceServer;
 use fluxer_model::ShareLimits;
 use lemon_video::{Encoder, ShareSettings, StreamQuality, VideoEncoder, VideoResolution};
 
-/// The live tests drive real calls the way the app does, on a shared runtime.
 static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
     tokio::runtime::Runtime::new().expect("failed to start the tokio runtime")
 });
 
-/// Settings a server with no limits would accept, for the full benchmark matrix.
 fn unlimited_share_settings() -> ShareSettings {
     ShareSettings::new(
         StreamQuality::default(),
@@ -426,8 +417,6 @@ impl Viewer {
         f64::from(frames) / period.as_secs_f64()
     }
 
-    /// Runs `outage`, then waits for the watched video to drop out and come
-    /// back. Fails if the stream is reported as ended on the way.
     async fn resumes_after(&mut self, outage: impl Future<Output = ()>) {
         let (frames, events) = (&mut self.frames, &mut self.events);
         let resumed = async {
@@ -614,7 +603,6 @@ fn a_participant_never_receives_its_own_tracks() {
     });
 }
 
-/// The SFU reuses the transceiver of a resubscribed track.
 #[test]
 #[ignore = "needs livekit-server"]
 fn a_stream_shows_again_after_watching_it_again() {
@@ -639,8 +627,6 @@ fn a_stream_shows_again_after_watching_it_again() {
     });
 }
 
-/// Both connections fail to resume and rejoin: the room forgets everyone, and
-/// the streamer republishes under a new track.
 #[test]
 #[ignore = "needs livekit-server"]
 fn watching_resumes_after_the_server_restarts() {
@@ -654,8 +640,6 @@ fn watching_resumes_after_the_server_restarts() {
     });
 }
 
-/// Repeatedly starting and stopping a share reuses subscriber transceivers with
-/// new track SIDs, SSRCs, and codecs, and must keep working for both existing and new viewers.
 #[test]
 #[ignore = "needs livekit-server"]
 fn a_stream_remains_viewable_after_repeated_restarts() {
@@ -681,7 +665,6 @@ fn a_stream_remains_viewable_after_repeated_restarts() {
             let fps = viewer.frame_rate(Duration::from_secs(1)).await;
             assert!(fps > 0.0, "round {round} ({encoder:?}): no frames shown");
 
-            // Also verify a brand-new viewer can still see the streamer after restarts.
             if round == codecs.len() - 1 {
                 let mut late_viewer = Viewer::join_as(&server, "user_3_viewer", None);
                 late_viewer.watch_streamer().await;
@@ -691,11 +674,9 @@ fn a_stream_remains_viewable_after_repeated_restarts() {
 
             streamer.unpublish().await;
             if round % 2 == 0 {
-                // Viewer sees StreamEnded and drops watch before next start.
                 let _ = viewer.ended_after().await;
                 viewer.call.watch(None);
             } else {
-                // Viewer explicitly stops watching before next start.
                 viewer.call.watch(None);
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }

@@ -1,6 +1,3 @@
-//! What reacting to a message does, handed to everything that offers it:
-//! its chips, its hover bar and its context menu.
-
 use std::rc::Rc;
 
 use gpui_kit::*;
@@ -27,12 +24,10 @@ impl ReactActions {
         }
     }
 
-    /// Adds this account's `emoji`, or takes it back if it was there.
     pub fn toggle(&self, emoji: ReactionEmoji, window: &mut Window, cx: &mut App) {
         (self.toggle)(emoji, window, cx);
     }
 
-    /// Opens the emoji picker beside `beside`.
     pub fn pick(&self, beside: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         (self.pick)(beside, window, cx);
     }

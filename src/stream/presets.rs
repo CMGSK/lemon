@@ -1,6 +1,3 @@
-//! Named resolution and frame rate pairs, so picking a stream's look is one
-//! click on what it's for instead of two numbers.
-
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -48,7 +45,6 @@ impl Preset {
         }
     }
 
-    /// `quality` with this preset's resolution and frame rate.
     pub fn apply(self, quality: StreamQuality) -> StreamQuality {
         let (resolution, frame_rate) = self.pair();
         StreamQuality {
@@ -58,7 +54,6 @@ impl Preset {
         }
     }
 
-    /// The preset `quality` matches, or `None` for a custom pair.
     pub fn of(quality: StreamQuality) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -66,8 +61,6 @@ impl Preset {
     }
 }
 
-/// The presets as a row of pills, `shown` lit and what `caps` rules out
-/// dimmed with its reason.
 pub fn pills(shown: StreamQuality, caps: Caps, cx: &App) -> Div {
     let current = Preset::of(shown);
     let t = Tokens::get(cx);

@@ -1,17 +1,3 @@
-//! The lit capsule behind a chosen item that glides to the next choice
-//! instead of jumping: segmented selectors, the settings sidebar, the channel
-//! list.
-//!
-//! The chosen item carries a [`Glide::mark`], which records where it landed.
-//! The capsule is its container's first child, so it paints under the items,
-//! but it prepaints after them, so it reads the mark of the frame it draws in.
-//!
-//! A virtual list with a scroll layer keeps its rows without prepainting them
-//! on frames that only scroll it or leave it alone, so the mark goes stale. A
-//! glide [`scrolled_by`](Glide::scrolled_by) that list notes its offset on the
-//! frame each mark lands and moves a stale mark by how far the list has
-//! scrolled since, which is how far the layer moved the row.
-
 use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -21,10 +7,7 @@ use gpui_kit::*;
 
 use crate::tokens::Tokens;
 
-/// How fast the capsule settles, in radians per second: a critically damped
-/// spring, so it eases in and lands without bouncing.
 const STIFFNESS: f32 = 26.;
-/// How close to the choice counts as there.
 const SETTLED: f32 = 0.002;
 
 #[derive(Clone, Default)]
@@ -33,16 +16,12 @@ pub struct Glide {
     list: Option<ListState>,
 }
 
-/// Where the chosen item was last marked.
 #[derive(Clone, Copy)]
 struct Spot {
     bounds: Bounds<Pixels>,
-    /// The list's offset when it was marked, which the capsule notes the
-    /// frame it is marked: `None` until then.
     offset: Option<Pixels>,
 }
 
-/// Where the capsule has got to, kept across frames.
 struct Ride {
     choice: u64,
     from: Option<Bounds<Pixels>>,
@@ -55,17 +34,14 @@ impl Glide {
         Self::default()
     }
 
-    /// Follows the rows of `list`, which the items are in.
     pub fn scrolled_by(mut self, list: &ListState) -> Self {
         self.list = Some(list.clone());
         self
     }
 
-    /// Goes inside the chosen item, which must be `relative`.
+    // The parent must be `relative`.
     pub fn mark(&self) -> impl IntoElement + use<> {
         let spot = self.spot.clone();
-        // No offset yet: a list prepaints its rows while it holds its state,
-        // so the capsule notes it.
         let mark = move |bounds, _: &mut Window, _: &mut App| {
             spot.set(Some(Spot {
                 bounds,
@@ -75,8 +51,6 @@ impl Glide {
         canvas(mark, |_, _, _, _| {}).absolute().inset_0()
     }
 
-    /// Lays `items` out in `container` over the capsule. `choice` names the
-    /// chosen item, so the capsule knows when to set off for a new one.
     pub fn track(
         self,
         container: Div,
@@ -124,8 +98,6 @@ impl Glide {
                 ride.update(cx, |ride, _| {
                     let now = Instant::now();
                     let moved = ride.choice != choice;
-                    // A mark left over from before this ride or this choice
-                    // belongs to another item: wait for the new one's.
                     if !fresh && (moved || ride.shown.is_none()) {
                         return None;
                     }

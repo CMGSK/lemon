@@ -1,9 +1,3 @@
-//! Floating performance metrics HUD backed by `gpui-fast`'s engine-level
-//! frame profiler (`window.frame_duration_snapshot()`).
-//!
-//! Samples at 4 Hz only while visible so the HUD itself doesn't spin the
-//! render loop or skew the scroll frame times it measures.
-
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
@@ -16,7 +10,6 @@ use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const HISTORY_BARS: usize = 48;
-/// Bars clamp at 34ms (~30 FPS) so 8ms (120Hz) and 16.7ms (60Hz) stay readable.
 const GRAPH_MAX_MS: f32 = 34.0;
 const GRAPH_HEIGHT: f32 = 32.0;
 
@@ -24,17 +17,11 @@ pub(crate) struct PerfHud {
     baseline: FrameDurationSnapshot,
     previous: FrameDurationSnapshot,
     previous_at: Instant,
-    /// Instantaneous FPS over the most recent active sample window, or `None`
-    /// when no frames were presented (idle).
     live_fps: Option<f32>,
-    /// Precomputed summary lines updated at 4 Hz in `sample()` / `reset()`,
-    /// avoiding 3 HDR histogram clones and quantile walks on every render.
     frame_count: SharedString,
     present_line: SharedString,
     draw_line: SharedString,
     latency_line: SharedString,
-    /// Most recent active frame-interval averages (ms) in chronological order,
-    /// stored inline so painting the sparkline canvas allocates nothing.
     history: [f32; HISTORY_BARS],
     history_len: usize,
     _ticker: Task<()>,
@@ -81,7 +68,6 @@ impl PerfHud {
         let mut delta_draw = current.draw_duration_histogram.clone();
         let _ = delta_draw.subtract(&self.previous.draw_duration_histogram);
 
-        // One frame every 250ms is the HUD's own refresh when idle.
         let active_draws = delta_draw.len();
         if !delta_present.is_empty() {
             let avg_ms = ns_to_ms(delta_present.mean());

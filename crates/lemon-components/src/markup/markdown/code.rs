@@ -1,20 +1,13 @@
-//! Fenced code blocks.
-
 use super::CodeBlock;
 use super::lines::Line;
 use super::text::{run_end, visible};
 
-/// A code block, the line after it, and any text after its closing fence,
-/// which reads as a line of its own.
 pub struct Fenced<'a> {
     pub block: CodeBlock,
     pub next: usize,
     pub rest: Option<Line<'a>>,
 }
 
-/// The code block whose opening fence starts `first`, which is `lines[index]`
-/// or the part of it from a fence on. `indent` is the list indent its
-/// content lines drop.
 pub fn parse<'a>(
     lines: &[Line<'a>],
     index: usize,
@@ -108,8 +101,6 @@ pub fn parse<'a>(
     })
 }
 
-/// Where a closing fence of at least `len` backticks sits in `line`, and how
-/// many backticks it has.
 fn closing_fence(line: &str, len: usize) -> Option<(usize, usize)> {
     let at = line.find(&"`".repeat(len))?;
     let end = run_end(line, at, b'`');
@@ -118,7 +109,6 @@ fn closing_fence(line: &str, len: usize) -> Option<(usize, usize)> {
     (ends || trailing.contains(&"`".repeat(len))).then_some((at, end - at))
 }
 
-/// Whether the rest of an opening fence line names a language.
 fn valid_language(rest: &str) -> bool {
     let token = rest.trim_end();
     !token.is_empty()
@@ -128,7 +118,6 @@ fn valid_language(rest: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_+.#/-".contains(&byte))
 }
 
-/// The first ``` in `line` that no odd run of backslashes escapes.
 pub fn unescaped_fence(line: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(offset) = line[from..].find("```") {
@@ -142,8 +131,6 @@ pub fn unescaped_fence(line: &str) -> Option<usize> {
     None
 }
 
-/// Whether `text` leaves an inline code span open: backtick runs open and
-/// close it in pairs of equal length.
 pub fn leaves_code_open(text: &str) -> bool {
     let mut open: Option<usize> = None;
     let mut index = 0;

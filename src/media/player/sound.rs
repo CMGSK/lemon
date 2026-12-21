@@ -1,15 +1,11 @@
 use gpui_kit::Global;
 
-/// How loud watched clips play. Kept app-wide, so the next clip starts where
-/// the viewer left the last one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sound {
-    /// From 0 to 1, as the slider shows it.
     pub level: f32,
     pub muted: bool,
 }
 
-/// Where unmuting a silenced clip brings the level back to.
 const RESTORED: f32 = 0.5;
 
 impl Default for Sound {
@@ -28,7 +24,6 @@ impl Sound {
         !self.muted && self.level > 0.
     }
 
-    /// Moving the slider speaks up for a muted clip.
     pub fn at(self, level: f32) -> Self {
         Self {
             level: level.clamp(0., 1.),
@@ -36,7 +31,6 @@ impl Sound {
         }
     }
 
-    /// Mutes, or unmutes and lifts a level slid to nothing.
     pub fn toggled(self) -> Self {
         match self.audible() {
             true => Self {
@@ -54,7 +48,6 @@ impl Sound {
         }
     }
 
-    /// The gain to hand the pipeline. Loudness feels linear on a cubic curve.
     pub fn gain(self) -> f64 {
         match self.muted {
             true => 0.,

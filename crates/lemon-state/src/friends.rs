@@ -1,15 +1,7 @@
-//! Who you are friends with, who has asked, and who is online.
-//!
-//! The list is filled from the gateway's ready payload or the relationships
-//! endpoint and kept current by gateway events. A request's answer was
-//! written before any event that arrived while it was out, so an answer
-//! never undoes such an event.
-
 use std::collections::{HashMap, HashSet};
 
 use fluxer_model::{GuildMember, Relationship, RelationshipKind, User, UserId};
 
-/// Whether someone is around, from the status Fluxer reports for them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presence {
     Online,
@@ -19,7 +11,6 @@ pub enum Presence {
 }
 
 impl Presence {
-    /// A member with no presence is offline.
     pub fn of(member: &GuildMember) -> Self {
         let status = member
             .presence
@@ -47,13 +38,11 @@ impl Presence {
     }
 }
 
-/// What a friend request, accept or removal did, as the server answered.
 pub enum Outcome {
     Changed(Relationship),
     Removed(UserId),
 }
 
-/// One person on the list.
 pub struct Person<'a> {
     pub user: &'a User,
     pub name: &'a str,
@@ -65,27 +54,21 @@ pub struct Person<'a> {
 pub struct Friends {
     relationships: HashMap<UserId, Relationship>,
     presences: HashMap<UserId, Presence>,
-    /// While the list is being fetched, who an event changed meanwhile.
     loading: Option<HashSet<UserId>>,
-    /// While a request is out, who an event changed meanwhile.
     acting: Option<HashSet<UserId>>,
 }
 
 impl Friends {
-    /// Takes the whole list from the gateway's ready payload, which supplies
-    /// the users separately. Ends any fetch, whose answer would be older.
     pub fn replace(&mut self, relationships: Vec<Relationship>, users: Vec<User>) {
         self.loading = None;
         let users = users.into_iter().map(|user| (user.id, user)).collect();
         self.reset(relationships, users, &HashSet::new());
     }
 
-    /// The list is being fetched.
     pub fn start_load(&mut self) {
         self.loading = Some(HashSet::new());
     }
 
-    /// The fetch answered, `None` when it failed.
     pub fn finish_load(&mut self, relationships: Option<Vec<Relationship>>) {
         let changed = self.loading.take().unwrap_or_default();
         if let Some(relationships) = relationships {
@@ -107,12 +90,10 @@ impl Friends {
         self.relationships.remove(&user);
     }
 
-    /// A request is out. Only one is at a time.
     pub fn start_action(&mut self) {
         self.acting = Some(HashSet::new());
     }
 
-    /// The request answered, `None` when it failed.
     pub fn finish_action(&mut self, outcome: Option<Outcome>) {
         let changed = self.acting.take().unwrap_or_default();
         match outcome {
@@ -128,13 +109,11 @@ impl Friends {
         self.acting.is_some()
     }
 
-    /// Takes everyone's presence from the gateway's ready payload.
     pub fn replace_presences<'a>(&mut self, statuses: impl IntoIterator<Item = (UserId, &'a str)>) {
         self.presences.clear();
         self.update_presences(statuses);
     }
 
-    /// Whether any presence changed.
     pub fn update_presences<'a>(
         &mut self,
         statuses: impl IntoIterator<Item = (UserId, &'a str)>,
@@ -151,8 +130,6 @@ impl Friends {
         changed
     }
 
-    /// The presence Fluxer has made visible to this session. Friends it has
-    /// said nothing about are offline.
     pub fn presence(&self, user: &UserId) -> Option<Presence> {
         self.presences.get(user).copied().or_else(|| {
             self.relationships
@@ -167,7 +144,6 @@ impl Friends {
             .map(|relationship| relationship.kind)
     }
 
-    /// Everyone on the list whose user is known.
     pub fn people(&self) -> impl Iterator<Item = Person<'_>> {
         self.relationships.values().filter_map(|relationship| {
             let user = relationship.user.as_ref()?;
@@ -195,9 +171,6 @@ impl Friends {
         }
     }
 
-    /// Makes `relationships` the list, except for the people in `keep`. An
-    /// entry without its user takes it from `users`, else from the entry it
-    /// replaces.
     fn reset(
         &mut self,
         relationships: Vec<Relationship>,
@@ -224,7 +197,6 @@ impl Friends {
         }
     }
 
-    /// Keeps the user a newer entry lacks from the one it replaces.
     fn upsert(&mut self, mut relationship: Relationship) {
         if relationship.user.is_none() {
             relationship.user = self

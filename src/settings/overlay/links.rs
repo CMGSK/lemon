@@ -1,5 +1,3 @@
-//! Which host each site's links are sent through, so they embed.
-
 use gpui_kit::component::{
     Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
@@ -11,7 +9,6 @@ use super::layout::{dropdown, field, field_slot, matches_query, reset_button, ro
 use crate::chat::link_rewrite::{Replacement, Site};
 use crate::settings::AppSettings;
 
-/// Dropdown keys besides the preset hosts, which always hold a dot.
 const OFF: &str = "off";
 const RANDOM: &str = "random";
 const CUSTOM: &str = "custom";
@@ -101,7 +98,6 @@ fn choice_control(site: Site, current: &Replacement, cx: &App) -> impl IntoEleme
                         let chosen = match key.as_ref() {
                             OFF => Replacement::Off,
                             RANDOM => Replacement::Random,
-                            // Picking it again keeps what was typed.
                             CUSTOM => match replacement(site, cx) {
                                 custom @ Replacement::Custom(_) => custom.clone(),
                                 _ => Replacement::Custom(String::new()),

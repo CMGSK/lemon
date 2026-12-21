@@ -1,5 +1,3 @@
-//! What the open chat does when its server renames or deletes the channel.
-
 use fluxer_client::GatewayEvent;
 use fluxer_model::{Channel, ChannelChange, GuildId};
 use gpui_kit::{AsyncApp, Entity};

@@ -27,40 +27,28 @@ use pill::{Pill, PillColors};
 use selectable::Selectable;
 pub use selectable::copy_when_unfocused;
 
-/// Cap on cached `(Font, font_size)` metrics entries; apps use ~4–8 distinct styles.
 const MAX_FONT_METRICS: usize = 64;
 
-/// Entries per generation in the two-generation prepared layout cache (max 1024).
 const PREPARED_GENERATION_LIMIT: usize = 512;
 
-/// Text with unicode emoji drawn as Fluxer draws them. Each emoji becomes
-/// fixed-width spaces the text wraps and truncates around, with the emoji
-/// painted over them.
 #[derive(IntoElement)]
 pub struct EmojiText {
     id: Option<ElementId>,
     rich: Rich,
     emoji_url: Option<EmojiUrl>,
     kind: Kind,
-    /// Where the text sits among the window's selectable text, if it can be selected.
     order: Option<u64>,
     on_reveal: Option<RevealHandler>,
 }
 
-/// Shows the spoiler of the given index when its hidden text is clicked.
 pub type RevealHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// The address of a custom emoji image: its id, whether it plays, and how many
-/// pixels across.
 pub type EmojiUrl = Rc<dyn Fn(u64, bool, u32) -> SharedString>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
-    /// Emoji from the color emoji font at the text size.
     Name,
-    /// Larger emoji images, jumbo when the text is only emoji.
     Message,
-    /// Larger emoji images, never jumbo.
     Prose,
 }
 
@@ -94,8 +82,6 @@ struct PreparedKey {
     font_size_bits: u32,
     line_height_bits: u32,
     rem_bits: u32,
-    /// Non-zero only for `Kind::Name`, so system-glyph loads invalidate name
-    /// layouts without invalidating message/prose SVG layouts.
     glyph_epoch: u64,
 }
 
@@ -103,9 +89,7 @@ struct SpanMetadata {
     pills: Arc<[Pill]>,
     links: Arc<[Range<usize>]>,
     urls: Arc<[SharedString]>,
-    /// Inline code, in the mono face.
     mono: Arc<[(Range<usize>, SharedString)]>,
-    /// Hidden spoilers and their indices.
     spoilers: Arc<[(Range<usize>, usize)]>,
     highlights_dark: bool,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
@@ -121,8 +105,6 @@ struct Prepared {
     meta: SpanMetadata,
 }
 
-/// Cache for span-only (no-emoji) `Rich` messages keyed by `Arc<[Span]>`
-/// pointer identity (keeping a strong `Arc` ref to prevent ABA reuse).
 #[derive(Default)]
 struct SpanOnlyCache {
     current: HashMap<usize, (Arc<[Span]>, Arc<SpanMetadata>)>,
@@ -160,8 +142,6 @@ impl SpanOnlyCache {
     }
 }
 
-/// Two-generation bounded cache for expanded emoji layouts: O(1) lookup and
-/// insert while keeping the active viewport warm.
 #[derive(Default)]
 struct PreparedCache {
     current: HashMap<PreparedKey, Arc<Prepared>>,
@@ -207,7 +187,6 @@ fn spans_match(a: &Arc<[Span]>, b: &Arc<[Span]>) -> bool {
 }
 
 impl EmojiText {
-    /// Plain text such as channel and user names.
     pub fn new(text: impl Into<SharedString>) -> Self {
         Self {
             id: None,
@@ -219,7 +198,6 @@ impl EmojiText {
         }
     }
 
-    /// Message content, with its mentions as pills and links to click.
     pub fn message(id: impl Into<ElementId>, rich: Rich) -> Self {
         Self {
             id: Some(id.into()),
@@ -231,7 +209,6 @@ impl EmojiText {
         }
     }
 
-    /// Formatted text such as an embed's, where emoji stay text-sized.
     pub fn rich(id: impl Into<ElementId>, rich: Rich) -> Self {
         Self {
             id: Some(id.into()),
@@ -243,20 +220,16 @@ impl EmojiText {
         }
     }
 
-    /// Draws custom emoji from the images `url` names. Without it they stay text.
     pub fn custom_emoji(mut self, url: Option<EmojiUrl>) -> Self {
         self.emoji_url = url;
         self
     }
 
-    /// Lets a drag select the text, with the window's other selectable text
-    /// whose `order` falls between where it starts and ends.
     pub fn selectable(mut self, order: u64) -> Self {
         self.order = Some(order);
         self
     }
 
-    /// Lets a click on a hidden spoiler show it.
     pub fn on_reveal(mut self, handler: RevealHandler) -> Self {
         self.on_reveal = Some(handler);
         self
@@ -271,8 +244,6 @@ impl RenderOnce for EmojiText {
         } = self.rich;
         let selection = self.id.clone().zip(self.order);
 
-        // Zero-allocation fast path for ASCII, mention padding, Latin, Cyrillic,
-        // Arabic, and CJK text without emoji trigger characters.
         let custom = self.emoji_url.is_some()
             && spans
                 .iter()
@@ -461,8 +432,6 @@ fn prepare(
         let custom = custom_spans.next_if(|(start, _, _)| *start == index);
 
         if !spans.is_empty() {
-            // Where the segment starts in the source and in the text, and
-            // whether spaces stand in for it.
             starts.push((index, text.len(), false));
         }
         index += match segment {
@@ -524,11 +493,8 @@ fn prepare(
     let remapped_spans: Arc<[Span]> = if spans.is_empty() {
         Arc::default()
     } else {
-        // So a span that ends with the text's last emoji ends after it.
         starts.push((index, text.len(), false));
 
-        // An offset inside an emoji the spaces stand in for, as where a
-        // skin tone follows a bold base, moves past the spaces.
         let moved = |index: usize| {
             let segment = starts.partition_point(|&(source, _, _)| source <= index);
             let (source, start, replaced) = starts[segment.saturating_sub(1)];
@@ -683,9 +649,6 @@ fn render_prepared(
     let link_hover = id_arc.as_ref().map(|id_arc| {
         let key = ElementId::NamedChild(id_arc.clone(), "hovered-link".into());
         let color = link_color(cx);
-        // Retain the leaf view in element state without subscribing the
-        // enclosing view (e.g. `ChannelView`), so hovering a URL never
-        // re-renders the message list or re-shapes the paragraph.
         let entity = window.with_global_id(key, |global_id, window| {
             window.with_element_state(global_id, |state: Option<Entity<LinkHover>>, _| {
                 let entity = state.unwrap_or_else(|| {
@@ -710,7 +673,6 @@ fn render_prepared(
         entity
     });
 
-    // Hidden spoilers come first, so a click on a link inside one shows it.
     let text = match clickable {
         None => text.into_any_element(),
         Some(id) => {
@@ -732,8 +694,6 @@ fn render_prepared(
                 }
             });
             match id_arc.zip(link_hover.clone()) {
-                // InteractiveText reports hovers only while the pointer is over
-                // it, never the exit, so the wrapper tracks the link instead.
                 Some((id_arc, hovered)) => {
                     let (ranges, layout, left) =
                         (meta.links.clone(), text_layout.clone(), hovered.clone());
@@ -767,7 +727,6 @@ fn render_prepared(
         None => text,
     };
 
-    // Emoji in a hidden spoiler stay unpainted, as its text does.
     let placed: Arc<[Placed]> = match meta.spoilers.is_empty() {
         true => placed,
         false => placed
@@ -851,8 +810,6 @@ fn render_prepared(
         .into_any_element()
 }
 
-/// Cached `(Font, font_size)` ascent, descent, and space widths; avoids calling
-/// `resolve_font` and `6 × shape_line` on every emoji-containing element.
 fn font_metrics(
     style: &TextStyle,
     font_size: Pixels,
@@ -889,8 +846,6 @@ fn font_metrics(
     entry
 }
 
-/// Isolated leaf view that paints the hovered link's underline and pointer
-/// cursor without re-rendering the enclosing view or re-shaping text.
 struct LinkHover {
     hovered: Option<usize>,
     layout: TextLayout,
@@ -965,8 +920,6 @@ fn paint_link_underline(
     draw_line(bounds.left(), end.x, end.y);
 }
 
-/// Underlines `link`, or none, re-rendering only the leaf `LinkHover` view.
-/// The link under `position`, by its index in `ranges`.
 fn link_at(ranges: &[Range<usize>], layout: &TextLayout, position: Point<Pixels>) -> Option<usize> {
     let index = layout.index_for_position(position).ok()?;
     let i = ranges.partition_point(|range| range.end <= index);
@@ -1049,12 +1002,10 @@ mod tests {
         assert!(cache.get(&k0, &spans_b, true).is_none());
         assert!(cache.get(&key("😳general", 2), &spans_a, true).is_none());
 
-        // Fill the current generation to rotate `k0` into `previous`.
         for i in 0..PREPARED_GENERATION_LIMIT {
             cache.insert(key(&format!("chan-{i}"), 1), prepared("x", Arc::default()));
         }
         assert!(cache.previous.contains_key(&k0));
-        // Accessing `k0` promotes it back into `current`.
         assert!(cache.get(&k0, &spans_a, true).is_some());
         assert!(cache.current.contains_key(&k0));
     }

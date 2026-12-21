@@ -1,9 +1,3 @@
-//! Direct `libopus` encoder & decoder operating on 48 kHz PCM.
-//!
-//! Loads `libopus.so.0` dynamically via `dlopen` (shipped alongside GStreamer's
-//! base plugins and FFmpeg on Linux) to avoid spawning a full GStreamer
-//! pipeline and OS streaming thread per encoder and per remote call participant.
-
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,21 +6,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::{Result, anyhow};
 
 pub const SAMPLE_RATE: u32 = 48_000;
-/// 20 ms Opus frame = 960 samples per channel at 48 kHz.
 pub const FRAME_SAMPLES: usize = 960;
-/// Maximum Opus frame duration is 120 ms (5760 samples/ch at 48 kHz).
 const MAX_DECODE_SAMPLES_PER_CH: usize = 5_760;
-/// RFC 6716 recommended max packet buffer for 20 ms stereo.
 const MAX_PACKET_BYTES: usize = 4_000;
 
 const OPUS_OK: c_int = 0;
 const OPUS_INVALID_PACKET: c_int = -4;
 const OPUS_APPLICATION_VOIP: c_int = 2048;
-/// Drop duplicate or slightly out-of-order packets within 2 s while still
-/// accepting full RTP clock resets or wraparounds.
 const ROLLBACK_WINDOW_NS: u64 = 2_000_000_000;
-/// Cap consecutive PLC/FEC recovery frames so a silence/DTX pause never
-/// synthesizes artificial audio when the speaker resumes.
 const MAX_PLC_FRAMES: usize = 3;
 const OPUS_APPLICATION_AUDIO: c_int = 2049;
 const OPUS_SET_BITRATE_REQUEST: c_int = 4002;
@@ -59,8 +46,7 @@ struct LibOpus {
     strerror: OpusStrerrorFn,
 }
 
-// Function pointers loaded from a process-lifetime `dlopen` handle are safe to
-// share across threads.
+// SAFETY: the function pointers stay valid for the whole process.
 unsafe impl Send for LibOpus {}
 unsafe impl Sync for LibOpus {}
 
@@ -75,7 +61,7 @@ impl LibOpus {
     fn load() -> std::result::Result<Self, String> {
         let mut handle = ptr::null_mut();
         for name in [c"libopus.so.0", c"libopus.so"] {
-            // SAFETY: null-terminated static C string; handle kept open for process lifetime.
+            // SAFETY: `name` is a C string; the handle is never closed.
             let h = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
             if !h.is_null() {
                 handle = h;
@@ -87,16 +73,16 @@ impl LibOpus {
         }
 
         unsafe fn sym<T>(handle: *mut c_void, name: &CStr) -> std::result::Result<T, String> {
-            // SAFETY: valid dlopen handle and null-terminated symbol name.
+            // SAFETY: `handle` is open and `name` is a C string.
             let ptr = unsafe { libc::dlsym(handle, name.as_ptr()) };
             if ptr.is_null() {
                 return Err(format!("missing libopus symbol {}", name.to_string_lossy()));
             }
-            // SAFETY: caller ensures `T` matches the C ABI signature in `opus.h`.
+            // SAFETY: the caller picks `T` to match `opus.h`.
             Ok(unsafe { std::mem::transmute_copy(&ptr) })
         }
 
-        // SAFETY: symbol signatures match `opus.h` (stable since libopus 1.0).
+        // SAFETY: the types match `opus.h`.
         unsafe {
             Ok(Self {
                 encoder_create: sym(handle, c"opus_encoder_create")?,
@@ -114,12 +100,12 @@ impl LibOpus {
     }
 
     fn error_string(&self, code: c_int) -> String {
-        // SAFETY: `opus_strerror` always returns a static null-terminated string.
+        // SAFETY: `opus_strerror` accepts any code.
         let ptr = unsafe { (self.strerror)(code) };
         if ptr.is_null() {
             format!("opus error {code}")
         } else {
-            // SAFETY: `ptr` is non-null static C string from libopus.
+            // SAFETY: `ptr` is a non-null static C string.
             unsafe { CStr::from_ptr(ptr) }
                 .to_string_lossy()
                 .into_owned()
@@ -133,13 +119,13 @@ struct RawEncoder {
     out: [u8; MAX_PACKET_BYTES],
 }
 
-// SAFETY: `OpusEncoder` state is owned exclusively behind `Mutex<RawEncoder>`.
+// SAFETY: the encoder is only reached through its mutex.
 unsafe impl Send for RawEncoder {}
 
 impl Drop for RawEncoder {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
-            // SAFETY: `self.ptr` was created by `opus_encoder_create` and is destroyed once.
+            // SAFETY: `self.ptr` came from `opus_encoder_create` and is destroyed once.
             unsafe { (self.lib.encoder_destroy)(self.ptr) };
         }
     }
@@ -160,7 +146,7 @@ impl OpusEncoder {
             OPUS_APPLICATION_AUDIO
         };
         let mut err: c_int = 0;
-        // SAFETY: valid sample rate (48000), channels (1 or 2), and application constant.
+        // SAFETY: the sample rate, channels and application are valid.
         let ptr = unsafe {
             (lib.encoder_create)(
                 SAMPLE_RATE as c_int,
@@ -182,7 +168,7 @@ impl OpusEncoder {
             out: [0u8; MAX_PACKET_BYTES],
         };
         let bitrate = bitrate_bps.clamp(6_000, 510_000) as c_int;
-        // SAFETY: `raw.ptr` is a valid encoder; ctl requests take a single `c_int` argument.
+        // SAFETY: `raw.ptr` is a live encoder, and each request takes one `c_int`.
         unsafe {
             let _ = (lib.encoder_ctl)(raw.ptr, OPUS_SET_BITRATE_REQUEST, bitrate);
             let _ = (lib.encoder_ctl)(raw.ptr, OPUS_SET_INBAND_FEC_REQUEST, 1 as c_int);
@@ -199,14 +185,12 @@ impl OpusEncoder {
     pub fn set_bitrate(&self, bitrate_bps: u64) {
         let bitrate = bitrate_bps.clamp(6_000, 510_000) as c_int;
         let raw = self.raw.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: `raw.ptr` is a valid encoder; `OPUS_SET_BITRATE_REQUEST` takes `c_int`.
+        // SAFETY: `raw.ptr` is a live encoder, and the request takes one `c_int`.
         unsafe {
             let _ = (raw.lib.encoder_ctl)(raw.ptr, OPUS_SET_BITRATE_REQUEST, bitrate);
         }
     }
 
-    /// Encodes one 20 ms frame (`FRAME_SAMPLES * channels` i16 samples) into an Opus packet.
-    /// Returns `(opus_packet, rtp_timestamp_samples)`.
     #[cfg(test)]
     pub fn encode_20ms(&self, pcm: &[i16]) -> Result<(Arc<[u8]>, u64)> {
         let samples_per_ch = pcm.len() / self.channels as usize;
@@ -214,7 +198,7 @@ impl OpusEncoder {
             .sample_cursor
             .fetch_add(samples_per_ch as u64, Ordering::Relaxed);
         let mut raw = self.raw.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: `pcm` holds `samples_per_ch * channels` i16 samples; `out` is `MAX_PACKET_BYTES`.
+        // SAFETY: `pcm` holds `samples_per_ch * channels` samples, `out` `MAX_PACKET_BYTES`.
         let n = unsafe {
             (raw.lib.encode)(
                 raw.ptr,
@@ -230,14 +214,13 @@ impl OpusEncoder {
         Ok((Arc::from(&raw.out[..n as usize]), ts_samples))
     }
 
-    /// Encodes one 20 ms frame (`FRAME_SAMPLES * channels` normalized `f32` samples).
     pub fn encode_20ms_float(&self, pcm: &[f32]) -> Result<(Arc<[u8]>, u64)> {
         let samples_per_ch = pcm.len() / self.channels as usize;
         let ts_samples = self
             .sample_cursor
             .fetch_add(samples_per_ch as u64, Ordering::Relaxed);
         let mut raw = self.raw.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: `pcm` holds `samples_per_ch * channels` f32 samples; `out` is `MAX_PACKET_BYTES`.
+        // SAFETY: `pcm` holds `samples_per_ch * channels` samples, `out` `MAX_PACKET_BYTES`.
         let n = unsafe {
             (raw.lib.encode_float)(
                 raw.ptr,
@@ -268,19 +251,18 @@ struct RawDecoder {
     output: PcmCallback,
 }
 
-// SAFETY: `OpusDecoder` state is owned exclusively behind `Mutex<RawDecoder>`.
+// SAFETY: the decoder is only reached through its mutex.
 unsafe impl Send for RawDecoder {}
 
 impl Drop for RawDecoder {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
-            // SAFETY: `self.ptr` was created by `opus_decoder_create` and is destroyed once.
+            // SAFETY: `self.ptr` came from `opus_decoder_create` and is destroyed once.
             unsafe { (self.lib.decoder_destroy)(self.ptr) };
         }
     }
 }
 
-/// Decodes arbitrary Opus packets (mono or stereo) into 48 kHz interleaved stereo S16LE PCM.
 pub struct OpusDecoder {
     raw: Mutex<RawDecoder>,
 }
@@ -289,7 +271,7 @@ impl OpusDecoder {
     pub fn new(output: impl FnMut(&[i16]) + Send + 'static) -> Result<Self> {
         let lib = LibOpus::get()?;
         let mut err: c_int = 0;
-        // SAFETY: valid sample rate (48000) and channel count (2).
+        // SAFETY: the sample rate and channels are valid.
         let ptr = unsafe { (lib.decoder_create)(SAMPLE_RATE as c_int, 2, &mut err) };
         if ptr.is_null() || err != OPUS_OK {
             return Err(anyhow!(
@@ -316,8 +298,6 @@ impl OpusDecoder {
 
         if let Some(prev_pts) = raw.last_pts_ns {
             if pts_ns <= prev_pts && prev_pts - pts_ns < ROLLBACK_WINDOW_NS {
-                // Ignore duplicate or out-of-order late packets instead of
-                // splicing repeated audio into the playback buffer.
                 return Ok(());
             }
             if pts_ns > prev_pts {
@@ -328,11 +308,8 @@ impl OpusDecoder {
                     && (2..=(MAX_PLC_FRAMES as u64 + 1)).contains(&step)
                 {
                     let missing = (step - 1) as usize;
-                    // Conceal earlier lost packets with PLC before recovering
-                    // the immediately preceding packet via in-band FEC.
                     for _ in 0..missing.saturating_sub(1) {
-                        // SAFETY: `raw.pcm` holds at least `frame_samples * 2` i16s;
-                        // `NULL`/0 asks libopus to run packet-loss concealment.
+                        // SAFETY: `raw.pcm` holds `frame_samples * 2` samples.
                         let plc_samples = unsafe {
                             (lib.decode)(
                                 ptr,
@@ -349,8 +326,7 @@ impl OpusDecoder {
                             output(&pcm[..count]);
                         }
                     }
-                    // SAFETY: `raw.pcm` holds at least `frame_samples * 2` i16s.
-                    // `decode_fec = 1` recovers LBRR if present, else runs PLC.
+                    // SAFETY: `raw.pcm` holds `frame_samples * 2` samples.
                     let fec_samples = unsafe {
                         (lib.decode)(
                             ptr,
@@ -371,7 +347,7 @@ impl OpusDecoder {
         }
         raw.last_pts_ns = Some(pts_ns);
 
-        // SAFETY: `raw.pcm` holds `MAX_DECODE_SAMPLES_PER_CH * 2` stereo samples.
+        // SAFETY: `raw.pcm` holds `MAX_DECODE_SAMPLES_PER_CH * 2` samples.
         let decoded = unsafe {
             (lib.decode)(
                 ptr,
@@ -383,10 +359,8 @@ impl OpusDecoder {
             )
         };
         if decoded == OPUS_INVALID_PACKET {
-            // Conceal one corrupt packet with PLC instead of tearing down the
-            // remote audio decoder for a full retry interval.
             let frame_samples = raw.last_frame_samples;
-            // SAFETY: `raw.pcm` holds at least `frame_samples * 2` i16s.
+            // SAFETY: `raw.pcm` holds `frame_samples * 2` samples.
             let plc_samples = unsafe {
                 (lib.decode)(
                     ptr,
@@ -479,23 +453,18 @@ mod tests {
         })
         .unwrap();
 
-        // Normal packet at t=0.
         decoder.push(pkt.clone(), 0).unwrap();
         assert_eq!(emitted.lock().unwrap().len(), 1);
 
-        // Duplicate PTS at t=0 is ignored.
         decoder.push(pkt.clone(), 0).unwrap();
         assert_eq!(emitted.lock().unwrap().len(), 1);
 
-        // 60 ms jump (2 lost packets) -> 1 PLC + 1 FEC + 1 current = +3 frames.
         decoder.push(pkt.clone(), 60_000_000).unwrap();
         assert_eq!(emitted.lock().unwrap().len(), 4);
 
-        // Out-of-order late packet (t=40ms < 60ms) is ignored.
         decoder.push(pkt.clone(), 40_000_000).unwrap();
         assert_eq!(emitted.lock().unwrap().len(), 4);
 
-        // Long pause (500 ms DTX/mute resume) -> no PLC, just +1 frame.
         decoder.push(pkt, 560_000_000).unwrap();
         assert_eq!(emitted.lock().unwrap().len(), 5);
     }
@@ -531,9 +500,8 @@ mod bench {
     #[ignore = "benchmark: measures 15-speaker Opus decode + mic/desktop encode throughput and thread count"]
     fn opus_codec_benchmark() {
         let speakers = 15usize;
-        let frames = 250usize; // 5 seconds at 50 fps
+        let frames = 250usize;
 
-        // Prepare realistic encoded packets first.
         let mic_pcm: Vec<i16> = (0..FRAME_SAMPLES)
             .map(|i| ((i as f32 * 0.07).sin() * 10_000.0) as i16)
             .collect();
@@ -541,7 +509,6 @@ mod bench {
             .map(|i| ((i as f32 * 0.04).sin() * 10_000.0) as i16)
             .collect();
 
-        // 1. Setup + encode 500 frames (mic mono + desktop stereo)
         let threads_before = thread_count();
         let cpu0 = process_cpu_ms();
         let t_enc_setup = Instant::now();
@@ -559,7 +526,6 @@ mod bench {
         let enc_wall_ms = t_enc.elapsed().as_secs_f64() * 1e3;
         let enc_cpu_ms = process_cpu_ms() - cpu0;
 
-        // 2. Setup 15 remote decoders + decode 250 packets per speaker (3,750 packets)
         let decoded_total = Arc::new(AtomicU64::new(0));
         let cpu1 = process_cpu_ms();
         let t_dec_setup = Instant::now();
@@ -582,8 +548,6 @@ mod bench {
             for dec in &decoders {
                 dec.push(pkt.clone(), pts_ns).unwrap();
             }
-            // Allow 2 packets of FEC lookahead so GStreamer's `use-inband-fec`
-            // never overflows its `max_buffers(5)` leaky queue.
             if i >= 2 {
                 let target = ((i - 1) * speakers) as u64;
                 let round_deadline = Instant::now() + std::time::Duration::from_secs(2);

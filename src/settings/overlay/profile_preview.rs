@@ -1,6 +1,3 @@
-//! How your profile card looks to others: your profile as the open server
-//! sees it, drawn the way everyone else's card draws it.
-
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
@@ -31,18 +28,14 @@ const AVATAR_TOP: f32 = BANNER_HEIGHT - AVATAR / 2. - AVATAR_RING;
 const HEADER_HEIGHT: f32 = AVATAR_TOP + AVATAR + AVATAR_RING * 2.;
 const PRESENCE_DOT: f32 = 22.;
 
-/// Where your profile comes from: the server open behind settings.
 pub(crate) struct ProfileSource {
     pub(crate) pending: prefetch::Pending<Arc<Profile>>,
     pub(crate) media: Media,
     pub(crate) guild: GuildId,
-    /// `None` when the member list hasn't shown you yet.
     pub(crate) presence: Option<Presence>,
 }
 
-/// What the preview knows about you.
 pub(super) struct OwnProfile {
-    /// `None` with no server open, when only your name and avatar are known.
     profile: Option<Loadable<Arc<Profile>>>,
     banner: Option<AvatarSource>,
     presence: Presence,
@@ -59,7 +52,6 @@ impl OwnProfile {
         }
     }
 
-    /// Takes in the profile `pending` delivered.
     pub(super) fn land(
         &mut self,
         result: Result<Arc<Profile>, SharedString>,
@@ -96,7 +88,6 @@ pub(super) fn preview(user: &Author, own: &OwnProfile, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Your banner, or your color, with the avatar cut out of its lower edge.
 fn header(user: &Author, own: &OwnProfile, cx: &App) -> impl IntoElement {
     let t = Tokens::get(cx);
     let card_r = t.radius(Radius::Card);
@@ -129,16 +120,12 @@ fn header(user: &Author, own: &OwnProfile, cx: &App) -> impl IntoElement {
                         .size_full()
                         .object_fit(ObjectFit::Cover)
                 };
-                // The animation plays over the still, which shows through
-                // while it loads.
                 banner.child(picture(source.still)).children(
                     source
                         .animated
                         .map(|animated| picture(animated).id("own-banner")),
                 )
             }
-            // Soft light pooling in a corner, so a plain color reads as a
-            // surface rather than a flat swatch.
             None => banner
                 .child(
                     div()
@@ -315,7 +302,6 @@ fn dates(joined: Option<Timestamp>, created: Option<Timestamp>, cx: &App) -> imp
         }))
 }
 
-/// What others press to write to you. Drawn, not wired: this is a preview.
 fn message_button(cx: &App) -> impl IntoElement {
     let t = Tokens::get(cx);
     h_flex()

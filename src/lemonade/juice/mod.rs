@@ -1,8 +1,3 @@
-//! Lemon mode's pile: a lemon drops for each bit of typing, tumbling down
-//! behind the rail and channels and piling up above the dock. It is there
-//! only while Lemon mode is on, redraws only while a lemon moves, and stands
-//! still while the window isn't focused.
-
 mod pile;
 mod sprite;
 
@@ -20,17 +15,13 @@ const FRAME: Duration = Duration::from_millis(33);
 
 pub(crate) struct LemonJuice {
     pile: Pile,
-    /// The area's size, measured as the pile paints.
     area: Rc<Cell<Option<Size<Pixels>>>>,
     last_tick: Option<Instant>,
     window: AnyWindowHandle,
-    /// Runs only while lemons are awake or squeezing; stopped while at rest so
-    /// an idle Lemon mode pile causes zero timer wakeups.
     ticker: Option<Task<()>>,
 }
 
 impl LemonJuice {
-    /// Whether the look calls for a pile: only in Lemon mode.
     pub(crate) fn wanted(cx: &App) -> bool {
         Tokens::get(cx).look.palette == Palette::Lemon
     }

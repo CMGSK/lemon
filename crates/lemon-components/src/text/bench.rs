@@ -1,14 +1,3 @@
-//! Headless GPUI + micro-benchmark for `EmojiText` full-frame rendering,
-//! layout, paint, and emoji rasterization.
-//!
-//! Uses `gpui-kit`'s `HeadlessAppContext` with the real platform text system
-//! and offscreen WGPU renderer so `window.render_frame(cx)` exercises the full
-//! `Render -> prepaint -> layout -> paint` pipeline synchronously.
-//!
-//! ```sh
-//! nix develop -c bench/emoji.sh
-//! ```
-
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,9 +17,6 @@ use crate::markup::{Rich, Span, SpanKind};
 use lemon_theme::fonts;
 use lemon_theme::tokens::{AvatarShape, DarkTheme, Look, Palette, Radius};
 
-/// Realistic multi-path emoji SVG (comparable to Twemoji CDN SVGs) served from
-/// an in-memory `HttpClient` so CDN `resvg::render` is benchmarked deterministically
-/// without network latency.
 const SAMPLE_EMOJI_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
   <circle fill="#FFCC4D" cx="18" cy="18" r="18"/>
   <circle fill="#FF7892" cx="29" cy="22" r="5"/>
@@ -67,12 +53,6 @@ impl HttpClient for MemoryEmojiCdn {
     }
 }
 
-/// Realistic single-frame UI workload:
-/// - 80 emoji channel/user names (`Kind::Name`, 48 distinct system color emoji)
-/// - 40 plain / CJK / Cyrillic / accented names (`Kind::Name`, non-emoji)
-/// - 20 mention + link messages (`Kind::Message`, mention padding `\u{2005}\u{2060}\u{00A0}`)
-/// - 15 emoji & jumbo messages (`Kind::Message`, CDN SVG emoji)
-/// - 10 overlapping bold + italic + link embeds (`Kind::Prose`)
 struct Workload {
     emoji_names: Vec<SharedString>,
     plain_names: Vec<SharedString>,
@@ -253,7 +233,6 @@ impl Workload {
 
 struct BenchView {
     workload: Workload,
-    /// Forces dirtying when incremented so GPUI re-renders the full view every frame.
     tick: usize,
     measure_render_only: bool,
     last_render_only_us: f64,
@@ -427,9 +406,6 @@ fn emoji_text_render_benchmark() {
         fonts::init(cx);
     });
 
-    // Wait until `emoji::init` has finished locating the system emoji font
-    // using a probe emoji ("🍋") that is NOT part of `Workload`, so all 16
-    // workload emoji remain completely cold for frame #1 on both branches.
     let probe_deadline = Instant::now() + Duration::from_secs(5);
     let mut emoji_font_ready = false;
     while Instant::now() < probe_deadline {
@@ -459,10 +435,6 @@ fn emoji_text_render_benchmark() {
         .into();
     let view = view_slot.expect("bench view created");
 
-    // Cold frame #1: full Render -> prepaint -> layout -> paint -> GPU upload.
-    // On master, this synchronously runs Swash shaping, PNG strike decode,
-    // 278 KB CatmullRom float resize for all 48 distinct system emoji, plus
-    // 6x shape_line per emoji element on the main UI thread.
     let cold_frame_ms = cx
         .update_window(handle, |_, window, cx| {
             let t0 = Instant::now();
@@ -471,9 +443,6 @@ fn emoji_text_render_benchmark() {
         })
         .expect("cold frame");
 
-    // Let in-memory CDN SVG fetches arrive, then measure frame #2 (where on
-    // master `resvg::render` runs synchronously on the UI thread for every
-    // newly arrived SVG!).
     cx.run_until_parked();
     std::thread::sleep(Duration::from_millis(50));
     cx.run_until_parked();
@@ -489,7 +458,6 @@ fn emoji_text_render_benchmark() {
         })
         .expect("svg arrival frame");
 
-    // Let any remaining async emoji raster jobs settle, then warm up 5 frames.
     for _ in 0..5 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(30));
@@ -504,8 +472,6 @@ fn emoji_text_render_benchmark() {
         .expect("warmup frame");
     }
 
-    // Measure isolated `EmojiText::render` cost across 165 elements (excluding
-    // Taffy flexbox layout and WGPU draw) over `frames` iterations.
     let mut render_only_samples = Vec::with_capacity(frames);
     for _ in 0..frames {
         let us = cx
@@ -524,7 +490,6 @@ fn emoji_text_render_benchmark() {
     render_only_samples.sort_by(f64::total_cmp);
     let render_only_median_us = render_only_samples[render_only_samples.len() / 2];
 
-    // Switch back to full-frame layout + paint measurement across `frames` frames.
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.measure_render_only = false;

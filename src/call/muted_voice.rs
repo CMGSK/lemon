@@ -1,15 +1,10 @@
-//! The muted-voice level as UI state, so the mute buttons can show it.
-
 use std::time::Duration;
 
 use gpui_kit::*;
 use lemon_voice::MutedVoice;
 
-/// About a display frame, so the cue moves smoothly while it shows.
 const SAMPLE_EVERY: Duration = Duration::from_millis(16);
 
-/// Copies the level into `into` at display rate while it is above zero,
-/// and parks while it is zero.
 pub(super) fn follow(signal: MutedVoice, into: WeakEntity<MutedVoiceLevel>, cx: &App) -> Task<()> {
     cx.spawn(async move |cx| {
         loop {
@@ -28,7 +23,6 @@ pub(super) fn follow(signal: MutedVoice, into: WeakEntity<MutedVoiceLevel>, cx: 
     })
 }
 
-/// How loudly you are talking while muted, 0 when you are not.
 #[derive(Default)]
 pub struct MutedVoiceLevel {
     level: f32,

@@ -1,6 +1,3 @@
-//! Hands captured NV12 frames to the share, creating a new latest-frame video
-//! source on the first frame and again whenever the resolution setting changes.
-
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, watch};
@@ -11,7 +8,6 @@ use super::preview_frames::PreviewTap;
 use crate::frame::VideoResolution;
 use crate::settings::{Resolution, ShareSettings};
 
-/// A pure-Rust latest-frame video source.
 #[derive(Clone, Debug)]
 pub struct LocalVideoSource {
     resolution: VideoResolution,
@@ -37,8 +33,6 @@ impl LocalVideoSource {
     }
 }
 
-/// Thread-safe handle for delivering converted frames from either the PipeWire
-/// thread (CPU fallback) or GStreamer's `vapostproc` streaming thread (GPU).
 #[derive(Clone)]
 pub struct FrameSink {
     events: mpsc::UnboundedSender<CaptureEvent>,
@@ -47,7 +41,6 @@ pub struct FrameSink {
 }
 
 impl FrameSink {
-    /// `frame` was scaled for `resolution`.
     pub fn send(&self, resolution: Resolution, frame: CapturedFrame) {
         let size = VideoResolution {
             width: frame.width,
@@ -101,17 +94,14 @@ impl Publisher {
         *self.settings.borrow()
     }
 
-    /// Whether to stop capturing: the share stopped publishing or the capture ended.
     pub fn finished(&self) -> bool {
         self.ended || self.sink.events.is_closed()
     }
 
-    /// `frame` was scaled for `resolution`.
     pub fn send(&self, resolution: Resolution, frame: CapturedFrame) {
         self.sink.send(resolution, frame);
     }
 
-    /// The picker was cancelled or what was shared went away.
     pub fn end(&mut self) {
         if !std::mem::replace(&mut self.ended, true) {
             self.sink.events.send(CaptureEvent::Ended).ok();

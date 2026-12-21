@@ -1,15 +1,10 @@
-//! Counts the open views of the watched stream, so its video only comes in
-//! while someone can see it.
-
 use std::sync::{Arc, Mutex};
 
 pub(crate) struct Viewers {
     count: Mutex<usize>,
-    /// Told `true` when the first view opens and `false` when the last closes.
     show: Box<dyn Fn(bool) + Send + Sync>,
 }
 
-/// Keeps the watched stream's video coming until dropped.
 pub struct StreamViewer(Arc<Viewers>);
 
 impl Viewers {
@@ -57,7 +52,6 @@ mod tests {
     fn the_stream_shows_while_any_view_is_open() {
         let (viewers, shown) = viewers();
         let first = viewers.open();
-        // A view replacing another opens before the old one closes.
         let second = viewers.open();
         drop(first);
         assert_eq!(*shown.lock().unwrap(), [true]);

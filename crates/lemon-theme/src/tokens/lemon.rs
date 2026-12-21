@@ -1,12 +1,7 @@
-//! The joke theme, poured in from the composer (see `chat::lemon_phrase`): acid yellow, a
-//! clashing hot pink, and cartoon outlines with hard drop shadows where the
-//! other themes have soft glass.
-
 use gpui_kit::{BoxShadow, Hsla, hsla, point, px};
 
 use super::{Look, Tokens, hex};
 
-/// The pulp brown every outline, shadow and letter is drawn in.
 const PULP: u32 = 0x3b2a00;
 
 pub(super) fn tokens(look: Look) -> Tokens {
@@ -36,8 +31,6 @@ pub(super) fn tokens(look: Look) -> Tokens {
     }
 }
 
-/// A cut-out sticker: a pulp outline and a hard shadow `depth` pixels down
-/// and to the right, with no blur at all.
 pub(super) fn sticker(depth: f32) -> Vec<BoxShadow> {
     let pulp = hex(PULP, 1.);
     vec![
@@ -58,7 +51,6 @@ pub(super) fn sticker(depth: f32) -> Vec<BoxShadow> {
     ]
 }
 
-/// Identity tints at full blast.
 pub(super) fn tint(hue: f32) -> (Hsla, Hsla) {
     let h = hue / 360.;
     (hsla(h, 1., 0.68, 1.), hsla(h, 1., 0.18, 1.))

@@ -28,7 +28,6 @@ use lemon_state::Presence;
 use lemon_theme::surface::{Tip as _, icon_button, raised};
 use lemon_theme::tokens::{Radius, Tokens};
 
-// Fluxer's `PROFILE_POPOUT_GEOMETRY`.
 const WIDTH: f32 = 300.;
 const MAX_HEIGHT: f32 = 520.;
 const BANNER_HEIGHT: f32 = 105.;
@@ -39,32 +38,23 @@ const AVATAR_TOP: f32 = 55.;
 const HEADER_HEIGHT: f32 = AVATAR_TOP + AVATAR + AVATAR_RING * 2.;
 const PRESENCE_DOT: f32 = 22.;
 
-/// What to keep between the card and the element it opened from, and the
-/// window's edges.
 const GAP: Pixels = px(8.);
 const POP_STIFFNESS: f32 = 560.;
 const POP_DAMPING: f32 = 34.;
 
-/// Someone's profile, beside where they were clicked. Shows who they are at
-/// once, and the rest when it loads.
 pub(crate) struct ProfileCard {
     user: Author,
     beside: Bounds<Pixels>,
     placement: Placement,
-    /// `None` when it isn't known.
     presence: Option<Presence>,
     profile: Loadable<Arc<Profile>>,
     banner: Option<AvatarSource>,
-    /// `None` outside a guild, where no one has roles.
     roles: Option<Entity<GuildRoles>>,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// Spring pop-out progress (`0.0 -> 1.0`), active only until settled.
     progress: f32,
     velocity: f32,
     last_frame: Option<Instant>,
-    /// True when dismissed by pressing down on the trigger that opened this
-    /// card, so the matching mouse-up click doesn't immediately reopen it.
     dismissed_on_trigger: bool,
     _load: Option<Task<()>>,
     _roles_loaded: Option<Subscription>,
@@ -192,8 +182,6 @@ impl ProfileCard {
                                 .rounded_t(card_r)
                                 .object_fit(ObjectFit::Cover)
                         };
-                        // The animation plays over the still, which shows
-                        // through while it loads.
                         header.child(picture(banner.still.into())).children(
                             banner
                                 .animated

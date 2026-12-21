@@ -1,6 +1,3 @@
-//! What the signed-in account may send in each call: the instance's rules
-//! applied to the account's traits and the guild's features, kept current as
-//! the gateway reports changes.
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -37,7 +34,6 @@ impl AccountLimits {
         }
     }
 
-    /// For a voice channel of `guild` whose `bitrate` setting is given.
     pub fn for_call(&self, guild: &GuildId, channel_bitrate: Option<i64>) -> CallLimits {
         let features = self.features(Some(guild));
         CallLimits {
@@ -46,12 +42,10 @@ impl AccountLimits {
         }
     }
 
-    /// For a channel of `guild`, or a direct message without one.
     pub fn attachments(&self, guild: Option<&GuildId>) -> AttachmentLimits {
         AttachmentLimits::from_rules(&self.rules.matching(&self.traits, self.features(guild)))
     }
 
-    /// How large each of `guild`'s emoji may be, and how many it holds.
     pub fn emoji(&self, guild: &GuildId) -> EmojiLimits {
         let rules = self
             .rules
@@ -81,7 +75,6 @@ impl AccountLimits {
         self.guild_features.insert(guild, features);
     }
 
-    /// Features from the guild list, used until the gateway sends fresher ones.
     pub fn know_guild_features(&mut self, guild: &GuildId, features: &[String]) {
         self.guild_features
             .entry(*guild)

@@ -1,5 +1,3 @@
-//! Frames the server sends: the envelope, and the events lemon reads from it.
-
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -10,44 +8,28 @@ use fluxer_model::{
 };
 
 pub enum GatewayEvent {
-    /// A new session began. Whatever happened since the last one ended was
-    /// never sent, unlike after a resume.
     SessionStarted,
     UserTraits(UserTraits),
     GuildFeatures(GuildFeatures),
-    /// The account left a guild, or the guild was deleted.
     GuildRemoved(GuildId),
     GuildEmojis(GuildEmojisUpdate),
     Message(MessageEvent),
     SocialReady(SocialReady),
     PrivateChannelChanged(Channel),
     PrivateChannelRemoved(ChannelId),
-    /// A guild's channels changed.
     GuildChannels(GuildId, ChannelChange),
-    /// A guild's roles changed.
     GuildRoles(GuildId, RoleChange),
-    /// A member got other roles, a new nickname or a new profile.
     GuildMember(GuildId, GuildMember),
     RelationshipChanged(Relationship),
     RelationshipRemoved(UserId),
     PresencesChanged(Vec<UserPresence>),
     MemberList(MemberListUpdate),
-    /// Members found by a [`MemberSearch`].
     MembersChunk(MembersChunk),
-    /// Everyone in a guild's voice channels, replacing what was known.
     GuildVoiceStates(GuildVoiceStates),
-    /// A voice connection joined, changed, moved or left.
     VoiceState(VoiceState),
-    /// A moderator moved our voice connection to this channel, or
-    /// disconnected it when `None`. The server keeps us in the old room, so
-    /// the call must leave it.
     VoiceMoved(Option<ChannelId>),
     VoiceServer(VoiceServer),
-    /// The server turned down a voice join or update (op 12).
-    VoiceRefused {
-        code: String,
-        message: String,
-    },
+    VoiceRefused { code: String, message: String },
 }
 
 pub enum MessageEvent {
@@ -74,7 +56,6 @@ impl MessageEvent {
     }
 }
 
-/// The LiveKit room to join for the voice channel this session asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct VoiceServer {
     pub token: String,
@@ -82,7 +63,6 @@ pub struct VoiceServer {
     pub connection_id: String,
     #[serde(default)]
     pub channel_id: Option<ChannelId>,
-    /// Present when everyone in the channel can do end-to-end encryption.
     #[serde(default)]
     pub e2ee_key: Option<String>,
 }
@@ -108,9 +88,6 @@ pub(super) struct Hello {
     pub(super) heartbeat_interval: u64,
 }
 
-/// Single-pass `READY` payload: reads `user`, `session_id`, and `guilds` in one
-/// streaming pass directly from the WebSocket text frame without allocating a
-/// `serde_json::Value` DOM for the rest of the multi-megabyte `READY` object.
 #[derive(Deserialize)]
 pub(super) struct ReadyPayload {
     #[serde(default)]
@@ -159,7 +136,6 @@ impl From<RemovedChannel> for GatewayEvent {
     }
 }
 
-/// Several of a guild's channels changed at once, as in a reorder.
 #[derive(Deserialize)]
 pub(super) struct ChannelBatch {
     guild_id: GuildId,
@@ -185,7 +161,6 @@ impl From<ChangedRole> for GatewayEvent {
     }
 }
 
-/// Several roles changed at once, as in a reorder.
 #[derive(Deserialize)]
 pub(super) struct RoleBatch {
     guild_id: GuildId,
@@ -241,18 +216,16 @@ pub struct GuildFeatures {
     pub features: Option<Vec<String>>,
 }
 
-/// A guild the session lost, for good or for the length of an outage.
 #[derive(Deserialize)]
 pub(super) struct LostGuild {
     pub(super) id: GuildId,
     pub(super) unavailable: Option<bool>,
 }
 
-/// A guild snapshot in READY or GUILD_CREATE.
 #[derive(Deserialize)]
 pub struct GuildVoiceStates {
     pub id: GuildId,
-    // READY and GUILD_CREATE nest guild fields; GUILD_UPDATE sends them flat.
+    // Nested in READY and GUILD_CREATE, flat in GUILD_UPDATE.
     pub properties: Option<GuildProperties>,
     #[serde(default)]
     pub voice_states: Vec<VoiceState>,
@@ -273,8 +246,6 @@ pub struct GuildProperties {
     pub owner_id: Option<UserId>,
 }
 
-/// Deserializes a JSON array while skipping any malformed individual entries so
-/// a partial/unexpected element in READY never drops the whole session snapshot.
 fn lenient_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -428,7 +399,6 @@ mod bench {
     use super::{Message, Payload, ReadyPayload};
     use serde_json::{json, value::RawValue};
 
-    /// A snowflake-shaped id unique per (kind, a, b), so every fixture id parses.
     fn id(kind: u64, a: usize, b: usize) -> String {
         (100_000_000_000_000_000 * kind + 1_000_000 * a as u64 + b as u64).to_string()
     }
@@ -563,8 +533,6 @@ mod bench {
         serde_json::from_str(payload.d.map(RawValue::get).unwrap_or("null")).unwrap()
     }
 
-    /// Runs in the normal suite so a model change cannot silently turn the
-    /// benchmark into a measurement of a parse error.
     #[test]
     fn benchmark_fixtures_parse_completely() {
         let ready = parse_ready(&make_ready_json());
@@ -587,7 +555,6 @@ mod bench {
         let presence_text = make_presence_json();
         let message_text = make_message_json();
 
-        // 1. READY parse (10 iterations of ~2 MB READY payload)
         let t_ready = Instant::now();
         for _ in 0..10 {
             let payload: Payload<'_> = serde_json::from_str(&ready_text).unwrap();
@@ -597,7 +564,6 @@ mod bench {
         }
         let ready_10_ms = t_ready.elapsed().as_secs_f64() * 1e3;
 
-        // 2. Ignored PRESENCE_UPDATE parse (10,000 events)
         let t_ign = Instant::now();
         for _ in 0..10_000 {
             let payload: Payload<'_> = serde_json::from_str(&presence_text).unwrap();
@@ -605,7 +571,6 @@ mod bench {
         }
         let ignored_10k_ms = t_ign.elapsed().as_secs_f64() * 1e3;
 
-        // 3. MESSAGE_CREATE parse (5,000 events)
         let t_msg = Instant::now();
         for _ in 0..5_000 {
             let payload: Payload<'_> = serde_json::from_str(&message_text).unwrap();

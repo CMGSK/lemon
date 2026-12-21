@@ -1,5 +1,3 @@
-//! Reading, sending and deleting messages, and reacting to them.
-
 use std::time::Duration;
 
 use reqwest::Method;
@@ -12,16 +10,14 @@ use super::Session;
 use super::upload::AttachmentUpload;
 use crate::{Error, Result};
 
-/// How long the server may take to answer a sent message.
 const SEND_TIMEOUT: Duration = Duration::from_secs(60);
-/// The slowest upload worth waiting for, in bytes per second.
+// Bytes per second.
 const SLOWEST_UPLOAD: u64 = 64 * 1024;
 
 pub enum MessagePage<'a> {
     Latest,
     Before(&'a MessageId),
     After(&'a MessageId),
-    /// The message itself with about as many on either side.
     Around(&'a MessageId),
 }
 
@@ -48,13 +44,11 @@ impl Session {
             .await
     }
 
-    /// Deletes `message`: ours, or anyone's with Manage Messages.
     pub async fn delete_message(&self, channel: &ChannelId, message: &MessageId) -> Result<()> {
         let request = self.request(Method::DELETE, &message_path(channel, message));
         self.send_expecting_nothing(request).await
     }
 
-    /// Up to `limit` messages of `page`, oldest first.
     pub async fn messages(
         &self,
         channel: &ChannelId,
@@ -62,13 +56,10 @@ impl Session {
         limit: usize,
     ) -> Result<Vec<Message>> {
         let mut messages: Vec<Message> = self.get(&messages_path(channel, page, limit)).await?;
-        // The server answers newest first.
         messages.reverse();
         Ok(messages)
     }
 
-    /// The server remembers `nonce` for a few minutes and answers a resend
-    /// with the message it already created, so retrying is safe.
     pub async fn send_message(
         &self,
         channel: &ChannelId,
@@ -102,13 +93,10 @@ impl Session {
     }
 }
 
-/// How long sending a message with `uploaded` bytes of attachments may take.
 fn send_timeout(uploaded: u64) -> Duration {
     SEND_TIMEOUT + Duration::from_secs(uploaded / SLOWEST_UPLOAD)
 }
 
-/// A new message's JSON. Allowed mentions only say whether a reply pings its
-/// author; the server still pings every other mention as usual.
 fn message_payload(
     channel: &ChannelId,
     content: &str,
@@ -134,7 +122,6 @@ fn message_path(channel: &ChannelId, message: &MessageId) -> String {
     format!("/channels/{}/messages/{}", channel, message)
 }
 
-/// Where this account's reaction of `emoji` on `message` lives.
 fn reaction_path(channel: &ChannelId, message: &MessageId, emoji: &ReactionEmoji) -> String {
     format!(
         "/channels/{}/messages/{}/reactions/{}/@me",
@@ -185,7 +172,6 @@ mod tests {
     #[test]
     fn an_upload_gets_longer_the_more_it_carries() {
         assert_eq!(send_timeout(0), SEND_TIMEOUT);
-        // 100 MB at 1 Mbit/s takes over 13 minutes.
         let needed = Duration::from_secs(100_000_000 * 8 / 1_000_000);
         assert!(send_timeout(100_000_000) > needed);
     }

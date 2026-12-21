@@ -1,5 +1,3 @@
-//! The community's emoji: find one, rename it, or remove it.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -126,7 +124,6 @@ fn row(page: &EmojiPage, emoji: &GuildEmoji, cx: &mut Context<EmojiPage>) -> Any
                 .object_fit(ObjectFit::Contain),
         );
 
-    // An open editor: what is being changed, then Cancel and the change.
     let editor = |what: AnyElement, act: Stateful<Div>, cx: &Context<EmojiPage>| {
         h_flex()
             .flex_1()

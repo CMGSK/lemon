@@ -1,5 +1,3 @@
-//! Decoded frames in NV12, the layout the stream surface samples.
-
 use std::sync::OnceLock;
 
 use gstreamer as gst;
@@ -8,7 +6,6 @@ use gstreamer_video as gst_video;
 use super::{Colorimetry, DmaBufFrame};
 use crate::codec::DecodedVideoFrame;
 
-/// Owned NV12 frame in system memory (tightly or strided).
 pub struct CpuNv12 {
     pub stride_y: u32,
     pub stride_uv: u32,
@@ -16,26 +13,18 @@ pub struct CpuNv12 {
     pub uv: Vec<u8>,
 }
 
-/// A decoded frame in NV12: still in video memory as zero-copy DMA-BUFs when
-/// the GPU decoded it, else in system memory.
 pub struct Nv12Frame {
     width: u32,
     height: u32,
     colorimetry: Colorimetry,
     pts_ns: Option<u64>,
-    /// Keeps the GStreamer DMA-BUF fds alive until this frame is dropped.
     sample: Option<gst::Sample>,
     dmabuf: Option<DmaBufFrame>,
-    /// System-memory NV12 samples (lazily mapped from `sample` if needed).
     cpu: OnceLock<CpuNv12>,
 }
 
 impl Nv12Frame {
     pub fn from_decoded(frame: DecodedVideoFrame) -> Self {
-        // Keep the GStreamer sample alive so both zero-copy DMA-BUF imports
-        // and system-memory NV12 uploads (`with_planes`) read straight from
-        // the buffer without allocating or copying 3-5.5 MB on the decode thread.
-        // `Gate` bounds live frames to <= 2, so pool buffers return promptly.
         Self {
             width: frame.width,
             height: frame.height,
@@ -81,26 +70,20 @@ impl Nv12Frame {
         self.colorimetry
     }
 
-    /// Media timestamp in nanoseconds (from the 90 kHz RTP clock), if present.
     pub fn pts_ns(&self) -> Option<u64> {
         self.pts_ns
     }
 
-    /// The frame's planes in video memory. Their fds close with the frame.
     pub fn dmabuf(&self) -> Option<&DmaBufFrame> {
         self.dmabuf.as_ref()
     }
 
-    /// Luma, then interleaved chroma, each with its row stride in bytes.
     #[cfg(test)]
     pub fn planes(&self) -> [(&[u8], u32); 2] {
         let cpu = self.cpu();
         [(&cpu.y, cpu.stride_y), (&cpu.uv, cpu.stride_uv)]
     }
 
-    /// Borrows luma and interleaved chroma planes directly from the underlying
-    /// `gst::Sample` (zero heap allocation, zero memcpy) when available,
-    /// falling back to owned `CpuNv12` otherwise.
     pub fn with_planes<R>(&self, f: impl FnOnce([(&[u8], u32); 2]) -> R) -> R {
         if let Some(cpu) = self.cpu.get() {
             return f([(&cpu.y, cpu.stride_y), (&cpu.uv, cpu.stride_uv)]);
@@ -134,8 +117,6 @@ impl Nv12Frame {
         })
     }
 
-    /// Writes straight-alpha BGRA pixels into `dst` (reusing its allocation)
-    /// and returns `(width, height)`.
     pub fn write_bgra_into(&self, dst: &mut Vec<u8>) -> (u32, u32) {
         let (width, height) = self.size();
         dst.resize((width as usize) * (height as usize) * 4, 0);
@@ -216,13 +197,6 @@ fn extract_cpu_nv12(sample: &gst::Sample, width: u32, height: u32) -> Option<Cpu
     })
 }
 
-/// Pure-Rust NV12 → BGRA conversion honoring the frame's colorimetry matrix and range.
-/// Processes 2×2 blocks at a time so chroma terms (`rv*v`, `gu*u+gv*v`, `bu*u`)
-/// are computed once per 4 pixels instead of 4 times, with slice chunks that
-/// eliminate bounds checks and allow LLVM auto-vectorization.
-/// Converts NV12 planes to straight-alpha BGRA, dispatching to AVX-512BW
-/// (64 px/iter) or AVX2 (32 px/iter) at runtime on x86-64, with a scalar
-/// fallback for tail pixels and other architectures.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn nv12_to_bgra(
     y_plane: &[u8],
@@ -239,7 +213,7 @@ pub(crate) fn nv12_to_bgra(
         if std::arch::is_x86_feature_detected!("avx512bw")
             && std::arch::is_x86_feature_detected!("avx512f")
         {
-            // SAFETY: CPU feature detection confirmed AVX-512F + AVX-512BW.
+            // SAFETY: AVX-512F and AVX-512BW were detected.
             unsafe {
                 nv12_to_bgra_avx512(
                     y_plane,
@@ -255,7 +229,7 @@ pub(crate) fn nv12_to_bgra(
             return;
         }
         if std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: CPU feature detection confirmed AVX2.
+            // SAFETY: AVX2 was detected.
             unsafe {
                 nv12_to_bgra_avx2(
                     y_plane,
@@ -748,7 +722,6 @@ mod tests {
         let colorimetry = Colorimetry::default_for_height(1080);
         let iters = 100usize;
 
-        // Warmup
         nv12_to_bgra_scalar(&y, w, &uv, w, &mut out, w, h, colorimetry);
         let t0 = Instant::now();
         for _ in 0..iters {

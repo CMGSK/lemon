@@ -1,6 +1,3 @@
-//! The desktop portal's screen cast: the picker, and the PipeWire node it
-//! hands over for what was picked.
-
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
@@ -12,9 +9,7 @@ use ashpd::desktop::{CreateSessionOptions, PersistMode, ResponseError, Session};
 use futures::StreamExt as _;
 use tokio::task::JoinHandle;
 
-/// A running cast. Dropping it ends it.
 pub struct Cast {
-    /// The PipeWire connection the portal opened for us.
     pub remote: OwnedFd,
     pub node: u32,
     _session: CastSession,
@@ -29,8 +24,7 @@ struct CastSession {
 impl Drop for CastSession {
     fn drop(&mut self) {
         self.watcher.abort();
-        // Without this the compositor keeps casting until we disconnect from
-        // the session bus.
+        // Otherwise the compositor keeps casting until we leave the session bus.
         let session = self.session.clone();
         self.runtime.spawn(async move {
             if let Err(error) = session.close().await {
@@ -40,8 +34,6 @@ impl Drop for CastSession {
     }
 }
 
-/// Shows the picker. `None` when it was cancelled. `closed` runs if the cast
-/// is ended from outside, such as from the compositor's indicator.
 pub async fn ask(closed: impl FnOnce() + Send + 'static) -> ashpd::Result<Option<Cast>> {
     let portal = Screencast::new().await?;
     let session = Arc::new(

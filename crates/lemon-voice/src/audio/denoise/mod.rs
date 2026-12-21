@@ -1,8 +1,3 @@
-//! Noise suppression on our microphone with DPDFNet
-//! (<https://huggingface.co/Ceva-IP/DPDFNet>), running directly on our
-//! PipeWire microphone PCM stream in 10 ms (480-sample) hops. The mic passes
-//! through untouched until the model has downloaded and loaded.
-
 #[cfg(test)]
 mod bench;
 mod denoiser;
@@ -23,17 +18,12 @@ pub(crate) use gain::MakeUpGain;
 use model::Dpdfnet;
 use serde::{Deserialize, Serialize};
 
-/// How aggressively microphone noise suppression runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoiseSuppression {
-    /// Pass the microphone through without neural denoising.
     Off = 0,
-    /// DPDFNet with vocal-burst protection: preserves laughs, sighs, singing,
-    /// and other expressive sounds while silencing steady room noise and clicks.
     #[default]
     Natural = 1,
-    /// Uncapped 100% wet DPDFNet for noisy rooms or loud mechanical keyboards.
     Strong = 2,
 }
 
@@ -77,9 +67,6 @@ pub fn set_mode(mode: NoiseSuppression) {
     }
 }
 
-/// The mode the quick dock button should switch to when toggled: `Off` if
-/// currently active, or the last chosen active mode (`Natural` / `Strong`)
-/// when turning it back on.
 pub fn toggled_mode(current: NoiseSuppression) -> NoiseSuppression {
     if current.is_on() {
         NoiseSuppression::Off
@@ -88,8 +75,6 @@ pub fn toggled_mode(current: NoiseSuppression) -> NoiseSuppression {
     }
 }
 
-/// Starts downloading/loading the DPDFNet model asynchronously. Calling it
-/// again does nothing.
 pub fn enable(runtime: &tokio::runtime::Handle) {
     static ENABLED: Once = Once::new();
     ENABLED.call_once(|| {
@@ -101,9 +86,6 @@ pub fn enable(runtime: &tokio::runtime::Handle) {
     });
 }
 
-/// Processes one 10 ms hop (`480` normalized `f32` samples in `[-1.0, 1.0]`)
-/// in place if the model is loaded and noise suppression is active.
-/// Returns `true` if DPDFNet processed the hop.
 pub fn process_mic_frame(samples: &mut [f32], sample_rate: u32) -> bool {
     let current = mode();
     if !current.is_on() {
@@ -126,8 +108,6 @@ async fn install() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The loopback uses its own recurrent state and delay buffers so its
-/// samples never enter the denoiser used by the call.
 #[derive(Default)]
 pub(crate) struct PreviewDenoiser(OnceCell<Option<Denoiser>>);
 

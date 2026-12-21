@@ -54,11 +54,7 @@ pub struct ChannelList {
     selected_dm: Option<ChannelId>,
     voice: Entity<VoiceMembers>,
     call: Option<(Entity<VoiceCall>, Subscription)>,
-    /// Isolated leaf views for members in our currently joined voice channel so
-    /// 5–20 Hz speaking updates never re-render `ChannelList`.
     live_rows: HashMap<SharedString, Entity<LiveVoiceMemberRow>>,
-    /// Kept across renders: `list()` may reuse a row it already built, and
-    /// that row must still mark this glide.
     glide: Glide,
     _voice_subscribed: Subscription,
     emoji_settings: bool,
@@ -72,24 +68,17 @@ struct GuildView {
     banner: Option<SharedString>,
     channels: Loadable<Arc<ChannelTree>>,
     selected: Option<ChannelId>,
-    /// Channel to reopen once `channels` finishes loading, if the user hasn't
-    /// clicked something else first.
     restore: Option<ChannelId>,
-    /// Changes that came in while `channels` loads.
     changed_meanwhile: Option<Vec<ChannelChange>>,
     collapsed: HashSet<ChannelId>,
-    /// Cached flattened visible rows rendered lazily via `list(list_state)`.
     rows: Vec<FlatRow>,
     list_state: ListState,
-    /// The channels have scrolled off the top, so the banner folds away.
     banner_folded: bool,
-    /// A category opening or closing.
     fold: Option<Fold>,
     _load: Option<Task<()>>,
 }
 
 impl GuildView {
-    /// The flat rows under `category`, up to the next category.
     fn category_rows(&self, category: &ChannelId) -> Range<usize> {
         let is_header = |row: &FlatRow, at: Option<&ChannelId>| matches!(row, FlatRow::Category { id, .. } if at.is_none_or(|at| id == at));
         let Some(header) = self
@@ -123,15 +112,11 @@ enum FlatRow {
         overwrites: Arc<[PermissionOverwrite]>,
         selected: bool,
     },
-    /// Someone in our joined call. The row observes `SpeakingState` itself
-    /// without dirtying `ChannelList`.
     LiveVoiceMember(Entity<LiveVoiceMemberRow>),
-    /// Someone in another voice channel we haven't joined.
     VoiceMember(VoiceMember),
 }
 
 impl FlatRow {
-    /// The row's full height with its gap, for rows a fold can shrink.
     fn height(&self) -> f32 {
         ROW_GAP
             + match self {
@@ -142,9 +127,6 @@ impl FlatRow {
             }
     }
 
-    /// Whether `self` and `other` render identically in `ChannelList`'s list
-    /// without re-splicing. `LiveVoiceMember` rows sync and notify themselves
-    /// directly, so matching entity ids means the outer list row is unchanged.
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (
@@ -229,7 +211,6 @@ impl From<&Channel> for ChannelSelected {
 
 impl EventEmitter<ChannelSelected> for ChannelList {}
 
-/// The Friends row in the Home sidebar was clicked.
 pub struct FriendsSelected;
 
 impl EventEmitter<FriendsSelected> for ChannelList {}
@@ -298,9 +279,6 @@ impl ChannelList {
         }
     }
 
-    /// Shows `guild`'s channels from `tree`, or from `stale`, its last
-    /// known channels, while `tree` is on its way. If `restore` is set, opens
-    /// that text channel once the channels load unless the user picks another.
     pub fn show_guild(
         &mut self,
         guild: &GuildSelected,
@@ -341,7 +319,6 @@ impl ChannelList {
         cx.notify();
     }
 
-    /// Leaves the open guild for Home.
     pub fn show_home(&mut self, cx: &mut Context<Self>) {
         if self.home {
             return;
@@ -509,8 +486,6 @@ impl ChannelList {
         }
     }
 
-    /// Folds the banner once the channels leave the top and opens it when
-    /// they return. Rebuilds the list only when that flips.
     fn sync_banner(&mut self, cx: &mut Context<Self>) {
         let Some(guild) = &mut self.guild else {
             return;
@@ -548,9 +523,6 @@ impl ChannelList {
         }
     }
 
-    /// Syncs the highlighted channel when the active pane changes outside a
-    /// sidebar click (e.g. leaving a call or returning to a call from the
-    /// floating call bar), without re-emitting `ChannelSelected`.
     pub fn set_selected(&mut self, channel: Option<ChannelId>, cx: &mut Context<Self>) {
         let Some(guild) = &mut self.guild else {
             if self.home && self.selected_dm != channel {
@@ -600,12 +572,8 @@ impl ChannelList {
         let previous = guild.selected.replace(channel.id);
         let any_collapsed = !guild.collapsed.is_empty();
         if any_collapsed {
-            // A collapsed category keeps its selected channel visible, so the
-            // visible row set may change when selection moves.
             self.rebuild_rows(cx);
         } else {
-            // Fast path: flip the `selected` flag on at most two rows without
-            // rebuilding the list or resetting measured item heights.
             for row in &mut guild.rows {
                 if let FlatRow::Channel { id, selected, .. } = row {
                     if previous.as_ref() == Some(id) {
@@ -620,8 +588,6 @@ impl ChannelList {
         cx.notify();
     }
 
-    /// Opening adds the rows at once and grows them in. Closing keeps them
-    /// while they shrink away, and `drive_fold` drops them after.
     fn toggle_category(&mut self, category: ChannelId, cx: &mut Context<Self>) {
         let Some(guild) = &mut self.guild else {
             return;
@@ -630,8 +596,6 @@ impl ChannelList {
         if opening {
             self.rebuild_rows(cx);
         } else {
-            // Settle a running fold first. The rows stay until this one ends,
-            // so the category counts as collapsed only after the rebuild.
             if guild.fold.take().is_some() {
                 self.rebuild_rows(cx);
             }
@@ -654,8 +618,6 @@ impl ChannelList {
         cx.notify();
     }
 
-    /// Re-lays out a running fold's rows each frame, and drops a closed
-    /// category's rows once they have shrunk away.
     fn drive_fold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(guild) = &mut self.guild else {
             return;
@@ -675,15 +637,11 @@ impl ChannelList {
         }
     }
 
-    /// Rebuilds flattened rows and splices only the changed range in
-    /// `ListState`. Returns `true` if `ChannelList` itself needs a re-render.
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(guild) = &mut self.guild else {
             self.live_rows.clear();
             return false;
         };
-        // Rows move under a running fold, so it ends here and its rows take
-        // their full height.
         let folding = guild.fold.take().map(|fold| fold.rows);
         if let Some(rows) = &folding {
             guild.list_state.remeasure_items(rows.clone());
@@ -886,8 +844,6 @@ impl ChannelList {
                     kind,
                     ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Voice
                 );
-                // A selected voice channel still joins: after leaving its
-                // call it stays open, ready to join again.
                 if !opens || (*selected && *kind != ChannelKind::Voice) {
                     return row.into_any_element();
                 }
@@ -917,7 +873,6 @@ impl ChannelList {
                 })
                 .into_any_element()
             }
-            // A block wrapper carries the spacing, as `ChannelRow` explains.
             FlatRow::LiveVoiceMember(row) => div()
                 .pt(px(2.))
                 .px(px(6.))
@@ -966,7 +921,6 @@ impl ChannelList {
                     else {
                         return row;
                     };
-                    // Folding rows grow or shrink in place as they fade.
                     div()
                         .h(px(guild.rows[index].height() * shown))
                         .overflow_hidden()
@@ -999,7 +953,6 @@ impl Render for ChannelList {
                 .size_full()
                 .when(self.home, |list| list.child(self.render_home(cx)));
         };
-        // Another server's channels fade in over the last one's.
         let shown = motion::presence(
             SharedString::from(format!("channels-shown-{}", guild.id)),
             true,
@@ -1010,8 +963,6 @@ impl Render for ChannelList {
         .unwrap_or(1.);
         let glide = self.glide.clone().scrolled_by(&guild.list_state);
         let body = self.render_body(guild, &glide, cx);
-        // Keyed by guild, so the capsule appears on another server's channel
-        // rather than gliding across from this one's.
         let channels = glide.track(
             div().flex_1().min_h_0(),
             SharedString::from(format!("channels-glide-{}", guild.id)),
@@ -1148,10 +1099,9 @@ mod bench {
             lemon_components::emoji::init(cx);
         });
 
-        let (tree, voice_ids) = make_tree(10, 30); // 300 channels, 30 voice channels
+        let (tree, voice_ids) = make_tree(10, 30);
         let media = Media::new("https://media.example.test");
 
-        // Populate 500 voice connections across 10 guilds (50 in viewed guild g0, 450 in g1..g9).
         let voice = cx.new(|_| VoiceMembers::default());
         voice.update(&mut cx, |vm, cx| {
             let mut g0_states = Vec::new();
@@ -1181,7 +1131,6 @@ mod bench {
             }
         });
 
-        // 1. Measure 30 voice channel lookups across 500 connections (x1000 iterations).
         let lookup_start = Instant::now();
         let mut total_members = 0usize;
         voice.read_with(&cx, |vm, _| {
@@ -1194,7 +1143,6 @@ mod bench {
         black_box(total_members);
         let in_channel_30_us = lookup_start.elapsed().as_secs_f64() * 1e6 / 1000.0;
 
-        // 2. Mount ChannelList in a real 240x800 headless window (offscreen WGPU + CosmicText).
         let renders = Arc::new(AtomicUsize::new(0));
         let renders_view = renders.clone();
         let voice_clone = voice.clone();
@@ -1225,8 +1173,6 @@ mod bench {
                         _load: None,
                     });
                     list.rebuild_rows(cx);
-                    // Wire a live speaking row in near the top so speaking
-                    // toggles genuinely repaint that leaf row.
                     let on_profile = super::emit_from(cx.weak_entity());
                     let row = cx.new(|cx| {
                         super::LiveVoiceMemberRow::new(
@@ -1252,10 +1198,8 @@ mod bench {
             .into();
         let list_view = list_entity.borrow().clone().unwrap();
 
-        // Warmup frame 0 (builds caches / layout).
         let _ = cx.update_window(window_handle, |_, window, cx| window.draw(cx));
 
-        // 3. Measure full ChannelList render (switching selected channel 20 times).
         let render_start = Instant::now();
         for i in 0..20usize {
             let target = channel_id(2001 + (i % 5) as u64);
@@ -1274,7 +1218,6 @@ mod bench {
         }
         let render_300ch_ms = render_start.elapsed().as_secs_f64() * 1e3 / 20.0;
 
-        // 4. Measure 60 cross-guild VoiceState updates (guild g5 while viewing g0).
         renders.store(0, Ordering::Relaxed);
         let cross_start = Instant::now();
         for i in 0..60usize {
@@ -1291,7 +1234,6 @@ mod bench {
         let cross_guild_60_ms = cross_start.elapsed().as_secs_f64() * 1e3;
         let cross_guild_renders = renders.load(Ordering::Relaxed);
 
-        // 5. Measure 60 SpeakingState toggles while viewing g0.
         renders.store(0, Ordering::Relaxed);
         let speak_start = Instant::now();
         for i in 0..60usize {

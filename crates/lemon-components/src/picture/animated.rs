@@ -1,6 +1,3 @@
-//! Play a remote animation while its element is present. GPUI's normal
-//! image loader keeps every decoded frame, even for long animations.
-
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +27,6 @@ pub fn frame(
     state.read(cx).current.clone()
 }
 
-/// A direct GIF has no proxy to supply a static thumbnail.
 pub fn still(
     key: ElementId,
     url: &SharedString,
@@ -54,17 +50,11 @@ impl Playback {
         let request = cx.http_client().get(url, AsyncBody::empty(), true);
         let task = cx.spawn(async move |this, cx| {
             let (tx, mut rx) = mpsc::channel(1);
-            // ImageClient supplies a shared byte buffer from disk or HTTP.
-            // Dropping the element cancels the request or closes the queue,
-            // unblocking the decoder even if the last frame has a long delay.
             if let Ok(response) = request.await
                 && response.status().is_success()
                 && let Inner::Bytes(bytes) = response.into_body().0
                 && bytes.get_ref().len() <= 32 * 1024 * 1024
             {
-                // The decoder blocks on the queue for as long as the animation
-                // plays, so it gets a thread of its own. If none can start, the
-                // queue closes with the closure and the element shows an error.
                 let _ = std::thread::Builder::new()
                     .name("animation-decode".into())
                     .spawn(move || decode(bytes.get_ref(), play, tx));
@@ -103,7 +93,6 @@ impl Playback {
 
 fn frames(bytes: &[u8]) -> Result<image::Frames<'_>> {
     let reader = Cursor::new(bytes);
-    // Keep GPUI's per-canvas upper bound, including for unproxied originals.
     let mut limits = image::Limits::no_limits();
     const MAX_FRAME: u64 = 128 * 1024 * 1024;
     match image::guess_format(bytes)? {

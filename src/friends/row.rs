@@ -1,6 +1,3 @@
-//! One person in the friends pane: who they are, where they stand, and what
-//! can be done about it.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,7 +23,6 @@ pub(super) struct FriendRow {
     author: Author,
     kind: RelationshipKind,
     presence: Presence,
-    /// Whether a request is out, which holds every action back.
     busy: bool,
     on_profile: ProfileHandler,
     on_accept: ClickHandler,
@@ -172,7 +168,6 @@ impl RenderOnce for FriendRow {
             .gap(px(8.))
             .rounded(t.radius(Radius::Control))
             .bg(fade.fill(t.hover))
-            // Offline friends recede, and come back while pointed at.
             .when(offline, |row| row.opacity(0.55 + 0.45 * fade.amount))
             .child(who)
             .child(actions);

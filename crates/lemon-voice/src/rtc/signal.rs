@@ -1,6 +1,3 @@
-//! Lightweight LiveKit dual-PC WebSocket signaling client over
-//! `tokio-tungstenite` and `livekit-protocol` (`prost`).
-
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -192,7 +189,7 @@ async fn run_loop(
 ) {
     let mut ping_tick = tokio::time::interval(ping_interval);
     ping_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    ping_tick.tick().await; // skip immediate tick
+    ping_tick.tick().await;
 
     let mut pong_deadline: Option<Instant> = None;
     let mut last_ping_sent: Option<Instant> = None;

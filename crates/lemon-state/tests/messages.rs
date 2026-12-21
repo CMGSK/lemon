@@ -1,6 +1,3 @@
-//! How a channel's messages reconcile live events, history pages, catch-up
-//! pages and this client's own sends, whatever order they arrive in.
-
 use std::collections::{HashMap, HashSet};
 
 use fluxer_model::{Message, MessageId, UserId};
@@ -11,8 +8,6 @@ use serde_json::json;
 const ME: u64 = 1;
 const THEM: u64 = 2;
 
-/// Each item is the version of the message it shows: 0 as created, then
-/// one more for each edit.
 type Log = MessageLog<u8>;
 
 fn message(id: u64, author: u64, version: u8, nonce: Option<&str>) -> Message {
@@ -64,7 +59,6 @@ fn send(log: &mut Log, nonce: &str) -> Nonce {
     nonce
 }
 
-/// The log top to bottom: sent ids, then `~nonce` for each send.
 fn rows(log: &Log) -> Vec<String> {
     log.iter()
         .map(|slot| match &slot.delivery {
@@ -144,7 +138,6 @@ fn a_live_message_newer_than_the_catch_up_page_stays() {
     let mut log = with(&[10]);
     log.receive(live(30), build);
 
-    // Fetched before 30 was sent.
     let page = [live(10), live(20)];
     log.catch_up(&page, false, shows, build).expect("overlaps");
 
@@ -183,8 +176,6 @@ fn our_echo_and_the_confirmation_settle_one_message_in_either_order() {
     }
 }
 
-/// What can happen to a channel, with ids from a small range so that
-/// operations collide often.
 #[derive(Debug, Clone)]
 enum Op {
     Live(u64),
@@ -227,7 +218,6 @@ fn apply(log: &mut Log, op: &Op, used: &mut HashSet<u8>) {
     match op {
         Op::Live(i) => drop(log.receive(live(*i), build)),
         Op::Send(n) => {
-            // A nonce is never reused.
             if used.insert(*n) {
                 log.push_pending(user(ME), nonce(n), None, 0);
             }
@@ -254,9 +244,6 @@ fn apply(log: &mut Log, op: &Op, used: &mut HashSet<u8>) {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
 
-    /// Whatever arrives in whatever order, the log reads as a channel:
-    /// sent messages once each, oldest first, then sends still going out,
-    /// with nothing deleted coming back and no edit undone.
     #[test]
     fn the_log_stays_a_channel(ops in proptest::collection::vec(op(), 1..40)) {
         let mut log = Log::default();

@@ -1,6 +1,3 @@
-//! The button in a code box's header that copies its code, saying so for a
-//! moment after.
-
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -9,7 +6,6 @@ use gpui_kit::*;
 
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// How long "Copied" shows after a copy.
 const COPIED_FOR: Duration = Duration::from_millis(1500);
 
 #[derive(IntoElement)]
@@ -24,7 +20,6 @@ impl CopyButton {
     }
 }
 
-/// Whether the code was just copied; each copy outdates the ones before.
 #[derive(Default)]
 struct Copied {
     copies: usize,

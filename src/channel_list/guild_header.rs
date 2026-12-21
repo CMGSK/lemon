@@ -14,15 +14,9 @@ use lemon_theme::motion;
 use lemon_theme::tokens::{HEADER_HEIGHT, Tokens};
 use lemon_theme::window_chrome::drag_region;
 
-/// How tall the banner stands while the channel list rests at the top.
 const BANNER_HEIGHT: f32 = 96.;
-/// How tall the name's row stands at the banner's foot while it is open.
 const TITLE_OPEN_HEIGHT: f32 = 40.;
 
-/// The open server's name at the top of the sidebar panel, over its banner
-/// when it has one. Both drag the window. The banner folds to the header
-/// height once the channels scroll, so the name lines up with the pane
-/// header beside it, easing between the two heights.
 type OpenEmojiSettings = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -108,7 +102,6 @@ impl RenderOnce for GuildHeader {
                 .border_color(t.hairline)
                 .child(title);
         };
-        // Keyed by the banner, so another server's opens at its own height.
         let open = motion::ease(
             ElementId::Name(banner.clone()),
             !self.folded,
@@ -129,7 +122,6 @@ impl RenderOnce for GuildHeader {
                         .size_full()
                         .object_fit(ObjectFit::Cover),
                 )
-                // Darkens toward the name, so it reads on any banner.
                 .child(div().absolute().inset_0().bg(linear_gradient(
                     0.,
                     linear_color_stop(black().opacity(0.72), 0.),

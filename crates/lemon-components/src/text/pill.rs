@@ -64,8 +64,6 @@ pub fn paint(
             continue;
         };
         if start.y != end.y {
-            // gpui places the index a line wraps at on the end of the line
-            // above, so a pill right after a wrap starts the next line.
             let first = content[pill.range.start..]
                 .chars()
                 .next()
@@ -75,7 +73,6 @@ pub fn paint(
                 _ => continue,
             }
         }
-        // gpui centers the glyphs in the line.
         let top = start.y + (line_height - height) / 2.;
         let bounds = Bounds::from_corners(point(start.x, top), point(end.x, top + height));
         window.paint_quad(quad(

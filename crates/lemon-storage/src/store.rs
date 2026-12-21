@@ -1,5 +1,3 @@
-//! The account and settings lemon keeps in SQLite.
-
 use std::path::Path;
 
 use serde::Serialize;
@@ -36,7 +34,6 @@ pub struct SavedSession {
 }
 
 impl Store {
-    /// Opens the database in the user's data directory, creating it if needed.
     pub async fn open() -> Result<Self> {
         let dir = dirs::config_dir()
             .ok_or(StoreError::NoConfigDir)?
@@ -45,8 +42,6 @@ impl Store {
         Self::open_at(&dir.join("lemon.db")).await
     }
 
-    /// Opens the database at `path`, creating it and applying any
-    /// migrations it hasn't had yet.
     pub async fn open_at(path: &Path) -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(path)
@@ -62,7 +57,7 @@ impl Store {
     }
 
     pub async fn session(&self) -> Result<Option<SavedSession>> {
-        // TODO handle multiple ID's
+        // TODO: handle multiple IDs.
         let session = sqlx::query_as("SELECT instance, token FROM session WHERE id = 1")
             .fetch_optional(&self.pool)
             .await?;
@@ -90,7 +85,6 @@ impl Store {
         Ok(())
     }
 
-    /// The saved settings, or `T::default()` when none were saved yet.
     pub async fn settings<T>(&self) -> Result<T>
     where
         T: DeserializeOwned + Default + Send + Unpin + 'static,

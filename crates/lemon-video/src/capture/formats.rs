@@ -1,5 +1,3 @@
-//! What the capture stream asks the compositor for, and what it agreed to.
-
 use std::io::Cursor;
 
 use pipewire::spa;
@@ -16,7 +14,6 @@ use spa::utils::{Choice, ChoiceEnum, ChoiceFlags, Fraction, Id, Rectangle, SpaTy
 
 use super::cpu::PixelFormat;
 
-/// The pixel formats we read, most wanted first (8-bit, then 10-bit for HDR/wide-gamut displays).
 const PIXELS: [(PixelFormat, VideoFormat); 10] = [
     (PixelFormat::Bgrx, VideoFormat::BGRx),
     (PixelFormat::Bgra, VideoFormat::BGRA),
@@ -30,18 +27,14 @@ const PIXELS: [(PixelFormat, VideoFormat); 10] = [
     (PixelFormat::Abgr210Le, VideoFormat::ABGR_210LE),
 ];
 
-/// The format both sides settled on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Format {
     pub pixels: PixelFormat,
     pub width: u32,
     pub height: u32,
-    /// Set when frames arrive as DMA-BUFs.
     pub modifier: Option<u64>,
 }
 
-/// The formats to offer, most wanted first: DMA-BUFs in the layouts the GPU
-/// reads, then shared memory. Capped at `fps` frames a second.
 pub fn offers(fps: u32, dmabuf: &[(PixelFormat, Vec<u64>)]) -> Option<Vec<Vec<u8>>> {
     let mut offers = Vec::new();
     for (pixels, modifiers) in dmabuf {
@@ -62,7 +55,6 @@ pub fn offers(fps: u32, dmabuf: &[(PixelFormat, Vec<u64>)]) -> Option<Vec<Vec<u8
     Some(offers)
 }
 
-/// The format in a `Format` param, or `None` when it is not one we offered.
 pub fn parse(pod: &Pod) -> Option<Format> {
     let (media_type, media_subtype) = parse_format(pod).ok()?;
     if media_type != MediaType::Video || media_subtype != MediaSubtype::Raw {
@@ -81,7 +73,6 @@ pub fn parse(pod: &Pod) -> Option<Format> {
     })
 }
 
-/// The `Buffers` param that asks for the memory `format` was agreed for.
 pub fn buffers(format: &Format) -> Option<Vec<u8>> {
     let data_types = if format.modifier.is_some() {
         1 << spa::buffer::DataType::DmaBuf.as_raw()
@@ -129,9 +120,6 @@ fn video_format(fps: u32, formats: &[VideoFormat]) -> Option<Object> {
                 height: 8192
             }
         ),
-        // Frames come when the screen changes. Keep `max` wide (1000 fps) so
-        // fixed-refresh high-Hz portals (144/165/240 Hz) still negotiate when
-        // the user picks 30/60 fps; `default = fps` still caps portals that honor it.
         property!(
             FormatProperties::VideoFramerate,
             Choice,
@@ -167,7 +155,6 @@ fn video_format(fps: u32, formats: &[VideoFormat]) -> Option<Object> {
     Some(object)
 }
 
-/// One of `modifiers`, which the compositor must pick from. `None` when empty.
 fn modifier_choice(modifiers: &[u64]) -> Option<Property> {
     Some(Property {
         key: FormatProperties::VideoModifier.as_raw(),
@@ -177,7 +164,6 @@ fn modifier_choice(modifiers: &[u64]) -> Option<Property> {
     })
 }
 
-/// A choice of `values`, the first as the default. `None` when empty.
 fn enumeration<T: CanonicalFixedSizedPod + Copy>(
     values: impl IntoIterator<Item = T>,
     choice: fn(Choice<T>) -> ChoiceValue,

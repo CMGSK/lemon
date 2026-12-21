@@ -1,5 +1,3 @@
-//! LiveKit participant and track identifiers.
-
 use std::fmt;
 use std::sync::Arc;
 
@@ -50,12 +48,10 @@ macro_rules! string_newtype {
 }
 
 string_newtype!(
-    /// A LiveKit participant identity (e.g. `user_{user_id}_{connection_id}`).
     pub struct ParticipantIdentity
 );
 
 string_newtype!(
-    /// A LiveKit track server ID (e.g. `TR_VC...`).
     pub struct TrackSid
 );
 
@@ -114,7 +110,6 @@ mod bench {
 
     use super::TrackSid;
 
-    /// Clones one track id 1,000,000 times.
     #[test]
     #[ignore]
     fn track_sid_benchmark() {

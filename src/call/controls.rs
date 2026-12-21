@@ -86,14 +86,12 @@ pub fn bar(
         )
 }
 
-/// A call bar button before any hover or fill.
 fn shell(id: &'static str, icon: IconName, cx: &App) -> Stateful<Div> {
     plain_button(id, icon, cx)
         .size(px(36.))
         .rounded(Tokens::get(cx).radius(Radius::Control))
 }
 
-/// A call control in the dock's language.
 fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Stateful<Div> {
     let t = Tokens::get(cx);
     let (hover, ink, well) = (t.hover, t.ink, t.well);
@@ -107,7 +105,6 @@ fn control(id: &'static str, icon: IconName, lit: Option<Hsla>, cx: &App) -> Sta
     }
 }
 
-/// The mute switch in the call bar's style, for [`MuteButton`].
 pub fn mute_look(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx)
 }
@@ -125,7 +122,6 @@ fn deafen_button(deafened: bool, window: &mut Window, cx: &mut App) -> Stateful<
     .on_click(|_, _, cx| VoiceSwitches::toggle_deafen(cx))
 }
 
-/// A mic or headphone control, easing to red while it cuts you off.
 fn switch(
     id: &'static str,
     off: bool,

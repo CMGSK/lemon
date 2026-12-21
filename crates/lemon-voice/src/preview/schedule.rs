@@ -1,7 +1,3 @@
-//! When to upload or fetch a stream preview next: every second until the
-//! first one comes through, giving up on that after ten tries, then at a slow
-//! refresh.
-
 use std::time::Duration;
 
 const RETRY: Duration = Duration::from_secs(1);
@@ -10,7 +6,6 @@ const FIRST_ATTEMPTS: u32 = 10;
 #[derive(Debug)]
 pub struct PreviewSchedule {
     refresh: Duration,
-    /// Spreads the refreshes of many clients by up to this much either way.
     jitter: Duration,
     phase: Phase,
 }
@@ -30,7 +25,6 @@ impl PreviewSchedule {
         }
     }
 
-    /// `succeeded` tells whether the last attempt came through.
     pub fn next_delay(&mut self, succeeded: bool) -> Duration {
         if let Phase::Starting { misses } = &mut self.phase
             && !succeeded

@@ -1,4 +1,3 @@
-//! GStreamer encoder pipeline, pacing limits and input memory negotiation.
 use super::backend::{Backend, same_va_display};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,14 +11,8 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 
-/// Keyframes come when a viewer asks for one. This is the longest gap the
-/// AV1 encoder allows between them.
 const AV1_KEY_INT_MAX: u32 = 1024;
 
-/// A quarter second of video bounds how far one frame (a keyframe, a scroll)
-/// can burst over the average before the pacer has to queue it.
-/// Worker thread count for software video encoders (VP9, AV1).
-/// Kept conservative so software fallback does not starve games or voice.
 fn sw_video_threads() -> u32 {
     std::thread::available_parallelism()
         .map(|n| n.get().clamp(2, 4) as u32)
@@ -30,7 +23,6 @@ fn cpb_kbits(bitrate_kbps: u32) -> u32 {
     bitrate_kbps / 4
 }
 
-/// The encoder reports whether the packet can restart a broken prediction chain.
 pub struct EncodedVideoPacket {
     pub data: Arc<[u8]>,
     pub pts_ns: u64,
@@ -77,9 +69,6 @@ fn make_nv_encoder(factory: &str, bitrate_kbps: u32, gop: u32) -> Result<gst::El
     Ok(enc)
 }
 
-/// Hardware/software GStreamer video encoder taking zero-copy NV12 DMA-BUF
-/// frames or tightly packed CPU NV12 frames and emitting complete Annex-B
-/// H.264 AUs / AV1 OBUs / VP9 frames for `str0m`.
 pub struct VideoEncoder {
     pipeline: gst::Pipeline,
     appsrc: gst_app::AppSrc,
@@ -89,8 +78,6 @@ pub struct VideoEncoder {
     backend: Backend,
     cpu_caps: gst::Caps,
     active_caps: Mutex<Option<gst::Caps>>,
-    /// Pointer identity of the last `FrameData::Gpu` sample caps pushed to
-    /// `appsrc`, avoiding per-frame `gst::Caps` cloning and deep comparison.
     last_gpu_caps_ptr: AtomicU64,
     implementation: String,
     fps: u32,
@@ -108,9 +95,6 @@ impl VideoEncoder {
         Self::new_with_va_context(setting, width, height, fps, bitrate_bps, None)
     }
 
-    /// Creates an encoder optionally bound to `va_context` (`gst.va.display.handle`)
-    /// so it shares the `GstVaDisplay` of the `vapostproc` pipeline producing
-    /// `FrameData::Gpu` (`memory:VAMemory`) frames.
     pub fn new_with_va_context(
         setting: Encoder,
         width: u32,
@@ -183,10 +167,7 @@ impl VideoEncoder {
                 }
                 (enc, "VAAPI H264 (GStreamer)".to_owned())
             }
-            // CBR: in VBR, AMD's encoder ignores the buffer size for keyframes and
-            // sends 500-800 KB at 1440p whatever the bitrate, which stalls the
-            // stream audio behind it for seconds. The filler goes in padding OBUs,
-            // which str0m's packetizer drops, so a still screen sends almost nothing.
+            // CBR: AMD ignores the buffer size for VBR keyframes, which stalls the audio.
             Backend::VaAv1 => {
                 let enc = gst::ElementFactory::make("vaav1enc")
                     .name("vid_enc")
@@ -198,8 +179,6 @@ impl VideoEncoder {
                     .property_from_str("rate-control", "cbr")
                     .build()
                     .context("create vaav1enc")?;
-                // Disable future references / golden-frame reordering so frames
-                // always leave the encoder in capture order.
                 if enc.has_property("hierarchical-level") {
                     enc.set_property("hierarchical-level", 1u32);
                 }
@@ -400,7 +379,6 @@ impl VideoEncoder {
         &self.implementation
     }
 
-    /// Dynamically retunes the encoder bitrate ceiling in-place without republishing.
     pub fn set_bitrate(&self, bitrate_bps: u64) {
         match self.backend {
             Backend::VaVp9 => {
@@ -452,8 +430,6 @@ impl VideoEncoder {
         }
     }
 
-    /// Encodes a captured frame, keeping GPU `memory:VAMemory` frames zero-copy
-    /// in VRAM when backed by a VA-API hardware encoder on the same `GstVaDisplay`.
     pub fn encode_frame(&mut self, frame: &CapturedFrame) -> Result<Option<EncodedVideoPacket>> {
         match &frame.data {
             FrameData::Gpu { sample, va_context } => {
@@ -483,22 +459,18 @@ impl VideoEncoder {
                 let src_buf = sample
                     .buffer()
                     .ok_or_else(|| anyhow!("GPU sample missing buffer"))?;
-                // Shallow copy: shares the underlying GstVaMemory (on the same
-                // GstVaDisplay) with a fresh writable header for PTS.
                 let buf = src_buf.copy();
                 self.encode_buffer(buf).map(Some)
             }
             FrameData::Cpu(nv12) => {
                 self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
                 self.ensure_caps(&self.cpu_caps);
-                // Zero-copy GstMemory wrapper over the reference-counted Bytes.
                 let buf = gst::Buffer::from_slice(nv12.clone());
                 self.encode_buffer(buf).map(Some)
             }
         }
     }
 
-    /// Encodes one frame of packed NV12 at the encoder's size.
     pub fn encode_nv12(&self, nv12_bytes: &[u8]) -> Result<EncodedVideoPacket> {
         self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
         self.ensure_caps(&self.cpu_caps);
@@ -542,8 +514,6 @@ impl VideoEncoder {
         })
     }
 
-    /// A failed pipeline never produces another packet, so its error ends
-    /// the wait instead of the deadline.
     fn pull(&self, deadline: Instant) -> Result<gst::Sample> {
         let bus = self.pipeline.bus().context("encoder pipeline has no bus")?;
         loop {

@@ -1,7 +1,4 @@
-//! Async Tokio driver around a single sans-I/O `str0m::Rtc` PeerConnection.
-//!
-//! Strictly upholds str0m's single-mutation invariant: every mutation of `Rtc`
-//! is immediately followed by draining `poll_output()` until `Output::Timeout`.
+// str0m: drain `poll_output()` after every change to `Rtc`.
 
 use crate::lifecycle::Transmission;
 use std::net::IpAddr;
@@ -44,23 +41,15 @@ pub enum PeerEvent {
     Connected,
     LocalCandidate(String),
     MediaAdded(AddedMediaInfo),
-    /// The remote side resumed sending on an existing m-line, as the SFU does
-    /// when it reuses a transceiver for a resubscribed track.
     MediaResumed(AddedMediaInfo),
-    /// The remote side stopped sending on an m-line.
-    MediaPaused {
-        mid: Mid,
-    },
+    MediaPaused { mid: Mid },
     MediaData(Box<MediaData>, MediaLease),
-    KeyframeRequest {
-        mid: Mid,
-    },
+    KeyframeRequest { mid: Mid },
     BweEstimate(u64),
     IngressStats(MediaIngressStats),
     PeerStats(PeerStats, bool),
 }
 
-// A late keyframe from before a drop must not clear a newer recovery request.
 #[derive(Default)]
 struct Continuity(AtomicU64);
 impl Continuity {
@@ -145,8 +134,6 @@ enum PeerCmd {
     Shutdown,
 }
 
-// The permit follows a frame through both event queues to the decoder.
-// Charging at least 64 KiB also caps the number of small packets at 256.
 #[derive(Debug)]
 pub struct MediaLease {
     _permit: tokio::sync::OwnedSemaphorePermit,
@@ -202,7 +189,6 @@ impl PeerOutput {
     }
 }
 
-/// Handle to a running `str0m::Rtc` peer task.
 #[derive(Clone)]
 pub struct RtcPeer {
     cmd_tx: mpsc::Sender<PeerCmd>,
@@ -213,7 +199,6 @@ pub struct RtcPeer {
 }
 
 impl RtcPeer {
-    /// Start with a host candidate and trickle STUN and TURN results as they arrive.
     pub async fn spawn(
         role: PeerRole,
         bind_ip: IpAddr,
@@ -425,8 +410,7 @@ async fn drain_outputs(
                         }
                         _ => {
                             event_tx.lost.remove(&changed.mid);
-                            // LiveKit can reuse the MID with a different SSRC. str0m's
-                            // MID-only PLI lookup otherwise may select the old receiver.
+                            // LiveKit reuses MIDs, so a PLI by MID can pick the old receiver.
                             let mut direct = rtc.direct_api();
                             while let Some(stream) = direct.stream_rx_by_mid(changed.mid, None) {
                                 let ssrc = stream.ssrc();
@@ -465,7 +449,6 @@ async fn drain_outputs(
     }
 }
 
-/// Returns `false` when the peer loop should shut down.
 fn handle_cmd(
     rtc: &mut Rtc,
     pending_offer: &mut Option<SdpPendingOffer>,
@@ -509,12 +492,7 @@ fn handle_cmd(
             let res = SdpOffer::from_sdp_string(&sdp)
                 .map_err(|e| anyhow!("parse remote offer: {e}"))
                 .and_then(|offer| {
-                    // str0m's in-place `update_media` keeps an existing m-line's
-                    // old `msid`, `remote_pts`, and depayloader `last_processed`
-                    // sequence number when the SFU reactivates or reassigns a MID
-                    // for a new track/SSRC. Removing the retired `Media` before
-                    // `accept_offer` lets str0m recreate it cleanly at the same
-                    // SDP m-line index with fresh state and emit `MediaAdded`.
+                    // str0m keeps stale state on a reused MID, so remove the old media.
                     let mut replaced_active = Vec::new();
                     for line in parse_offer_media_lines(&sdp) {
                         if !line.receiving {
@@ -651,8 +629,6 @@ async fn run_peer_loop(
         return;
     };
 
-    // Reuse a single pinned timer instead of allocating/cancelling a new
-    // Tokio sleep on every one of 2,000+ UDP packets per second.
     let sleep = tokio::time::sleep_until(tokio::time::Instant::from_std(next_timeout));
     tokio::pin!(sleep);
     let mut armed_timeout = next_timeout;
@@ -680,8 +656,6 @@ async fn run_peer_loop(
 
         tokio::select! {
             input = transport.next() => {
-                // A bounded burst amortizes polling while still draining str0m
-                // immediately after each input and serving commands fairly.
                 let mut incoming = input;
                 for i in 0..64 {
                     match incoming {
@@ -708,8 +682,6 @@ async fn run_peer_loop(
             }
             cmd = cmd_rx.recv() => {
                 let Some(first) = cmd else { return };
-                // Limit the burst before dequeuing, so the seventeenth command
-                // remains available for the next turn.
                 let pending = std::iter::once(first).chain(std::iter::from_fn(|| cmd_rx.try_recv().ok()));
                 for next in pending.take(16) {
                     if !handle_cmd(&mut rtc, &mut pending_offer, &mut event_tx, next) {
@@ -823,8 +795,6 @@ fn reused_subscriber_mid_refreshes_msid_and_emits_media_added() {
         .unwrap();
     assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_first");
 
-    // Simulate LiveKit reusing the same MID for a brand-new track (and SSRC)
-    // after pausing the previous one.
     let paused_sdp = offer1_sdp.replace("a=sendonly", "a=inactive");
     let (tx, mut rx) = oneshot::channel();
     assert!(handle_cmd(
@@ -855,8 +825,6 @@ fn reused_subscriber_mid_refreshes_msid_and_emits_media_added() {
     assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_second");
     assert_eq!(subscriber.media(mid).unwrap().stream_id(), "PA_1|TR_second");
 
-    // Directly replacing an active track on the same MID emits MediaPaused first
-    // and refreshes msid on the recreated Media.
     let direct_replace_sdp = offer1_sdp
         .replace("PA_1|TR_first", "PA_1|TR_third")
         .replace("TR_first", "TR_third");

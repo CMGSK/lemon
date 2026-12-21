@@ -1,6 +1,3 @@
-//! Permission bitfields, which the wire carries as decimal strings, and the
-//! per-channel overwrites that adjust them.
-
 use std::fmt;
 
 use serde::de::{self, Visitor};
@@ -9,11 +6,9 @@ use serde::{Deserialize, Deserializer};
 use crate::id::{RoleId, UserId};
 
 bitflags::bitflags! {
-    /// What a member may do. Bits this client has no name for are kept.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     pub struct Permissions: u64 {
         const ADMINISTRATOR = 1 << 3;
-        /// Delete others' messages.
         const MANAGE_MESSAGES = 1 << 13;
         const MENTION_EVERYONE = 1 << 17;
         const MANAGE_EXPRESSIONS = 1 << 30;
@@ -48,14 +43,12 @@ impl Visitor<'_> for PermissionsVisitor {
     }
 }
 
-/// Whom a channel overwrite applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverwriteTarget {
     Role(RoleId),
     Member(UserId),
 }
 
-/// Bits a channel grants or takes away from one role or member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "WireOverwrite")]
 pub struct PermissionOverwrite {
@@ -65,7 +58,6 @@ pub struct PermissionOverwrite {
 }
 
 impl PermissionOverwrite {
-    /// `permissions` with this overwrite applied.
     pub fn apply(&self, permissions: Permissions) -> Permissions {
         (permissions - self.deny) | self.allow
     }

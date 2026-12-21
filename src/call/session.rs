@@ -1,7 +1,3 @@
-//! A voice call as the UI sees it: joined through the gateway, connected once
-//! the server answers, and left by dropping it. Any component holding the
-//! entity can read who is streaming, watch a stream, or leave.
-
 use std::collections::HashSet;
 
 use futures::StreamExt as _;
@@ -30,32 +26,16 @@ pub struct VoiceCall {
     session: Session,
     voice: VoiceSession,
     state: CallState,
-    /// The voice connection ids talking right now. Isolated in its own entity
-    /// so 5–20 Hz speaking toggles never invalidate `VoiceCall` observers.
     speaking: Entity<SpeakingState>,
-    /// How loudly you talk while muted. Its own entity so only the mute
-    /// buttons redraw, and only while you talk.
     muted_voice: Entity<MutedVoiceLevel>,
-    /// Live stats for the watched stream. Isolated in its own entity so 1 Hz
-    /// stats ticks only re-render the stats overlay.
     stream_stats: Entity<StreamStatsState>,
-    /// Volume and mute state for the watched stream. Isolated in its own entity
-    /// so 60 Hz slider drags only re-render `StreamVolume`.
     stream_audio: Entity<StreamAudioState>,
-    /// The app's mic and headphone switches, as last applied to this call.
     switches: VoiceSwitches,
-    /// The saved stream quality within this call's limits, kept for the
-    /// next share and across reconnects.
     share_settings: ShareSettings,
-    /// Last audio device/volume settings applied to this call so unrelated
-    /// `AppSettings` updates (e.g. saving `last_chat`) don't reconfigure audio.
     audio: AudioSettings,
-    /// The channel's, kept across reconnects.
     mic_bitrate: u64,
     stream_volumes: StreamVolumes,
-    /// Of the others' streams while live.
     previews: Entity<StreamPreviews>,
-    /// Our share, for our own tile while live.
     self_view: Entity<SelfView>,
     _settings: Subscription,
     _switches: Subscription,
@@ -70,7 +50,6 @@ pub enum CallState {
 pub struct Live {
     connection: VoiceConnection,
     connected: bool,
-    /// Ours, among everyone's in the channel.
     connection_id: String,
     streams: Vec<LiveStream>,
     watching: Option<Watching>,
@@ -78,13 +57,9 @@ pub struct Live {
     share_audio_failed: bool,
     remote_audio_failed: bool,
     devices: Option<DeviceStatus>,
-    /// The latest share asked for, whose events are the only ones that count.
     share_id: ShareId,
-    /// Set while our share is live.
     preview: Option<Box<PreviewUploader>>,
-    /// The decoded frames of the watched stream, for a presenter of its own.
     frames: watch::Receiver<Option<Frame>>,
-    /// Their streamer and size, which the layout follows.
     sizes: watch::Receiver<FrameSize>,
     _events: Task<()>,
     _resized: Task<()>,
@@ -95,7 +70,6 @@ pub struct Watching {
     pub streamer: ParticipantIdentity,
 }
 
-/// Who is currently speaking in a voice call.
 #[derive(Default)]
 pub struct SpeakingState {
     active: HashSet<String>,
@@ -121,7 +95,6 @@ impl SpeakingState {
     }
 }
 
-/// Live WebRTC stats for the currently watched stream.
 #[derive(Default)]
 pub struct StreamStatsState {
     stats: Option<Box<StreamStats>>,
@@ -144,7 +117,6 @@ impl StreamStatsState {
     }
 }
 
-/// Volume and mute state for the currently watched stream.
 #[derive(Default)]
 pub struct StreamAudioState {
     audio: Option<StreamAudio>,
@@ -166,13 +138,11 @@ impl StreamAudioState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sharing {
     Off,
-    /// The screen picker is open, or the share is being published.
     Starting,
     Live,
 }
 
 pub enum CallEvent {
-    /// Whoever owns the call should drop it, which leaves the channel.
     Left,
 }
 
@@ -215,8 +185,6 @@ impl Live {
         self.frames.clone()
     }
 
-    /// The watched stream's frame size, `None` while it loads or is gone for
-    /// now.
     pub fn frame_size(&self) -> Option<(u32, u32)> {
         let watching = self.watching.as_ref()?;
         match &*self.sizes.borrow() {
@@ -225,7 +193,6 @@ impl Live {
         }
     }
 
-    /// The watched stream's video only comes in while a viewer is open.
     pub fn view_stream(&self) -> StreamViewer {
         self.connection.view_stream()
     }
@@ -321,7 +288,6 @@ impl VoiceCall {
         &self.previews
     }
 
-    /// Our voice connection, while our share is live.
     pub fn live_share(&self) -> Option<&str> {
         match &self.state {
             CallState::Live(live) if live.sharing == Sharing::Live => Some(&live.connection_id),
@@ -347,8 +313,6 @@ impl VoiceCall {
         cx.emit(CallEvent::Left);
     }
 
-    /// A moderator moved us. Leaves the old room right away, since the server
-    /// does not, and connects once the new channel's voice server answers.
     pub fn moved(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.channel = channel;
         self.set_state(CallState::Joining, cx);
@@ -359,7 +323,6 @@ impl VoiceCall {
         cx.notify();
     }
 
-    /// Deafened also mutes.
     pub fn muted(&self) -> bool {
         self.switches.muted()
     }
@@ -376,7 +339,6 @@ impl VoiceCall {
         cx.notify();
     }
 
-    /// Each voice server update means the room moved, so the call starts over.
     pub fn connect(&mut self, server: VoiceServer, cx: &mut Context<Self>) {
         if server
             .channel_id
@@ -440,8 +402,6 @@ impl VoiceCall {
         );
     }
 
-    /// Only a join the server turned down fails the call. A refused update,
-    /// such as watching a stream, leaves the call as it is.
     pub fn refused(&mut self, code: &str, message: &str, cx: &mut Context<Self>) {
         eprintln!("voice: refused ({code}): {message}");
         if matches!(self.state, CallState::Joining) {
@@ -463,12 +423,10 @@ impl VoiceCall {
         live.connection.watch(streamer.clone());
         live.watching = streamer.map(Watching::new);
         self.stream_stats.update(cx, |stats, cx| stats.clear(cx));
-        // The newly watched stream plays at its own volume.
         self.sync_stream_audio(cx);
         cx.notify();
     }
 
-    /// Asks which screen to share, then shares it with the desktop audio.
     pub fn share(&mut self, cx: &mut Context<Self>) {
         let CallState::Live(live) = &mut self.state else {
             return;
@@ -496,8 +454,6 @@ impl VoiceCall {
         self.configure_share(ShareSettings::new(wish, limits.share), cx);
     }
 
-    /// Applies to the next share, and to the running one, which viewers see
-    /// pause while it republishes.
     fn configure_share(&mut self, settings: ShareSettings, cx: &mut Context<Self>) {
         if self.share_settings == settings {
             return;
@@ -519,13 +475,11 @@ impl VoiceCall {
         cx.notify();
     }
 
-    /// The watched stream's audio, `None` while nothing is watched.
     pub fn stream_audio(&self) -> Option<StreamAudio> {
         self.watched()
             .map(|streamer| self.stream_volumes.stream(streamer))
     }
 
-    /// In percent.
     pub fn set_stream_volume(&mut self, volume: u8, cx: &mut Context<Self>) {
         let Some(streamer) = self.watched().cloned() else {
             return;
@@ -566,7 +520,6 @@ impl VoiceCall {
         };
         match event {
             VoiceEvent::Connected => live.connected = true,
-            // Events of a share stopped before, which already shows as off.
             VoiceEvent::ShareStarted(id, _)
             | VoiceEvent::ShareEnded(id)
             | VoiceEvent::ShareAudioUnavailable(id, _)
@@ -614,9 +567,6 @@ impl VoiceCall {
                 self.sync_share_views(cx);
             }
             VoiceEvent::Stats(streamer, stats) => {
-                // Stats of a stream watched before are stale. Updating the
-                // child `StreamStatsState` entity avoids notifying `VoiceCall`
-                // observers (such as the 300-channel sidebar) every second.
                 if live
                     .watching
                     .as_ref()
@@ -631,8 +581,6 @@ impl VoiceCall {
             VoiceEvent::RemoteAudioUnavailable(failed) => live.remote_audio_failed = failed,
             VoiceEvent::Devices(status) => live.devices = Some(status),
             VoiceEvent::Speaking(speaking) => {
-                // Updating the child `SpeakingState` entity avoids notifying
-                // `VoiceCall` observers on 5–20 Hz speaking activity changes.
                 self.speaking
                     .update(cx, |state, cx| state.set(speaking, cx));
                 return;
@@ -647,7 +595,6 @@ impl VoiceCall {
         cx.notify();
     }
 
-    /// The watched stream came, went, or changed size.
     fn frame_resized(&mut self, cx: &mut Context<Self>) {
         let CallState::Live(live) = &mut self.state else {
             return;
@@ -656,7 +603,6 @@ impl VoiceCall {
         if live.watching.is_none() {
             return;
         }
-        // The stream is gone for now, so its stats are stale.
         if gone {
             self.stream_stats.update(cx, |state, cx| state.clear(cx));
         }
@@ -680,8 +626,6 @@ impl VoiceCall {
         cx.notify();
     }
 
-    /// Keeps the others' previews and our self view to the streams that are
-    /// live.
     fn sync_share_views(&self, cx: &mut Context<Self>) {
         let streams = match &self.state {
             CallState::Live(live) => live
@@ -700,7 +644,6 @@ impl VoiceCall {
     }
 }
 
-/// The server lists our stream, and keeps its preview, only while it is live.
 fn set_sharing(voice: &mut VoiceSession, live: &mut Live, sharing: Sharing) {
     let was_live = live.sharing == Sharing::Live;
     live.sharing = sharing;

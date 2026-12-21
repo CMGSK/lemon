@@ -1,9 +1,3 @@
-//! A frame of our share as pixels, shrunk to a size we can afford.
-//!
-//! GPU `VAMemory` frames are downscaled and color-converted in hardware via
-//! `vapostproc` on the owning `GstVaDisplay` so only the small preview image
-//! crosses from VRAM to RAM; CPU frames (or fallback) convert in pure Rust.
-
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
@@ -14,8 +8,6 @@ use crate::capture::{CapturedFrame, FrameData, PreviewFrame};
 use crate::codec::same_va_display;
 use crate::frame::Colorimetry;
 
-/// Reusable preview pixel converter. Keeps a single hardware `vapostproc`
-/// pipeline alive across frames so `SelfView` avoids rebuilding it at 30 fps.
 #[derive(Default)]
 pub struct PreviewConverter {
     gpu: Option<ActiveGpuPipeline>,
@@ -27,12 +19,10 @@ impl PreviewConverter {
         self.gpu.is_some()
     }
 
-    /// B, G, R, A in memory, as GPUI draws it.
     pub fn bgra(&mut self, frame: &PreviewFrame, max_side: u32) -> Option<RgbaImage> {
         self.convert_4ch(frame.captured(), max_side, true)
     }
 
-    /// R, G, B in memory, as JPEG encoders take it.
     pub fn rgb(&mut self, frame: &PreviewFrame, max_side: u32) -> Option<RgbImage> {
         let captured = frame.captured();
         let (out_w, out_h) = fit(captured.width, captured.height, max_side);
@@ -146,9 +136,7 @@ impl ActiveGpuPipeline {
             .is_live(false)
             .caps(&in_caps_owned)
             .build();
-        // Always output BGRA from vapostproc: Mesa's radeonsi VA-API driver
-        // swaps bytes to ABGR when asked for RGBA, whereas BGRA is consistent
-        // across drivers and matches GPUI's native layout directly.
+        // BGRA: Mesa's radeonsi swaps the bytes when asked for RGBA.
         let sink_caps = gst::Caps::builder("video/x-raw")
             .field("format", "BGRA")
             .field("width", out_w as i32)
@@ -238,7 +226,6 @@ struct Nv12View<'a> {
     colorimetry: Colorimetry,
 }
 
-/// Read back a VA frame only when the hardware encoder has failed.
 pub(crate) fn packed_nv12(frame: &CapturedFrame) -> Option<Vec<u8>> {
     with_cpu_nv12(frame, |view| {
         let mut bytes = Vec::new();
@@ -388,8 +375,6 @@ fn scale_nv12(
     }
 }
 
-/// `width` x `height` shrunk to have no side over `max_side`, keeping its
-/// aspect ratio. Never enlarged.
 fn fit(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     let longest = width.max(height);
     if longest <= max_side {
@@ -405,7 +390,6 @@ pub(super) mod tests {
 
     use super::*;
 
-    /// A frame of one color (BT.601 limited-range NV12).
     pub(crate) fn frame(width: u32, height: u32, rgb: [u8; 3]) -> PreviewFrame {
         let (r, g, b) = (i32::from(rgb[0]), i32::from(rgb[1]), i32::from(rgb[2]));
         let y_val = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(16, 235) as u8;

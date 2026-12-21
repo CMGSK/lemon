@@ -1,5 +1,3 @@
-/// The last few things kept by key, most recent last, so going back to one
-/// finds it where it was left.
 pub struct Remembered<K, T> {
     capacity: usize,
     items: Vec<(K, T)>,
@@ -13,7 +11,6 @@ impl<K: PartialEq, T> Remembered<K, T> {
         }
     }
 
-    /// Keeps `item` as the most recent, forgetting the oldest when full.
     pub fn keep(&mut self, key: K, item: T) {
         self.items.retain(|(kept, _)| *kept != key);
         if self.items.len() == self.capacity {
@@ -22,7 +19,6 @@ impl<K: PartialEq, T> Remembered<K, T> {
         self.items.push((key, item));
     }
 
-    /// Keep the newest items and any older ones that still hold user work.
     pub fn retain_recent(&mut self, count: usize, keep: impl Fn(&T) -> bool) {
         let mut older = self.items.len().saturating_sub(count);
         self.items.retain(|(_, item)| {
@@ -74,7 +70,6 @@ mod tests {
         let mut remembered = Remembered::new(2);
         remembered.keep(1, "first");
         remembered.keep(2, "second");
-        // Seeing the first again makes the second the oldest.
         let first = remembered.take(&1).unwrap();
         remembered.keep(1, first);
         remembered.keep(3, "third");

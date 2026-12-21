@@ -1,6 +1,3 @@
-//! Markdown as it reads: the parsed tree turned into styled text, with
-//! mentions named, escapes resolved and timestamps written out.
-
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
@@ -12,18 +9,15 @@ pub use super::markdown::{AlertKind, Align};
 use super::rich::{Rich, RichBuilder, SpanKind};
 use super::timestamp;
 
-/// A message or embed's text, block by block.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
     pub blocks: Arc<[Block]>,
-    /// How many spoilers it holds, inline and around blocks.
     pub spoilers: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     Paragraph(Rich),
-    /// Blank lines kept between two blocks.
     Gap(usize),
     Heading(u8, Rich),
     Subtext(Rich),
@@ -34,7 +28,6 @@ pub enum Block {
         language: Option<SharedString>,
         text: SharedString,
     },
-    /// A spoiler around whole blocks, numbered among the document's spoilers.
     Spoiler(usize, Vec<Block>),
     Table {
         header: Vec<Rich>,
@@ -45,17 +38,13 @@ pub enum Block {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
-    /// `•`, or the item's number as `3.`.
     pub marker: SharedString,
     pub blocks: Vec<Block>,
 }
 
-/// What a mention tag reads as: its label and role color.
 pub type Mentioned = (String, Option<u32>);
 
-/// What the text's tags stand for when it is read.
 pub struct Reader<'a> {
-    /// Names a `<@id>`-like tag, or leaves it as written.
     pub mention: &'a dyn Fn(&str) -> Option<Mentioned>,
     pub custom_emoji: bool,
     pub now: Timestamp,
@@ -63,7 +52,6 @@ pub struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// A reader that names nobody, at the current time and place.
     pub fn local() -> Reader<'static> {
         Reader {
             mention: &|_| None,
@@ -88,8 +76,6 @@ impl Document {
         }
     }
 
-    /// The document as one run of text, as when the whole of it is a
-    /// single paragraph.
     pub fn paragraph(&self) -> Option<&Rich> {
         match &*self.blocks {
             [Block::Paragraph(rich)] => Some(rich),
@@ -98,12 +84,10 @@ impl Document {
     }
 }
 
-/// One line's markdown, such as a field or bio, with no blocks.
 pub fn inline(source: &str) -> Rich {
     inline_with(source, &Reader::local())
 }
 
-/// The same, read by `reader`.
 pub fn inline_with(source: &str, reader: &Reader) -> Rich {
     let mut convert = Convert {
         source,
@@ -147,7 +131,6 @@ impl Convert<'_> {
             ),
             B::Code(code) => Block::Code {
                 language: code.language.clone().map(Into::into),
-                // Four spaces a tab, so indented code keeps its shape.
                 text: code
                     .text
                     .strip_suffix('\n')

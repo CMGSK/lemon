@@ -1,38 +1,17 @@
-//! The lemons of Lemon mode. Each one typed drops in from above the area,
-//! tumbles, knocks into the others and piles up on its floor. Once the pile
-//! is full, the oldest lemon is squeezed away to make room for each new one.
-//! Lemons that lie still fall asleep, so a quiet pile costs nothing to draw.
-//!
-//! Lemons collide as circles; positions are pixels from the area's top left,
-//! at each lemon's centre.
-
 use std::f32::consts::TAU;
 
 const MAX_LEMONS: usize = 60;
 const GRAVITY: f32 = 1800.;
 const STEP: f32 = 1. / 240.;
 const MAX_FRAME: f32 = 0.05;
-/// How much speed survives a bounce.
 const BOUNCE: f32 = 0.35;
-/// How much sliding a touch turns into spin and drag.
 const GRIP: f32 = 0.3;
-/// Seconds a squeeze takes.
 const SQUEEZE: f32 = 0.35;
-/// A lemon that moves less than this many pixels in a frame looks still.
 const STILL: f32 = 0.25;
-/// A lemon that moves more than this many pixels in a frame wakes the
-/// lemons it touches. Smaller jitters settle on their own.
 const STIR: f32 = 1.;
-/// How much of a lemon's spin survives each touch.
 const SPIN_KEPT: f32 = 0.9;
-/// Closing speed, in pixels a second, that counts as a knock rather than
-/// a lemon resting on another.
 const KNOCK: f32 = 60.;
-/// How much speed survives each step of lemons merely resting together:
-/// the friction that lets a pile hold its slopes instead of flowing flat.
 const RESTING_KEPT: f32 = 0.95;
-/// Seconds a lemon must lie still before it falls asleep. A sleeping lemon
-/// stops moving, so the pile stops redrawing, until something knocks it.
 const SETTLE: f32 = 0.5;
 
 pub(super) struct Pile {
@@ -40,8 +19,6 @@ pub(super) struct Pile {
     width: f32,
     height: f32,
     rng: fastrand::Rng,
-    /// Reusable per-step scratch buffers so physics ticks perform zero
-    /// heap allocations.
     before: Vec<(f32, f32, f32)>,
     moved: Vec<f32>,
     calm: Vec<bool>,
@@ -58,20 +35,16 @@ struct Lemon {
     spin: f32,
     r: f32,
     leaf: bool,
-    /// How far through being squeezed away, 0 to 1; `None` while whole.
     squeezed: Option<f32>,
-    /// Seconds it has lain still.
     calm: f32,
     asleep: bool,
 }
 
-/// Where and how to draw one lemon this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Pose {
     pub x: f32,
     pub y: f32,
     pub angle: f32,
-    /// Half its length and half its girth.
     pub long: f32,
     pub wide: f32,
     pub leaf: bool,
@@ -100,15 +73,12 @@ impl Pile {
         self.lemons.is_empty()
     }
 
-    /// True while at least one lemon is awake or being squeezed away.
     pub(super) fn is_active(&self) -> bool {
         self.lemons
             .iter()
             .any(|lemon| !lemon.asleep || lemon.squeezed.is_some())
     }
 
-    /// Updates the pile's area, waking sleeping lemons if the box resized so
-    /// they settle onto the new floor and walls.
     pub(super) fn set_size(&mut self, width: f32, height: f32) -> bool {
         let resized = (self.width - width).abs() > 0.5 || (self.height - height).abs() > 0.5;
         self.width = width;
@@ -122,7 +92,6 @@ impl Pile {
         false
     }
 
-    /// Advances `dt` seconds. True when anything changed that needs drawing.
     pub(super) fn step(&mut self, dt: f32) -> bool {
         if self.width <= 0. || self.height <= 0. || !self.is_active() {
             return false;
@@ -172,9 +141,6 @@ impl Pile {
         changed
     }
 
-    /// Puts to sleep each calm lemon whose neighbours are all calm too.
-    /// Touching lemons nod off together: one sleeping alone would stop
-    /// giving way and shove the others.
     fn fall_asleep(&mut self) {
         self.calm.clear();
         self.calm
@@ -198,8 +164,6 @@ impl Pile {
         }
     }
 
-    /// Wakes every lemon touching one that stirred, so nothing is left
-    /// resting on a lemon that has moved or is being squeezed away.
     fn wake_neighbours(&mut self) {
         let stirring = &self.stirring;
         for i in 0..self.lemons.len() {
@@ -229,8 +193,6 @@ impl Pile {
         })
     }
 
-    /// Drops a fresh lemon in from above, squeezing the oldest away when
-    /// the pile is full. Nothing drops before the area has a size.
     pub(super) fn drop_lemon(&mut self) {
         if self.width <= 0. || self.height <= 0. {
             return;
@@ -287,7 +249,6 @@ fn walls(lemon: &mut Lemon, width: f32, height: f32, h: f32) {
         if lemon.vy > 0. {
             lemon.vy = -lemon.vy * BOUNCE;
         }
-        // Rolls along the floor, slowing as it goes.
         lemon.vx *= 1. - 3. * h;
         lemon.spin = lemon.vx / r;
     }
@@ -302,7 +263,6 @@ fn walls(lemon: &mut Lemon, width: f32, height: f32, h: f32) {
 }
 
 impl Lemon {
-    /// Shrinks as it is squeezed away, so the pile settles into the gap.
     fn radius(&self) -> f32 {
         self.r * (1. - self.squeezed.unwrap_or(0.))
     }
@@ -316,7 +276,6 @@ impl Lemon {
         self.asleep = false;
     }
 
-    /// How much of a touch it takes: none while asleep.
     fn give(&self) -> f32 {
         if self.asleep() { 0. } else { 1. }
     }
@@ -331,7 +290,6 @@ impl Lemon {
         (self.x, self.y, self.angle)
     }
 
-    /// How many pixels it moved since `was`, counting the turn at its rim.
     fn moved_since(&self, (x, y, angle): (f32, f32, f32)) -> f32 {
         (self.x - x)
             .hypot(self.y - y)
@@ -358,7 +316,6 @@ fn collide(a: &mut Lemon, b: &mut Lemon) {
         a.wake();
         b.wake();
     }
-    // A sleeping lemon holds still, so the waking one takes the whole push.
     let (wa, wb) = (a.give(), b.give());
     let share = wa + wb;
     let push = (reach - dist) / share;
@@ -370,7 +327,6 @@ fn collide(a: &mut Lemon, b: &mut Lemon) {
         return;
     }
     let j = -(1. + BOUNCE) * closing / share;
-    // Sliding past each other drags them together and sets them spinning.
     let (tx, ty) = (-ny, nx);
     let slide = rx * tx + ry * ty;
     let drag = slide * GRIP / share;
@@ -384,7 +340,6 @@ fn collide(a: &mut Lemon, b: &mut Lemon) {
             lemon.vy *= RESTING_KEPT;
         }
     }
-    // Only a real knock sets them spinning; resting touches just steady them.
     let kick = if knocked { slide * GRIP } else { 0. };
     a.spin = (a.spin * SPIN_KEPT + kick / a.r) * wa;
     b.spin = (b.spin * SPIN_KEPT + kick / b.r) * wb;
@@ -403,7 +358,6 @@ mod tests {
         pile
     }
 
-    /// Types `lemons` keys, a few a second, then waits `seconds`.
     fn type_then_wait(pile: &mut Pile, lemons: usize, seconds: f32) {
         for _ in 0..lemons {
             pile.drop_lemon();

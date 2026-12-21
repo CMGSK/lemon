@@ -1,35 +1,22 @@
-//! Turns `str0m` RTP/ICE stats + GStreamer decoder counters into the plain
-//! numbers shown in the stats for nerds panel.
-
 use std::time::Duration;
 
 use str0m::stats::{MediaIngressStats, PeerStats};
 
 use crate::types::TrackSid;
 
-/// Totals counted by the frame forwarder since the stream was watched.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LocalCounters {
     pub imports: u64,
     pub uploads: u64,
     pub ages: [Option<u64>; 4],
-    /// Frames that came out of the decoder into our forwarder.
     pub frames: u64,
-    /// Time spent decoding those frames.
     pub decode_time: Duration,
-    /// Time spent wrapping/converting those frames to NV12.
     pub convert_time: Duration,
-    /// Frames the view showed.
     pub shown: u64,
-    /// Decoded frames overwritten before the view showed them.
     pub frames_dropped: u32,
-    /// Playback freezes (`>= 150 ms` unexpected display stalls).
     pub freezes: u32,
-    /// Total time spent frozen.
     pub freeze_duration: Duration,
-    /// Current adaptive receiver playout jitter cushion, when paced.
     pub jitter_buffer_ms: Option<f64>,
-    /// Keyframes received.
     pub key_frames: u32,
 }
 
@@ -41,26 +28,19 @@ pub struct StreamStats {
     pub connection: Option<ConnectionStats>,
 }
 
-/// Totals are known from the first poll; rates (`Option`s) need two.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VideoStats {
     pub imports_per_sec: Option<f64>,
     pub upload_bytes_per_sec: Option<f64>,
-    /// Milliseconds since receipt, submission, decoder output and presentation.
     pub ages: [Option<u64>; 4],
-    /// e.g. `AV1` or `H264 High`.
     pub codec: Option<String>,
     pub decoder: Option<String>,
-    /// `None` until the decoder is known.
     pub hardware: Option<bool>,
     pub dmabuf: Option<bool>,
     pub resolution: Option<(u32, u32)>,
-    /// Frames assembled from the network.
     pub received_fps: Option<f64>,
     pub decoded_fps: Option<f64>,
-    /// Frames handed to our forwarder.
     pub output_fps: Option<f64>,
-    /// Frames the view showed.
     pub shown_fps: Option<f64>,
     pub bitrate: Option<f64>,
     pub frames_dropped: u32,
@@ -92,7 +72,6 @@ pub struct AudioStats {
 pub struct ConnectionStats {
     pub rtt_ms: Option<f64>,
     pub available_incoming_bitrate: Option<f64>,
-    /// e.g. `host udp` or `srflx udp`.
     pub local_candidate: Option<String>,
     pub remote_candidate: Option<String>,
     pub relayed: bool,
@@ -264,7 +243,6 @@ pub fn derive(
     }
 }
 
-/// `video/H264` with `profile-level-id=64001f` becomes `H264 High`.
 pub fn codec_label(mime_type: &str, fmtp: &str) -> String {
     let name = mime_type
         .split_once('/')

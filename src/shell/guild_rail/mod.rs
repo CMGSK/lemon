@@ -21,10 +21,8 @@ pub struct GuildRail {
     session: Session,
     guilds: Loadable<Vec<GuildSelected>>,
     open: Option<Open>,
-    /// The server to open first.
     preferred: Option<GuildId>,
     scroll: ScrollHandle,
-    /// Unknown servers the gateway described while `load` runs.
     announced: Option<Vec<GuildId>>,
     load: Task<()>,
 }
@@ -42,17 +40,14 @@ pub struct GuildSelected {
 
 impl EventEmitter<GuildSelected> for GuildRail {}
 
-/// The open server was renamed or otherwise changed.
 pub struct GuildChanged(pub GuildSelected);
 
 impl EventEmitter<GuildChanged> for GuildRail {}
 
-/// The lemon was clicked: show friends and direct messages.
 pub struct HomeSelected;
 
 impl EventEmitter<HomeSelected> for GuildRail {}
 
-/// What the rail has open.
 #[derive(PartialEq)]
 enum Open {
     Home,

@@ -1,7 +1,3 @@
-//! One emoji drawn on its own, at any size: the CDN image of a unicode emoji
-//! (the color font's glyph while it has none), or a custom emoji's picture.
-//! It can grow past its box, for a pop, without resizing what holds it.
-
 use gpui_kit::*;
 
 use crate::emoji::{self, Svg};
@@ -9,12 +5,9 @@ use crate::emoji::{self, Svg};
 #[derive(IntoElement)]
 pub struct EmojiGlyph {
     emoji: SharedString,
-    /// A custom emoji's image, drawn instead of `emoji`.
     picture: Option<SharedString>,
     size: Pixels,
     scale: f32,
-    /// The largest `scale` it will be drawn at, which it rasterizes for once
-    /// so a running pop never rasterizes again.
     headroom: f32,
 }
 

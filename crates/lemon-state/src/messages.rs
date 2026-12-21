@@ -1,6 +1,3 @@
-//! A channel's messages as the reader sees them: what was sent, in order,
-//! followed by what this client is still sending.
-
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
@@ -8,7 +5,6 @@ use std::sync::Arc;
 use fluxer_model::{Message, MessageId, UserId};
 use jiff::Timestamp;
 
-/// Ties a send to its echo: the server repeats it on the message it makes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Nonce(Arc<str>);
 
@@ -45,40 +41,25 @@ impl Delivery {
     }
 }
 
-/// How one operation moved the log, for a list view to follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     Inserted(usize),
     Replaced(usize),
     Removed(usize),
-    /// Taken out at `from`, then put in at `to` of what was left.
-    Moved {
-        from: usize,
-        to: usize,
-    },
+    Moved { from: usize, to: usize },
 }
 
-/// One message, and what the view made of it.
 pub struct Slot<T> {
     pub delivery: Delivery,
     author: UserId,
-    /// The version shown, so an older one never replaces it.
     edited: Option<Timestamp>,
     pub item: T,
 }
 
-/// Deleted ids remembered, so a page or event that raced the delete can't
-/// bring the message back.
 const DELETED: usize = 256;
 
-/// A channel's messages, each carrying the view's `T`: the sent ones by id,
-/// oldest first, then this client's sends in the order they were made.
-///
-/// Operations that take a message also take `build`, which makes its `T`,
-/// and get the `T` it replaces when there is one.
 pub struct MessageLog<T> {
     slots: VecDeque<Slot<T>>,
-    /// How many slots at the end are sends.
     pending: usize,
     deleted: VecDeque<MessageId>,
 }
@@ -110,7 +91,6 @@ impl<T> MessageLog<T> {
         self.slots.iter()
     }
 
-    /// The views' items, which they may redraw; what was sent stays put.
     pub fn items_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.slots.iter_mut().map(|slot| &mut slot.item)
     }
@@ -119,7 +99,6 @@ impl<T> MessageLog<T> {
         self.find(id)
     }
 
-    /// The item of sent message `id`, with its index.
     pub fn item_mut(&mut self, id: &MessageId) -> Option<(usize, &mut T)> {
         let index = self.find(id)?;
         Some((index, &mut self.slots[index].item))
@@ -138,14 +117,11 @@ impl<T> MessageLog<T> {
         self.slots[last].delivery.id().copied()
     }
 
-    /// Discards a contiguous range of sent messages at one edge, until at
-    /// most `limit` sent ones are left. A send or failed draft stays.
     pub fn trim(&mut self, limit: usize, from_front: bool) -> Range<usize> {
         let excess = self.sent().saturating_sub(limit);
         let range = if from_front {
             0..excess
         } else {
-            // Keep the live tail connected until pending sends settle.
             if self.pending != 0 {
                 return 0..0;
             }
@@ -155,10 +131,6 @@ impl<T> MessageLog<T> {
         range
     }
 
-    /// Adds `page`, history older than any message held, at the front,
-    /// returning how many of its messages it added. A message in `page` no
-    /// older than those held is left out: it belongs to what is already
-    /// here, which a live event or a catch-up keeps whole.
     pub fn prepend(&mut self, page: Vec<Message>, mut build: impl FnMut(Message) -> T) -> usize {
         let oldest = self.oldest_id();
         let mut fresh: Vec<Message> = page
@@ -176,13 +148,6 @@ impl<T> MessageLog<T> {
         count
     }
 
-    /// Brings the latest messages in line with `page`, the newest ones
-    /// when it was fetched, for when live events may have been missed.
-    /// `whole` says `page` is the channel's entire history, and `shows`
-    /// whether an item already shows a message as it is now.
-    ///
-    /// `None` when `page` doesn't reach back to a message already here, so
-    /// some may be missing in between: start again from `page` instead.
     pub fn catch_up(
         &mut self,
         page: &[Message],
@@ -196,11 +161,9 @@ impl<T> MessageLog<T> {
             Some(oldest) => self.find(&oldest)?,
             None => return None,
         };
-        // Anything newer arrived after the fetch.
         let newest = page.iter().map(|message| message.id).max();
         let current: HashSet<&MessageId> = page.iter().map(|message| &message.id).collect();
         let mut changes = Vec::new();
-        // Back to front, so each index still holds when the change is applied.
         for index in (overlap..self.sent()).rev() {
             let id = self.slots[index].delivery.id().expect("sent");
             if !current.contains(id) && newest.is_none_or(|newest| *id <= newest) {
@@ -219,15 +182,11 @@ impl<T> MessageLog<T> {
         Some(changes)
     }
 
-    /// Starts over from `page`, keeping only what is still being sent.
     pub fn restart(&mut self, page: Vec<Message>, build: impl FnMut(Message) -> T) {
         self.slots.drain(..self.sent());
         self.prepend(page, build);
     }
 
-    /// A message that was just created, which may be the echo of a send.
-    /// `None` when it changes nothing: it was deleted, or a newer version
-    /// of it is shown.
     pub fn receive(
         &mut self,
         message: Message,
@@ -254,7 +213,6 @@ impl<T> MessageLog<T> {
         Some(Change::Inserted(index))
     }
 
-    /// A message held here as it is after an edit.
     pub fn update(
         &mut self,
         message: Message,
@@ -265,7 +223,6 @@ impl<T> MessageLog<T> {
             .then_some(Change::Replaced(index))
     }
 
-    /// Message `id` was deleted, whether or not it is here yet.
     pub fn remove(&mut self, id: &MessageId) -> Option<Change> {
         if !self.deleted.contains(id) {
             if self.deleted.len() == DELETED {
@@ -278,7 +235,6 @@ impl<T> MessageLog<T> {
         Some(Change::Removed(index))
     }
 
-    /// A send by `author`, at the end; `error` when it already failed.
     pub fn push_pending(&mut self, author: UserId, nonce: Nonce, error: Option<Arc<str>>, item: T) {
         self.pending += 1;
         let delivery = match error {
@@ -293,7 +249,6 @@ impl<T> MessageLog<T> {
         });
     }
 
-    /// The send `nonce` was created as `message`.
     pub fn confirm(
         &mut self,
         nonce: &Nonce,
@@ -326,13 +281,10 @@ impl<T> MessageLog<T> {
         Some(Change::Replaced(index))
     }
 
-    /// How many slots at the front are sent messages.
     fn sent(&self) -> usize {
         self.slots.len() - self.pending
     }
 
-    /// Turns the send at `index` into `message`, which joins the sent ones
-    /// in id order; it goes when that message is already here or deleted.
     fn settle(
         &mut self,
         index: usize,
@@ -354,7 +306,6 @@ impl<T> MessageLog<T> {
         }
     }
 
-    /// Shows `message` at `index` unless what is shown is newer.
     fn replace(
         &mut self,
         index: usize,
@@ -379,7 +330,6 @@ impl<T> MessageLog<T> {
         }
     }
 
-    /// Where sent message `id` is, or would go.
     fn insertion(&self, id: &MessageId) -> usize {
         self.slots
             .partition_point(|slot| slot.delivery.id().is_some_and(|sent| sent < id))
@@ -394,7 +344,6 @@ impl<T> MessageLog<T> {
         self.position_where(|_, own| own == nonce)
     }
 
-    /// The newest send that `matches`.
     fn position_where(&self, matches: impl Fn(&Slot<T>, &Nonce) -> bool) -> Option<usize> {
         let sent = self.sent();
         let offset = self.slots.range(sent..).rposition(|slot| {

@@ -1,5 +1,3 @@
-//! The account's servers as they load, and as they are joined, changed and lost.
-
 use gpui_kit::Context;
 
 use super::{GuildChanged, GuildRail, GuildSelected, Open, pick_initial_guild};
@@ -9,8 +7,6 @@ use fluxer_client as api;
 use fluxer_model::{Guild, GuildId};
 
 impl GuildRail {
-    /// Asks for the servers again. The ones shown stay until the answer lands,
-    /// and stay over an error.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let session = self.session.clone();
         self.announced = Some(Vec::new());
@@ -21,15 +17,12 @@ impl GuildRail {
         });
     }
 
-    /// A new session began, so servers may have come and gone unseen. A first
-    /// load still on its way is recent enough.
     pub fn catch_up(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.guilds, Loadable::Loading) {
             self.refresh(cx);
         }
     }
 
-    /// The gateway described `guild`, which is new here if it was just joined.
     pub fn announce(&mut self, guild: GuildId, cx: &mut Context<Self>) {
         if self.find(&guild).is_some() {
             return;
@@ -40,10 +33,8 @@ impl GuildRail {
         }
     }
 
-    /// The account is no longer in `guild`.
     pub fn remove(&mut self, guild: &GuildId, cx: &mut Context<Self>) {
         if self.announced.is_some() {
-            // The answer on its way may still have it.
             self.refresh(cx);
         }
         if let Loadable::Loaded(guilds) = &mut self.guilds {
@@ -82,7 +73,6 @@ impl GuildRail {
             (None, _) => self.open_initial(cx),
             _ => {}
         }
-        // The answer may have left before these were joined.
         if announced.iter().any(|guild| self.find(guild).is_none()) {
             self.refresh(cx);
         }

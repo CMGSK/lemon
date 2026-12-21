@@ -1,6 +1,3 @@
-//! Captured DMA-BUFs converted to NV12 and scaled on the GPU via GStreamer
-//! `vapostproc` (AMD/Intel) or OpenGL/EGL `glupload` (NVIDIA / fallback).
-
 use std::os::fd::{BorrowedFd, IntoRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,15 +13,12 @@ use gstreamer_video as gst_video;
 use super::cpu::{CapturedFrame, FrameData, PixelFormat};
 use crate::settings::Resolution;
 
-/// A captured frame in one plane of a DMA-BUF, valid while the capturer
-/// holds the buffer.
 pub struct DmaBufImage {
     pub fd: RawFd,
     pub offset: u32,
     pub stride: u32,
     pub width: u32,
     pub height: u32,
-    /// The part of the frame that shows the screen.
     pub visible: Region,
     pub format: PixelFormat,
     pub modifier: u64,
@@ -44,8 +38,6 @@ enum GpuBackend {
     OpenGl,
 }
 
-/// Whether the GPU converts captured DMA-BUF frames via GStreamer `vapostproc`
-/// or OpenGL/EGL (`glupload`).
 pub fn available() -> bool {
     if std::env::var_os("LK_DISABLE_VAAPI_CAPTURE").is_some() {
         return false;
@@ -66,7 +58,6 @@ fn opengl_available() -> bool {
         .all(|name| gst::ElementFactory::find(name).is_some())
 }
 
-/// Extracts DRM modifiers for `format` from `video/x-raw(memory:DMABuf)` caps.
 fn parse_drm_modifiers(caps: &gst::Caps, format: PixelFormat) -> Vec<u64> {
     let fourcc = drm_fourcc(format);
     let mut mods: Vec<u64> = caps
@@ -90,7 +81,6 @@ fn parse_drm_modifiers(caps: &gst::Caps, format: PixelFormat) -> Vec<u64> {
     mods
 }
 
-/// The DMA-BUF layouts VA-API `vapostproc` reads `format` in.
 pub fn modifiers(format: PixelFormat) -> Vec<u64> {
     let Some(sink) = gst::ElementFactory::make("vapostproc")
         .build()
@@ -102,7 +92,6 @@ pub fn modifiers(format: PixelFormat) -> Vec<u64> {
     parse_drm_modifiers(&sink.pad_template_caps(), format)
 }
 
-/// Queries the EGL/OpenGL DMA-BUF formats and modifiers supported by `glupload`.
 fn opengl_layouts() -> Vec<(PixelFormat, Vec<u64>)> {
     let pipeline = gst::Pipeline::new();
     let (Ok(upload), Ok(convert), Ok(download), Ok(sink)) = (
@@ -154,8 +143,6 @@ struct PipelineKey {
     in_h: u32,
     out_w: u32,
     out_h: u32,
-    /// Non-`None` only for OpenGL when `visible` is a strict sub-region
-    /// (`glcolorscale` ignores `VideoCropMeta`, whereas `vapostproc` honors it).
     gl_crop: Option<Region>,
     resolution: Resolution,
     format: PixelFormat,
@@ -186,7 +173,6 @@ pub struct GpuConverter {
 }
 
 impl GpuConverter {
-    /// `None` when the GPU reads no DMA-BUF the screen could come in.
     pub fn new() -> Option<Self> {
         if !available() {
             return None;
@@ -218,15 +204,11 @@ impl GpuConverter {
         None
     }
 
-    /// Each pixel format with the DMA-BUF layouts the GPU reads it in.
     pub fn layouts(&self) -> &[(PixelFormat, Vec<u64>)] {
         &self.layouts
     }
 
-    /// Converts `image` to NV12 synchronously so the PipeWire DMA-BUF stays
-    /// owned by capture until the GPU pipeline has finished reading it,
-    /// preventing compositor buffer reuse from tearing or reordering frames.
-    /// Returns `None` if the GPU pipeline failed so the caller falls back to CPU.
+    // Must be synchronous: PipeWire reuses the DMA-BUF once this returns.
     pub fn convert(
         &mut self,
         image: &DmaBufImage,
@@ -257,7 +239,6 @@ impl GpuConverter {
             resolution,
             format: image.format,
             modifier: image.modifier,
-            // Only VA-API exports `memory:VAMemory` for zero-copy VA-API encode.
             gpu_out: want_gpu && self.backend == GpuBackend::Vaapi,
         };
         if self.active.as_ref().is_none_or(|a| a.key != key) {
@@ -267,12 +248,10 @@ impl GpuConverter {
         }
         let active = self.active.as_ref()?;
 
-        // Duplicate the PipeWire DMA-BUF fd so GStreamer's DmaBufAllocator owns it cleanly.
         let cloned_fd = unsafe { BorrowedFd::borrow_raw(image.fd) }
             .try_clone_to_owned()
             .ok()?;
         let dup = std::fs::File::from(cloned_fd);
-        // Tiled layouts can need more than `stride * height` bytes.
         let mem_size = dup
             .metadata()
             .ok()
@@ -368,7 +347,6 @@ fn sample_to_captured(
         )
     };
 
-    // Pack into contiguous NV12 (`out_w * out_h * 3 / 2` bytes).
     let (w, h) = (key.out_w as usize, key.out_h as usize);
     let y_len = w * h;
     let total = y_len + y_len / 2;
@@ -376,8 +354,7 @@ fn sample_to_captured(
         slice.get(..total)?.to_vec()
     } else {
         let mut nv12 = Vec::with_capacity(total);
-        // SAFETY: `total <= capacity`, and every byte in `0..total` is copied
-        // from `slice` below before `nv12` is returned.
+        // SAFETY: `total <= capacity`, and all of `0..total` is written before `nv12` is returned.
         #[allow(clippy::uninit_vec)]
         unsafe {
             nv12.set_len(total);
@@ -586,7 +563,6 @@ fn gst_video_format(format: PixelFormat) -> gst_video::VideoFormat {
     }
 }
 
-/// Diagnostic dump of VA-API and OpenGL/EGL DMA-BUF capture layouts for tests.
 #[cfg(test)]
 pub(crate) fn debug_probe() -> String {
     use std::fmt::Write as _;

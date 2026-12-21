@@ -7,11 +7,6 @@ use crate::tokens::{
     CustomPalette, CustomTheme, Mode, blend_rgb, contrast_ratio, relative_luminance,
 };
 
-/// Parses one or more themes from a JSON / JSONC string. Supports:
-/// - VS Code theme JSON (`colors` + optional `tokenColors`, `type`)
-/// - Flat theme JSON (`version`, `name`, `appearance`, `colors`)
-/// - Lemon exported theme JSON (`name`, `appearance`, `palette`)
-/// - A JSON array of any of the above.
 pub fn parse_json_themes(
     raw: &str,
     fallback_name: Option<&str>,
@@ -50,7 +45,6 @@ pub(super) fn parse_theme_value(
         .as_object()
         .context("Theme JSON must be a JSON object")?;
 
-    // 1. Direct Lemon `CustomTheme` JSON (`palette` object with 13 hex/u32 fields).
     if obj.get("palette").is_some_and(Value::is_object)
         && let Ok(mut theme) = serde_json::from_value::<CustomTheme>(value.clone())
     {
@@ -76,7 +70,6 @@ pub(super) fn parse_theme_value(
         .unwrap_or("Imported theme")
         .to_owned();
 
-    // Collect color entries from `colors`, `palette`, or top-level string values.
     let color_map = extract_color_map(obj);
     let token_colors = extract_token_colors(obj);
     if color_map.is_empty() && token_colors.is_empty() {
@@ -91,8 +84,6 @@ pub(super) fn parse_theme_value(
         .and_then(parse_mode)
         .or_else(|| ui_theme_hint.and_then(parse_mode));
 
-    // Resolve sheet (primary surface) first so we can infer dark/light and
-    // composite translucent colors cleanly.
     let tentative_sheet = pick_color(
         &color_map,
         &[
@@ -415,7 +406,6 @@ fn pick_color(map: &HashMap<String, String>, keys: &[&str], backdrop: u32) -> Op
         {
             return Some(rgb);
         }
-        // Also try dot-stripped camelCase matches (e.g. `mutedForeground` -> `mutedforeground`).
         let flat = norm.replace('.', "");
         if flat != norm
             && let Some(raw) = map.get(&flat)
@@ -668,8 +658,6 @@ pub(crate) fn make_id(source: Option<&str>, name: &str) -> String {
     }
 }
 
-/// Strips UTF-8 BOM, `//` and `/* */` comments, and trailing commas so VS Code
-/// JSONC theme files parse cleanly with `serde_json`.
 pub(crate) fn strip_jsonc(input: &str) -> String {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let bytes = input.as_bytes();
@@ -713,7 +701,6 @@ pub(crate) fn strip_jsonc(input: &str) -> String {
         }
     }
 
-    // Second pass: drop trailing commas before `}` or `]`.
     let mut out = Vec::with_capacity(no_comments.len());
     let mut j = 0;
     in_string = false;

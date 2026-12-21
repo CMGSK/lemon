@@ -1,6 +1,3 @@
-//! How screen shares look, for every call. A call lowers what its server
-//! doesn't allow, so only what your displays can't show is locked here.
-
 use gpui_kit::*;
 
 use super::layout::{matches_query, row, section};

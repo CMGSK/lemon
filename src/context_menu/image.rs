@@ -127,7 +127,6 @@ async fn load(client: Arc<dyn HttpClient>, url: &str) -> Result<(Vec<u8>, Option
         .ok()
         .map(|format| format.to_mime_type())
         .or(mime.as_deref())
-        // The image cache can return an SVG without its original HTTP headers.
         .or_else(|| {
             resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
                 .is_ok()

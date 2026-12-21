@@ -1,11 +1,7 @@
-//! Your mic and headphone switches. They outlive any one call, so you can
-//! mute before joining and stay muted across calls.
-
 use gpui_kit::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceSwitches {
-    /// Kept apart from deafened, so undeafening restores it.
     muted: bool,
     deafened: bool,
 }
@@ -31,7 +27,6 @@ impl VoiceSwitches {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
 
-    /// Deafened also mutes.
     pub fn muted(self) -> bool {
         self.muted || self.deafened
     }
@@ -40,7 +35,6 @@ impl VoiceSwitches {
         self.deafened
     }
 
-    /// Unmuting also undeafens.
     pub fn toggle_mute(cx: &mut App) {
         let now = Self::get(cx);
         cx.set_global(Self {
@@ -57,8 +51,6 @@ impl VoiceSwitches {
         });
     }
 
-    /// Deafens until the hold is released. A switch flipped in the meantime
-    /// wins over the restore.
     pub fn hold_deafened(cx: &mut App) -> DeafenHold {
         let before = Self::get(cx);
         let during = Self {

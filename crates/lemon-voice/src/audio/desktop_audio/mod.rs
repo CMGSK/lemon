@@ -1,7 +1,3 @@
-//! No audio device is created: browsers pause media they can see a device
-//! losing, so apps keep playing to the speakers and are linked straight into
-//! the capture instead.
-
 #[cfg(test)]
 pub(crate) mod routing;
 #[cfg(not(test))]
@@ -23,8 +19,6 @@ use self::routing::{Graph, Link, PLAYBACK_STREAM};
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
-/// PipeWire chunks waiting for the Opus encoder. More than this means the
-/// encoder fell behind, and the newest audio is dropped rather than delayed.
 const QUEUED_CHUNKS: usize = 16;
 
 pub(crate) struct Chunk {
@@ -32,14 +26,12 @@ pub(crate) struct Chunk {
     pub samples: Vec<f32>,
 }
 
-/// Dropping it removes the capture stream and its links.
 pub struct DesktopAudio {
     _worker: crate::lifecycle::Worker,
     stop: pw::channel::Sender<()>,
 }
 
 impl DesktopAudio {
-    /// Fails without a PipeWire server. Returns `(handle, stereo_48khz_s16_pcm_receiver)`.
     pub async fn start() -> Result<(Self, mpsc::Receiver<Chunk>), String> {
         let (samples, received) = mpsc::channel(QUEUED_CHUNKS);
         let (stop, stopped) = pw::channel::channel();
@@ -48,7 +40,6 @@ impl DesktopAudio {
             .name("desktop-audio".into())
             .spawn(move || run(samples, stopped, ready))
             .map_err(|error| error.to_string())?;
-        // Own the stop signal even if startup is cancelled before PipeWire is ready.
         let capture = Self {
             stop,
             _worker: crate::lifecycle::Worker::new(thread),
@@ -66,7 +57,6 @@ impl Drop for DesktopAudio {
     }
 }
 
-/// Runs PipeWire on this thread until `stop` fires.
 fn run(
     samples: mpsc::Sender<Chunk>,
     stop: pw::channel::Receiver<()>,
@@ -316,8 +306,6 @@ fn watch_node(
     router.borrow_mut().nodes.insert(id, (listener, node));
 }
 
-/// Only bind PipeWire `Node` proxies for playback audio streams and our own
-/// screen-audio capture node — skipping video devices, sinks, and sources.
 fn is_relevant_node(dict: Option<&spa::utils::dict::DictRef>) -> bool {
     let Some(dict) = dict else {
         return true;
@@ -373,7 +361,6 @@ mod tests {
     use super::*;
     use crate::audio::io::AudioEngine;
 
-    /// What `pw-link` shows feeding the share's capture, as `node:port` names.
     fn captured_sources() -> Vec<String> {
         let output = Command::new("pw-link")
             .arg("-l")

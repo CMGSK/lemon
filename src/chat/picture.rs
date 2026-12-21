@@ -2,28 +2,20 @@ use gpui_kit::{Pixels, SharedString, Size, px, size};
 
 const FALLBACK: (u32, u32) = (300, 200);
 
-/// An image an attachment or embed shows, sized before it loads so the row's
-/// measured height never changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub name: SharedString,
     pub source: SharedString,
-    /// Logical dimensions requested from the proxy, including any crop.
-    /// A direct URL cannot be resized.
     pub request: Option<(u32, u32)>,
     pub animated: bool,
     pub size: Size<Pixels>,
     pub full: Option<SharedString>,
-    /// The full image's size, when the source gives it.
     pub natural: Option<Size<Pixels>>,
 }
 
-/// How a picture takes its box.
 #[derive(Clone, Copy, Debug)]
 pub enum Frame {
-    /// The whole image, scaled down to fit within the box.
     Fit(u32, u32),
-    /// Exactly the box, with the image cropped to fill it.
     Fill(u32, u32),
 }
 
@@ -37,8 +29,6 @@ pub struct Source<'a> {
 }
 
 impl Picture {
-    /// A video's still. Only the media proxy can draw one from the video;
-    /// without it there is none, rather than the whole video fetched as one.
     pub fn of_video(source: Source<'_>, frame: Frame) -> Option<Self> {
         let proxied = source.proxy_url.is_some();
         Self::new(source, frame).map(|picture| match proxied {
@@ -58,8 +48,6 @@ impl Picture {
         let Some((width, height)) = self.request else {
             return self.source.clone();
         };
-        // Keep the existing 2x ceiling on high-density screens. Hover
-        // animations keep one logical pixel per sample across all frames.
         let scale = if animated { 1. } else { scale.clamp(1., 2.) };
         let pixels = |side: u32| (side as f32 * scale).ceil() as u32;
         let format = if animated { "" } else { "format=webp&" };
@@ -106,7 +94,6 @@ impl Picture {
     }
 }
 
-/// Fits the image in `max` without upscaling.
 fn display_size(natural: Option<(u32, u32)>, max: (u32, u32)) -> (u32, u32) {
     let Some((width, height)) = natural.filter(|&(width, height)| width > 0 && height > 0) else {
         return (FALLBACK.0.min(max.0), FALLBACK.1.min(max.1));
@@ -118,7 +105,6 @@ fn display_size(natural: Option<(u32, u32)>, max: (u32, u32)) -> (u32, u32) {
     (fit(width), fit(height))
 }
 
-/// The smallest scaled-down image that still covers `frame`.
 fn cover_size(natural: Option<(u32, u32)>, frame: (u32, u32)) -> (u32, u32) {
     let Some((width, height)) = natural.filter(|&(width, height)| width > 0 && height > 0) else {
         return frame;

@@ -1,6 +1,3 @@
-//! One gateway session: connects, identifies or resumes, heartbeats, applies
-//! commands and forwards events, reconnecting with backoff.
-
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -28,20 +25,12 @@ use super::{VoiceFlags, VoiceJoin};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
-/// How long a server may take to accept a connection and say hello. Until
-/// then no heartbeat runs that would notice a dead one.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
-/// Close codes after which reconnecting would fail the same way: bad token,
-/// bad shard, sharding required, unsupported API version.
 const FATAL_CLOSES: [u16; 4] = [4004, 4010, 4011, 4012];
-/// Close codes that end the session, so the next connection identifies anew.
 const SESSION_CLOSES: [u16; 2] = [4007, 4009];
 
-/// Where each connection attempt goes.
 pub(super) enum Endpoint {
     Url(String),
-    /// Hands the server end of each connection to a test, so paused tokio
-    /// time only moves once every task waits.
     #[cfg(test)]
     Memory(futures::channel::mpsc::UnboundedSender<tokio::io::DuplexStream>),
 }
@@ -105,14 +94,10 @@ pub(super) struct Connection {
     endpoint: Endpoint,
     token: String,
     events: mpsc::Sender<GatewayEvent>,
-    /// Events the full channel could not take yet. While any wait here the
-    /// connection reads nothing more from the socket.
     outbox: VecDeque<GatewayEvent>,
-    /// What the server was last asked for.
     applied: Wanted,
     resume: Option<String>,
     seq: Option<u64>,
-    /// Commands wait until the server has answered IDENTIFY or RESUME.
     ready: bool,
     focused: Option<GuildId>,
     members: Option<(ChannelId, Vec<MemberRange>)>,
@@ -122,7 +107,6 @@ pub(super) struct Connection {
 
 pub(super) struct Voice {
     pub(super) join: VoiceJoin,
-    /// Known once the server answers the join with a voice server.
     pub(super) connection_id: Option<String>,
 }
 
@@ -159,7 +143,6 @@ impl Connection {
         let mut backoff = MIN_BACKOFF;
         loop {
             let disconnect = self.connect_once(&mut wanted, &mut backoff).await;
-            // Events read before the connection ended still reach the app.
             if !matches!(disconnect, Disconnect::Stop) && self.deliver_outbox().await.is_err() {
                 return;
             }
@@ -180,7 +163,6 @@ impl Connection {
         }
     }
 
-    /// Hands an event to the app, or holds it while the app is behind.
     fn emit(&mut self, event: GatewayEvent) -> Result<(), Disconnect> {
         if !self.outbox.is_empty() {
             self.outbox.push_back(event);
@@ -242,10 +224,7 @@ impl Connection {
         if let Err(disconnect) = self.handshake(&mut socket).await {
             return disconnect;
         }
-        // Whether reading paused since the last heartbeat. Its ack may then
-        // still wait unread behind events the app has not taken.
         let mut paused = false;
-        // A permit borrows its sender, and the branches need `self`.
         let events = self.events.clone();
         loop {
             paused |= !self.outbox.is_empty();
@@ -270,8 +249,7 @@ impl Connection {
                     }
                     let next = wanted.borrow_and_update().clone();
                     let commands = self.applied.commands_to(&next);
-                    // Set first: a failed send reconnects, and the new session
-                    // restores the connection state these commands changed.
+                    // Set before sending: a failed send reconnects with this state.
                     self.applied = next;
                     for command in commands {
                         if let Err(disconnect) = self.apply(command, &mut socket).await {
@@ -338,8 +316,7 @@ impl Connection {
                     return Ok(());
                 };
                 voice.join.flags = flags;
-                // A join without a connection id would open a second
-                // connection. The voice server answer sends this update.
+                // Without a connection id this would open a second connection.
                 match &voice.connection_id {
                     Some(_) => send(socket, voice_state(voice)).await,
                     None => Ok(()),
@@ -374,8 +351,6 @@ impl Connection {
             }}),
             None => json!({"op": 2, "d": {
                 "token": self.token,
-                // A voice channel is end-to-end encrypted only while every
-                // client in it says it can be.
                 "properties": {
                     "os": std::env::consts::OS, "browser": "lemon", "device": "desktop",
                     "e2ee_capable": true,
@@ -405,7 +380,7 @@ impl Connection {
                 match serde_json::from_str::<ReadyPayload>(raw_d) {
                     Ok(ready) => {
                         if let Some(mut user) = ready.user {
-                            // READY is a full account snapshot, USER_UPDATE can be partial.
+                            // USER_UPDATE can be partial; READY is not.
                             user.traits.get_or_insert_default();
                             self.emit(GatewayEvent::UserTraits(user))?;
                         }
@@ -423,7 +398,6 @@ impl Connection {
                     Err(error) => eprintln!("gateway: skipped READY friends: {error}"),
                 }
                 self.emit(GatewayEvent::SessionStarted)?;
-                // The voice connection ended with the previous session.
                 if let Some(voice) = &mut self.voice {
                     voice.connection_id = None;
                     send(socket, voice_state(voice)).await?;
@@ -463,7 +437,6 @@ impl Connection {
             }
             Some("GUILD_UPDATE") => serde_json::from_str(raw_d).map(GatewayEvent::GuildFeatures),
             Some("GUILD_DELETE") => match serde_json::from_str::<LostGuild>(raw_d) {
-                // Down for now: a GUILD_CREATE follows once it is back.
                 Ok(guild) if guild.unavailable == Some(true) => return Ok(()),
                 guild => guild.map(|guild| GatewayEvent::GuildRemoved(guild.id)),
             },
@@ -595,9 +568,6 @@ impl Connection {
     }
 }
 
-/// Follows a moderator moving or disconnecting our connection, and returns
-/// where it went. Our own updates come back on the same channel, and a state
-/// before the server assigned our connection id is someone else's.
 fn follow_move(voice: &mut Option<Voice>, state: &VoiceState) -> Option<Option<ChannelId>> {
     let current = voice.as_mut()?;
     if current.connection_id.is_none() || state.connection_id != current.connection_id {
@@ -610,9 +580,7 @@ fn follow_move(voice: &mut Option<Voice>, state: &VoiceState) -> Option<Option<C
         }
         Some(channel) if *channel != current.join.channel => {
             current.join.channel = *channel;
-            // Streams of the old channel are gone.
             current.join.flags.watching = None;
-            // The server answers the move with a new connection.
             current.connection_id = None;
             Some(Some(*channel))
         }
@@ -694,7 +662,6 @@ pub(super) mod tests {
         assert_eq!(current.join.channel, ChannelId::new(3));
         assert_eq!(current.join.flags.watching, None);
         assert_eq!(current.connection_id, None);
-        // Updates now name the new channel, so they cannot rejoin the old one.
         assert_eq!(voice_state(&current)["d"]["channel_id"], "3");
     }
 
@@ -713,7 +680,6 @@ pub(super) mod tests {
         assert_eq!(follow_move(&mut current, &state("me", Some("2"))), None);
         assert_eq!(current.unwrap().join.channel, ChannelId::new(2));
 
-        // The old connection's leave, echoed after joining elsewhere.
         let mut joining = Some(voice(None, None));
         assert_eq!(follow_move(&mut joining, &state("old", None)), None);
         assert!(joining.is_some());

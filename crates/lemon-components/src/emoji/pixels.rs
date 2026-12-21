@@ -1,7 +1,5 @@
 use image::RgbaImage;
 
-/// Straight-alpha BGRA, the layout `RenderImage` expects, from premultiplied
-/// RGBA in 0..=1.
 pub fn bgra(
     width: u32,
     height: u32,
@@ -25,9 +23,6 @@ pub fn bgra(
     bgra
 }
 
-/// Straight-alpha BGRA from premultiplied 8-bit RGBA bytes (such as
-/// `tiny_skia::Pixmap::data`), avoiding floating-point division on the hot
-/// opaque/transparent pixels.
 pub fn bgra_from_premultiplied_u8(width: u32, height: u32, premultiplied: &[u8]) -> RgbaImage {
     let mut bgra = RgbaImage::new(width, height);
     let (src_pixels, _) = premultiplied.as_chunks::<4>();

@@ -1,7 +1,3 @@
-//! The card under the sidebar: the call you're in, if any, over who you are.
-//!
-//! Its own view, so call changes re-render the card, not the window.
-
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -17,23 +13,18 @@ use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 pub struct Dock {
     me: Author,
     call: Option<DockedCall>,
-    /// Its own view, so the glow while you talk muted redraws only it.
     mute: Entity<MuteButton>,
     _switches: Subscription,
 }
 
-/// Room the call card may take while it grows in or folds away: a little more
-/// than it needs, so it never clips at rest.
 const CALL_CARD_ROOM: f32 = 110.;
 
 struct DockedCall {
     panel: Entity<VoicePanel>,
-    /// False once you hang up: the card stays until it has folded away.
     joined: bool,
     _show: Subscription,
 }
 
-/// Asks to open settings.
 pub struct SettingsRequested;
 
 impl EventEmitter<SettingsRequested> for Dock {}
@@ -46,12 +37,10 @@ impl Dock {
             me,
             call: None,
             mute: cx.new(|cx| MuteButton::new(user_dock::mute_look, None, cx)),
-            // The mic and headphone switches in the user row.
             _switches: cx.observe_global::<VoiceSwitches>(|_, cx| cx.notify()),
         }
     }
 
-    /// Docks the call you joined, with the server it is in.
     pub fn set_call(
         &mut self,
         call: Option<(Entity<VoiceCall>, SharedString)>,
@@ -82,7 +71,6 @@ impl Dock {
 
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The call card grows in when you join and folds away when you leave.
         let shown = self.call.as_ref().and_then(|docked| {
             motion::presence("dock-call", docked.joined, motion::EXPRESSIVE, window, cx)
         });
@@ -91,7 +79,6 @@ impl Render for Dock {
         }
         let in_voice = self.call.as_ref().is_some_and(|docked| docked.joined);
         let t = Tokens::get(cx);
-        // A filled bar inside the sidebar panel: no frame or lift of its own.
         div()
             .bg(t.bar())
             .rounded(t.radius_within(Radius::Sheet, GUTTER))

@@ -1,6 +1,3 @@
-//! A file or pasted image to send with a message, streamed from disk and
-//! checked to be the one that was chosen.
-
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -118,7 +115,6 @@ impl AttachmentUpload {
             (file, self.clone(), metadata, self.size()),
             |(mut file, upload, metadata, remaining)| async move {
                 if remaining == 0 {
-                    // Recheck before reqwest writes the closing multipart boundary.
                     upload.verify_file(&file, &metadata).await?;
                     return Ok::<_, Error>(None);
                 }

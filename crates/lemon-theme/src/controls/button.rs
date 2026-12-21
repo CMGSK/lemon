@@ -1,5 +1,3 @@
-//! Raised capsule buttons shared across Lemon's controls.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, spinner::Spinner};
 use gpui_kit::*;
@@ -7,12 +5,10 @@ use gpui_kit::*;
 use crate::surface::{capsule, plain_button, press_guard};
 use crate::tokens::{Palette, Radius, Tokens};
 
-/// A raised capsule button with a text label.
 pub fn raised(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     raised_shell(id, cx).px(px(12.)).child(label.into())
 }
 
-/// A raised capsule button with a leading muted icon and text label.
 pub fn raised_with_icon(
     id: impl Into<ElementId>,
     icon: IconName,
@@ -27,7 +23,6 @@ pub fn raised_with_icon(
         .child(label.into())
 }
 
-/// A raised accent-filled primary action button.
 pub fn primary(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -36,8 +31,6 @@ pub fn primary(
     primary_shell(id, cx).px(px(14.)).child(label.into())
 }
 
-/// A raised accent-filled primary action button in a non-interactive loading
-/// state with a leading spinner.
 pub fn primary_busy(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -63,7 +56,6 @@ pub fn primary_busy(
         .child(label.into())
 }
 
-/// A raised accent-filled primary action button with a leading icon.
 pub fn primary_with_icon(
     id: impl Into<ElementId>,
     icon: IconName,
@@ -77,8 +69,6 @@ pub fn primary_with_icon(
         .child(label.into())
 }
 
-/// A raised capsule tinted with a semantic color (e.g. danger or online),
-/// with a leading icon and text label.
 pub fn tinted_with_icon(
     id: impl Into<ElementId>,
     icon: IconName,
@@ -112,14 +102,12 @@ pub fn tinted_with_icon(
     )
 }
 
-/// An icon tile with no hover style yet, for callers that set their own.
 pub fn plain_tile(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
     capsule(plain_button(id, icon, cx), cx)
         .flex_none()
         .rounded(Tokens::get(cx).radius(Radius::Control))
 }
 
-/// A raised square icon tile (e.g. voice call quick controls).
 pub fn icon_tile(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
     let t = Tokens::get(cx);
     let (hover_bg, ink) = (t.capsule.blend(t.hover), t.ink);
@@ -168,8 +156,6 @@ fn primary_shell(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
     )
 }
 
-/// Raised bevel + drop shadow calibrated for bright accent fills, where the
-/// subtle dark-surface `capsule_shadow` top bevel would otherwise vanish.
 fn primary_shadow(t: &Tokens) -> Vec<BoxShadow> {
     if t.look.palette == Palette::Lemon {
         return t.capsule_shadow();

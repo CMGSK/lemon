@@ -1,4 +1,3 @@
-//! What calls record from and play on, as the user saved it.
 use std::collections::HashMap;
 
 use fluxer_model::UserId;
@@ -7,14 +6,12 @@ use serde::{Deserialize, Serialize};
 use crate::audio::denoise::NoiseSuppression;
 use crate::audio::playback::UserAudio;
 
-/// What calls record from and play on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AudioSettings {
     pub input: DeviceSettings,
     pub output: DeviceSettings,
     pub noise_suppression: NoiseSuppression,
-    /// Per-user local volume and mute overrides, keyed by user ID.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub users: HashMap<UserId, UserAudio>,
 }
@@ -51,9 +48,7 @@ impl AudioSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct DeviceSettings {
-    /// The name the system gives it. `None` follows the system's default.
     pub device: Option<String>,
-    /// Percent, up to [`MAX_VOLUME`](Self::MAX_VOLUME).
     pub volume: u8,
 }
 

@@ -1,6 +1,3 @@
-//! The gateway against a local WebSocket server, on paused tokio time so
-//! heartbeats and backoff take no real time and land on exact instants.
-
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,14 +19,11 @@ use super::connection::Endpoint;
 use super::{Gateway, GatewayEvent, MessageEvent};
 
 const TOKEN: &str = "local-test-token";
-/// Long enough that no heartbeat falls inside a test that is not about them.
 const QUIET: u64 = 45_000;
 const SECOND: Duration = Duration::from_secs(1);
 
 type Events = tokio::sync::mpsc::Receiver<GatewayEvent>;
 
-/// Fails a test that stops making progress instead of hanging it. Paused
-/// time jumps here as soon as every task waits.
 async fn bounded<F: Future>(test: F) -> F::Output {
     timeout(Duration::from_secs(3600), test)
         .await
@@ -54,8 +48,6 @@ impl Server {
         Peer::new(accept_async(stream).await.unwrap())
     }
 
-    /// Accepts the next connection and says hello, returning what the
-    /// client answered.
     async fn greet(&mut self, heartbeat_interval: u64) -> (Peer, Value) {
         let mut peer = self.accept().await;
         peer.hello(heartbeat_interval);
@@ -64,11 +56,8 @@ impl Server {
     }
 }
 
-/// The server's end of one connection. Sends go through a writer task, so a
-/// client that stops reading can never block the test.
 struct Peer {
     outgoing: UnboundedSender<Frame>,
-    /// Frames the client has taken off the wire.
     written: Arc<AtomicU64>,
     incoming: SplitStream<WebSocketStream<DuplexStream>>,
 }
@@ -122,7 +111,6 @@ impl Peer {
             .unwrap();
     }
 
-    /// The next payload the client sent.
     async fn recv(&mut self) -> Value {
         loop {
             match self.incoming.next().await {
@@ -133,7 +121,6 @@ impl Peer {
         }
     }
 
-    /// Whether the client sends anything within `period`.
     async fn silent_for(&mut self, period: Duration) -> bool {
         timeout(period, self.recv()).await.is_err()
     }
@@ -199,8 +186,6 @@ async fn an_unanswered_heartbeat_reconnects_and_resumes() {
         peer.ready(3, "s1");
         assert_eq!(peer.recv().await["op"], 1);
 
-        // The second beat finds the first unanswered, and a session that
-        // started waits the shortest backoff.
         let (_peer, resume) = server.greet(QUIET).await;
         assert_eq!(hello_at.elapsed(), 3 * SECOND);
         assert_eq!(
@@ -254,7 +239,6 @@ async fn reconnects_back_off_exponentially_until_a_session_starts() {
 async fn a_server_that_never_says_hello_is_tried_again() {
     bounded(async {
         let (mut server, _gateway, _events) = Server::start().await;
-        // One connection never becomes a WebSocket, the next stays silent.
         let _unanswered = server.0.next().await.expect("the gateway stopped");
         let _silent = server.accept().await;
         let (_peer, identify) = server.greet(QUIET).await;
@@ -270,7 +254,6 @@ async fn a_fatal_close_stops_the_gateway() {
         let (peer, _) = server.greet(QUIET).await;
         peer.close(4004);
         assert!(next_event(&mut events).await.is_none());
-        // No connection attempt follows.
         assert!(server.0.next().await.is_none());
     })
     .await;
@@ -479,7 +462,6 @@ async fn a_ready_snapshot_reaches_the_app_and_its_session_resumes() {
             panic!("READY starts with the account");
         };
         assert_eq!(user.id, UserId::new(1_453_800_000_000_000_007));
-        // READY is the whole account, so missing traits mean none.
         assert_eq!(user.traits, Some(Vec::new()));
 
         let Some(GatewayEvent::GuildVoiceStates(grove)) = next_event(&mut events).await else {
@@ -537,7 +519,6 @@ async fn a_ready_snapshot_reaches_the_app_and_its_session_resumes() {
         assert_eq!(resume["d"]["session_id"], "s-ready-1");
         assert_eq!(resume["d"]["seq"], 1);
 
-        // A resumed session replays what was missed, so it is not a new one.
         peer.dispatch(2, "RESUMED", json!({}));
         peer.dispatch(3, "MESSAGE_CREATE", message(7));
         assert_eq!(created_id(next_event(&mut events).await), MessageId::new(7));
@@ -570,13 +551,10 @@ async fn a_stalled_consumer_stays_connected_and_loses_nothing() {
         for id in 1..=MESSAGES {
             peer.dispatch(id, "MESSAGE_CREATE", message(id));
         }
-        // Nobody reads events for half a minute of heartbeats.
         for _ in 0..30 {
             assert_eq!(peer.recv().await["op"], 1);
             peer.send(json!({"op": 11}));
         }
-        // The gateway stopped reading, which holds the server back instead
-        // of queueing every event in memory.
         assert!(peer.written.load(Ordering::Relaxed) < MESSAGES);
         for id in 1..=MESSAGES {
             assert_eq!(
@@ -612,7 +590,6 @@ async fn commands_made_while_waiting_collapse_into_the_latest() {
         );
         let join = peer.recv().await;
         assert_eq!(join["d"]["channel_id"], "11");
-        // The flags wait for the voice server, as they always have.
         assert_eq!(join["d"]["self_mute"], false);
         let request = peer.recv().await;
         assert_eq!(request["op"], 8);

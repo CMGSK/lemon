@@ -1,6 +1,3 @@
-//! Shared cards, rows, fields, and switches for the settings overlay, built
-//! directly on Lemon's design tokens.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     FocusTrapElement as _, Icon, Sizable as _,
@@ -16,12 +13,8 @@ use lemon_theme::motion::Glide;
 use lemon_theme::surface::{Tip as _, icon_button, sheet};
 use lemon_theme::tokens::{GUTTER, Radius, Tokens};
 
-/// A choice inside a [`field`], as tall as a segmented picker's.
 const SEGMENT: Pixels = px(26.);
 
-/// The recessed track of the segmented pickers, at the width every settings
-/// control shares, holding dropdowns, inputs and their buttons so the page
-/// reads as one family of controls.
 pub(crate) fn field(cx: &App) -> Div {
     let t = Tokens::get(cx);
     h_flex()
@@ -35,7 +28,6 @@ pub(crate) fn field(cx: &App) -> Div {
         .shadow(vec![t.edge()])
 }
 
-/// A dropdown for a [`field_slot`]. Attach the menu.
 pub(crate) fn dropdown(id: impl Into<ElementId>, label: SharedString) -> Button {
     Button::new(id)
         .w_full()
@@ -47,20 +39,16 @@ pub(crate) fn dropdown(id: impl Into<ElementId>, label: SharedString) -> Button 
         .dropdown_caret(true)
 }
 
-/// A square icon button sized to sit in a [`field`].
 pub(crate) fn field_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
     icon_button(id, icon, cx)
         .size(SEGMENT)
         .rounded(Tokens::get(cx).radius(Radius::Control))
 }
 
-/// The rest of a [`field`], for its dropdown or input.
 pub(crate) fn field_slot() -> Div {
     div().flex_1().min_w_0()
 }
 
-/// A grouped rounded card with an optional quiet label above it and hairline
-/// dividers between its rows.
 pub(crate) fn section(title: Option<&'static str>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     let t = Tokens::get(cx);
     let card_bg = if t.is_dark() {
@@ -95,8 +83,6 @@ pub(crate) fn section(title: Option<&'static str>, rows: Vec<AnyElement>, cx: &A
         .into_any_element()
 }
 
-/// One setting row inside a card: label and optional description on the left,
-/// control (and optional reset icon) on the right.
 pub(crate) fn row(
     label: impl Into<SharedString>,
     description: Option<&'static str>,
@@ -142,8 +128,6 @@ pub(crate) fn row(
         )
 }
 
-/// Quiet reset button placed beside a control when its value differs from the
-/// default.
 pub(crate) fn reset_button(
     id: impl Into<ElementId>,
     visible: bool,
@@ -175,7 +159,6 @@ pub(crate) fn reset_button(
     )
 }
 
-/// Matches a lowercase `query` against a row's searchable terms.
 pub(crate) fn matches_query(query: &str, terms: &[&str]) -> bool {
     if query.is_empty() {
         return true;
@@ -185,7 +168,6 @@ pub(crate) fn matches_query(query: &str, terms: &[&str]) -> bool {
         .any(|term| term.to_ascii_lowercase().contains(query))
 }
 
-/// The head of a full-window settings sidebar: closes the overlay.
 pub(crate) fn back_to_chats<V: EventEmitter<OverlayCloseRequested>>(
     cx: &Context<V>,
 ) -> Stateful<Div> {
@@ -216,7 +198,6 @@ pub(crate) fn back_to_chats<V: EventEmitter<OverlayCloseRequested>>(
         )
 }
 
-/// A quiet label over a group of sidebar entries.
 pub(crate) fn nav_heading(label: &'static str, cx: &App) -> Div {
     div()
         .px(px(10.))
@@ -228,8 +209,6 @@ pub(crate) fn nav_heading(label: &'static str, cx: &App) -> Div {
         .child(label)
 }
 
-/// A settings page that takes the window, as the app does: the sidebar rests
-/// on the window frost and the content on a sheet, rising in with `entrance`.
 pub(crate) fn window_page<V: EventEmitter<OverlayCloseRequested>>(
     id: &'static str,
     frame: Stateful<Div>,
@@ -263,7 +242,6 @@ pub(crate) fn window_page<V: EventEmitter<OverlayCloseRequested>>(
     overlay::render(frame, backdrop, pane, cx)
 }
 
-/// The sidebar column of a [`window_page`].
 pub(crate) fn sidebar() -> Div {
     v_flex()
         .w(SIDEBAR_WIDTH)
@@ -273,7 +251,6 @@ pub(crate) fn sidebar() -> Div {
         .gap(px(10.))
 }
 
-/// A sidebar entry, lit by the `glide` capsule while its page is open.
 pub(crate) fn nav_item(
     id: impl Into<ElementId>,
     icon: IconName,
@@ -309,7 +286,6 @@ pub(crate) fn nav_item(
     }
 }
 
-/// A page's title and what it is for.
 pub(crate) fn page_header(
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
@@ -334,8 +310,6 @@ pub(crate) fn page_header(
         )
 }
 
-/// The scrolling content column of a [`window_page`], fading in by `shown`
-/// as it replaces the last page.
 pub(crate) fn page_body(
     id: &'static str,
     scroll: &ScrollHandle,

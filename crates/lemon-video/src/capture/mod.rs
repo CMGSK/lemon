@@ -1,6 +1,3 @@
-//! Capture for the local screen share. Wayland offers compositor buffers
-//! through the desktop portal and PipeWire.
-
 mod cpu;
 mod desktop;
 #[cfg(target_os = "linux")]

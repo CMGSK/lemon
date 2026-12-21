@@ -1,7 +1,3 @@
-//! Release benchmark for the timeline under live traffic: a 5,000 message
-//! channel taking new messages, edits, sends, deletes and catch-ups.
-//! `bench/timeline.sh` runs it.
-
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -39,7 +35,6 @@ fn message(id: u64, author: u64, edited: Option<u64>) -> Message {
     .unwrap()
 }
 
-/// Ids spread evenly over the held range, so lookups are not all at the tail.
 fn spread(count: u64, low: u64) -> impl Iterator<Item = u64> {
     (0..count).map(move |i| low + (i * 7_919) % HELD)
 }
@@ -58,7 +53,6 @@ fn timeline_traffic_benchmark() {
         avatar: None,
     };
 
-    // Scrollback order: newest page first, each page oldest first.
     let pages: Vec<Vec<Message>> = (0..HELD / 50)
         .rev()
         .map(|page| {
@@ -75,7 +69,6 @@ fn timeline_traffic_benchmark() {
     let prepend_5k_ms = ms(start);
     assert_eq!(timeline.len() as u64, HELD);
 
-    // Live creates, trimmed to the held size as the view does.
     let live: Vec<Message> = (HELD + 1..=HELD + 2_000)
         .map(|id| message(id, 2 + id % 5, None))
         .collect();
@@ -87,7 +80,6 @@ fn timeline_traffic_benchmark() {
     let receive_2k_ms = ms(start);
     let low = timeline.oldest_id().unwrap().get();
 
-    // Edits all over the held range.
     let edits: Vec<Message> = spread(2_000, low)
         .zip(1..)
         .map(|(id, second)| message(id, 2 + id % 5, Some(second)))
@@ -98,7 +90,6 @@ fn timeline_traffic_benchmark() {
     }
     let update_2k_ms = ms(start);
 
-    // Lookups, as reactions and the view's row keys do.
     let ids: Vec<MessageId> = spread(10_000, low).map(MessageId::new).collect();
     let start = Instant::now();
     for id in &ids {
@@ -106,7 +97,6 @@ fn timeline_traffic_benchmark() {
     }
     let index_of_10k_ms = ms(start);
 
-    // Our sends, each overtaken by someone else's message before it confirms.
     let mut next = HELD + 2_001;
     let sends: Vec<(Pending, Message, Message)> = (0..200)
         .map(|_| {
@@ -130,7 +120,6 @@ fn timeline_traffic_benchmark() {
     }
     let send_200_ms = ms(start);
 
-    // Deletes all over the held range.
     let low = timeline.oldest_id().unwrap().get();
     let deletes: Vec<MessageId> = spread(500, low).map(MessageId::new).collect();
     let start = Instant::now();
@@ -139,7 +128,6 @@ fn timeline_traffic_benchmark() {
     }
     let remove_500_ms = ms(start);
 
-    // Reconnects that bring back the newest page, already shown.
     let newest = timeline.newest_id().unwrap().get();
     let page: Vec<Message> = (newest - 49..=newest)
         .map(|id| message(id, 3, None))

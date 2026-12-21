@@ -1,5 +1,3 @@
-//! The still image of a screen share that others see before they watch it.
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{Method, StatusCode};
 use serde_json::json;
@@ -10,7 +8,6 @@ use super::{Session, parse};
 use crate::{Error, Result};
 
 impl Session {
-    /// Shows `jpeg` to those in `channel` not watching our share `stream`.
     pub async fn upload_stream_preview(
         &self,
         stream: &StreamKey,
@@ -27,7 +24,6 @@ impl Session {
         self.send_expecting_nothing(request).await
     }
 
-    /// The JPEG last uploaded for `stream`, `None` before its first.
     pub async fn stream_preview(&self, stream: &StreamKey) -> Result<Option<Vec<u8>>> {
         let response = self
             .request(Method::GET, &preview_path(stream))

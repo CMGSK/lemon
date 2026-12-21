@@ -1,7 +1,3 @@
-//! Screen capture through the desktop portal and PipeWire, VA-API video
-//! encoding and decoding through GStreamer, and the frame types between them.
-//! Knows nothing about calls, chat state or rendering.
-
 #[cfg(test)]
 mod bench;
 mod capture;

@@ -17,9 +17,7 @@ use lemon_theme::controls::segmented;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::{DarkTheme, LightTheme, Mode, Radius, Tokens};
 
-/// Show the inline filter input once a mode has more than this many themes.
 const FILTER_THRESHOLD: usize = 6;
-/// Cap the grid height and enable scrolling once a mode exceeds three rows.
 const SCROLL_THRESHOLD: usize = 9;
 const GRID_MAX_HEIGHT: Pixels = px(316.);
 

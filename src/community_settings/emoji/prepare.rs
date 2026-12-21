@@ -1,6 +1,3 @@
-//! Turns an image file into an emoji upload: animations pass through as
-//! they are, still images are scaled to fit the emoji square.
-
 use std::io::Cursor;
 use std::path::Path;
 
@@ -10,10 +7,8 @@ use image::{AnimationDecoder as _, ImageFormat};
 
 use fluxer_client::{Error, Result};
 
-/// The side of the square a still emoji is scaled to fit.
 const SIDE: u32 = 128;
 
-/// An image the server accepts as an emoji.
 pub(super) struct Upload {
     pub mime: &'static str,
     pub bytes: Vec<u8>,
@@ -86,8 +81,6 @@ fn too_large(max_bytes: usize) -> Error {
     ))
 }
 
-/// An emoji name made from a file or emote name: letters, digits and
-/// underscores, 2 to 32 of them.
 pub(super) fn name_from(raw: &str) -> String {
     let mut name: String = raw
         .chars()

@@ -1,6 +1,3 @@
-//! Imports themes from `.vsix` extensions, VS Code `.json` theme
-//! files, flat `.json` theme files, and Lemon's own theme JSON format.
-
 mod parse;
 mod vsix;
 
@@ -13,7 +10,6 @@ use crate::tokens::CustomTheme;
 pub use parse::parse_json_themes;
 pub use vsix::extract_themes_from_vsix;
 
-/// Imports one or more themes from a local `.json` or `.vsix` file.
 pub fn import_theme_file(path: &Path) -> anyhow::Result<Vec<CustomTheme>> {
     let bytes = std::fs::read(path).with_context(|| format!("Couldn't read {}", path.display()))?;
     let stem = path

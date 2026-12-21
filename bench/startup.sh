@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs the cold startup & DiskCache benchmark in release mode.
-# `nix develop -c bench/startup.sh [out.jsonl] [repeats]`
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/startup.jsonl}

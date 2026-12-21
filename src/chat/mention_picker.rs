@@ -14,7 +14,6 @@ use lemon_theme::tokens::{Radius, Tokens};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// The suggestions for an `@query`, floating above the composer.
 #[derive(IntoElement)]
 pub struct MentionPicker {
     suggestions: Vec<MentionTarget>,
@@ -41,7 +40,6 @@ impl MentionPicker {
 
 impl RenderOnce for MentionPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Rises into place over the composer as it opens.
         let shown =
             motion::presence("mention-picker", true, motion::STANDARD, window, cx).unwrap_or(1.);
         let t = Tokens::get(cx);
@@ -59,8 +57,6 @@ impl RenderOnce for MentionPicker {
             .iter()
             .map(MentionTarget::section)
             .collect();
-        // Each row is one child of the scroller, its divider included, so the
-        // scroll handle finds a row by its index.
         let rows = self
             .suggestions
             .into_iter()
@@ -84,7 +80,6 @@ impl RenderOnce for MentionPicker {
                             row.hover(move |row| row.bg(hover))
                         }
                     })
-                    // On mouse down, before the input would lose focus.
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
@@ -175,7 +170,6 @@ fn avatar(target: &MentionTarget, ring: Hsla) -> Option<PresenceAvatar> {
     }
 }
 
-/// Members go by their name; everything else by what is typed to mention it.
 fn label(target: &MentionTarget) -> SharedString {
     match target {
         MentionTarget::User { name, .. } => name.clone(),

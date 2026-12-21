@@ -1,9 +1,3 @@
-//! The draft's markdown as the composer shows it while you type: markers
-//! dimmed, the text between them styled the way it will read once sent, and
-//! a quote's marker drawn as its bar.
-//! The textarea has one font, so code gets a colour of its own instead of
-//! mono.
-
 use std::ops::Range;
 
 use gpui_kit::component::input::TextDecoration;
@@ -16,16 +10,11 @@ use lemon_components::markup::link;
 use lemon_components::markup::markdown::{self, Block, Format, Inline, Style};
 use lemon_theme::tokens::Tokens;
 
-/// What each part of the draft looks like.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub marker: HighlightStyle,
     pub muted: HighlightStyle,
-    /// A quote's first `>`, drawn as the bar a sent quote has: its glyph
-    /// hidden on a fill that runs the full line height, so the bars of
-    /// quoted lines join up.
     pub quote: HighlightStyle,
-    /// The rest of a quote's marker, out of sight.
     pub hidden: HighlightStyle,
     pub link: HighlightStyle,
     pub code: HighlightStyle,
@@ -57,8 +46,6 @@ impl Look {
     }
 }
 
-/// The decorations for `source`: its links, then the styles of its
-/// content, then its markers over them.
 pub fn decorations(source: &str, look: &Look) -> Vec<TextDecoration> {
     let mut paint = Paint {
         source,
@@ -98,7 +85,6 @@ impl Paint<'_> {
         }
     }
 
-    /// From `start` to the end of its line.
     fn line_from(&self, start: usize) -> Range<usize> {
         let end = self.source[start..]
             .find('\n')
@@ -268,7 +254,6 @@ mod tests {
         }
     }
 
-    /// Each decoration as the text it covers and what it is.
     fn painted(source: &str) -> Vec<(&str, &'static str)> {
         let look = look();
         decorations(source, &look)

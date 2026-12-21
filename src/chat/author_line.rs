@@ -20,7 +20,6 @@ struct BaselineShiftCache {
 
 impl Global for BaselineShiftCache {}
 
-/// A message group's author and time, sharing a baseline.
 #[derive(IntoElement)]
 pub struct AuthorLine {
     author: Author,
@@ -37,7 +36,6 @@ impl AuthorLine {
         }
     }
 
-    /// Makes clicking the name request the author's profile.
     pub fn on_profile(mut self, handler: Option<ProfileHandler>) -> Self {
         self.on_profile = handler;
         self
@@ -46,8 +44,6 @@ impl AuthorLine {
 
 impl RenderOnce for AuthorLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // gpui gives flex no text baselines, so `items_baseline` would line up
-        // the boxes' bottoms; the time moves down to the name's baseline.
         let t = Tokens::get(cx);
         let (ink, faint) = (t.ink, t.ink_faint);
         let line_height = LINE_HEIGHT;
@@ -102,7 +98,6 @@ fn cached_shift(line_height: Pixels, window: &Window, cx: &mut App) -> Pixels {
     shift
 }
 
-/// How far below the top of a `line_height` line the text's baseline sits.
 fn baseline(
     base: &Font,
     weight: FontWeight,
@@ -116,7 +111,6 @@ fn baseline(
     };
     let text_system = window.text_system();
     let font = text_system.resolve_font(&font);
-    // `descent` is negative: below the baseline.
     let (ascent, descent) = (
         text_system.ascent(font, size),
         -text_system.descent(font, size),

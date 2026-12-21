@@ -33,7 +33,6 @@ impl CategoryHeader {
 
 impl RenderOnce for CategoryHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // The chevron turns from down to right as the category folds.
         let folded = motion::ease(
             self.id.clone(),
             self.collapsed,
@@ -47,8 +46,7 @@ impl RenderOnce for CategoryHeader {
             .size_3()
             .flex_none()
             .rotate(radians(-std::f32::consts::FRAC_PI_2 * folded));
-        // Spacing above is padding on a wrapper, not a margin: `list()` measures
-        // each row as a layout root, which drops the root's own margin.
+        // `list()` drops a row's outer margin.
         div().pt(px(14.)).child(
             div()
                 .id(self.id)

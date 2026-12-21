@@ -1,24 +1,16 @@
-//! What this process costs while a benchmark runs: CPU time, memory, and
-//! the time each GPU engine spent on its work, read from the kernel.
-
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-/// Totals at one moment. Two of them give rates over the time between.
 #[derive(Debug, Clone)]
 pub struct Sample {
     at: Instant,
     cpu: Duration,
-    /// Nanoseconds each engine was busy for us, such as `gfx` or `enc`.
     engines: BTreeMap<String, u64>,
 }
 
-/// Rates between two samples, and memory at the second.
 #[derive(Debug, Clone)]
 pub struct Usage {
-    /// 100 is one core fully busy.
     pub cpu_percent: f64,
-    /// Percent of the time each engine was busy for us.
     pub engines: BTreeMap<String, f64>,
     pub rss_mib: f64,
     pub peak_rss_mib: f64,
@@ -35,7 +27,6 @@ impl Sample {
         }
     }
 
-    /// Used by examples/window_bench, which includes this file.
     #[allow(dead_code)]
     pub fn at(&self) -> Instant {
         self.at
@@ -105,8 +96,6 @@ struct Gpu {
     gtt_kib: u64,
 }
 
-/// Every DRM client this process opened, each counted once however many
-/// descriptors share it.
 fn gpu() -> Gpu {
     let mut clients = BTreeMap::new();
     let Ok(fds) = std::fs::read_dir("/proc/self/fdinfo") else {

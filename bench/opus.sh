@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs the 15-speaker Opus encode/decode benchmark in release mode.
-# `nix develop -c bench/opus.sh [out.jsonl] [repeats]`
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/opus.jsonl}

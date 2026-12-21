@@ -1,17 +1,11 @@
-//! What a server calls itself: the product name and image its admins set
-//! under branding, so the sign-in form shows the server the way its own
-//! sign-in page does.
-
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Identity {
     pub name: Option<String>,
-    /// An absolute URL.
     pub icon: Option<String>,
 }
 
-/// The `app_public.branding` block of the discovery document.
 #[derive(Debug, Default, Deserialize)]
 pub struct Branding {
     product_name: Option<String>,
@@ -22,8 +16,6 @@ pub struct Branding {
 }
 
 impl From<Branding> for Identity {
-    /// Prefers the square images: the app icon, then the symbol, then the
-    /// sign-in logo, then the favicon.
     fn from(branding: Branding) -> Self {
         let filled = |value: Option<String>| {
             value

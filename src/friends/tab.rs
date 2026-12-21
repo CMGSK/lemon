@@ -1,5 +1,3 @@
-//! The friends pane's tabs, and which people each one lists.
-
 use fluxer_model::RelationshipKind;
 use lemon_state::Presence;
 
@@ -10,19 +8,16 @@ pub(super) enum Tab {
     Online,
     All,
     Pending,
-    /// The add-friend form, which lists no one.
     Add,
 }
 
 impl Tab {
-    /// The tabs that list people, in the order the header shows them.
     pub const LISTS: [(Tab, &'static str); 3] = [
         (Tab::Online, "Online"),
         (Tab::All, "All"),
         (Tab::Pending, "Pending"),
     ];
 
-    /// What an empty tab says, unless a search emptied it.
     pub fn empty(self) -> &'static str {
         match self {
             Tab::Online => "No friends are online.",
@@ -31,7 +26,6 @@ impl Tab {
         }
     }
 
-    /// The people this tab shows that match `query`, by name.
     pub fn list<'a>(
         self,
         people: impl Iterator<Item = Person<'a>>,

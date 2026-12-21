@@ -1,112 +1,57 @@
-//! SNR-aware vocal-burst guard for DPDFNet.
-//!
-//! Neural speech enhancers trained on speech-vs-noise datasets often classify
-//! unvoiced or expressive vocalizations (laughs, sighs, chuckles, cheers,
-//! singing) as non-speech noise and attenuate them by 40–80 dB. This guard
-//! keeps a phase-aligned ring buffer of the dry STFT spectrum matching
-//! DPDFNet's lookahead delay, tracks the vocal-band ambient noise floor, and
-//! smoothly blends in the aligned dry spectrum whenever a loud, sustained
-//! vocal-band sound is being crushed by the model — while leaving steady room
-//! noise and brief keyboard clicks fully suppressed. A voiced sound is never
-//! learned as the room however long it is held, and clicks that land while it
-//! blends are kept out of the dry audio it lets through.
-
 use std::collections::VecDeque;
 
 use realfft::num_complex::Complex32;
 
 use super::voicing::Voicing;
 
-/// Internal lookahead delay of `dpdfnet2_48khz_hr.onnx`, measured via complex
-/// cross-correlation (`real_cos` peak at lag 4 with ~0° phase offset).
 pub(super) const LOOKAHEAD_HOPS: usize = 4;
 
-/// Vocal-band bins at 48 kHz with `n_fft = 960` (`50 Hz / bin`): `150..=3500 Hz`.
 const VOCAL_BIN_START: usize = 3;
 const VOCAL_BIN_END: usize = 70;
-/// High-frequency band (`4000..=12000 Hz`) used to distinguish broadband clicks
-/// and hiss from vocal bursts.
 const HIGH_BIN_START: usize = 80;
 const HIGH_BIN_END: usize = 240;
 
-/// Below `100 Hz` (bins 0..=1) we keep full suppression to strip rumble/hum.
 const BLEND_LOW_CUT: usize = 2;
-/// Full blend across `100..=6000 Hz`, tapering gently above `6 kHz`.
 const BLEND_FULL_END: usize = 120;
 const BLEND_TAPER_END: usize = 200;
 const BLEND_HIGH_SCALE: f32 = 0.35;
 
-/// Minimum ambient floor (`-60 dBFS` vocal-band power) so digital silence does
-/// not make faint room rustle look high-SNR.
 const NOISE_FLOOR_MIN: f32 = 1e-6;
-/// Initial floor cap (`-30 dBFS`) if the call begins mid-sentence.
 const NOISE_FLOOR_INIT_MAX: f32 = 1e-3;
-/// Minimum vocal-band power (`-44 dBFS`) required to consider a frame a loud burst.
 const MIN_BURST_POWER: f32 = 4e-5;
-/// Minimum vocal-band power (`-50 dBFS`) of model-accepted speech to arm the
-/// post-speech hangover.
 const MIN_SPEECH_POWER: f32 = 1e-5;
 
-/// Input vocal power must exceed the tracked noise floor by at least `+12 dB`.
 const SNR_TRIGGER: f32 = 16.0;
-/// Dropping below `+7.8 dB` SNR resets the consecutive onset counter.
 const SNR_RESET: f32 = 6.0;
-/// Hangover stops leaking dry audio if input drops below `+6 dB` SNR.
 const SNR_HANGOVER_MIN: f32 = 4.0;
 
-/// Consecutive loud vocal hops required before rescuing from silence (`50 ms`),
-/// rejecting brief `10–35 ms` keyboard and mouse clicks.
 const ONSET_HOPS_SILENCE: u32 = 5;
-/// Faster onset (`20 ms`) right after normal speech, catching sudden vocal bursts.
 const ONSET_HOPS_AFTER_SPEECH: u32 = 2;
-/// How long after speech the faster onset stays armed (`350 ms`).
 const SPEECH_HANGOVER_HOPS: u32 = 35;
-/// Hangover (`180 ms`) bridging short breath gaps between vocal syllables.
 const GUARD_HANGOVER_HOPS: u32 = 18;
-/// If a loud, unmodulated sound stays constant for `2.5 s` while suppressed,
-/// treat it as a newly turned-on stationary noise source (e.g. a fan) and let
-/// the noise floor learn it.
 const STATIONARY_HOPS: u32 = 250;
-/// A voiced sound gets `10 s` before it is taken for a steady noise such as a
-/// whine: long past any note a person holds.
 const VOICED_STATIONARY_HOPS: u32 = 1000;
-/// Smoothed voicing above which the mic is taken to be a voice.
 const VOICED: f32 = 0.5;
-/// How fast the tracked voicing follows each hop.
 const VOICING_ALPHA: f32 = 0.1;
 
-/// Bins per band when telling a click from a held sound: `400 Hz`, wide enough
-/// that a breathy sound's power holds steady from hop to hop.
 const TRANSIENT_BAND: usize = 8;
-/// How far over its neighbours in time a band may rise before the excess is
-/// taken for a click and kept out of the dry blend (`+3 dB`).
 const TRANSIENT_HEADROOM: f32 = 2.0;
 
-/// Maximum dry blend ratio (`0.60` ≈ `-4.4 dB` attenuation floor instead of
-/// `-60..-80 dB` muting).
 const MAX_DRY_BLEND: f32 = 0.60;
 const BLEND_ATTACK: f32 = 0.35;
 const BLEND_RELEASE: f32 = 0.12;
 
 pub(super) struct VocalGuard {
-    /// Pre-allocated ring buffer storing the last `LOOKAHEAD_HOPS` dry spectra.
     ring: Vec<Vec<Complex32>>,
     cursor: usize,
     filled: usize,
-    /// Scratch copy of the delayed dry spectrum (avoids borrowing `ring` across
-    /// writes or allocating per hop).
     delayed: Vec<Complex32>,
-    /// `2 / (n_fft * hop)` — converts raw `realfft` bin `norm_sqr` sums into
-    /// Parseval-normalized time-domain mean-square power in `[0, 1]`.
     inv_parseval: f32,
     noise_power: Option<f32>,
     env_power: f32,
     steady_hops: u32,
     voicing: Voicing,
-    /// Smoothed voicing of the mic, `0` for noise to `1` for a held note.
     voiced: f32,
-    /// Band powers of the hops around the delayed one, oldest first: the
-    /// delayed hop sits in the middle, with `LOOKAHEAD_HOPS` either side.
     bands: VecDeque<Vec<f32>>,
     burst_hops: u32,
     speech_hangover: u32,
@@ -137,8 +82,6 @@ impl VocalGuard {
         }
     }
 
-    /// Captures the current dry spectrum into the delay ring and loads the
-    /// spectrum from `LOOKAHEAD_HOPS` hops ago into `self.delayed`.
     pub(super) fn push_dry(&mut self, dry: &[Complex32]) {
         if self.filled >= LOOKAHEAD_HOPS {
             self.delayed.copy_from_slice(&self.ring[self.cursor]);
@@ -162,15 +105,10 @@ impl VocalGuard {
         self.bands.push_back(powers);
     }
 
-    /// Listens to one hop of the mic for a pitch, which tells a held note from
-    /// a fan that has been as steady for as long.
     pub(super) fn hear(&mut self, hop: &[f32]) {
         self.voiced += (self.voicing.hear(hop) - self.voiced) * VOICING_ALPHA;
     }
 
-    /// Resets transient burst/blend state when the denoiser enters digital
-    /// silence bypass or switches to Strong mode, preserving the learned
-    /// ambient noise floor.
     pub(super) fn reset_transient(&mut self) {
         self.burst_hops = 0;
         self.steady_hops = 0;
@@ -181,9 +119,6 @@ impl VocalGuard {
         self.voiced = 0.0;
     }
 
-    /// Compares the model's enhanced spectrum (`wet`) against the phase-aligned
-    /// dry spectrum (`self.delayed`) and blends dry energy back in when a loud,
-    /// sustained vocal-band burst is being muted.
     pub(super) fn apply(&mut self, wet: &mut [Complex32]) {
         if self.filled < LOOKAHEAD_HOPS {
             return;
@@ -202,8 +137,6 @@ impl VocalGuard {
             return;
         }
 
-        // Track short-term envelope to distinguish stationary fans from
-        // modulated vocal bursts.
         if self.env_power <= 0.0 {
             self.env_power = dry_power;
         } else {
@@ -227,14 +160,12 @@ impl VocalGuard {
             STATIONARY_HOPS
         };
 
-        // Model passed clean vocal speech -> arm the fast post-speech onset.
         if wet_power > MIN_SPEECH_POWER && retention > 0.35 {
             self.speech_hangover = SPEECH_HANGOVER_HOPS;
         } else {
             self.speech_hangover = self.speech_hangover.saturating_sub(1);
         }
 
-        // Detect sustained, unmodulated loud noise (e.g. a newly turned-on fan).
         let is_steady = dry_power > noise * 3.0
             && retention < 0.20
             && dry_power >= self.env_power * 0.60
@@ -245,7 +176,6 @@ impl VocalGuard {
             self.steady_hops = self.steady_hops.saturating_sub(2);
         }
 
-        // Update background noise floor asymmetrically.
         let next_noise = if dry_power < noise {
             noise + (dry_power - noise) * 0.05
         } else if dry_power < noise * 3.0 {
@@ -253,8 +183,6 @@ impl VocalGuard {
         } else if self.steady_hops >= stationary_after {
             noise + (dry_power - noise) * 0.02
         } else if voiced {
-            // A loud voiced sound is a person, not the room: creeping toward it
-            // would make a long held note look like the floor.
             noise
         } else {
             noise + (dry_power - noise) * 0.0005
@@ -323,10 +251,6 @@ impl VocalGuard {
         }
     }
 
-    /// The share of the delayed hop's amplitude in `band` that is held sound
-    /// rather than a click. A held sound was there before the hop or is still
-    /// there after it; a click rises out of the hops on both sides and is gone
-    /// within the lookahead, so only what the quieter side carries is kept.
     fn held_share(&self, band: usize) -> f32 {
         let power = |hop: &Vec<f32>| hop.get(band).copied();
         let Some(delayed) = self.bands.len().checked_sub(LOOKAHEAD_HOPS + 1) else {
@@ -387,8 +311,6 @@ mod tests {
     const HOP: usize = WINDOW / 2;
     const BINS: usize = WINDOW / 2 + 1;
 
-    /// Builds a spectrum whose vocal-band Parseval power equals `vocal_power`
-    /// and whose high-band power equals `high_power`.
     fn make_spec(vocal_power: f32, high_power: f32) -> Vec<Complex32> {
         let parseval = WINDOW as f32 * (WINDOW / 2) as f32 / 2.0;
         let vocal_bins = (VOCAL_BIN_END - VOCAL_BIN_START + 1) as f32;
@@ -407,7 +329,6 @@ mod tests {
 
     fn step(guard: &mut VocalGuard, dry: &[Complex32], wet_scale: f32) -> Vec<Complex32> {
         guard.push_dry(dry);
-        // Simulate model outputting `wet_scale * delayed_dry`.
         let mut wet: Vec<Complex32> = guard
             .delayed
             .iter()
@@ -417,8 +338,6 @@ mod tests {
         wet
     }
 
-    /// A sung vowel: a 200 Hz voice, its harmonics every fourth bin and
-    /// fading, scaled to `vocal_power` across the vocal band.
     fn vowel(vocal_power: f32) -> Vec<Complex32> {
         let mut spec = vec![Complex32::new(0.0, 0.0); BINS];
         for (k, bin) in (4..=VOCAL_BIN_END).step_by(4).enumerate() {
@@ -431,8 +350,6 @@ mod tests {
         spec.iter().map(|c| c * scale).collect()
     }
 
-    /// How much of a sung vowel the model crushes comes through over `hops`,
-    /// as a share of it, the mic hearing a 200 Hz voice meanwhile.
     fn kept(guard: &mut VocalGuard, power: f32, hops: usize) -> f32 {
         let dry = vowel(power);
         let (mut sent, mut out) = (0.0, 0.0);
@@ -503,7 +420,7 @@ mod tests {
     #[test]
     fn steady_room_noise_stays_fully_suppressed() {
         let mut guard = VocalGuard::new(WINDOW);
-        let noise = make_spec(1e-4, 2e-5); // -40 dBFS room noise
+        let noise = make_spec(1e-4, 2e-5);
         for _ in 0..80 {
             let out = step(&mut guard, &noise, 0.0);
             let out_p = band_power(&out, VOCAL_BIN_START, VOCAL_BIN_END) * guard.inv_parseval;
@@ -519,7 +436,6 @@ mod tests {
         for _ in 0..30 {
             step(&mut guard, &noise, 0.0);
         }
-        // 30 ms (3 hops) loud click, then back to room noise.
         let click = make_spec(2e-2, 2e-2);
         for _ in 0..3 {
             step(&mut guard, &click, 0.0);
@@ -541,7 +457,6 @@ mod tests {
         for _ in 0..30 {
             step(&mut guard, &noise, 0.0);
         }
-        // 300 ms modulated vocal burst completely crushed by the model (`wet_scale = 0.0`).
         let mut rescued_energy = 0.0f32;
         for i in 0..30 {
             let env = if i % 8 < 5 { 2e-2 } else { 3e-3 };
@@ -570,7 +485,6 @@ mod tests {
         for _ in 0..30 {
             step(&mut guard, &noise, 0.0);
         }
-        // Speech that the model already passes cleanly (`wet_scale = 0.95`).
         let speech = make_spec(2e-2, 2e-3);
         for _ in 0..30 {
             step(&mut guard, &speech, 0.95);
@@ -589,7 +503,6 @@ mod tests {
         for _ in 0..30 {
             step(&mut guard, &quiet, 0.0);
         }
-        // Sudden loud constant fan (+20 dB) running for 4 seconds.
         let fan = make_spec(1e-2, 3e-3);
         let mut whoosh = noise(3);
         for _ in 0..400 {

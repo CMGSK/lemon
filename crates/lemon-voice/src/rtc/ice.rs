@@ -1,5 +1,3 @@
-//! One transport per peer. Owns both socket paths, candidate discovery,
-//! datagram buffers and the ICE disconnect grace period.
 use super::{relay::Relay, stun};
 use anyhow::{Context, Result, anyhow};
 use futures::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
@@ -189,16 +187,13 @@ impl IceTransport {
     }
 }
 
-/// Linux defaults UDP socket buffers to ~208 KiB, which can drop high-bitrate
-/// video keyframes during scheduling jitter. Asking for 2 MiB eliminates burst
-/// drops without exceeding `net.core.rmem_max`.
 #[cfg(target_os = "linux")]
 pub(super) fn tune_udp_socket(socket: &UdpSocket) {
     use std::os::fd::AsRawFd as _;
     let fd = socket.as_raw_fd();
     let size: libc::c_int = 2 * 1024 * 1024;
     let len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-    // SAFETY: `fd` is a valid open UDP socket and `size` is a valid c_int.
+    // SAFETY: `fd` is an open UDP socket and `size` is a valid `c_int`.
     unsafe {
         libc::setsockopt(
             fd,

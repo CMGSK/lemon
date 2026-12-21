@@ -1,13 +1,9 @@
-//! A link that draws its hover from its own hover listener; see
-//! [`HoverScope`] for why.
-
 use std::rc::Rc;
 
 use gpui_kit::*;
 
 use super::hover_scope::HoverScope;
 
-/// Builds the link's element, hovered or not.
 type Look = Rc<dyn Fn(bool, &App) -> Stateful<Div>>;
 
 #[derive(IntoElement)]

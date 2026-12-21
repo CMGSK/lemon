@@ -1,6 +1,3 @@
-//! The signed-in user: who you are, whether you're in voice, your mic and
-//! headphone switches, and settings.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
@@ -134,12 +131,10 @@ impl RenderOnce for UserDock {
     }
 }
 
-/// The mute switch in the dock's style, for [`MuteButton`].
 pub(crate) fn mute_look(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     switch("mute", muted, IconName::MicOff, IconName::Mic, window, cx)
 }
 
-/// A mic or headphone switch: tinted red while it cuts you off.
 fn switch(
     id: &'static str,
     off: bool,

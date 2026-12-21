@@ -18,8 +18,6 @@ use lemon_theme::tokens::{
 use lemon_video::StreamQuality;
 use lemon_voice::{AudioSettings, denoise};
 
-/// Which family of themes shows: one the user picked, or whichever the
-/// desktop prefers. Saves as the same `"light"` and `"dark"` as before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ThemeChoice {
@@ -32,56 +30,30 @@ pub(crate) enum ThemeChoice {
 #[serde(default)]
 pub(crate) struct Settings {
     pub(crate) theme: ThemeChoice,
-    /// What the desktop prefers, followed while `theme` is `System`. Read
-    /// from the platform, never saved.
     #[serde(skip)]
     pub(crate) system: Mode,
     pub(crate) dark_theme: DarkTheme,
     pub(crate) light_theme: LightTheme,
-    /// User-imported themes from Open VSX or JSON/VSIX files.
     pub(crate) custom_themes: Vec<CustomTheme>,
-    /// Selected custom theme ID when the dark themes show.
     pub(crate) active_dark_custom: Option<String>,
-    /// Selected custom theme ID when the light themes show.
     pub(crate) active_light_custom: Option<String>,
-    /// Lets the compositor's blur through the window. Off, every surface is
-    /// opaque, for compositors that don't blur or for legibility.
     pub(crate) glass: bool,
-    /// The joke theme, poured in by saying "when life gives you lemons" in the
-    /// composer. It wins over the themes above and glass until a theme is
-    /// picked again or "make lemonade" pours it out.
     pub(crate) lemon: bool,
-    /// Scales every box corner, in percent of the designed radius: 0 is
-    /// square, 100 the default. See [`Radius`](lemon_theme::tokens::Radius).
     pub(crate) corner_radius: u8,
-    /// Masks user avatars as square, squircle, or circle, independent of `corner_radius`.
     pub(crate) avatar_shape: AvatarShape,
-    /// Glides smoothly on discrete mouse-wheel ticks. Off, scrolling snaps immediately.
     pub(crate) smooth_scroll: bool,
-    /// Plays UI transitions and spring animations. Off, elements snap immediately.
     pub(crate) animations: bool,
-    /// How wide the channel list is dragged, in pixels. Kept within
-    /// the theme's sidebar bounds when read.
     pub(crate) sidebar_width: u16,
-    /// Whether the chat member list drawer is open.
     pub(crate) members_open: bool,
-    /// Shows the live FPS and frame-time metrics HUD.
     pub(crate) metrics: bool,
     pub(crate) audio: AudioSettings,
-    /// How screen shares look, lowered per call to what its server allows.
     pub(crate) stream: StreamQuality,
     pub(crate) links: LinkSettings,
-    /// The chat open when the user last left, restored on the next launch.
     pub(crate) last_chat: Option<LastChat>,
-    /// Emoji this account reacted with, most recent first, which the quick
-    /// reactions and the picker's first section offer.
     pub(crate) recent_emoji: Vec<String>,
-    /// The skin tone the emoji picker offers, as `emojis::SkinTone` numbers it.
     pub(crate) emoji_skin_tone: u8,
 }
 
-/// Which server and chat channel to reopen when the app starts again.
-/// Scoped to the instance and user so another account won't inherit it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct LastChat {
     pub(crate) instance: String,
@@ -91,7 +63,6 @@ pub(crate) struct LastChat {
 }
 
 impl Settings {
-    /// Light or dark, with `System` resolved against the desktop.
     pub(crate) fn mode(&self) -> Mode {
         match self.theme {
             ThemeChoice::System => self.system,
@@ -100,8 +71,6 @@ impl Settings {
         }
     }
 
-    /// Brings the `mode` themes forward, for picking one of them. Following
-    /// the desktop stays on when the desktop already asks for `mode`.
     pub(crate) fn show(&mut self, mode: Mode) {
         self.lemon = false;
         if self.mode() != mode {
@@ -148,7 +117,6 @@ impl Settings {
         }
     }
 
-    /// Inserts or updates a custom theme by id, optionally switching to it.
     pub(crate) fn upsert_custom_theme(&mut self, theme: CustomTheme, activate: bool) {
         let id = theme.id.clone();
         let appearance = theme.appearance;
@@ -239,12 +207,9 @@ impl AppSettings {
             .inspect_err(|error| eprintln!("lemon: couldn't load settings: {error}"))
             .unwrap_or_default();
         let (sender, mut pending) = watch::channel(current.clone());
-        // Coalesce rapid updates (e.g. volume slider drags) into a single
-        // SQLite transaction while flushing immediately on shutdown.
         let task = RUNTIME.spawn(async move {
             while pending.changed().await.is_ok() {
                 let deadline = tokio::time::Instant::now() + SAVE_DEBOUNCE;
-                // Keep coalescing until the debounce window expires or shutdown drops the sender.
                 while let Ok(Ok(())) = tokio::time::timeout_at(deadline, pending.changed()).await {}
                 let settings = pending.borrow_and_update().clone();
                 if let Err(error) = store.save_settings(&settings).await {
@@ -275,7 +240,6 @@ impl AppSettings {
         cx.try_global::<Self>().map(|settings| &settings.current)
     }
 
-    /// Saves and applies a change. A running call follows it too.
     pub(crate) fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         let settings = cx.global_mut::<Self>();
         let old_look = settings.current.look();
@@ -304,8 +268,6 @@ impl AppSettings {
         }
     }
 
-    /// Follows the desktop switching between light and dark. Only shows while
-    /// the theme is `System`, and nothing is saved.
     pub(crate) fn follow_system(cx: &mut App, appearance: WindowAppearance) {
         let settings = cx.global_mut::<Self>();
         let old_look = settings.current.look();
@@ -475,7 +437,6 @@ mod bench {
 
     use super::Settings;
 
-    /// Saves default settings 50 times to an on-disk database.
     #[test]
     #[ignore]
     fn settings_save_benchmark() {

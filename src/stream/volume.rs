@@ -1,6 +1,3 @@
-//! Each stream keeps its own volume, so the slider follows whichever is
-//! watched.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{
     Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack,

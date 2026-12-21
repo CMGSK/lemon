@@ -1,15 +1,8 @@
-//! The display's frame interval, learned from when frames actually run, so a
-//! glide steps by whole frames instead of by callback-timing noise.
-
 use std::time::Instant;
 
-/// Until a frame has been seen, assume a 60 Hz display.
 const DEFAULT_INTERVAL: f32 = 1. / 60.;
-/// Intervals outside this are pauses or bursts, not the display's rhythm.
 const SHORTEST: f32 = 1. / 400.;
 const LONGEST: f32 = 1. / 20.;
-/// How far each new frame pulls the estimate: slow enough to ignore jitter,
-/// quick enough to follow a move to another monitor.
 const LEARN_RATE: f32 = 0.1;
 
 pub(super) struct Cadence {
@@ -25,8 +18,6 @@ impl Cadence {
         }
     }
 
-    /// How much animation time this frame shows: whole display frames since
-    /// `previous`, or one frame for a glide's first.
     pub(super) fn step(&mut self, previous: Option<Instant>, now: Instant) -> f32 {
         let Some(previous) = previous else {
             return self.interval;
@@ -47,7 +38,6 @@ impl Cadence {
             self.interval = raw;
             self.learned = true;
         } else if raw < self.interval * 1.5 {
-            // A dropped frame is two intervals, not a slower display.
             self.interval += (raw - self.interval) * LEARN_RATE;
         }
     }

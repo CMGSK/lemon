@@ -1,19 +1,13 @@
-//! CPU time per thread, so the UI thread's share can be told apart from
-//! the decoder's and the presenter's.
-
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-/// Nanoseconds on the CPU so far for each of our threads, by id.
 pub struct Threads {
     at: Instant,
     cpu: BTreeMap<u32, (String, u64)>,
 }
 
 pub struct ThreadUsage {
-    /// The thread GPUI runs on, in percent of one core.
     pub main: f64,
-    /// Percent of one core for each thread name, ids and numbers dropped.
     by_name: BTreeMap<String, f64>,
 }
 
@@ -63,7 +57,6 @@ impl Threads {
 }
 
 impl ThreadUsage {
-    /// The `count` busiest thread names, busiest first.
     pub fn busiest(&self, count: usize) -> Vec<(String, f64)> {
         let mut names: Vec<_> = self
             .by_name

@@ -1,6 +1,3 @@
-//! Release benchmark for the CPU pixel paths: 1440p RGB to NV12, scaled and
-//! unscaled, and 1440p NV12 to BGRA. `bench/markup_video.sh` runs it.
-
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -12,7 +9,6 @@ use crate::frame::nv12::nv12_to_bgra;
 #[test]
 #[ignore]
 fn pixel_conversion_benchmark() {
-    // 1440p RGB -> NV12 (30 scaled to 1080p + 30 unscaled 1440p)
     let (w, h) = (2560u32, 1440u32);
     let mut pixels = vec![0u8; (w * h * 4) as usize];
     for (i, b) in pixels.iter_mut().enumerate() {
@@ -41,7 +37,6 @@ fn pixel_conversion_benchmark() {
     }
     let rgb_to_nv12_1440p_30_ms = t_rgb_1440.elapsed().as_secs_f64() * 1e3;
 
-    // 1440p NV12 -> BGRA (30 frames)
     let y_plane = vec![120u8; (w * h) as usize];
     let uv_plane = vec![140u8; (w * (h / 2)) as usize];
     let mut bgra = vec![0u8; (w * h * 4) as usize];

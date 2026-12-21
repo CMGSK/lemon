@@ -1,6 +1,5 @@
 use str0m::format::Codec;
 
-/// Whether an encoded access unit carries a random-access keyframe for `codec`.
 pub fn is_keyframe(codec: Codec, data: &[u8]) -> bool {
     match codec {
         Codec::H264 => is_h264_keyframe(data),
@@ -36,8 +35,6 @@ fn is_h264_keyframe(data: &[u8]) -> bool {
     false
 }
 
-/// An AV1 random-access temporal unit opens with a Sequence Header OBU (type 1),
-/// optionally preceded by a Temporal Delimiter OBU (type 2).
 fn is_av1_keyframe(data: &[u8]) -> bool {
     let mut i = 0;
     while i < data.len() {
@@ -47,7 +44,6 @@ fn is_av1_keyframe(data: &[u8]) -> bool {
             return true;
         }
         if obu_type == 6 || obu_type == 3 {
-            // Reached a frame without seeing a sequence header.
             return false;
         }
         let has_extension = header & 0x04 != 0;
@@ -79,9 +75,6 @@ fn is_av1_keyframe(data: &[u8]) -> bool {
     false
 }
 
-/// Reads `frame_type` from a VP9 uncompressed header (VP9 spec 6.2), which
-/// starts with frame_marker(2), profile_low(1), profile_high(1), a reserved
-/// bit for profile 3, show_existing_frame(1), then frame_type(1), 0 for a key.
 pub(super) fn is_vp9_keyframe(frame: &[u8]) -> bool {
     let Some(&byte) = frame.first() else {
         return false;

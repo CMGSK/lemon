@@ -1,6 +1,3 @@
-//! The Profile page: customization fields, locked until editing ships, beside
-//! a preview of the card others see.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
@@ -10,7 +7,6 @@ use super::profile_preview::{self, OwnProfile, preview};
 use crate::chat::Author;
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// Below this the fields wrap under the preview instead of squeezing.
 const FORM_MIN_WIDTH: Pixels = px(300.);
 
 pub(super) fn sections(user: &Author, own: &OwnProfile, query: &str, cx: &App) -> Vec<AnyElement> {
@@ -52,7 +48,6 @@ pub(super) fn sections(user: &Author, own: &OwnProfile, query: &str, cx: &App) -
     vec![notice(cx), columns.into_any_element()]
 }
 
-/// Says the fields are locked on purpose, so they don't read as broken.
 fn notice(cx: &App) -> AnyElement {
     let t = Tokens::get(cx);
     h_flex()
@@ -141,7 +136,6 @@ fn customization(user: &Author, cx: &App) -> AnyElement {
     section(Some("Profile customization"), rows, cx)
 }
 
-/// A label over its control, for a column too narrow for side-by-side rows.
 fn field(
     label: &'static str,
     description: Option<&'static str>,
@@ -175,7 +169,6 @@ fn field(
         .into_any_element()
 }
 
-/// An input that shows its value but takes no typing yet.
 fn locked_input(value: Option<SharedString>, placeholder: &'static str, cx: &App) -> Div {
     let t = Tokens::get(cx);
     let (text, color) = match value {
@@ -213,7 +206,6 @@ fn locked_input(value: Option<SharedString>, placeholder: &'static str, cx: &App
         )
 }
 
-/// A button that is drawn but does nothing yet.
 fn locked_button(label: &'static str, icon: IconName, cx: &App) -> Div {
     let t = Tokens::get(cx);
     h_flex()

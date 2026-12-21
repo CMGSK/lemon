@@ -1,11 +1,7 @@
-//! Blocks: quotes, alerts, lists, spoilers, code, headings, subtext, tables
-//! and paragraphs, tried in that order on each line.
-
 use super::lines::{self, Joined, Line};
 use super::text::visible;
 use super::{AlertKind, Block, Inline, code, inline, list, table};
 
-/// Which quotes may start here; a quote holds no other quote.
 #[derive(Clone, Copy)]
 struct Allow {
     quote: bool,
@@ -53,8 +49,6 @@ fn blocks(lines: &[Line], allow: Allow) -> Vec<Block> {
     out
 }
 
-/// The blocks at `lines[index]`, the line after them, and text left over
-/// on their last line.
 fn block<'a>(
     lines: &[Line<'a>],
     index: usize,
@@ -147,8 +141,6 @@ fn paragraph(lines: &[Line]) -> Block {
     Block::Paragraph(content)
 }
 
-/// `#` to `####`, a space, then something to read: the level, and how long
-/// the marker with its space is.
 fn heading(line: Line) -> Option<(u8, usize)> {
     let hashes = line.text.len() - line.text.trim_start_matches('#').len();
     let rest = &line.text[hashes..];
@@ -156,8 +148,6 @@ fn heading(line: Line) -> Option<(u8, usize)> {
         .then_some((hashes as u8, hashes + 1))
 }
 
-/// Where a paragraph starting at `lines[index]` ends. Blank lines stay in it
-/// unless what follows them starts a block.
 fn paragraph_end(lines: &[Line], index: usize, allow: Allow) -> usize {
     let mut end = index + 1;
     while end < lines.len() {
@@ -193,8 +183,6 @@ fn breaks_paragraph(lines: &[Line], index: usize, allow: Allow) -> bool {
         || code::unescaped_fence(text).is_some_and(|at| !code::leaves_code_open(&text[..at]))
 }
 
-/// Consecutive `> ` lines: a quote, or an alert when its first line is
-/// `[!NOTE]` or one of its kin.
 fn quote(lines: &[Line], index: usize) -> (Block, usize) {
     let mut markers = Vec::new();
     let mut inside = Vec::new();
@@ -243,8 +231,6 @@ fn alert(text: &str) -> Option<(AlertKind, usize)> {
     Some((kind, close + 3))
 }
 
-/// `||` alone on a line, through the next line holding `||`. Left open, the
-/// rest of the message stays as written.
 fn spoiler<'a>(
     lines: &[Line<'a>],
     index: usize,
@@ -283,7 +269,6 @@ fn spoiler<'a>(
     (vec![spoiler], closing + 1, rest)
 }
 
-/// Lines shown as written, with their breaks.
 fn raw(lines: &[Line], first: Line) -> Block {
     let mut content = Vec::new();
     for (index, line) in lines.iter().enumerate() {

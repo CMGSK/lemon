@@ -1,6 +1,3 @@
-//! A mute button that glows red and shakes as you talk while muted, so you
-//! notice nobody hears you. Under reduce motion it only glows.
-
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -8,15 +5,11 @@ use gpui_kit::*;
 
 use lemon_theme::tokens::Tokens;
 
-/// Widest swing, in pixels, at full level.
 const SHAKE: f32 = 2.;
-/// Swings per second.
 const SHAKE_HZ: f32 = 14.;
 
 static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// `button` as it looks while you talk at `level`, 0 to 1. Unmuted or quiet,
-/// it is left exactly as it was.
 pub fn muted_voice_cue(
     button: Stateful<Div>,
     muted: bool,

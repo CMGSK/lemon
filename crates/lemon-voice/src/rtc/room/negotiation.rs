@@ -1,10 +1,5 @@
-//! One publisher exchange at a time under PublicationManager's mutation lock.
-//! Signaling callbacks take only the pending-reply lock so the driver can
-//! complete the exchange while the publisher awaits it.
 use super::*;
 
-/// How long LiveKit gets to acknowledge an AddTrack. The peers read the std
-/// clock, so tests cannot pause time; they shorten the wait instead.
 const TRACK_ACK_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_secs(1)
 } else {
@@ -27,7 +22,6 @@ pub(super) struct Negotiation {
     pending: std::sync::Mutex<Option<Pending>>,
 }
 
-// The publication lock outlives this guard, including on cancellation.
 struct Exchange<'a>(&'a Negotiation);
 impl Drop for Exchange<'_> {
     fn drop(&mut self) {

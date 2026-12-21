@@ -5,13 +5,12 @@ use serde::Deserialize;
 use super::Permissions;
 use crate::{ChannelId, GuildId, RoleId, User, UserId};
 
-/// Inclusive row indices, including group headers.
 pub type MemberRange = [usize; 2];
 
 #[derive(Debug, Deserialize)]
 pub struct MemberListUpdate {
     pub guild_id: GuildId,
-    #[serde(rename = "id")] // Jesus fuck Fluxer why
+    #[serde(rename = "id")]
     pub list_id: String,
     pub channel_id: Option<ChannelId>,
     pub member_count: usize,
@@ -87,13 +86,11 @@ pub struct MemberPresence {
     pub status: Option<String>,
 }
 
-/// The answer to a member search, op 8.
 #[derive(Debug, Deserialize)]
 pub struct MembersChunk {
     #[serde(default)]
     pub guild_id: Option<GuildId>,
     members: Vec<GuildMember>,
-    /// Only for the members who are online.
     #[serde(default)]
     presences: Vec<ChunkPresence>,
 }
@@ -109,7 +106,6 @@ pub struct PresenceUser {
     pub id: UserId,
 }
 
-/// Attaches gateway presence statuses to matching members in place.
 pub fn attach_presences(members: &mut [GuildMember], presences: Vec<ChunkPresence>) {
     if presences.is_empty() || members.is_empty() {
         return;
@@ -126,7 +122,6 @@ pub fn attach_presences(members: &mut [GuildMember], presences: Vec<ChunkPresenc
 }
 
 impl MembersChunk {
-    /// The members found, each carrying its presence from the chunk.
     pub fn into_members(mut self) -> Vec<GuildMember> {
         attach_presences(&mut self.members, self.presences);
         self.members
@@ -145,10 +140,8 @@ pub struct GuildRole {
     pub permissions: Permissions,
 }
 
-/// What a gateway event did to a guild's roles.
 #[derive(Debug, Clone)]
 pub enum RoleChange {
-    /// These are new, or replace what was known of them.
     Upserted(Vec<GuildRole>),
     Removed(RoleId),
 }

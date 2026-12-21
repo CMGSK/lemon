@@ -5,17 +5,11 @@ use gpui_kit::*;
 use crate::members::member_list::MemberListView;
 use lemon_theme::tokens::Tokens;
 
-/// The member column's full open width.
 pub(crate) const MEMBERS_WIDTH: f32 = 256.;
 
-/// Critically-damped-feel spring so the drawer glides briskly (~190ms) without
-/// overshooting width or reflowing member rows.
 const STIFFNESS: f32 = 480.;
 const DAMPING: f32 = 38.;
 
-/// Isolated leaf view animating the member column's open/close slide
-/// and fade. Costs zero frames at rest and keeps the inner column at a fixed
-/// width so member rows never squish or re-wrap during the transition.
 pub(crate) struct MemberDrawer {
     view: Option<Entity<MemberListView>>,
     target: f32,
@@ -52,8 +46,6 @@ impl MemberDrawer {
         }
     }
 
-    /// Sets whether the drawer should be open. `instant = true` snaps without
-    /// animating (used when switching panes, e.g. entering a voice call).
     pub(crate) fn set_open(&mut self, open: bool, instant: bool, cx: &mut Context<Self>) {
         let next = if open { 1. } else { 0. };
         if instant || cx.reduce_motion() {

@@ -13,7 +13,6 @@ use fluxer_model::ReactionEmoji;
 use lemon_components::emoji::EmojiGlyph;
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// Emoji the menu offers in its top row.
 const QUICK: usize = 4;
 const QUICK_TILE: Pixels = px(36.);
 const QUICK_GLYPH: Pixels = px(22.);
@@ -21,7 +20,6 @@ const QUICK_GLYPH: Pixels = px(22.);
 pub type ReplyHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type DeleteHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// What a message's menu can do, for the message and every picture in it.
 #[derive(Clone, Default)]
 pub struct MessageActions {
     pub text: SharedString,
@@ -73,7 +71,6 @@ pub(super) fn message_items(menu: PopupMenu, actions: &MessageActions) -> PopupM
         })
 }
 
-/// The latest emoji in a row, then the picker, opened where the menu was.
 fn reaction_items(menu: PopupMenu, react: &ReactActions, window: &Window, cx: &App) -> PopupMenu {
     let quick = recents::quick(QUICK, cx);
     let at = Bounds::new(window.mouse_position(), size(px(1.), px(1.)));
@@ -103,7 +100,6 @@ fn reaction_items(menu: PopupMenu, react: &ReactActions, window: &Window, cx: &A
     }))
     .item(
         row("Add reaction", IconName::FaceSlightlySmilingPlus).on_click(move |_, window, cx| {
-            // After the menu closes, so it doesn't take focus back from the picker.
             let picker = picker.clone();
             window.defer(cx, move |window, cx| picker.pick(at, window, cx));
         }),

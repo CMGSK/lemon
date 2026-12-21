@@ -2,9 +2,6 @@ use std::collections::HashSet;
 
 use str0m::format::Codec;
 
-/// Summary of an audio/video m-line in a remote SDP offer, used to detect when
-/// the SFU reactivates or reassigns an existing MID (which `str0m`'s in-place
-/// `update_media` does not refresh `msid`, `remote_pts`, or depayloaders for).
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct OfferMediaLine {
     pub mid: String,
@@ -44,7 +41,6 @@ pub(super) fn parse_offer_media_lines(sdp: &str) -> Vec<OfferMediaLine> {
         };
         let rejected = port == "0" && !bundle_mids.contains(mid);
 
-        // RFC 4566 default direction is sendrecv when omitted.
         let mut remote_sends = true;
         for &line in &sec[1..] {
             match line {
@@ -113,9 +109,6 @@ pub(super) fn parse_offer_media_lines(sdp: &str) -> Vec<OfferMediaLine> {
     result
 }
 
-/// Moves the requested video codec's payload types (and their RTX `apt` pairs)
-/// to the front of the `m=video` line for `target_mid` so LiveKit SFU selects
-/// that exact codec even when multiple codecs are enabled on the publisher PC.
 pub(super) fn prioritize_video_codec_in_sdp(sdp: &str, target_mid: &str, codec: Codec) -> String {
     let want = match codec {
         Codec::H264 => "H264",

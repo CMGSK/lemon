@@ -63,11 +63,8 @@ use lemon_theme::surface::{Tip as _, sheet};
 use lemon_theme::tokens::GUTTER;
 use lemon_theme::window_chrome::drag_region;
 
-/// How many chats and guilds left behind are kept, to come back to as they
-/// were left.
 const KEPT_CHATS: usize = 8;
 const KEPT_GUILDS: usize = 2;
-/// Lemons that tumble into a fresh pile once the juice drains.
 const WELCOME_LEMONS: usize = 8;
 
 struct ActiveMainView(WeakEntity<MainView>);
@@ -82,21 +79,14 @@ pub struct MainView {
     gateway: Gateway,
     servers: Entity<GuildRail>,
     channels: Entity<ChannelList>,
-    /// The call and user card under the sidebar.
     dock: Entity<Dock>,
-    /// Lemon mode's pile behind the rail and channels, fed by typing.
     juice: Option<Entity<LemonJuice>>,
-    /// The juice or lemonade pouring Lemon mode in or out, over everything.
     flood: Option<(Entity<LemonFlood>, Subscription)>,
     voice: Entity<VoiceMembers>,
     directory: Entity<MemberDirectory>,
-    /// Friends and requests, kept live by the gateway.
     friends: Entity<Friends>,
     opening_dm: Option<(UserId, Task<()>)>,
-    /// Made the first time Home shows friends.
     friends_pane: Option<(Entity<FriendsPane>, Subscription)>,
-    /// Guild role snapshots received in `READY`/`GUILD_CREATE` before the guild
-    /// was opened, so selecting a guild has roles immediately without HTTP.
     ready_roles: HashMap<GuildId, Vec<GuildRole>>,
     guild: Option<GuildSelected>,
     emotes: Option<Entity<GuildEmotes>>,
@@ -106,29 +96,19 @@ pub struct MainView {
     member_drawer: Entity<MemberDrawer>,
     members_open: bool,
     overlay: Option<OpenOverlay>,
-    /// Hides the app while a page such as settings takes the window.
     page_cover: Option<PageCover>,
-    /// Tracks an open profile card so clicking its trigger closes it cleanly.
     active_profile: Option<(Entity<ProfileCard>, UserId, Bounds<Pixels>)>,
-    /// Suppresses the mouse-up click that immediately follows a trigger
-    /// mouse-down dismissal so clicking the same avatar toggles closed.
     suppressed_profile: Option<(UserId, Bounds<Pixels>, Instant)>,
-    /// The open emoji picker and what opened it, and the same suppression as
-    /// the profile card's, so its trigger toggles it.
     active_picker: Option<(Entity<EmojiPicker>, Bounds<Pixels>)>,
     suppressed_picker: Option<(Bounds<Pixels>, Instant)>,
-    /// The clip shown fullscreen, in the overlay.
     screening: Option<Screening>,
     sign_out: Entity<SignOutButton>,
-    /// Outlives switching to a chat or another guild. Dropping it leaves.
     call: Option<Call>,
     images: Entity<ImageLru>,
     chats: Remembered<ChannelId, OpenChat>,
     guilds: Remembered<GuildId, KeptGuild>,
     lookahead: Lookahead,
     aim: Intent<Aim>,
-    /// The text channel last open in each guild, reopened when it is selected
-    /// again. Starts with the chat open when the app last closed.
     last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
     _subscriptions: [Subscription; 19],
@@ -137,11 +117,8 @@ pub struct MainView {
 
 enum Pane {
     Chat(OpenChat),
-    /// Shows the call.
     Voice,
-    /// A voice channel we are not in, kept open after leaving its call.
     Lobby(Entity<VoiceLobby>),
-    /// Friends, from Home.
     Friends,
 }
 
@@ -150,13 +127,11 @@ struct OpenChat {
     _subscriptions: [Subscription; 6],
 }
 
-/// What a guild left behind keeps, or one pointed at starts on.
 struct KeptGuild {
     roles: Entity<GuildRoles>,
     members: Option<GuildMembers>,
 }
 
-/// What the pointer can head for that is worth fetching ahead.
 #[derive(Clone, PartialEq)]
 enum Aim {
     Channel(ChannelId),
@@ -173,7 +148,6 @@ struct OpenOverlay {
 
 struct Screening {
     stage: Stage,
-    /// Whether showing it made the window fullscreen, to undo on leaving.
     made_fullscreen: bool,
 }
 
@@ -184,7 +158,6 @@ struct Call {
     call: Entity<VoiceCall>,
     view: Entity<VoiceView>,
     pip: Entity<StreamPip>,
-    /// Loads the name and bitrate of the channel a moderator moved us to.
     _moved: Option<Task<()>>,
     _left: Subscription,
     _expand_pip: Subscription,
@@ -213,8 +186,6 @@ impl MainView {
             .filter(|last| last.instance == auth.session.instance() && last.user_id == me.id)
             .map(|last| (last.guild_id, last.channel_id));
         let preferred_guild = last_chat.as_ref().map(|(guild, _)| *guild);
-        // Warm the last opened server's channels and messages in parallel with
-        // the guild list so reopening lands straight in the chat.
         if let Some((guild, channel)) = &last_chat {
             drop(lookahead.tree(guild));
             drop(lookahead.newest(channel));
@@ -360,7 +331,6 @@ impl MainView {
         }
     }
 
-    /// Keeps the lemon pile while Lemon mode is on, and only then.
     fn sync_juice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let lemon = LemonJuice::wanted(cx);
         if lemon != self.juice.is_some() {
@@ -369,8 +339,6 @@ impl MainView {
         }
     }
 
-    /// Pours Lemon mode in or out, unless a flood is already pouring. Coming
-    /// in, a handful of lemons tumble into the new pile once it drains.
     fn pour(&mut self, wish: &LemonWish, window: &mut Window, cx: &mut Context<Self>) {
         if self.flood.is_some() {
             return;
@@ -453,7 +421,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// Leaves the open guild for Home, which opens on friends.
     fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.enter_home(None, cx);
         self.show_friends(window, cx);
@@ -555,7 +522,6 @@ impl MainView {
         self.opening_dm = Some((*user, task));
     }
 
-    /// Fetches what the pointer settles on, so opening it finds it in.
     fn point(&mut self, aim: Aim, entered: bool, cx: &mut Context<Self>) {
         let pointing = Pointing { at: aim, entered };
         self.aim
@@ -600,8 +566,6 @@ impl MainView {
         }
     }
 
-    /// Keeps a chat it replaces, to show again as it was left, and hands the
-    /// live call stream smoothly between `VoiceView` and Picture-in-Picture.
     fn set_pane(&mut self, pane: Option<Pane>, cx: &mut Context<Self>) {
         let was_voice = matches!(self.pane, Some(Pane::Voice));
         let now_voice = matches!(pane, Some(Pane::Voice));
@@ -609,7 +573,6 @@ impl MainView {
         if let Some(Pane::Chat(chat)) = std::mem::replace(&mut self.pane, pane) {
             let id = *chat.view.read(cx).channel_id();
             self.chats.keep(id, chat);
-            // Preserve the existing draft capacity even when dropping idle chats.
             self.chats
                 .retain_recent(2, |chat| chat.view.read(cx).has_draft(cx));
         }
@@ -627,8 +590,6 @@ impl MainView {
             .update(cx, |drawer, cx| drawer.set_open(open_drawer, true, cx));
     }
 
-    /// Pastes into the shown chat's composer on the Paste shortcut while
-    /// nothing focused takes it, so pasting needs no click in the input first.
     fn paste_when_unfocused(window: &Window, cx: &mut Context<Self>) -> Subscription {
         let owner = window.window_handle();
         cx.observe_keystrokes(move |this, event, window, cx| {
@@ -651,7 +612,6 @@ impl MainView {
         }
     }
 
-    /// The chat of `channel`, on screen or kept to go back to.
     fn known_chat(&self, channel: &ChannelId, cx: &App) -> Option<&Entity<ChannelView>> {
         self.shown_chat()
             .filter(|chat| chat.read(cx).channel_id() == channel)
@@ -756,10 +716,8 @@ impl MainView {
         self.join(channel, window, cx);
     }
 
-    /// Joins the voice `channel`, unless already in it, and shows the call.
     fn join(&mut self, channel: LobbyChannel, window: &mut Window, cx: &mut Context<Self>) {
-        // A second view of the joined channel would rejoin it, and the old
-        // view's leave, sent on release, would then disconnect both.
+        // Two views of the joined channel would disconnect each other.
         let joined = self
             .call
             .as_ref()
@@ -777,8 +735,7 @@ impl MainView {
             let pip = cx.new(|cx| StreamPip::new(call.clone(), voice, cx));
             let expand_pip = cx.subscribe(&pip, |this, _, _: &ExpandPip, cx| this.show_call(cx));
             let left = cx.subscribe(&call, |this, _, CallEvent::Left, cx| this.leave(cx));
-            // Joining moves the gateway's voice state first, so the old
-            // call's leave no longer matches and is ignored.
+            // Join first, so the old call's leave no longer matches and is ignored.
             let call = Call {
                 _refresh_limits: self
                     .session
@@ -798,7 +755,6 @@ impl MainView {
         self.show_call(cx);
     }
 
-    /// Shows the joined call in the content sheet.
     fn show_call(&mut self, cx: &mut Context<Self>) {
         let Some(call_channel) = self
             .call
@@ -818,7 +774,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// Leaving the call on screen keeps its channel open, ready to join again.
     fn leave(&mut self, cx: &mut Context<Self>) {
         let left = self
             .call
@@ -848,8 +803,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// The call reconnects once the new channel's voice server answers, and
-    /// takes its name and bitrate once they load.
     fn call_moved(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else {
             return;
@@ -884,7 +837,6 @@ impl MainView {
 
     fn replace_call(&mut self, call: Option<Call>, cx: &mut Context<Self>) {
         let entity = call.as_ref().map(|call| call.call.clone());
-        // A call is always joined in the server open at the time.
         let guild = self
             .guild
             .as_ref()
@@ -898,9 +850,6 @@ impl MainView {
             .update(cx, |channels, cx| channels.set_call(entity, cx));
     }
 
-    /// Like Fluxer, re-reads a self-hosted instance's rules every five
-    /// minutes, here while in voice, so an admin can change the ceiling
-    /// mid-call. A failed refresh keeps the last successful rules.
     fn watch_instance_limits(&self, cx: &mut Context<Self>) -> Task<()> {
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
@@ -946,8 +895,6 @@ impl MainView {
         }
     }
 
-    /// Fetches what the open chat and server missed while no session was live.
-    /// The others catch up when they are shown again.
     fn catch_up(&mut self, cx: &mut Context<Self>) {
         self.servers.update(cx, |rail, cx| rail.catch_up(cx));
         self.lookahead.outdate_trees();
@@ -1002,7 +949,6 @@ impl MainView {
         }
     }
 
-    /// Whatever shows `channel` takes on its new name, bitrate and permissions.
     fn channel_changed(&mut self, channel: &Channel, cx: &mut Context<Self>) {
         let changed = ChannelSelected::from(channel);
         if let Some(chat) = self.known_chat(&changed.id, cx).cloned() {
@@ -1029,8 +975,6 @@ impl MainView {
         }
     }
 
-    /// Closes the chat or lobby of a channel that is gone. A call ends when the
-    /// server ends it.
     fn channel_removed(&mut self, guild: &GuildId, channel: &ChannelId, cx: &mut Context<Self>) {
         if self.last_channels.get(guild) == Some(channel) {
             self.last_channels.remove(guild);
@@ -1274,8 +1218,6 @@ impl MainView {
         if self.members_open {
             self.show_members(cx);
         } else {
-            // Stop live member updates while closed, keeping the last rendered
-            // rows intact during the slide-out animation.
             self.gateway.subscribe_members(None);
             if let Some(members) = &self.members {
                 members.view.update(cx, |members, _| members.pause());
@@ -1489,8 +1431,6 @@ impl MainView {
         }
     }
 
-    /// Follows the clip watched fullscreen: shows it over everything, in a
-    /// fullscreen window, and undoes both once it leaves.
     fn theater_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let stage = Theater::stage(cx).cloned();
         let showing = self
@@ -1514,7 +1454,6 @@ impl MainView {
         let Some(stage) = stage else {
             return;
         };
-        // Another overlay covers the clip; it cannot go fullscreen over it.
         if self.overlay.is_some() {
             Theater::leave(cx);
             return;
@@ -1561,8 +1500,6 @@ impl MainView {
         Some(view)
     }
 
-    /// Drops the overlay and gives focus back to what held it before, unless
-    /// something outside the overlay took it, as a click beside a card does.
     fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(overlay) = self.overlay.take() else {
             return;
@@ -1590,8 +1527,6 @@ impl MainView {
         }
         cx.notify();
     }
-    /// How much of the app shows under a page cover, drawing the fade's next
-    /// frame while it moves and dropping the cover once the app is back.
     fn app_shown(&mut self, window: &mut Window, cx: &mut App) -> f32 {
         let (now, reduce_motion) = (Instant::now(), cx.reduce_motion());
         if self
@@ -1621,8 +1556,6 @@ impl MainView {
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let app_shown = self.app_shown(window, cx);
-        // Each page fades in when it opens: keyed by the page, so a new one
-        // starts its own fade.
         let page: ElementId = match &self.pane {
             Some(Pane::Chat(OpenChat { view, .. })) => {
                 ("page", view.entity_id().as_u64() as usize).into()
@@ -1641,7 +1574,6 @@ impl Render for MainView {
                     .flex_col()
                     .size_full()
                     .child(self.chat_header(name, cx))
-                    // The members open under the header, so it keeps its width.
                     .child(
                         div()
                             .flex()
@@ -1663,9 +1595,6 @@ impl Render for MainView {
             },
             None => empty_pane(),
         };
-        // Two floating panels on the window frost: the sidebar, which holds
-        // the channels and the dock, and the content sheet. The rail sits
-        // bare on the frost beside them.
         let sidebar = div()
             .relative()
             .flex_none()
@@ -1685,7 +1614,6 @@ impl Render for MainView {
                     .flex()
                     .flex_col()
                     .child(div().flex_1().min_h_0().child(self.channels.clone()))
-                    // Inset like the composer, so the two bars share a line.
                     .child(div().p(px(GUTTER)).pt_0().child(self.dock.clone())),
             )
             .child(sidebar_resize::grip(cx));
@@ -1708,11 +1636,7 @@ impl Render for MainView {
                     .when(page_shown < 1., |page| page.opacity(page_shown))
                     .child(pane),
             );
-        // `div().image_cache(...)` keeps the image cache active across
-        // `request_layout`, `prepaint`, and `paint` (unlike `image_cache(...)`,
-        // which omits `prepaint`), so views rebuilt during prepaint — such as
-        // retained views or virtualised list rows — never miss the cache and
-        // flicker on first hover.
+        // `image_cache(...)` skips prepaint, which makes rebuilt rows flicker.
         let mut surface = div();
         surface.text_style().font_fallbacks = Some(lemon_theme::fonts::fallbacks());
         surface
@@ -1735,10 +1659,8 @@ impl Render for MainView {
                             .child(navigation)
                             .child(content),
                     )
-                    // Floating Picture-in-Picture stream, draggable across the entire window.
                     .children(self.call.as_ref().map(|call| call.pip.clone())),
             )
-            // Each overlay already defers itself via `overlay::render`.
             .children(self.overlay.as_ref().map(|overlay| overlay.view.clone()))
             .children(
                 self.flood
@@ -1748,7 +1670,6 @@ impl Render for MainView {
     }
 }
 
-/// The sheet before a channel opens: blank glass that still drags the window.
 fn empty_pane() -> AnyElement {
     drag_region(div().id("empty-pane"))
         .size_full()

@@ -1,6 +1,3 @@
-//! How loudly you talk while muted, so the mute button can tell you. The
-//! level is measured on frames that are never sent and stays on this device.
-
 mod detector;
 
 use std::sync::Arc;
@@ -10,8 +7,6 @@ use tokio::sync::Notify;
 
 pub(crate) use detector::MutedVoiceDetector;
 
-/// Written by mic capture, read by the UI. Rising from zero wakes the UI,
-/// which then samples it until it falls back to zero.
 #[derive(Clone, Default)]
 pub struct MutedVoice(Arc<Shared>);
 
@@ -33,7 +28,6 @@ impl MutedVoice {
         f32::from_bits(self.0.level_bits.load(Ordering::Relaxed))
     }
 
-    /// Waits until the level next rises from zero.
     pub async fn rose(&self) {
         self.0.rose.notified().await;
     }

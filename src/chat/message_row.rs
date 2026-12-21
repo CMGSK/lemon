@@ -29,30 +29,20 @@ use lemon_theme::controls::button;
 use lemon_theme::motion;
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// The avatar, and the gutter follow-ups keep free under it.
 const AVATAR: f32 = 36.;
-/// Horizontal content inset inside the full-width row.
 const PAD_X: f32 = 16.;
-/// Between the avatar and the text.
 const GAP: f32 = 12.;
-/// The line above a reply that says what it answers.
 const REPLY_HEIGHT: f32 = 18.;
 const REPLY_TEXT: f32 = 13.;
-/// The picture beside the quoted author's name.
 const REPLY_AVATAR: f32 = 16.;
-/// Below the reply line, before the message.
 const REPLY_SPACING: f32 = 4.;
-/// Fluxer's reply spine: the bent line from above the avatar to the quote.
 const SPINE_WIDTH: f32 = 2.;
 const SPINE_RADIUS: f32 = 10.;
-/// How far short of the quote the spine stops, and how far it runs on
-/// down, tucking under the avatar.
 const SPINE_GAP: f32 = 3.;
 
 #[derive(IntoElement)]
 pub struct MessageRow {
     id: ElementId,
-    /// Where the message reads among the others, for a drag that selects text across them.
     order: u64,
     author: Author,
     time: SharedString,
@@ -62,7 +52,6 @@ pub struct MessageRow {
     attachments: Arc<[Attachment]>,
     embeds: Arc<[EmbedView]>,
     reactions: Reactions,
-    /// `None` until the message is sent, when no one can react yet.
     react: Option<ReactActions>,
     media: Option<Media>,
     emotes: Option<Entity<crate::emoji::server_emotes::GuildEmotes>>,
@@ -71,16 +60,12 @@ pub struct MessageRow {
     mentioned: bool,
     on_retry: Option<ClickHandler>,
     playing: bool,
-    /// Paints the hover state. The row never reads hover itself: its owner
-    /// tracks it from the hover listener, which the wheel never hides.
     highlighted: bool,
     on_hover: Option<HoverHandler>,
     on_image_preview: Option<ImagePreviewHandler>,
     on_profile: Option<ProfileHandler>,
     on_jump: Option<ClickHandler>,
-    /// Being replied to, or just jumped to.
     targeted: bool,
-    /// Where its send motions stand: the text firming, the failure fading in.
     pose: Pose,
 }
 
@@ -102,7 +87,6 @@ impl MessageRow {
             id: entry.group.clone().into(),
             order: entry.order,
             author: entry.author.clone(),
-            // A follow-up shows its time beside a header that names the day.
             time: if continues_group {
                 entry.clock.clone()
             } else {
@@ -160,13 +144,11 @@ impl MessageRow {
         self
     }
 
-    /// Deletes it, `true` skipping the confirmation.
     pub fn on_delete(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.actions.on_delete = Some(Rc::new(handler));
         self
     }
 
-    /// Makes clicking the quote show the message it answers.
     pub fn on_jump(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -205,7 +187,6 @@ impl MessageRow {
         self
     }
 
-    /// Makes clicking the author request their profile.
     pub fn on_profile(mut self, handler: ProfileHandler) -> Self {
         self.on_profile = Some(handler);
         self
@@ -222,7 +203,6 @@ impl MessageRow {
 
 impl RenderOnce for MessageRow {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Fluxer eases the mark in and out rather than snapping it.
         let target = motion::fade(
             (self.id.clone(), "targeted"),
             self.targeted,
@@ -235,8 +215,6 @@ impl RenderOnce for MessageRow {
         let hover = t.hover;
         let (accent, link, wash) = (t.accent, t.link, t.accent_wash.a);
         let highlighted = self.highlighted;
-        // The toolbar rises over the row above, so the row and the bar share
-        // one hover.
         let (row_hover, bar_hover) = match (self.on_hover.take(), self.react.is_some()) {
             (Some(on_hover), true) => {
                 let key = ElementId::NamedChild(Arc::new(self.id.clone()), "hover".into());
@@ -248,7 +226,6 @@ impl RenderOnce for MessageRow {
 
         let gutter = div().w(px(AVATAR)).flex_none().map(|gutter| {
             if self.continues_group {
-                // A follow-up shows its time where the avatar would be, on hover.
                 return gutter
                     .pt(px(4.))
                     .text_size(px(10.5))
@@ -360,9 +337,6 @@ impl RenderOnce for MessageRow {
             Status::Sent | Status::Sending => None,
         };
 
-        // A mention washes the row in the accent. The message being replied to
-        // or jumped to takes the link colour instead, as Fluxer marks it in
-        // blue, so the two never read the same; a mention wins, as in Fluxer.
         let mark = match (self.mentioned, target > 0.) {
             (true, _) => Some((accent, 1.)),
             (false, true) => Some((link, target)),
@@ -438,8 +412,6 @@ impl RenderOnce for MessageRow {
     }
 }
 
-/// Fluxer's `.repliedMessage`: a line above the message saying who and what
-/// it answers, with an arrow rising from above the avatar to point at it.
 fn render_reply(
     reply: Reply,
     on_profile: Option<ProfileHandler>,
@@ -447,9 +419,6 @@ fn render_reply(
     cx: &App,
 ) -> impl IntoElement {
     let t = Tokens::get(cx);
-    // Fluxer's `.repliedMessage:before`: from the avatar's middle it rises,
-    // bends and runs to just short of the quote, along the line's middle,
-    // and down past the spacing to tuck under the avatar.
     let top = REPLY_HEIGHT / 2. - SPINE_WIDTH / 2.;
     let spine = div()
         .absolute()
@@ -525,8 +494,6 @@ fn render_reply(
     line.child(avatar).child(name).child(preview)
 }
 
-/// What a reply shows when its original can't be: a reply badge where the
-/// avatar would be, and why.
 fn missing(reason: &'static str, cx: &App) -> impl IntoElement {
     let t = Tokens::get(cx);
     let size = px(REPLY_AVATAR);

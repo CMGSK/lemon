@@ -1,5 +1,3 @@
-//! A community's custom emoji, kept current from the API and the gateway.
-
 use gpui_kit::*;
 
 use crate::runtime::spawn_request;
@@ -72,8 +70,6 @@ impl GuildEmotes {
                     .and_then(|previous| previous.user.clone());
             }
         }
-        // Keep a pending REST read for uploader metadata, but never let its
-        // older snapshot replace a gateway list.
         let load = self.load.take();
         self.replace(emojis, cx);
         self.load = load;

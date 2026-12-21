@@ -18,15 +18,12 @@ const PIP_HEADER: f32 = 30.;
 const DEFAULT_VIDEO_HEIGHT: f32 = 180.;
 const MIN_VIDEO_HEIGHT: f32 = 135.;
 const MAX_VIDEO_HEIGHT: f32 = 220.;
-/// Inset from every window edge when snapped to a corner or clamped during drag.
 const EDGE_INSET: f32 = 16.;
 
 const SNAP_STIFFNESS: f32 = 420.;
 const SNAP_DAMPING: f32 = 30.;
 const APPEAR_DURATION: Duration = Duration::from_millis(160);
 
-/// Emitted when the user clicks the PiP stream or its expand button to return
-/// to the full voice call view.
 pub(crate) struct ExpandPip;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,9 +35,7 @@ enum Corner {
 }
 
 struct Drag {
-    /// Cursor offset from the card's top-left corner at mouse-down.
     grab: Point<f32>,
-    /// Current card top-left relative to the chat container.
     pos: Point<f32>,
 }
 
@@ -50,10 +45,6 @@ struct Snap {
     last_frame: Instant,
 }
 
-/// Floating, draggable Picture-in-Picture player for a watched voice stream
-/// while the user browses text channels. Reuses `VoiceView`'s `StreamVideo`
-/// entity so switching between call and chat never drops the video track or
-/// tears down the native composition surface.
 pub(crate) struct StreamPip {
     call: Entity<VoiceCall>,
     voice: Entity<VoiceMembers>,
@@ -113,8 +104,6 @@ impl StreamPip {
         }
     }
 
-    /// Activates PiP when leaving the call pane, adopting `VoiceView`'s live
-    /// `StreamVideo` if one was already presenting.
     pub(crate) fn activate(&mut self, video: Option<Entity<StreamVideo>>, cx: &mut Context<Self>) {
         let was_active = self.active;
         self.active = true;
@@ -128,8 +117,6 @@ impl StreamPip {
         cx.notify();
     }
 
-    /// Deactivates PiP when returning to the call pane and hands back the live
-    /// `StreamVideo` so `VoiceView` resumes seamlessly.
     pub(crate) fn deactivate(&mut self, cx: &mut Context<Self>) -> Option<Entity<StreamVideo>> {
         self.active = false;
         self.drag = None;
@@ -426,8 +413,6 @@ impl Render for StreamPip {
                     .child(close_button),
             );
 
-        // Native video covers base-layer hitboxes, so a deferred trigger sits
-        // over the video rectangle to support click-to-expand and right-click.
         let video_trigger = deferred(stream_menu(
             div()
                 .id(("pip-video-trigger", video.entity_id()))

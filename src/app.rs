@@ -22,7 +22,6 @@ pub struct Lemon {
     remembering: Option<JoinHandle<()>>,
     signing_out: Option<Task<()>>,
     perf_hud: Option<Entity<PerfHud>>,
-    /// When the lemon began dissolving into the main view, after signing in.
     reveal: Option<(Entity<Reveal>, Subscription)>,
     _subscriptions: [Subscription; 2],
 }
@@ -174,7 +173,6 @@ impl Lemon {
         let remembering = self.remembering.take();
         let sessions = self.sessions.clone();
         let task = RUNTIME.spawn(async move {
-            // A save started at sign-in must finish before deleting the token.
             if let Some(remembering) = remembering {
                 let _ = remembering.await;
             }
@@ -214,7 +212,6 @@ impl Render for Lemon {
         }
         let t = Tokens::get(cx);
         let radii = window_corner_radii(window, cx);
-        // The main screen's own headers drag the window.
         let (content, framed) = match &self.screen {
             Screen::Starting { .. } => (login::splash(cx).into_any_element(), true),
             Screen::Login { view, .. } => (view.clone().into_any_element(), true),

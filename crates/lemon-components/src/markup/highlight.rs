@@ -1,5 +1,3 @@
-//! Code blocks coloured by tree-sitter, in the theme's tints.
-
 use std::collections::HashMap;
 
 use gpui_kit::base::input::HighlightStyleResolver;
@@ -10,10 +8,8 @@ use gpui_kit::{App, Global, HighlightStyle, Hsla, SharedString};
 use super::rich::{Rich, RichBuilder, SpanKind};
 use lemon_theme::tokens::Tokens;
 
-/// Blocks kept per generation of the cache.
 const GENERATION_LIMIT: usize = 256;
 
-/// The grammar a fence's language names, by the names people write.
 pub fn grammar(language: &str) -> Option<&'static str> {
     Some(match language.to_ascii_lowercase().as_str() {
         "rust" | "rs" => "rust",
@@ -30,7 +26,6 @@ pub fn grammar(language: &str) -> Option<&'static str> {
     })
 }
 
-/// The colour of each kind of token.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub keyword: Hsla,
@@ -85,7 +80,6 @@ impl HighlightStyleResolver for Palette {
     }
 }
 
-/// `code` with its tokens coloured, or plain when the language has no grammar.
 pub fn highlight(language: Option<&str>, code: &str, palette: &Palette) -> Rich {
     let Some(grammar) = language.and_then(grammar) else {
         return Rich::plain(code.to_owned());
@@ -115,7 +109,6 @@ pub fn highlight(language: Option<&str>, code: &str, palette: &Palette) -> Rich 
     out.finish()
 }
 
-/// [`highlight`] once per block of code and theme.
 pub fn cached(language: Option<&SharedString>, code: &SharedString, cx: &mut App) -> Rich {
     let palette = Palette::new(Tokens::get(cx));
     let key = (language.cloned(), code.clone());

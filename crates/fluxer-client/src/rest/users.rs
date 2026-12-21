@@ -1,5 +1,3 @@
-//! Other people: their profiles, our DMs with them, and friends.
-
 use reqwest::Method;
 use serde_json::json;
 

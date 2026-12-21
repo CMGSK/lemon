@@ -1,6 +1,3 @@
-//! Inline markdown: emphasis and its kin, code, spoilers, links, mentions and
-//! timestamps. A marker with no closer stays as written.
-
 use std::ops::Range;
 
 use super::angle::{self, Tag};
@@ -9,19 +6,14 @@ use super::text::{byte_at, can_close_single, can_open_single, left_flanking, run
 use super::{Format, Inline, Style};
 use crate::markup::link;
 
-/// How far past its opener a closing marker may sit.
 const REACH: usize = 4096;
-/// How deep formatting nests before markers read as text.
 const DEPTH: usize = 10;
-/// What a backslash makes literal.
 const ESCAPABLE: &[u8] = b"[]()\\*_~`@#-|:<>";
 
-/// Parses `text` on its own; offsets count from its start.
 pub fn inline(text: &str) -> Vec<Inline> {
     parse(&Joined::new(&lines::split(text)))
 }
 
-/// Parses joined lines; offsets point into their source.
 pub fn parse(joined: &Joined) -> Vec<Inline> {
     let mut scanner = Scanner {
         text: &joined.text,
@@ -34,12 +26,9 @@ pub fn parse(joined: &Joined) -> Vec<Inline> {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Marker {
-    /// A run of backticks this long.
     Code(usize),
-    /// `*` or `_`.
     Single,
     Double(Style),
-    /// `***` or `___`: emphasis around strong.
     Triple,
 }
 
@@ -54,19 +43,15 @@ impl Marker {
     }
 }
 
-/// What the scanner found at a position.
 enum Found {
     Node(Inline, usize),
-    /// Text through this offset, as written.
     Plain(usize),
 }
 
 struct Scanner<'a> {
     text: &'a str,
     joined: &'a Joined,
-    /// Up to here, no `[` has a `]` after it on its line.
     no_bracket_until: usize,
-    /// The last `>` search: from where, and the first `>` it found.
     angle: Option<(usize, Option<usize>)>,
 }
 
@@ -112,7 +97,6 @@ impl Scanner<'_> {
         self.joined.range(range)
     }
 
-    /// Text as nodes that never cross a line break.
     fn text_nodes(&self, range: Range<usize>, out: &mut Vec<Inline>) {
         let mut start = range.start;
         for (offset, _) in self.text[range.clone()].match_indices('\n') {
@@ -134,7 +118,6 @@ impl Scanner<'_> {
             .flatten()
     }
 
-    /// A `_` between letters of a word, as in `snake_case`.
     fn inside_word(&self, index: usize, start: usize, end: usize) -> bool {
         self.previous_char(index, start)
             .is_some_and(char::is_alphanumeric)
@@ -176,8 +159,6 @@ impl Scanner<'_> {
         ))
     }
 
-    /// The first `>` at or after `from`, remembered so a run of lone `<`
-    /// is read once.
     fn closing_angle(&mut self, from: usize) -> Option<usize> {
         if let Some((searched, found)) = self.angle
             && searched <= from
@@ -377,8 +358,6 @@ impl Scanner<'_> {
         Some(Found::Node(node, next))
     }
 
-    /// Where the marker opened at `opener` closes: the end of its content,
-    /// and the end of the closing marker.
     fn closer(&self, opener: usize, marker: Marker, end: usize) -> Option<(usize, usize)> {
         let len = marker.len();
         if end - opener < len * 2 {
@@ -447,8 +426,6 @@ impl Scanner<'_> {
                     continue;
                 }
                 Marker::Triple if repeats(position, 2) => nested += 1,
-                // `**` and `__` close with the last two of a longer run, so
-                // emphasis inside can close just before them.
                 Marker::Double(Style::Strong | Style::Underline) if repeats(position, 2) => {
                     let run = run_end(self.text, position, delimiter).min(end);
                     return Some((run - 2, run));
@@ -461,8 +438,6 @@ impl Scanner<'_> {
         None
     }
 
-    /// A `**` inside single emphasis that opens strong of its own: where
-    /// that strong ends, so its markers don't close the emphasis.
     fn nested_strong(&self, position: usize, end: usize) -> Option<usize> {
         let run = run_end(self.text, position, b'*').min(end) - position;
         if run < 2 {
@@ -477,8 +452,6 @@ impl Scanner<'_> {
         self.closer(position, marker, end).map(|(_, next)| next)
     }
 
-    /// The end of a code span opened by `len` backticks: the first later
-    /// run at least as long closes it with its last `len` backticks.
     fn code_end(&self, from: usize, len: usize, end: usize) -> Option<(usize, usize)> {
         let bytes = self.text.as_bytes();
         let mut position = from;
@@ -499,8 +472,6 @@ impl Scanner<'_> {
     }
 }
 
-/// Code with `\`` read as a backtick: half the backslashes before a
-/// backtick stay.
 fn unescape_code(code: &str) -> String {
     if !code.contains("\\`") {
         return code.to_owned();

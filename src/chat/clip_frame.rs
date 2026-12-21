@@ -13,10 +13,6 @@ use super::theater::{Stage, Theater};
 use super::watched_clip::WatchedClip;
 use crate::media::player::{self, FrameCanvas, MediaPlayer, PlayerState};
 
-/// A clip in the box its still was sized for. A looping clip plays while
-/// `playing`; a watched one on click. Its player, keyed by id and url, lives
-/// while it is drawn or fullscreen. A looping clip is a GIF: it wears the
-/// badge and opens in the viewer on click.
 #[derive(IntoElement)]
 pub struct ClipFrame {
     id: ElementId,
@@ -42,25 +38,17 @@ impl ClipFrame {
         self
     }
 
-    /// The corners the clip shows, when something drawn over it rounds it.
-    /// The viewer opens from and closes into them.
     pub fn shown_radius(mut self, radius: Pixels) -> Self {
         self.shown_radius = radius;
         self
     }
 
-    /// Opens a looping clip's still in the viewer. A watched clip has its
-    /// own player.
     pub fn on_preview(mut self, handler: Option<ImagePreviewHandler>) -> Self {
         self.on_preview = handler;
         self
     }
 }
 
-/// Keyed state holder that NEVER calls `cx.notify()`, keeping `ClipView` alive
-/// across `ChannelView` renders without subscribing `ChannelView` to video
-/// state or 60 FPS frame notifications, and guarding `ClipView::sync` so
-/// steady-state renders never touch `ClipView` or `MediaPlayer`.
 struct ClipHost {
     view: Entity<ClipView>,
     playing: bool,
@@ -68,9 +56,6 @@ struct ClipHost {
     scale: f32,
 }
 
-/// Isolated stateful view owning a single clip's [`MediaPlayer`] and
-/// [`FrameCanvas`]. Re-renders only on state/progress changes (and never on
-/// steady-state 60 FPS video frames, which repaint only [`FrameCanvas`]).
 struct ClipView {
     id: ElementId,
     player: Entity<MediaPlayer>,
@@ -146,7 +131,6 @@ impl ClipView {
 
 impl Render for ClipView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Skip duplicate inline rendering while this clip is shown fullscreen.
         if Theater::stage(cx).is_some_and(|stage| stage.player == self.player) {
             return div()
                 .w(self.shown.width)
@@ -199,7 +183,6 @@ impl RenderOnce for ClipFrame {
 }
 
 impl ClipFrame {
-    /// The clip in its player, or the still where none can play.
     fn player(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let Clip {
             url,
@@ -258,8 +241,6 @@ impl ClipFrame {
     }
 }
 
-/// Frames once they come, the still until then, and the animated still if
-/// the clip cannot play.
 fn looping(
     id: ElementId,
     player: &Entity<MediaPlayer>,
@@ -286,7 +267,6 @@ fn looping(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// A looping clip as a GIF: badged, and opening its still in the viewer.
 fn gif(
     id: ElementId,
     url: SharedString,

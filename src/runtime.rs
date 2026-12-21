@@ -15,9 +15,6 @@ pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| 
         .expect("failed to start the tokio runtime")
 });
 
-/// Runs `future` on Tokio for a GPUI task to await. Dropping the handle, or
-/// the task awaiting it, cancels the future. A plain `RUNTIME.spawn` would
-/// keep running after the task that awaits it is gone.
 pub fn spawn_cancellable<F>(future: F) -> AbortOnDropHandle<F::Output>
 where
     F: Future + Send + 'static,
@@ -26,9 +23,6 @@ where
     AbortOnDropHandle::new(RUNTIME.spawn(future))
 }
 
-/// Runs a read on Tokio and hands its result to the view. Dropping the
-/// returned task cancels the request, so a view that keeps only its latest
-/// task neither applies a stale response nor leaves the old request running.
 pub fn spawn_request<V, T>(
     window: &Window,
     cx: &mut Context<V>,
@@ -42,8 +36,6 @@ where
     apply_when_done(window, cx, spawn_cancellable(request), apply)
 }
 
-/// Like [`spawn_request`], for a change the server should see through even if
-/// the view goes away: dropping the task skips `apply` but the request runs on.
 pub fn spawn_mutation<V, T>(
     window: &Window,
     cx: &mut Context<V>,
@@ -92,7 +84,6 @@ mod tests {
         }
     }
 
-    /// Resolves once the sender is dropped, or gives up after a generous bound.
     fn dropped(receiver: oneshot::Receiver<()>) -> bool {
         RUNTIME
             .block_on(async { tokio::time::timeout(Duration::from_secs(5), receiver).await })

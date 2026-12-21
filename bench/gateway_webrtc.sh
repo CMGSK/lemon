@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Runs the Gateway JSON, WebRTC E2EE, TrackSid, and SQLite WAL benchmarks in release mode.
-# Each lives beside the code it measures; one run merges their BENCH lines into one JSON line.
-# They run one at a time, since concurrent benchmarks slow each other down.
-# `nix develop -c bench/gateway_webrtc.sh [out.jsonl] [repeats]`
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/gateway_webrtc.jsonl}
@@ -16,7 +12,6 @@ if [[ -s $out ]]; then
 fi
 mkdir -p "$(dirname "$out")"
 
-# Test binary for each target, then the benchmark modules it holds.
 declare -A filters=(
   [fluxer_client]="gateway::inbound::bench"
   [lemon]="settings::bench"

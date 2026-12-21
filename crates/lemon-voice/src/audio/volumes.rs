@@ -1,5 +1,3 @@
-//! Each stream's volume lasts as long as the call, across rooms.
-
 use std::collections::HashMap;
 
 use crate::audio::playback::StreamAudio;
@@ -15,8 +13,6 @@ impl StreamVolumes {
         self.streams.get(streamer).copied().unwrap_or_default()
     }
 
-    /// In percent. Changing the volume unmutes the stream. Returns whether
-    /// anything changed.
     pub fn set_volume(&mut self, streamer: &ParticipantIdentity, volume: u8) -> bool {
         let audio = self.streams.entry(streamer.clone()).or_default();
         let before = *audio;

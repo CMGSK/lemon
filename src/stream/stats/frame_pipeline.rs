@@ -1,5 +1,3 @@
-//! The "Frame pipeline" card: received → decoded → shown, one sparkline per stage.
-
 use std::collections::VecDeque;
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -11,9 +9,7 @@ use super::{
 use lemon_theme::tokens::Tokens;
 use lemon_voice::VideoStats;
 
-/// Seconds of history each stage sparkline shows.
 const STAGE_SLOTS: usize = 14;
-/// A stage running below this share of the received rate is falling behind.
 const LAG_RATIO: f64 = 0.82;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -25,7 +21,6 @@ enum StageHealth {
 }
 
 impl StageHealth {
-    /// Health from how long ago the stage last handled a frame.
     fn from_age(age_ms: Option<u64>) -> Self {
         match age_ms {
             None => Self::Idle,
@@ -35,7 +30,6 @@ impl StageHealth {
         }
     }
 
-    /// Downgrades a flowing stage whose rate trails the received rate.
     fn trailing(self, fps: Option<f64>, received: Option<f64>) -> Self {
         match (fps, received) {
             (Some(fps), Some(rx)) if self == Self::Flowing && rx > 5. && fps < rx * LAG_RATIO => {

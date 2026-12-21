@@ -6,18 +6,12 @@ use crate::chat::{Stage, Theater, WatchedClip};
 use crate::media::player::FrameCanvas;
 use lemon_components::overlay::{self, OverlayCloseRequested};
 
-/// Debounce window before re-negotiating GStreamer scaling caps during an
-/// interactive window resize drag. GPUI scales the live frame on the GPU in
-/// the meantime, then snaps to native sharpness once the drag settles.
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(80);
 
-/// The fullscreen clip, as large as the window lets it be at its aspect.
-/// Closing it leaves the theater.
 pub(crate) struct VideoOverlay {
     stage: Stage,
     canvas: Entity<FrameCanvas>,
     focus: FocusHandle,
-    /// The `(box, scale)` last requested or scheduled for the media pipeline.
     fitted: Option<(Size<Pixels>, f32)>,
     pending_resize: Option<Task<()>>,
     _player: Subscription,
@@ -46,9 +40,6 @@ impl VideoOverlay {
         }
     }
 
-    /// Frames come at the size they show at, on this screen. The initial open
-    /// sizes the pipeline immediately; interactive window resizes debounce so
-    /// dragging the border doesn't thrash GStreamer caps every frame.
     fn fit(&mut self, window: &Window, cx: &mut Context<Self>) -> Size<Pixels> {
         let fitted = fit(self.stage.shown, window.viewport_size());
         let scale = window.scale_factor();
@@ -94,7 +85,6 @@ impl Render for VideoOverlay {
     }
 }
 
-/// `shown` scaled to fill `viewport` without cropping.
 fn fit(shown: Size<Pixels>, viewport: Size<Pixels>) -> Size<Pixels> {
     let scale = (viewport.width / shown.width).min(viewport.height / shown.height);
     size(shown.width * scale, shown.height * scale)

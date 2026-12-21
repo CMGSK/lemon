@@ -1,6 +1,3 @@
-//! The gateway handle: one live connection to the server, its events, and
-//! what the app wants from it.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::{mpsc, watch};
@@ -21,8 +18,6 @@ mod wanted;
 
 pub use inbound::{GatewayEvent, MessageEvent, VoiceServer};
 
-/// Events parsed ahead of the app. When the app falls behind, the
-/// connection stops reading the socket instead of queueing more.
 const EVENT_BUFFER: usize = 256;
 
 pub struct Gateway {
@@ -31,8 +26,6 @@ pub struct Gateway {
     task: JoinHandle<()>,
 }
 
-/// Tells one [`VoiceSession`] apart from the next. A moderator can move a
-/// join to another channel, so the channel cannot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct JoinId(u64);
 
@@ -46,7 +39,6 @@ struct VoiceJoin {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct VoiceFlags {
-    /// The streamer's connection id.
     watching: Option<String>,
     self_mute: bool,
     self_deaf: bool,
@@ -54,7 +46,6 @@ struct VoiceFlags {
 }
 
 impl Gateway {
-    /// Runs the connection on `runtime` until the returned gateway is dropped.
     pub fn connect(
         session: &Session,
         runtime: &tokio::runtime::Handle,
@@ -86,8 +77,6 @@ impl Gateway {
         )
     }
 
-    /// Large guilds only send events to sessions that say they are looking
-    /// at them. Focusing drops the member list subscription.
     pub fn focus_guild(&self, guild: GuildId) {
         self.wanted.send_modify(|wanted| {
             wanted.focus = Some(guild);
@@ -106,8 +95,6 @@ impl Gateway {
         }
     }
 
-    /// Joins unmuted with the mic and no camera or stream. The server answers with
-    /// [`GatewayEvent::VoiceServer`]; dropping the session leaves.
     pub fn join_voice(&self, guild: GuildId, channel: ChannelId) -> VoiceSession {
         let id = JoinId(self.joins.fetch_add(1, Ordering::Relaxed));
         let join = VoiceJoin {
@@ -130,8 +117,6 @@ impl Drop for Gateway {
     }
 }
 
-/// Finds a guild's members by name without the moderator rights the REST
-/// member search needs.
 #[derive(Clone)]
 pub struct MemberSearch {
     wanted: watch::Sender<Wanted>,
@@ -139,9 +124,6 @@ pub struct MemberSearch {
 }
 
 impl MemberSearch {
-    /// Members whose nick, username or global name starts with `query`. The
-    /// answer is a [`GatewayEvent::MembersChunk`] carrying the returned nonce.
-    /// A newer request made before this one went out replaces it.
     pub fn request(&self, query: &str) -> String {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nonce = format!("m{}", COUNTER.fetch_add(1, Ordering::Relaxed));
@@ -162,23 +144,18 @@ pub struct VoiceSession {
 }
 
 impl VoiceSession {
-    /// Tells the server whose stream this client watches, so the streamer
-    /// sees it among the viewers. `connection_id` is the streamer's.
     pub fn watch(&mut self, connection_id: Option<&str>) {
         self.update(|flags| flags.watching = connection_id.map(str::to_owned));
     }
 
-    /// Shows everyone in the channel that this user muted or deafened itself.
     pub fn mute(&mut self, muted: bool, deafened: bool) {
         self.update(|flags| (flags.self_mute, flags.self_deaf) = (muted, deafened));
     }
 
-    /// Lists our screen share for everyone in the channel, or stops listing it.
     pub fn stream(&mut self, streaming: bool) {
         self.update(|flags| flags.streaming = streaming);
     }
 
-    /// Changes the flags while this is still the current join.
     fn update(&self, change: impl FnOnce(&mut VoiceFlags)) {
         self.wanted
             .send_if_modified(|wanted| match &mut wanted.voice {

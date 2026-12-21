@@ -10,7 +10,6 @@ use lemon_theme::motion::Glide;
 use lemon_theme::motion::{self, HoverFade};
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// A channel row's height, and the gap above it that keeps rows apart.
 pub const ROW_HEIGHT: f32 = 32.;
 pub const ROW_GAP: f32 = 2.;
 pub(super) const HOME_ROW_HEIGHT: f32 = 38.;
@@ -23,7 +22,6 @@ pub struct ChannelRow {
     name: EmojiText,
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
-    /// The list's glide, when this is the chosen channel.
     selected: Option<Glide>,
     on_click: Option<ClickHandler>,
     on_hover: Option<HoverHandler>,
@@ -124,11 +122,8 @@ impl RenderOnce for ChannelRow {
             .when_some(self.on_click, |row, handler| {
                 row.cursor_pointer().on_click(handler)
             });
-        // Keep tracking hover while the selection capsule covers the fade.
         let row = fade.track(row, self.on_hover);
-        // `list()` lays each row out as a root: a flex root shrinks to its
-        // content and drops its own margins, so a block wrapper carries the
-        // spacing and stretches the row to the sidebar's width.
+        // `list()` drops a row's outer margin and shrinks a flex root.
         div()
             .pt(px(ROW_GAP))
             .px(px(6.))

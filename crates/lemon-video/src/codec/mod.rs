@@ -1,6 +1,3 @@
-//! GStreamer hardware (VA-API) and software video encoder/decoder pipelines
-//! with zero-copy `VAMemory` encode and DMA-BUF decode export.
-
 mod decoder;
 mod keyframe;
 
@@ -21,31 +18,23 @@ mod tests {
 
     #[test]
     fn keyframes_are_detected_across_codecs() {
-        // H.264 SPS + IDR vs non-IDR slice.
         assert!(is_keyframe(
             Codec::H264,
             &[0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x65, 0x88]
         ));
         assert!(!is_keyframe(Codec::H264, &[0, 0, 0, 1, 0x41, 0x9a]));
-        // AV1 TD + Sequence Header vs Frame OBU alone.
         assert!(is_keyframe(Codec::Av1, &[0x12, 0x00, 0x0a, 0x02, 1, 2]));
         assert!(!is_keyframe(Codec::Av1, &[0x12, 0x00, 0x32, 0x02, 1, 2]));
-        // VP9 profile 0 & 3 keyframes vs deltas, show_existing_frame, garbage.
         assert!(is_keyframe(Codec::Vp9, &[0b1000_0010]));
         assert!(!is_keyframe(Codec::Vp9, &[0b1000_0110]));
         assert!(is_keyframe(Codec::Vp9, &[0b1011_0001]));
         assert!(!is_keyframe(Codec::Vp9, &[0b1011_0011]));
         assert!(!is_keyframe(Codec::Vp9, &[0b1000_1000]));
         assert!(!is_keyframe(Codec::Vp9, &[]));
-        // VP8 bit 0 == 0 is keyframe.
         assert!(is_keyframe(Codec::Vp8, &[0x10, 0x00]));
         assert!(!is_keyframe(Codec::Vp8, &[0x11, 0x00]));
     }
 
-    /// Run on an NVIDIA Linux machine to verify NVENC + NVDEC end-to-end:
-    /// ```
-    /// cargo test -- --ignored --nocapture voice::video::tests::nvcodec
-    /// ```
     #[test]
     #[ignore = "needs NVIDIA NVENC/NVDEC"]
     fn nvcodec_encodes_and_decodes_on_nvidia() {
@@ -208,8 +197,6 @@ mod tests {
         #[cfg(target_os = "linux")]
         eprint!("GPU capture probe:\n{}", crate::capture::gpu_debug_probe());
 
-        // Exercise rapid open -> decode -> drop cycles on H.264 to check for
-        // teardown crashes in NVDEC/VA-API `set_state(Null)`.
         let (w, h) = (640u32, 360u32);
         let mut nv12 = vec![180u8; (w * h) as usize];
         nv12.resize((w * h * 3 / 2) as usize, 128);
@@ -266,8 +253,6 @@ mod tests {
             let Ok(enc) = VideoEncoder::new(setting, width, height, fps, 4_000_000) else {
                 continue;
             };
-            // Pre-encode 45 packets and strip any trailing/leading H.264 AUD NAL
-            // (`00 00 00 01 09 xx`) to match real WebRTC RTP depacketized AUs.
             let mut packets = Vec::with_capacity(45);
             let mut had_aud = 0usize;
             for i in 0..45u64 {

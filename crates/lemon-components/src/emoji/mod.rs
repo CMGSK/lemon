@@ -1,6 +1,3 @@
-//! Unicode emoji as Fluxer shows them: SVG images from its static CDN in
-//! message content, and the system color emoji font, through Chromium,
-//! elsewhere.
 mod cdn;
 mod font;
 mod glyph;
@@ -26,8 +23,6 @@ struct Refresh {
 
 impl Global for Refresh {}
 
-/// Coalesces multiple emoji load/rasterize completions within the same
-/// event-loop turn into a single window refresh.
 pub(super) fn schedule_refresh(cx: &mut App) {
     let refresh = cx.default_global::<Refresh>();
     if refresh.scheduled {

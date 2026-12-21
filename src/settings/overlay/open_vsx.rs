@@ -110,7 +110,6 @@ pub async fn search_open_vsx(query: &str) -> anyhow::Result<Vec<OpenVsxExtension
         })
         .collect();
 
-    // Push obvious icon-only packs below color themes so users see color themes first.
     items.sort_by_key(|ext| looks_like_icon_pack(&ext.display_name, &ext.description));
     items.truncate(10);
     Ok(items)

@@ -1,7 +1,3 @@
-//! A window laid out like the voice view while watching a share: members
-//! down the side, the stream filling the rest, and controls with a stats line
-//! that changes every second.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,13 +10,10 @@ use crate::runtime::RUNTIME;
 use crate::{Options, Path, images};
 
 enum Stream {
-    /// Each frame is a new image GPUI uploads and draws.
     Images {
         frames: watch::Receiver<Option<Arc<RenderImage>>>,
-        /// Kept in the window's sprite atlas until dropped.
         drawn: Option<Arc<RenderImage>>,
     },
-    /// Frames are taken and dropped, as when something else draws them.
     Hidden,
 }
 

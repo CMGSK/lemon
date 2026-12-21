@@ -1,5 +1,3 @@
-//! Draws NV12 frames onto a native surface with a wgpu device GPUI does not own.
-
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, anyhow};
@@ -8,16 +6,13 @@ use raw_window_handle::{HasDisplayHandle, RawDisplayHandle, RawWindowHandle};
 use super::dmabuf;
 use lemon_video::{Colorimetry, Nv12Frame};
 
-/// The native surface to present to, and the display connection it lives on.
 #[derive(Debug, Clone, Copy)]
 pub struct Target {
     pub display: RawDisplayHandle,
     pub window: RawWindowHandle,
 }
 
-// SAFETY: both handles are plain identifiers of the GPUI window's display
-// connection and its native subsurface. `StreamSurface` keeps that subsurface
-// alive until the presenter thread, which owns the renderer, has joined.
+// SAFETY: `StreamSurface` keeps both handles alive until the presenter thread has joined.
 unsafe impl Send for Target {}
 unsafe impl Sync for Target {}
 
@@ -25,13 +20,13 @@ impl HasDisplayHandle for Target {
     fn display_handle(
         &self,
     ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
-        // SAFETY: see the `Send` implementation above.
+        // SAFETY: see `Send` above.
         Ok(unsafe { raw_window_handle::DisplayHandle::borrow_raw(self.display) })
     }
 }
 
 pub struct Renderer {
-    // Declared first so the wgpu surface goes before the device.
+    // Declared first so it drops before the device.
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -43,17 +38,14 @@ pub struct Renderer {
     color_buf: wgpu::Buffer,
     colorimetry: Colorimetry,
     planes: Option<Planes>,
-    /// Whether frames in video memory are sampled there, not copied.
     zero_copy: bool,
 }
 
-/// The frame's luma and interleaved chroma, sized to the stream.
 struct Planes {
     size: (u32, u32),
     luma: wgpu::Texture,
     chroma: wgpu::Texture,
     bind_group: wgpu::BindGroup,
-    /// The frame the textures sample in place; none when they hold a copy.
     imported: Option<Arc<Nv12Frame>>,
 }
 
@@ -85,9 +77,7 @@ impl Renderer {
             ..Default::default()
         }))?;
         let capabilities = surface.get_capabilities(&adapter);
-        // The shader writes sRGB-encoded values, so the surface must store them
-        // as they are: not an sRGB format, which would encode them again, and
-        // not a float one, which the compositor reads as linear light.
+        // The shader already writes sRGB, so an sRGB format would encode it twice.
         let format = [
             wgpu::TextureFormat::Bgra8Unorm,
             wgpu::TextureFormat::Rgba8Unorm,
@@ -101,8 +91,7 @@ impl Renderer {
         })
         .or_else(|| capabilities.formats.first().copied())
         .context("the stream surface has no formats")?;
-        // Presenting must never wait on a hidden surface's frame callbacks,
-        // or closing the stream would wait with it.
+        // A mode that waits for frames would hang on a hidden surface.
         let present_mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
             .into_iter()
             .find(|mode| capabilities.present_modes.contains(mode))
@@ -223,8 +212,6 @@ impl Renderer {
         })
     }
 
-    /// Matches the surface to its size on screen, in device pixels.
-    /// Returns `true` when the surface configuration actually changed.
     pub fn resize(&mut self, (width, height): (u32, u32)) -> bool {
         if width == 0 || height == 0 {
             return false;
@@ -239,9 +226,6 @@ impl Renderer {
         true
     }
 
-    /// Makes `frame` the one to draw: sampled where the GPU decoded it when
-    /// possible, else copied into the plane textures.
-    /// NV12 payload bytes uploaded, or zero when both planes were imported.
     pub fn show(&mut self, frame: Arc<Nv12Frame>) -> u64 {
         let colorimetry = frame.colorimetry();
         if colorimetry != self.colorimetry {
@@ -252,9 +236,7 @@ impl Renderer {
         if self.zero_copy
             && let Some(dmabuf) = frame.dmabuf()
         {
-            // Import each frame freshly so wgpu sees `TextureUses::UNINITIALIZED`
-            // and emits a Vulkan layout/cache-invalidation barrier before sampling
-            // a VA-API DPB surface overwritten on the video engine.
+            // Imported again each frame so Vulkan drops its cached copy of a reused buffer.
             match dmabuf::import(&self.device, dmabuf) {
                 Ok([luma, chroma]) => {
                     let planes = self.bind(frame.size(), luma, chroma, Some(frame));
@@ -272,9 +254,6 @@ impl Renderer {
         u64::from(w) * u64::from(h) + 2 * u64::from(w.div_ceil(2)) * u64::from(h.div_ceil(2))
     }
 
-    /// Holds an imported frame until the GPU has drawn it for the last time,
-    /// then polls immediately so surfaces whose draw already completed during
-    /// the inter-frame gap return to the VA-API decoder pool right away.
     fn replace(&mut self, planes: Planes) {
         if let Some(previous) = self.planes.replace(planes)
             && previous.imported.is_some()
@@ -406,7 +385,6 @@ impl Renderer {
         }
     }
 
-    /// Presents the latest uploaded frame, scaled to the whole surface.
     pub fn draw(&mut self) {
         let (Some(planes), true) = (&self.planes, self.configured) else {
             return;
@@ -430,8 +408,6 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        // The fullscreen triangle overwrites 100% of every
-                        // pixel; skip the redundant full-surface clear pass.
                         load: wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
                         store: wgpu::StoreOp::Store,
                     },
@@ -447,14 +423,11 @@ impl Renderer {
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
-        // Reap finished `on_submitted_work_done` callbacks promptly so VA-API
-        // surfaces return to the decoder's buffer pool without waiting.
         let _ = self.device.poll(wgpu::PollType::Poll);
     }
 }
 
 impl Drop for Renderer {
-    /// Waits for the GPU, so the imported frames go back to the decoder now.
     fn drop(&mut self) {
         if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
             eprintln!("stream surface: GPU not idle: {error}");

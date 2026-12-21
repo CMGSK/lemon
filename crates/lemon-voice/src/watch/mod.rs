@@ -1,7 +1,3 @@
-//! Who in the room is sharing their screen, and following the one share
-//! being watched as its streamer republishes, leaves and rejoins, or as our
-//! own connection reconnects.
-
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
@@ -20,13 +16,10 @@ pub(crate) mod stats;
 mod subscription;
 pub(crate) mod viewers;
 use subscription::{Effect, SubscriptionController};
-/// A streamer has at most one stream, which outlives the tracks they publish
-/// it on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveStream {
     pub streamer: ParticipantIdentity,
     pub user_id: UserId,
-    /// The streamer's voice connection, which names the stream to the gateway.
     pub connection_id: String,
 }
 
@@ -100,8 +93,6 @@ impl Screenshare {
         }
     }
 
-    /// Routes an incoming video `MediaData` packet to the active forwarder if it
-    /// belongs to the watched screen share.
     pub(crate) fn push_video_media(
         &self,
         track_sid: &TrackSid,
@@ -244,7 +235,6 @@ impl Screenshare {
         self.clear_video();
     }
 }
-/// LiveKit identities look like `user_{user id}_{connection id}`.
 pub(crate) fn parse_identity(identity: &str) -> Option<(UserId, String)> {
     let (user, connection) = identity.strip_prefix("user_")?.split_once('_')?;
     if !user.bytes().all(|byte| byte.is_ascii_digit()) || connection.is_empty() {

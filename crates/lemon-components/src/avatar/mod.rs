@@ -6,9 +6,6 @@ mod tint;
 
 pub use tint::avatar_tint;
 
-/// The corner radius of an avatar `size` across, driven by [`AvatarShape`]
-/// independently of `corner_radius`. Rings drawn around an avatar use it too,
-/// at their own size, so they follow the same curve.
 pub fn corner(size: Pixels, cx: &App) -> Pixels {
     Tokens::get(cx).look.avatar_shape.corner_radius(size)
 }
@@ -56,8 +53,6 @@ impl RenderOnce for UserAvatar {
         let (fill, ink) = t.tint(hue::of(&self.name));
         let (lift, rim) = (t.capsule_shadow(), vec![t.bevel(), t.edge()]);
         let name = self.name;
-        // Computed lazily so avatars with a cached picture allocate no
-        // uppercase initial string on render.
         let initials = move || {
             let initial: SharedString = name
                 .chars()
@@ -79,8 +74,6 @@ impl RenderOnce for UserAvatar {
                 .child(initial)
                 .into_any_element()
         };
-        // A raised tile, like the guild rail's: lifted off the pane, with the
-        // bevel drawn over the face so it catches pictures too.
         let tile = move |face: AnyElement, playing: Option<AnyElement>| {
             div()
                 .relative()
@@ -98,9 +91,6 @@ impl RenderOnce for UserAvatar {
         };
         let picture = move |source: ImageSource| img(source).size(size).flex_none().rounded(radius);
 
-        // The animation plays over the still rather than in its place: `img`
-        // draws nothing for its first moments of loading, and the still
-        // showing through keeps the first hover from blinking.
         let playing = self
             .playing
             .then_some(source.animated)

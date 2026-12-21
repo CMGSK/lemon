@@ -1,14 +1,8 @@
-//! Pure subscription decisions. Commit requested routes before issuing effects.
-//! Only a confirmed MID may start a decoder. Visibility survives a peer change.
 use std::collections::HashMap;
 
 use super::*;
-/// How long a watched share may be missing while its streamer is still in the
-/// room, as when they republish after a codec change. Fluxer waits as long.
 const REPUBLISH_GRACE: Duration = Duration::from_secs(4);
 
-/// How long a watched share may be missing after its streamer left the room
-/// or we reconnected, which both need the streamer to rejoin and republish.
 const REJOIN_GRACE: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
@@ -19,8 +13,6 @@ pub(super) struct SubscriptionController {
     video: Option<RemotePublication>,
     audio: Option<RemotePublication>,
     confirmed: Option<Mid>,
-    /// Tracks currently subscribed on the subscriber peer, so a `TrackSubscribed`
-    /// arriving before `reconcile` (or across a rapid unwatch/rewatch) is never lost.
     available: HashMap<TrackSid, Mid>,
     deadline: Option<Instant>,
 }
@@ -101,8 +93,6 @@ impl SubscriptionController {
                 vec![]
             };
         }
-        // The driver announces the replacement snapshot after restoration.
-        // During backoff the room still exposes the previous peer's tracks.
         if self.recovering {
             return vec![];
         }
@@ -195,8 +185,6 @@ impl SubscriptionController {
         effects
     }
 }
-/// Picks a streamer's screen share audio among their publications, the lowest
-/// SID if there are several so the choice is stable.
 pub(super) fn screenshare_audio<T>(
     publications: impl IntoIterator<Item = (TrackSid, TrackSource, T)>,
 ) -> Option<T> {
@@ -388,7 +376,6 @@ mod tests {
         let p = participant("alice");
         let mid = Mid::new();
         c.show(true);
-        // TrackSubscribed arrives before reconcile selects the video track.
         assert!(c.subscribed(&sid("screen"), mid).is_empty());
         c.select(Some(p.identity.clone()), now);
         let effects = c.reconcile(&p.identity, Some(&p), now);

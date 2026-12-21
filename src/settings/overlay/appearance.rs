@@ -15,7 +15,6 @@ pub(super) fn sections(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    // Built first: the slider needs `cx` mutably, the rows below borrow it.
     let corners = matches_query(
         query,
         &[

@@ -1,6 +1,3 @@
-//! The Emoji page of community settings: upload images or import from 7TV,
-//! then rename or remove the community's emoji.
-
 mod drafts;
 mod import;
 mod library;
@@ -22,7 +19,6 @@ use fluxer_model::{EmojiLimits, GuildEmoji, UserId, valid_emoji_name};
 
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
-/// An emoji waiting to be added, with the name it will get.
 struct Draft {
     key: usize,
     source: Source,
@@ -36,8 +32,6 @@ enum Source {
     SevenTv(Emote),
 }
 
-/// The library row being changed: renamed in place, or asked to confirm its
-/// removal.
 enum RowEdit {
     Rename {
         id: String,
@@ -57,8 +51,6 @@ impl RowEdit {
     }
 }
 
-/// Who may do what here: `create` changes your own emoji, `manage` changes
-/// everyone's, and either one may add emoji by upload or from 7TV.
 #[derive(Clone, Copy)]
 pub(crate) struct Access {
     pub create: bool,
@@ -165,8 +157,6 @@ impl EmojiPage {
             .saturating_sub(self.guild.read(cx).emojis.len())
     }
 
-    // Adding
-
     fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picking.is_some() {
             return;
@@ -268,7 +258,6 @@ impl EmojiPage {
                     Ok(emotes) if emotes.is_empty() => {
                         this.search_notice = Some("Nothing on 7TV matches that.".into());
                     }
-                    // A link to one emote is a choice already made.
                     Ok(mut emotes) if emotes.len() == 1 && searched.contains("://") => {
                         this.add_emote(emotes.remove(0), window, cx);
                         this.search
@@ -283,7 +272,6 @@ impl EmojiPage {
         cx.notify();
     }
 
-    /// Ranks the next search this way, and the current one again.
     fn set_sort(&mut self, sort: Sort, window: &mut Window, cx: &mut Context<Self>) {
         if self.sort == sort {
             return;
@@ -300,7 +288,6 @@ impl EmojiPage {
         cx.notify();
     }
 
-    /// Why `name` can't be used, leaving out the emoji or draft it belongs to.
     fn name_problem(
         &self,
         name: &str,
@@ -400,8 +387,6 @@ impl EmojiPage {
         ));
         cx.notify();
     }
-
-    // Changing
 
     fn start_rename(&mut self, emoji: &GuildEmoji, window: &mut Window, cx: &mut Context<Self>) {
         let value = emoji.name.clone();

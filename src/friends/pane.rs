@@ -1,6 +1,3 @@
-//! The Home page: your friends, the requests waiting on you, and a form to
-//! ask someone new.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::spinner::Spinner;
@@ -292,7 +289,6 @@ fn search_field(search: &Entity<InputState>, cx: &App) -> Div {
     )
 }
 
-/// A recessed field, as the settings search draws one.
 fn well(input: Input, icon: Option<IconName>, cx: &App) -> Div {
     let t = Tokens::get(cx);
     div()

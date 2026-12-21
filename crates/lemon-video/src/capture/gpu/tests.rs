@@ -3,9 +3,6 @@ use super::*;
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 480;
 
-/// A `videotestsrc` pattern rendered into GPU memory in the GPU's own
-/// layout, with what the capture would hand over for it. The pipeline and
-/// sample keep the DMA-BUF alive.
 struct GpuFrame {
     _pipeline: gst::Pipeline,
     _sample: gst::Sample,
@@ -102,7 +99,6 @@ fn opengl_dmabuf_converter_converts_tiled_and_cropped_frames() {
         luma[0]
     );
 
-    // Also test cropped visible region (e.g., window capture with padding).
     let mut bars = gpu_frame("smpte");
     bars.image.visible = Region {
         x: 0,
@@ -141,7 +137,6 @@ fn a_frame_in_the_gpus_own_layout_is_converted() {
 #[ignore = "needs VA-API"]
 fn only_the_visible_region_is_sent() {
     let mut bars = gpu_frame("smpte");
-    // GStreamer's SMPTE bars start with a white bar, then colours.
     bars.image.visible = Region {
         x: 0,
         y: 0,
@@ -172,9 +167,6 @@ fn zero_copy_gpu_encodes_with_hardware_encoders() {
         if !will_encode_on_gpu(setting) {
             continue;
         }
-        // Exercise live per-frame VAMemory handoff, repeated static frames,
-        // dynamic bitrate retuning, forced keyframes, and encoder restart
-        // while GpuConverter stays alive on its own GstVaDisplay.
         for pass in 0..2 {
             let first = gpu
                 .convert(&white.image, Resolution::Source, true)
@@ -242,7 +234,6 @@ async fn gpu_frame_reads_back_for_preview() {
         (WIDTH, HEIGHT)
     );
 
-    // Hardware vapostproc downscale + YUV->BGRA (including odd width) & JPEG.
     let mut converter = crate::preview::pixels::PreviewConverter::default();
     let bgra = converter.bgra(&preview, 321).expect("GPU BGRA preview");
     assert!(
@@ -255,11 +246,9 @@ async fn gpu_frame_reads_back_for_preview() {
         b > 200 && g < 70 && r < 70 && a == 255,
         "expected blue BGRA, got [{b}, {g}, {r}, {a}]"
     );
-    // Second frame reuses the active vapostproc pipeline.
     let bgra2 = converter.bgra(&preview, 321).expect("reused GPU pipeline");
     assert_eq!(bgra2.dimensions(), (321, 240));
 
-    // Verify the uploaded JPEG decodes back as blue (catches RGBA/ABGR channel bugs).
     let jpeg = crate::preview_jpeg(&preview).expect("preview jpeg");
     assert_eq!(&jpeg[..3], &[0xFF, 0xD8, 0xFF]);
     let decoded = image::load_from_memory(&jpeg)
@@ -273,7 +262,6 @@ async fn gpu_frame_reads_back_for_preview() {
         "expected blue JPEG, got RGB [{jr}, {jg}, {jb}]"
     );
 
-    // Ensure the VAMemory surface still encodes cleanly after GPU preview scaling.
     use crate::codec::{VideoEncoder, will_encode_on_gpu};
     use crate::settings::Encoder;
     if will_encode_on_gpu(Encoder::Av1) {

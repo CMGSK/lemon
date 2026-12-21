@@ -1,7 +1,3 @@
-//! Snowflake ids: 64-bit numbers whose high bits count milliseconds since
-//! the start of 2015, so they sort by creation time. The wire carries them as
-//! decimal strings.
-
 use std::fmt;
 use std::num::ParseIntError;
 use std::str::FromStr;
@@ -9,7 +5,7 @@ use std::str::FromStr;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// The start of 2015, which ids count milliseconds from.
+// 2015-01-01 in Unix milliseconds.
 const FLUXER_EPOCH: i64 = 1_420_070_400_000;
 
 macro_rules! snowflake {
@@ -27,7 +23,6 @@ macro_rules! snowflake {
                 self.0
             }
 
-            /// When the object was made, which its id starts with.
             pub fn created_at(self) -> Option<jiff::Timestamp> {
                 created_at(self.0)
             }
@@ -70,7 +65,6 @@ snowflake! {
 }
 
 impl RoleId {
-    /// The @everyone role, whose id is its guild's.
     pub const fn everyone(guild: GuildId) -> Self {
         Self(guild.0)
     }
@@ -81,7 +75,6 @@ fn created_at(id: u64) -> Option<jiff::Timestamp> {
     jiff::Timestamp::from_millisecond(millis).ok()
 }
 
-/// Takes the decimal string the API sends, or a bare number.
 struct SnowflakeVisitor;
 
 impl Visitor<'_> for SnowflakeVisitor {
@@ -147,7 +140,6 @@ mod tests {
 
     #[test]
     fn created_at_reads_the_timestamp() {
-        // 175928847299117063 was made 2016-04-30T11:18:25.796Z.
         let at = UserId::new(175_928_847_299_117_063).created_at().unwrap();
         assert_eq!(at.as_millisecond(), 1_462_015_105_796);
     }

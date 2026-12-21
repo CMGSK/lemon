@@ -1,10 +1,7 @@
-//! Link previews Fluxer's server attaches to messages, as `MessageEmbedResponse`.
-
 use serde::Deserialize;
 
 use crate::lenient::or_default;
 
-/// `EmbedMediaFlags.IS_ANIMATED`.
 const IS_ANIMATED: u32 = 1 << 5;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -35,7 +32,6 @@ pub struct Embed {
     pub fields: Vec<EmbedField>,
 }
 
-/// The kinds this client draws differently; the rest are `Other`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "String")]
 pub enum EmbedKind {
@@ -44,7 +40,6 @@ pub enum EmbedKind {
     Other(String),
 }
 
-/// Also the shape of an embed's provider, whose `name` may be missing.
 #[derive(Debug, Clone, Deserialize)]
 pub struct EmbedAuthor {
     #[serde(default, deserialize_with = "or_default")]

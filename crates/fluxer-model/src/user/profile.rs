@@ -3,18 +3,14 @@ use serde::Deserialize;
 
 use crate::{RoleId, User};
 
-/// The member shows no banner in this guild, not even their own.
 const BANNER_UNSET: u32 = 1 << 1;
 
-/// Someone's profile as one guild sees it.
 #[derive(Debug, Deserialize)]
 pub struct Profile {
     pub user: User,
     user_profile: ProfileDetails,
-    /// `None` once they left the guild.
     #[serde(rename = "guild_member")]
     pub member: Option<ProfileMember>,
-    /// What they changed for this guild.
     guild_member_profile: Option<ProfileDetails>,
 }
 
@@ -38,7 +34,6 @@ pub struct ProfileMember {
 #[derive(Debug, PartialEq)]
 pub enum ProfileBanner<'a> {
     User(&'a str),
-    /// Uploaded for one guild.
     Guild(&'a str),
 }
 
@@ -59,7 +54,6 @@ impl Profile {
         self.text(|details| details.pronouns.as_deref())
     }
 
-    /// The color they picked, or else their avatar's.
     pub fn color(&self) -> Option<u32> {
         self.guild_member_profile
             .as_ref()

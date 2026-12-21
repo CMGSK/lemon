@@ -1,7 +1,3 @@
-//! Release benchmark for the linear-time markup and link parser, Timeline O(1)
-//! prepend, and the ImageLru over-budget sweep spin. lemon-video times
-//! the pixel conversions; `bench/markup_video.sh` merges both.
-
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -15,8 +11,6 @@ use lemon_components::markup::{inline, link};
 
 #[test]
 fn adversarial_markup_stays_linear_and_matches_semantics() {
-    // Unmatched word-internal underscores (`_a_a_a...`), unclosed `[` brackets,
-    // and trailing `)` URLs must complete in O(N) with zero spans.
     let underscores = format!(" {}", "_a".repeat(500));
     let rich = inline(&underscores);
     assert_eq!(rich.text, underscores);
@@ -34,7 +28,6 @@ fn adversarial_markup_stays_linear_and_matches_semantics() {
 #[test]
 #[ignore]
 fn markup_and_video_benchmark() {
-    // 1. Adversarial markup + URL paren stripping (O(N^2) -> O(N))
     let adv_underscores = format!(" {}", "_a".repeat(800));
     let adv_brackets = "[a ".repeat(800);
     let adv_url = format!("https://example.com/path/{}", ")".repeat(1500));
@@ -46,8 +39,6 @@ fn markup_and_video_benchmark() {
     }
     let markup_adv_ms = t_markup.elapsed().as_secs_f64() * 1e3;
 
-    // 2. Timeline prepend: 100 scrollback pages x 50 messages = 5,000 messages,
-    //    newest page first as scrolling back fetches them.
     let media = Media::new("https://media.example.test");
     let pages: Vec<Vec<Message>> = (0..100usize)
         .rev()
@@ -75,8 +66,6 @@ fn markup_and_video_benchmark() {
     assert_eq!(black_box(bench_prepend_pages(pages, &media)), 5_000);
     let timeline_prepend_5k_ms = t_tl.elapsed().as_secs_f64() * 1e3;
 
-    // 3. ImageLru over-budget spin: 500 cached images, 2 visible oversized GIFs
-    //    exceeding 256 MiB budget, rendered for 600 frames.
     let mut lru = ByteLru::<u64>::new(256 * 1024 * 1024);
     for k in 0..500u64 {
         lru.touch(k);
@@ -86,7 +75,7 @@ fn markup_and_video_benchmark() {
     lru.set_size(1000, 180 * 1024 * 1024);
     lru.touch(1001);
     lru.set_size(1001, 180 * 1024 * 1024);
-    lru.evict_over_budget(); // establishes baseline after first frame
+    lru.evict_over_budget();
     let t_lru = Instant::now();
     for _ in 0..600 {
         lru.touch(1000);

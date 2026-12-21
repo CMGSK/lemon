@@ -1,32 +1,18 @@
-//! Where the flood's juice is at each moment: it rises from the bottom with
-//! a sloshing surface until it covers everything, holds while the theme
-//! changes underneath, then falls away under gravity.
-
 use std::time::Duration;
 
-/// Seconds the juice takes to rise over everything.
 const RISE: f32 = 0.6;
-/// Seconds everything stays covered.
 const HOLD: f32 = 0.18;
-/// Seconds it takes to fall away.
 const DRAIN: f32 = 0.75;
-/// How far the surface sloshes above and below its level.
 const SLOSH: f32 = 22.;
 
-/// When the theme changes: halfway through the hold, under full cover.
 pub(super) const FLIP: Duration = Duration::from_millis(((RISE + HOLD / 2.) * 1000.) as u64);
-/// When the flood is gone.
 pub(super) const DONE: Duration = Duration::from_millis(((RISE + HOLD + DRAIN) * 1000.) as u64);
 
-/// The juice's surface `t` seconds in, over an area `height` tall: where it
-/// would sit if it were flat. Below the area means none is showing, above it
-/// means everything is covered, sloshing included.
 pub(super) fn level(t: f32, height: f32) -> f32 {
     let below = height + SLOSH * 2.;
     let above = -SLOSH * 2.;
     if t < RISE {
         let p = t / RISE;
-        // Eased in and out, so it surges up and settles at the top.
         let eased = if p < 0.5 {
             4. * p * p * p
         } else {
@@ -36,21 +22,17 @@ pub(super) fn level(t: f32, height: f32) -> f32 {
     } else if t < RISE + HOLD {
         above
     } else {
-        // Falling, so it gathers speed.
         let p = ((t - RISE - HOLD) / DRAIN).min(1.);
         above + (below - above) * p * p
     }
 }
 
-/// The surface's height at `x`, `t` seconds in: two waves crossing, so it
-/// never looks like a plain sine. `phase` shifts it for the layer behind.
 pub(super) fn surface(t: f32, x: f32, height: f32, phase: f32) -> f32 {
     level(t, height)
         + SLOSH * 0.6 * (x * 0.021 + t * 7. + phase).sin()
         + SLOSH * 0.4 * (x * 0.047 - t * 11. + phase * 2.3).sin()
 }
 
-/// A bubble rising through the juice.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Bubble {
     pub x: f32,
@@ -58,8 +40,6 @@ pub(super) struct Bubble {
     pub r: f32,
 }
 
-/// `count` bubbles `t` seconds in, each looping up the area at its own pace.
-/// Only those under the surface are kept.
 pub(super) fn bubbles(t: f32, width: f32, height: f32, count: usize) -> Vec<Bubble> {
     (0..count)
         .filter_map(|i| {

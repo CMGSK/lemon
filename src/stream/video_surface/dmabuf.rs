@@ -1,6 +1,3 @@
-//! Samples a frame where the GPU decoded it, by importing its DMA-BUFs into
-//! the stream surface's Vulkan device.
-
 use std::os::fd::BorrowedFd;
 
 use anyhow::{Context as _, Result, anyhow};
@@ -8,7 +5,7 @@ use lemon_video::{DmaBufFrame, DmaBufPlane};
 use wgpu::hal::api::Vulkan;
 
 pub fn supported(device: &wgpu::Device) -> bool {
-    // SAFETY: only inspects the Vulkan device's enabled extension list.
+    // SAFETY: only reads the enabled extensions.
     let Some(hal) = (unsafe { device.as_hal::<Vulkan>() }) else {
         return false;
     };
@@ -18,8 +15,6 @@ pub fn supported(device: &wgpu::Device) -> bool {
         && exts.contains(&c"VK_KHR_external_memory_fd")
 }
 
-/// Luma and interleaved chroma textures over the frame's video memory. They
-/// read garbage once the frame is gone, so keep it until the GPU is done.
 pub fn import(device: &wgpu::Device, frame: &DmaBufFrame) -> Result<[wgpu::Texture; 2]> {
     let (width, height) = (frame.width as u32, frame.height as u32);
     let [luma, chroma] = &frame.planes;
@@ -40,8 +35,7 @@ fn plane(
     format: wgpu::TextureFormat,
     (width, height): (u32, u32),
 ) -> Result<wgpu::Texture> {
-    // SAFETY: the frame owns the fd and outlives this call. Vulkan takes the
-    // duplicate.
+    // SAFETY: the frame owns the fd and outlives this call.
     let fd = unsafe { BorrowedFd::borrow_raw(plane.fd) }.try_clone_to_owned()?;
     let size = wgpu::Extent3d {
         width,
@@ -49,7 +43,7 @@ fn plane(
         depth_or_array_layers: 1,
     };
     let raw = {
-        // SAFETY: the raw device is only used to create the texture below.
+        // SAFETY: the raw device only creates the texture below.
         let hal = unsafe { device.as_hal::<Vulkan>() }.context("not a Vulkan device")?;
         let desc = wgpu::hal::TextureDescriptor {
             label: Some("stream plane"),
@@ -63,8 +57,7 @@ fn plane(
             view_formats: Vec::new(),
             texture_binding_view_dimension: None,
         };
-        // SAFETY: the fd holds a `width`×`height` plane of `format` at the
-        // given offset and pitch, laid out as `modifier` says.
+        // SAFETY: the fd holds a `width`×`height` plane of `format` laid out as `modifier` says.
         unsafe {
             hal.texture_from_dmabuf_fd(
                 fd,
@@ -87,8 +80,7 @@ fn plane(
         view_formats: &[],
         texture_binding_view_dimension: None,
     };
-    // SAFETY: `raw` was created on this device from a matching descriptor and
-    // already holds the decoded frame's plane data (`cleared: true`).
+    // SAFETY: `raw` was created on this device from a matching descriptor and is already filled.
     Ok(unsafe {
         device.create_texture_from_hal::<Vulkan>(raw, &desc, wgpu::TextureUses::UNINITIALIZED, true)
     })

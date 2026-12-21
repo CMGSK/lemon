@@ -1,7 +1,3 @@
-//! What shows while a saved session signs back in: the sign-in lemon with
-//! a light circling it, and a line saying what's happening where the form
-//! would be.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::*;

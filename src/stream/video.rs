@@ -15,28 +15,19 @@ use lemon_components::overlay::PageCovered;
 use lemon_video::Nv12Frame;
 use lemon_voice::{Frame, ParticipantIdentity, StreamViewer};
 
-/// Renders the watched screen share via a native composition surface on Linux
-/// (falling back to a GPUI dynamic texture / image). Shared between `VoiceView`
-/// and `StreamPip` so switching between the call pane and chat moves the live
-/// surface without dropping the video subscription or recreating the presenter.
 pub(crate) struct StreamVideo {
     call: Entity<VoiceCall>,
     streamer: ParticipantIdentity,
-    /// The latest frame size for `streamer`, or `None` while the stream loads.
     frame_size: Option<(u32, u32)>,
     display: Display,
-    /// Keeps the stream's video coming while this view is alive.
     _viewer: Option<StreamViewer>,
     _frames: Subscription,
     _covered: Subscription,
 }
 
 enum Display {
-    /// Frames go straight from the decoder to a surface of their own.
     #[cfg(target_os = "linux")]
     Surface(Rc<StreamSurface>),
-    /// Without one, frames upload into a reusable GPU dynamic texture (falling
-    /// back to `RenderImage` if dynamic textures are unavailable).
     Images(Images),
 }
 
@@ -132,7 +123,6 @@ impl FallbackState {
                 }
             }
         }
-        // Fallback if the platform doesn't support dynamic textures.
         if let Some(rgba) = image::RgbaImage::from_raw(width, height, self.bgra.clone()) {
             self.clear(cx);
             self.screen = FallbackScreen::Image {
@@ -161,7 +151,6 @@ impl FallbackState {
     }
 }
 
-/// Letterboxes a `(width, height)` frame inside `bounds` (`ObjectFit::Contain`).
 fn contain(bounds: Bounds<Pixels>, (width, height): (u32, u32)) -> Bounds<Pixels> {
     if width == 0 || height == 0 {
         return bounds;
@@ -265,8 +254,6 @@ impl StreamVideo {
         }
     }
 
-    /// The surface draws frames on its own, so it only needs a new layout
-    /// when the stream appears, goes, or changes size.
     fn frame_changed(&mut self, cx: &mut Context<Self>) {
         let size = self.current_size(cx);
         if size == self.frame_size {
@@ -282,7 +269,6 @@ impl StreamVideo {
 }
 
 impl Images {
-    /// Redraws on every frame, uploading into the reusable dynamic texture.
     fn new(frames: watch::Receiver<Option<Frame>>, cx: &mut Context<StreamVideo>) -> Self {
         let mut changes = frames.clone();
         let redraw = cx.spawn(async move |this, cx| {
@@ -339,8 +325,6 @@ impl Render for StreamVideo {
         match (&mut self.display, self.frame_size) {
             #[cfg(target_os = "linux")]
             (Display::Surface(surface), Some(size)) => {
-                // The surface sits outside GPUI's painting, so a page over the app
-                // would show it through its glass.
                 if cx
                     .try_global::<PageCovered>()
                     .is_some_and(|covered| covered.0)

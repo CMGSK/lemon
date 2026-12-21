@@ -1,5 +1,3 @@
-//! Emoji picked but not yet added: name each one, then add them together.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};

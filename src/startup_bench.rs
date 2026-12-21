@@ -1,6 +1,3 @@
-//! Cold startup: opening and reading the media cache, loading fonts and
-//! finding the emoji font.
-
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
@@ -21,8 +18,6 @@ fn cold_startup_benchmark() {
         .map(|i| format!("https://media.fluxer.app/avatars/{i}/hash.webp?size=64"))
         .collect();
 
-    // Populate 5,000 cache entries, then write each again, before timing
-    // startup open + reads.
     let (put_5k_ms, rewrite_5k_ms) = {
         let seed = DiskCache::open(dir.path().into(), BUDGET).unwrap();
         let t_put = Instant::now();
@@ -37,12 +32,10 @@ fn cold_startup_benchmark() {
         (put_5k_ms, t_rewrite.elapsed().as_secs_f64() * 1e3)
     };
 
-    // 1. Main-thread startup open latency (5,000 files on disk)
     let t_open = Instant::now();
     let cache = DiskCache::open_in_background(dir.path().into(), BUDGET).unwrap();
     let open_ms = t_open.elapsed().as_secs_f64() * 1e3;
 
-    // 2. 5,000 cache hit reads
     let t_get = Instant::now();
     for key in &keys {
         let bytes = cache.get(black_box(key)).expect("cache hit");
@@ -50,7 +43,6 @@ fn cold_startup_benchmark() {
     }
     let get_5k_ms = t_get.elapsed().as_secs_f64() * 1e3;
 
-    // 3. `fonts::init(cx)` main-thread blocking latency
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
         Arc::new(assets::AllAssets),
@@ -61,7 +53,6 @@ fn cold_startup_benchmark() {
     cx.update(lemon_theme::fonts::init);
     let fonts_init_ms = t_fonts.elapsed().as_secs_f64() * 1e3;
 
-    // 4. `EmojiFont::find()` latency
     let t_emoji_font = Instant::now();
     let found = lemon_components::emoji::EmojiFont::find().is_some();
     let emoji_font_ms = t_emoji_font.elapsed().as_secs_f64() * 1e3;

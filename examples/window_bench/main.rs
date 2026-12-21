@@ -1,22 +1,3 @@
-//! Shows a screen share in a window laid out like the voice view, measures
-//! what it costs to keep on screen, prints one `BENCH {json}` line and quits.
-//! Built against today's tree and against the commit before gpui-fast, it
-//! compares the two UI stacks on the same work.
-//!
-//! - `LEMON_BENCH_PATH`: `image` (default) hands each frame to GPUI as a new
-//!   image, as the app did before the stream surface; `hidden` takes the
-//!   frames and draws none, for what the window costs when something else
-//!   draws the stream.
-//! - `LEMON_BENCH_HEIGHT`: 1080 (default) or 1440, at 16:9 and 60 fps.
-//! - `LEMON_BENCH_SECONDS`: how long to measure, 10 by default.
-//!
-//! Run it in a compositor of its own, so nothing shows on screen:
-//!
-//! ```sh
-//! gamescope --backend headless --expose-wayland -W 1920 -H 1080 -r 60 -- \
-//!     env -u DISPLAY target/release/examples/window_bench
-//! ```
-
 #[path = "../../crates/lemon-voice/src/live_tests/content.rs"]
 mod content;
 mod feed;
@@ -44,7 +25,6 @@ use metrics::Sample;
 use pacing::Pacing;
 use view::BenchView;
 
-/// Gives up waiting for a steady frame rate after this long.
 const WARM_UP_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,8 +121,6 @@ fn main() {
         });
 }
 
-/// Waits for three seconds in a row at full frame rate, and says how long
-/// that took.
 async fn warm_up(fed: &feed::Fed, cx: &mut AsyncApp) -> Duration {
     let started = Instant::now();
     let (mut last, mut steady) = (fed.count(), 0);

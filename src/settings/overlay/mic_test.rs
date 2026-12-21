@@ -13,14 +13,12 @@ use lemon_theme::tokens::{Radius, Tokens};
 use lemon_voice::{MicTest, MicTrace};
 
 const DEVICE_GRACE: Duration = Duration::from_millis(900);
-// Trail the newest frame a little so bursty delivery never starves the scroll.
 const TRAIL_FRAMES: f64 = 3.;
 const RESYNC_FRAMES: f64 = 12.;
 const CATCH_UP_PER_SECOND: f64 = 3.;
 const QUIET_PEAK: f32 = 0.002;
 const NEAR_CLIP_PEAK: f32 = 0.98;
 const LEVEL_WINDOW_SECONDS: f32 = 0.12;
-// Voice bars settle to this opacity once they leave the playhead.
 const VOICE_OPACITY: f32 = 0.72;
 const REMOVED_OPACITY: f32 = 0.3;
 const REMOVED_RATIO: f32 = 1.15;
@@ -28,24 +26,19 @@ const IDLE_OPACITY: f32 = 0.1;
 const TICK_OPACITY: f32 = 0.16;
 const BAR_STEP: f32 = 3.;
 const BAR_WIDTH: f32 = 1.5;
-// Bars glow at full strength for their first half second.
 const FRESH_FRAMES: f32 = 25.;
 const GLOW_FRAMES: f32 = 10.;
-// Share of the width over which old bars fade out on the left.
 const FADE_SPAN: f32 = 0.3;
 const INSET_X: f32 = 12.;
 const PLAYHEAD_SPACE: f32 = 14.;
 const TICK_ZONE: f32 = 14.;
 const MINOR_TICK_FRAMES: i64 = 10;
 const MAJOR_TICK_FRAMES: i64 = 50;
-// Below 1, quiet frames stay visible while loud ones still clearly stand out.
 const LOUDNESS_CURVE: f32 = 0.6;
-// Puts leveled speech at about two thirds of the height.
 const LOUDNESS_SCALE: f32 = 2.;
 
 pub(super) struct MicTestControl {
     session: Option<MicTest>,
-    /// Keeps you deafened in a call so it neither hears the test nor plays over it.
     deafen: Option<DeafenHold>,
     unavailable_since: Option<Instant>,
     start_failed: bool,
@@ -157,8 +150,6 @@ impl Render for MicTestControl {
     }
 }
 
-/// Smooth playhead, in frames, so bars scroll at a steady pace even when the
-/// audio worker delivers frames in bursts.
 #[derive(Default)]
 struct ScrollClock {
     last: Option<(f64, Instant)>,
@@ -248,7 +239,6 @@ fn level_panel(
         )
 }
 
-/// Names the two bar colors, each with a hairline drawn the way the bars are.
 fn legend(t: &Tokens) -> Div {
     let colors = BarColors::new(t);
     let entry = |color: Hsla, label: &'static str| {
@@ -268,7 +258,6 @@ fn legend(t: &Tokens) -> Div {
         .child(entry(colors.removed, "Removed noise"))
 }
 
-/// Loudness over the last moment, from 0 to 1, for sizing the pen dot.
 fn recent_level(trace: &MicTrace, now: Instant) -> f32 {
     let (mut power, mut weights) = (0., 0.);
     for frame in trace.frames.iter().rev().flatten() {
@@ -304,15 +293,10 @@ fn eased(level: f32) -> f32 {
     level * level * (3. - 2. * level)
 }
 
-/// Waveform colors, all taken from the theme. Built from opaque tokens with
-/// explicit opacity, since `Hsla::blend` keeps the base color's alpha and
-/// theme surfaces like `well` are translucent.
 #[derive(Clone, Copy)]
 struct BarColors {
     accent: Hsla,
-    /// What you said, in the accent tuned to read on this surface.
     voice: Hsla,
-    /// Sound noise suppression took out, in quiet neutral ink.
     removed: Hsla,
     idle: Hsla,
     tick: Hsla,
@@ -333,8 +317,6 @@ impl BarColors {
     }
 }
 
-/// Scrolling hairline bars: what you said in the accent, and above and below
-/// each bar, in faint ink, whatever noise suppression removed.
 fn paint_bars(
     bounds: Bounds<Pixels>,
     live: Option<(&MicTrace, f64)>,
@@ -348,15 +330,12 @@ fn paint_bars(
     if span < 8. || wave_height < 16. {
         return;
     }
-    // Whole device pixels per step and per bar put every bar on the same
-    // subpixel phase, so gaps stay identical while the trace scrolls.
     let scale = window.scale_factor();
     let snap = |value: f32| (value * scale).round() / scale;
     let hairline = 1. / scale;
     let step = (BAR_STEP * scale).round().max(2.) / scale;
     let bar_width = (BAR_WIDTH * scale).floor().max(1.) / scale;
     let dot = bar_width / 2.;
-    // Space between a bar and its removed tips.
     let gap = hairline;
     let radius = px(dot);
     let left = f32::from(bounds.origin.x) + INSET_X;
@@ -371,7 +350,6 @@ fn paint_bars(
             size(px(bar_width), px(2. * half)),
         )
     };
-    // Old bars fade out on the left; new ones grow in over their first step.
     let fade = |x: f32| (x / (span * FADE_SPAN)).clamp(0., 1.);
     let entry = |x: f32| ((span + step - x) / step).clamp(0., 1.);
 
@@ -411,8 +389,6 @@ fn paint_bars(
             let body = bar(x, half_height * level * entry);
             let kept_half = f32::from(body.size.height) / 2.;
             let raw_half = snap(half_height * bar_height(frame.raw_peak, frame.raw_rms) * entry);
-            // Leave the leveler's gain ramp and soft limiter out: only a clear
-            // cut shows as removed.
             if raw_half > kept_half * REMOVED_RATIO + gap + dot {
                 let tip = |from: f32, to: f32| {
                     Bounds::new(
@@ -447,8 +423,6 @@ fn paint_bars(
                     ],
                 );
             }
-            // Louder bars read brighter, which keeps busy stretches from
-            // flattening into one block.
             let brightness = 0.45 + 0.55 * level.sqrt();
             let strength = VOICE_OPACITY + (1. - VOICE_OPACITY) * eased(fresh);
             window.paint_quad(
@@ -485,8 +459,6 @@ fn paint_bars(
     });
 }
 
-/// Time ruler along the bottom that scrolls with the bars: a short tick every
-/// 200 ms and a tall one every second.
 fn paint_ticks(
     window: &mut Window,
     playhead: f64,
@@ -506,9 +478,6 @@ fn paint_ticks(
     }
 }
 
-/// How tall a frame reads, from the geometric mean of its peak and RMS. Peak
-/// alone blows a keyboard click up to full height next to speech that sounds
-/// just as loud; RMS alone flattens speech into a smooth block.
 fn bar_height(peak: f32, rms: f32) -> f32 {
     if peak <= QUIET_PEAK {
         return 0.;
@@ -550,7 +519,6 @@ mod tests {
         let start = Instant::now();
         let mut clock = ScrollClock::default();
         let mut previous = clock.advance(10, start);
-        // Two frames land every 40 ms while the UI paints every 10 ms.
         for tick in 1..=200 {
             let newest = 10 + (tick / 4) * 2;
             let position = clock.advance(newest, start + Duration::from_millis(tick as u64 * 10));
@@ -579,7 +547,6 @@ mod tests {
         assert_eq!(bar_height(0., 0.), 0.);
         assert_eq!(bar_height(0.001, 0.0005), 0.);
         assert!((0.6..0.8).contains(&speech));
-        // A keyboard click: a full-scale spike with little energy behind it.
         assert!((bar_height(1., 0.05) - speech).abs() < 0.15);
         assert!(bar_height(0.05, 0.015) < speech / 2.);
         assert_eq!(bar_height(1., 0.7), 1.);

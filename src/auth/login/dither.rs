@@ -1,9 +1,5 @@
-//! Ordered dithering: an 8×8 Bayer matrix turns a smooth level into a
-//! pattern of a few flat tones, the way old printers faked grey.
-
 const SIDE: usize = 8;
 
-/// The 8×8 Bayer matrix, each cell's rank out of 64.
 const BAYER: [[u8; SIDE]; SIDE] = [
     [0, 32, 8, 40, 2, 34, 10, 42],
     [48, 16, 56, 24, 50, 18, 58, 26],
@@ -15,14 +11,10 @@ const BAYER: [[u8; SIDE]; SIDE] = [
     [63, 31, 55, 23, 61, 29, 53, 21],
 ];
 
-/// The cutoff in (0, 1) a level must pass to light the cell at `x, y`.
 pub(super) fn threshold(x: usize, y: usize) -> f32 {
     (f32::from(BAYER[y % SIDE][x % SIDE]) + 0.5) / 64.
 }
 
-/// Which of `tones` flat tones the cell at `x, y` takes for `level` in
-/// 0..=1: a level between two tones lights the upper one in a share of
-/// cells that matches how far along it is.
 pub(super) fn tone(level: f32, x: usize, y: usize, tones: usize) -> usize {
     let top = tones.saturating_sub(1);
     let scaled = level.clamp(0., 1.) * top as f32;
@@ -31,7 +23,6 @@ pub(super) fn tone(level: f32, x: usize, y: usize, tones: usize) -> usize {
     tone.min(top)
 }
 
-/// A steady pseudo-random value in 0..1 for the cell at `x, y`.
 #[inline]
 pub(super) fn grain(x: usize, y: usize) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);

@@ -8,7 +8,6 @@ use serde_json::json;
 const DIRECT: u8 = 1;
 const TEXT: u8 = 0;
 
-/// A conversation with user `id + 100`, whose last message is `last`.
 fn dm(id: u64, last: Option<u64>) -> Channel {
     channel(id, DIRECT, last)
 }
@@ -57,7 +56,6 @@ fn last(list: &DirectMessages, id: u64) -> Option<u64> {
 fn the_most_recently_active_conversation_comes_first() {
     let mut list = DirectMessages::default();
     list.replace([dm(1, Some(50)), dm(2, Some(70)), dm(3, None), dm(60, None)]);
-    // A conversation with no messages counts from when it opened.
     assert_eq!(order(&list), [2, 60, 1, 3]);
 }
 
@@ -140,8 +138,6 @@ fn event() -> impl Strategy<Value = Event> {
 }
 
 proptest! {
-    /// However channel updates and messages interleave, each conversation
-    /// shows the newest message any of them named.
     #[test]
     fn activity_only_moves_forward(events in proptest::collection::vec(event(), 0..40)) {
         let mut list = DirectMessages::default();
@@ -155,8 +151,6 @@ proptest! {
                 }
                 Event::Message { channel, id } => {
                     list.message(&channel_id(channel), message_id(id));
-                    // Message ids sit above every channel id here, so a
-                    // message always beats a conversation with none.
                     if let Some(seen) = newest.get_mut(&channel)
                         && seen.is_none_or(|seen| id > seen)
                     {

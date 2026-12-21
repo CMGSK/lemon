@@ -1,11 +1,8 @@
-//! Built-in and imported themes grouped by family for the Appearance picker.
-
 use gpui_kit::{Hsla, SharedString};
 
 use crate::settings::Settings;
 use lemon_theme::tokens::{CustomTheme, DarkTheme, LightTheme, Mode};
 
-/// One theme, for the mode it was made for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ThemeRef {
     Dark(DarkTheme),
@@ -14,7 +11,6 @@ pub(super) enum ThemeRef {
 }
 
 impl ThemeRef {
-    /// The theme `settings` shows in `mode`.
     pub(super) fn active(settings: &Settings, mode: Mode) -> Self {
         let custom = match mode {
             Mode::Dark => settings.active_dark_custom.as_deref(),
@@ -56,10 +52,8 @@ impl ThemeRef {
 }
 
 pub(super) struct Variant {
-    /// What tells it from its siblings in one mode: "Hard", "Mocha".
     pub(super) label: SharedString,
     pub(super) theme: ThemeRef,
-    /// Window, sheet, ink and accent.
     pub(super) swatches: [Hsla; 4],
 }
 
@@ -91,8 +85,6 @@ impl Family {
     }
 }
 
-/// The built-in families, then the imported themes grouped by the extension
-/// or file they came from, in the order they were added.
 pub(super) fn families(settings: &Settings) -> Vec<Family> {
     let builtin =
         |name: &str, labels: &[(&str, &str)], dark: &[DarkTheme], light: &[LightTheme]| {
@@ -175,11 +167,6 @@ fn imported(key: &str, group: &[&CustomTheme]) -> Family {
     family
 }
 
-/// Splits the names of one extension's themes into the family name they
-/// share and what is left of each: "Catppuccin Mocha" and "Catppuccin Latte"
-/// are Catppuccin's "Mocha" and "Latte". A trailing "Dark" or "Light" stays
-/// with the variant, so "Gruvbox Dark Hard" and "Gruvbox Light Hard" are both
-/// Gruvbox's "Hard".
 fn split_names(names: &[&str], key: &str) -> (String, Vec<String>) {
     if let [name] = names {
         return ((*name).to_owned(), vec![String::new()]);
@@ -288,7 +275,6 @@ mod tests {
         assert_eq!(settings.dark_theme, DarkTheme::GruvboxHard);
         assert_eq!(settings.light_theme, LightTheme::Default);
 
-        // Dark hard with light soft, from the one family.
         gruvbox.variants(Mode::Light)[2].theme.apply(&mut settings);
         assert_eq!(settings.dark_theme, DarkTheme::GruvboxHard);
         assert_eq!(settings.light_theme, LightTheme::GruvboxSoft);

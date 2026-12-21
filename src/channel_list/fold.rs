@@ -1,7 +1,3 @@
-//! A category's rows growing in as it opens or shrinking away as it closes.
-//! The list is virtualized, so closing rows stay in it until the fold ends
-//! and the caller drops them.
-
 use std::ops::Range;
 use std::time::Instant;
 
@@ -11,7 +7,6 @@ use super::FlatRow;
 use lemon_theme::motion;
 
 pub(super) struct Fold {
-    /// The flat rows under the category's header.
     pub rows: Range<usize>,
     pub opening: bool,
     start: Instant,
@@ -26,13 +21,10 @@ impl Fold {
         }
     }
 
-    /// How far the fold has come, 0 to 1 eased.
     pub fn progress(&self, window: &mut Window, cx: &App) -> f32 {
         motion::since(self.start, motion::EXPRESSIVE, window, cx)
     }
 
-    /// How much of row `at` shows, 0 to 1, or `None` when the fold leaves it
-    /// alone.
     pub fn shown(&self, rows: &[FlatRow], at: usize, window: &mut Window, cx: &App) -> Option<f32> {
         if !self.rows.contains(&at) || stays_folded(rows, at) {
             return None;
@@ -46,8 +38,6 @@ impl Fold {
     }
 }
 
-/// Whether row `at` shows even while its category is folded: the chosen
-/// channel and the people in it.
 fn stays_folded(rows: &[FlatRow], at: usize) -> bool {
     rows[..=at]
         .iter()

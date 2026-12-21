@@ -15,15 +15,9 @@ use lemon_theme::tokens::{Radius, Tokens};
 
 const AVATAR: f32 = 20.;
 const OUTLINE: f32 = 2.;
-/// Lines the avatar up with the channel name above it: the channel row's
-/// own padding, icon and gap.
 const INDENT: f32 = 36.;
-/// A voice member row's height, under the same gap as a channel row.
 pub const ROW_HEIGHT: f32 = 28.;
 
-/// Someone in a voice channel, listed under its channel. No fill of its own:
-/// the name brightens and the face rings green while they talk, and a `LIVE`
-/// pill marks when they are streaming.
 #[derive(IntoElement)]
 pub(super) struct VoiceMemberRow {
     id: ElementId,
@@ -144,18 +138,12 @@ impl RenderOnce for VoiceMemberRow {
     }
 }
 
-/// Isolated leaf view for a member in our joined voice channel.
-///
-/// Observes `Entity<SpeakingState>` directly and calls `cx.notify()` ONLY when
-/// this member's own speaking boolean flips, so 5–20 Hz speaking activity never
-/// re-renders `ChannelList` or any silent sibling rows.
 pub(super) struct LiveVoiceMemberRow {
     member: VoiceMember,
     on_profile: ProfileHandler,
     streaming: bool,
     show_watch_stream: bool,
     speaking: bool,
-    /// Whether you muted them for yourself, so other settings changes pass by.
     locally_muted: bool,
     _subscriptions: [Subscription; 2],
 }
@@ -280,7 +268,6 @@ mod tests {
             cx.observe(&row, move |_, _| redraws.set(redraws.get() + 1))
         });
 
-        // Dragging the sidebar writes the settings once per pointer move.
         for width in 0..60 {
             cx.update(|cx| AppSettings::update(cx, |s| s.sidebar_width = 200 + width));
         }

@@ -1,6 +1,3 @@
-//! The window's frame: the guild rail, the sidebar and its dock, and the
-//! main view that lays the panes out.
-
 pub(crate) mod dock;
 pub(crate) mod guild_rail;
 pub(crate) mod main_view;

@@ -1,6 +1,3 @@
-//! Fluxer's "Delete Message" confirmation: the message as it reads, and a
-//! danger button that deletes it. Shift skips it from the message menu.
-
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -16,7 +13,6 @@ use lemon_theme::surface::raised;
 use lemon_theme::tokens::{Radius, Tokens};
 
 const WIDTH: Pixels = px(440.);
-/// A long message shows its start and is cut off below.
 const PREVIEW_HEIGHT: Pixels = px(320.);
 
 pub(crate) struct DeleteConfirm {
@@ -46,7 +42,6 @@ impl DeleteConfirm {
         }
     }
 
-    /// Stays open until the server has deleted it, to say if it couldn't.
     fn delete(&mut self, cx: &mut Context<Self>) {
         if self.deleting.is_some() {
             return;
@@ -79,7 +74,6 @@ impl Render for DeleteConfirm {
             .channel
             .upgrade()
             .and_then(|channel| channel.read(cx).preview(&self.message));
-        // Someone else deleted it meanwhile, so there is nothing to confirm.
         if preview.is_none() && self.deleting.is_none() {
             cx.defer_in(window, |_, _, cx| cx.emit(OverlayCloseRequested));
         }

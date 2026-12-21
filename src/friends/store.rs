@@ -1,6 +1,3 @@
-//! Who you are friends with, who has asked, and who is online. Filled from
-//! the gateway and the relationships endpoint, and changed through the API.
-
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::*;
 
@@ -19,18 +16,15 @@ pub(crate) struct Friends {
     notice: Option<Notice>,
 }
 
-/// How the last request made from the friends pane went.
 pub(crate) struct Notice {
     pub failed: bool,
     pub text: SharedString,
 }
 
-/// A request sent by name went through, so the form that sent it can clear.
 pub(crate) struct SentByName;
 
 impl EventEmitter<SentByName> for Friends {}
 
-/// Lets every user menu reach the list without each being handed it.
 struct Shared(WeakEntity<Friends>);
 
 impl Global for Shared {}
@@ -42,8 +36,6 @@ enum Action {
     Remove(UserId),
 }
 
-/// Where an action's outcome is told: under the pane's form, or in a toast
-/// when it came from a menu that has already closed.
 #[derive(Clone, Copy, PartialEq)]
 enum Told {
     InPane,
@@ -62,7 +54,6 @@ impl Friends {
         }
     }
 
-    /// Makes `friends` the list user menus read.
     pub fn share(friends: &Entity<Self>, cx: &mut App) {
         cx.set_global(Shared(friends.downgrade()));
     }
@@ -71,7 +62,6 @@ impl Friends {
         cx.try_global::<Shared>()?.0.upgrade()
     }
 
-    /// Fetches the list unless it is in or on its way.
     pub fn load(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.load.is_some() || matches!(self.status, Loadable::Loaded(_)) {
             return;
@@ -101,7 +91,6 @@ impl Friends {
         cx.notify();
     }
 
-    /// Takes the whole list from the gateway's ready payload.
     pub fn replace(
         &mut self,
         relationships: Vec<Relationship>,
@@ -172,7 +161,6 @@ impl Friends {
         }
     }
 
-    /// The presence Fluxer has made visible to this session.
     pub fn presence(&self, user: &UserId) -> Option<Presence> {
         self.list.presence(user)
     }
@@ -181,18 +169,14 @@ impl Friends {
         self.list.kind(user)
     }
 
-    /// Whether a request is out, during which no other may start.
     pub fn busy(&self) -> bool {
         self.action.is_some()
     }
 
-    /// Everyone on the list whose user is known.
     pub fn people(&self) -> impl Iterator<Item = Person<'_>> {
         self.list.people()
     }
 
-    /// Asks `user` to be friends, or accepts if they asked first. Told in a
-    /// toast, since it comes from a menu.
     pub fn befriend(&mut self, user: &UserId, window: &Window, cx: &mut Context<Self>) {
         let action = match self.kind(user) {
             None => Action::Request(*user),
@@ -221,12 +205,10 @@ impl Friends {
         self.run(Action::Accept(*user), Told::InPane, window, cx);
     }
 
-    /// Unfriends, or declines or cancels a request.
     pub fn remove(&mut self, user: &UserId, window: &Window, cx: &mut Context<Self>) {
         self.run(Action::Remove(*user), Told::InPane, window, cx);
     }
 
-    /// Shows why the pane refused a request before sending it.
     pub fn refuse(&mut self, reason: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.notice = Some(Notice {
             failed: true,

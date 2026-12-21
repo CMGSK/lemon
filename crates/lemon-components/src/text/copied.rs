@@ -1,20 +1,11 @@
-//! What a reader copies from laid-out text: each emoji in place of the
-//! spaces that stood in for it, and mentions without the characters that
-//! shape their pills.
-
 use std::ops::Range;
 
 use super::paint::Placed;
 
-/// Pads a mention's pill on both sides.
 const PILL_PADDING: char = '\u{2005}';
-/// Keeps a pill's padding on its label's line, and an emoji's spaces on one.
 const WORD_JOINER: char = '\u{2060}';
-/// Holds a mention's words on one line.
 const NO_BREAK_SPACE: char = '\u{00A0}';
 
-/// The text `range` of `content` reads as. An emoji any part of whose
-/// spaces is selected is copied whole.
 pub fn copied(content: &str, placed: &[Placed], range: Range<usize>) -> String {
     let mut out = String::with_capacity(range.len());
     let mut at = range.start;
@@ -35,7 +26,6 @@ pub fn copied(content: &str, placed: &[Placed], range: Range<usize>) -> String {
     out
 }
 
-/// Just past the last space standing in for `emoji`.
 fn end_of(content: &str, emoji: &Placed) -> usize {
     emoji.last
         + content[emoji.last..]
@@ -60,8 +50,6 @@ mod tests {
     const MENTION: &str = "\u{2005}\u{2060}@Ame\u{00A0}Chan\u{2005}";
     const SPACES: &str = "\u{2003}\u{2060}\u{2003}";
 
-    /// "hi @Ame Chan ok 🍋!", laid out with the mention padded and the lemon
-    /// as spaces.
     fn laid_out() -> (String, Vec<Placed>) {
         let content = format!("hi {MENTION} ok {SPACES}!");
         let start = content.find(SPACES).unwrap();

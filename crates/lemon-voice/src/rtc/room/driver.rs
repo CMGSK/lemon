@@ -1,5 +1,3 @@
-//! Drive signaling while the publisher awaits answers. Dropping the restoration
-//! future cancels the previous session and releases its publication lock.
 use super::reconnect::ReconnectPolicy;
 use super::*;
 
@@ -62,9 +60,6 @@ pub(super) async fn run(
                     }
                     Some(PeerEvent::MediaData(mut data, lease)) => {
                         if let Some(pub_info) = mid_to_pub.get(&data.mid) {
-                            // Decrypt audio inline (tiny Opus packets); leave video
-                            // decryption for the dedicated `lemon-video-decode` worker
-                            // so 150-400 KB keyframes never stall audio or signaling.
                             if pub_info.kind != TrackKind::Video
                                 && let Some(cryptor) = &shared.e2ee
                             {
@@ -148,7 +143,7 @@ pub(super) async fn run(
                                                 let _ = event_tx.send(RoomEvent::Disconnected(error.to_string()));
                                                 return;
                                             }
-                                            Err(_) => {} // Fall back to a fresh session.
+                                            Err(_) => {}
                                         }
                                     }
                                     _ => {}
@@ -168,8 +163,6 @@ pub(super) async fn run(
             }
         };
 
-        // Retry on a fresh peer. Reusing an unanswered offer could apply
-        // a delayed answer to the next negotiation.
         let retrying = restoring.take().is_some();
         shared.publisher.negotiation.cancel();
         let Some(delays) = policy.rejoin(retrying) else {
@@ -177,7 +170,6 @@ pub(super) async fn run(
             return;
         };
 
-        // Attempt full automatic rejoin (handles server restarts / transient drops).
         let _ = event_tx.send(RoomEvent::Reconnecting);
         {
             let st = shared.state.read().await;
@@ -257,7 +249,7 @@ async fn handle_subscriber_media_added(
     info: AddedMediaInfo,
     event_tx: &mpsc::UnboundedSender<RoomEvent>,
 ) {
-    // LiveKit formats subscriber msid as `<participant_sid>|<track_sid>` or `track_id == track_sid`.
+    // The msid is `<participant_sid>|<track_sid>`, or the track id is the sid.
     let candidate_sids = [
         info.track_id.clone(),
         info.stream_id
@@ -392,7 +384,6 @@ async fn handle_participant_update(
             .unwrap_or_default();
         let next_sids: HashSet<TrackSid> = next.publications.keys().cloned().collect();
 
-        // Newly published tracks.
         for sid in next_sids.difference(&prev_sids) {
             if let Some(publication) = next.publications.get(sid) {
                 let _ = event_tx.send(RoomEvent::TrackPublished {
@@ -402,7 +393,6 @@ async fn handle_participant_update(
             }
         }
 
-        // Unpublished tracks.
         if let Some(old) = prev {
             for sid in prev_sids.difference(&next_sids) {
                 if let Some(publication) = old.publications.get(sid) {

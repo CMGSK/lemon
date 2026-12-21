@@ -1,5 +1,3 @@
-//! Downloaded media kept on disk between launches.
-
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::PathBuf;
@@ -11,14 +9,10 @@ use sha2::{Digest, Sha256};
 
 pub const BUDGET: u64 = 1 << 30;
 
-/// Only refresh a file's mtime on cache hits once it is at least this old,
-/// eliminating `futimens` metadata writes on repeated reads during scrolling.
 const TOUCH_INTERVAL: Duration = Duration::from_secs(60);
 
 const SIGNED_PARAMS: [&str; 4] = ["ex", "is", "hm", "uc"];
 
-/// Downloaded media on disk, keyed by URL, kept under `budget` bytes by
-/// deleting the least recently used files.
 pub struct DiskCache {
     dir: PathBuf,
     budget: u64,
@@ -26,8 +20,6 @@ pub struct DiskCache {
     evicting: AtomicBool,
 }
 
-/// The key a URL is cached under. A signed CDN URL drops its signature, so the
-/// same image re-signed later still hits the file already on disk.
 pub fn cache_key(url: &str) -> String {
     let Some((base, query)) = url.split_once('?') else {
         return url.to_owned();
@@ -50,17 +42,12 @@ pub fn cache_key(url: &str) -> String {
 }
 
 impl DiskCache {
-    /// Opens the cache directory and counts what it already holds before
-    /// returning.
     pub fn open(dir: PathBuf, budget: u64) -> io::Result<Arc<Self>> {
         let cache = Self::create(dir, budget)?;
         cache.scan_existing()?;
         Ok(cache)
     }
 
-    /// Opens the cache directory without blocking the caller on a full
-    /// directory scan: `.tmp` leftovers and byte usage are reconciled on a
-    /// thread of their own.
     pub fn open_in_background(dir: PathBuf, budget: u64) -> io::Result<Arc<Self>> {
         let cache = Self::create(dir, budget)?;
         let scan = cache.clone();
@@ -88,7 +75,6 @@ impl DiskCache {
         for entry in fs::read_dir(&self.dir)? {
             let entry = entry?;
             if let Some(writer) = entry.file_name().to_string_lossy().strip_suffix(".tmp") {
-                // One of ours is still being written.
                 if !writer
                     .rsplit('.')
                     .next()
@@ -130,8 +116,6 @@ impl DiskCache {
             fs::remove_file(&tmp).ok();
             return Err(error);
         }
-        // Saturating: until the opening scan finishes, the count can be
-        // lower than the file being replaced.
         let next = |used: u64| (used + bytes.len() as u64).saturating_sub(replaced);
         let used = next(self.used.update(Ordering::Relaxed, Ordering::Relaxed, next));
         if used > self.budget
@@ -181,7 +165,7 @@ impl DiskCache {
             buf[i * 2] = HEX[(byte >> 4) as usize];
             buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
         }
-        // SAFETY: `HEX` contains only ASCII bytes.
+        // SAFETY: `HEX` is ASCII.
         let name = unsafe { std::str::from_utf8_unchecked(&buf) };
         self.dir.join(name)
     }

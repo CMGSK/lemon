@@ -1,8 +1,3 @@
-//! A lemon drawn as GPU sprites. Each layer of it (rind, peel, leaf, shine)
-//! is an SVG rasterized once into the sprite atlas at a set size. Every
-//! frame then only places, turns and stretches those tiles on the GPU, so a
-//! moving pile costs no shape building on the CPU.
-
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
 
@@ -14,13 +9,9 @@ const PEEL: u32 = 0xffe135;
 const PULP: u32 = 0x3b2a00;
 const LEAF: u32 = 0x4caf27;
 
-/// The lemon every layer is drawn as: half its length and girth, about the
-/// biggest that drops, so the GPU only ever shrinks the tiles.
 const LONG: f32 = 20.;
 const WIDE: f32 = 16.;
-/// Half the square each layer is drawn in, roomy enough for the leaf.
 const HALF_BOX: f32 = 30.;
-/// Points around each outline.
 const OUTLINE_POINTS: usize = 64;
 
 struct Layer {
@@ -68,7 +59,6 @@ static LAYERS: LazyLock<Layers> = LazyLock::new(|| {
             0.,
         )
     };
-    // The pointed ends of a lemon.
     let nub = WIDE * 0.3;
     Layers {
         leaf_rind: Layer::new("lemon_juice/leaf_rind", &[leaf(1.5)]),
@@ -85,7 +75,6 @@ static LAYERS: LazyLock<Layers> = LazyLock::new(|| {
     }
 });
 
-/// Paints one lemon, its pile's top left corner at `origin`.
 pub(super) fn paint(pose: &Pose, origin: Point<Pixels>, window: &mut Window, cx: &App) {
     let layers = &*LAYERS;
     let stretch = size(pose.long / LONG, pose.wide / WIDE);
@@ -136,7 +125,6 @@ pub(super) fn paint(pose: &Pose, origin: Point<Pixels>, window: &mut Window, cx:
         window,
         cx,
     );
-    // A shine that stays on the upper left however the lemon turns.
     let shine = (pose.x - pose.long * 0.32, pose.y - pose.wide * 0.4);
     place(
         &layers.shine,
@@ -151,8 +139,6 @@ pub(super) fn paint(pose: &Pose, origin: Point<Pixels>, window: &mut Window, cx:
     );
 }
 
-/// Draws `layer` centred on `centre`, turned by `angle` and stretched by
-/// `stretch` on the GPU.
 #[allow(clippy::too_many_arguments)]
 fn place(
     layer: &Layer,
@@ -191,7 +177,6 @@ fn place(
         .ok();
 }
 
-/// An ellipse turned by `angle`, its ends drawn out into points by `nub`.
 fn oval(centre: (f32, f32), angle: f32, long: f32, wide: f32, nub: f32) -> Vec<(f32, f32)> {
     let (cos, sin) = (angle.cos(), angle.sin());
     (0..OUTLINE_POINTS)
@@ -210,8 +195,6 @@ mod tests {
     use super::*;
     use resvg::usvg;
 
-    /// Every layer is an SVG the atlas can rasterize, and all of it, leaf
-    /// included, fits inside the square it is drawn in.
     #[::core::prelude::v1::test]
     fn every_layer_fits_its_tile() {
         let layers = &*LAYERS;

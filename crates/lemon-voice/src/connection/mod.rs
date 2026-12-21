@@ -1,7 +1,3 @@
-//! The LiveKit room behind a voice call (`str0m`, PipeWire, and GStreamer).
-//! Publishes our microphone, decodes & plays everyone else's audio, and hands
-//! screen share events to [`Screenshare`].
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -34,19 +30,11 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug)]
 pub enum VoiceEvent {
     Connected,
-    /// Sent again when a streamer republishes.
     StreamStarted(LiveStream),
-    /// A watched stream only ends once it has had time to come back.
     StreamEnded(ParticipantIdentity),
-    /// The watched streamer's, about once a second while frames arrive.
     Stats(ParticipantIdentity, Box<StreamStats>),
-    /// The voice connection ids talking right now, ours included.
     Speaking(HashSet<String>),
-    /// Our share went live, once the first frame was published. Its frames
-    /// can be copied for a preview.
     ShareStarted(ShareId, PreviewFrames),
-    /// Our share ended without being asked to: the picker was cancelled, the
-    /// capture ended, or publishing failed.
     ShareEnded(ShareId),
     ShareAudioUnavailable(ShareId, bool),
     RemoteAudioUnavailable(bool),
@@ -56,14 +44,13 @@ pub enum VoiceEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Microphone {
-    /// At most `bitrate` bits per second, the channel's.
-    Publish { bitrate: u64 },
-    /// Listen only, so the live tests never record.
+    Publish {
+        bitrate: u64,
+    },
     #[cfg(test)]
     Off,
 }
 
-/// Dropping the connection leaves the room.
 pub struct VoiceConnection {
     requests: UnboundedSender<Request>,
     viewers: Arc<Viewers>,
@@ -149,7 +136,6 @@ impl VoiceConnection {
             .ok();
     }
 
-    /// How loudly you talk while muted, measured on audio that is never sent.
     pub fn muted_voice(&self) -> MutedVoice {
         self.control.muted_voice.clone()
     }

@@ -26,7 +26,6 @@ fn clips_share_one_background_plugin_scan(cx: &mut gpui_kit::TestAppContext) {
     });
 }
 
-/// A one second 320x180 mp4 with a sine tone.
 fn clip(dir: &Path) -> String {
     let path = dir.join("clip.mp4");
     let status = Command::new("ffmpeg")
@@ -48,8 +47,6 @@ fn clip(dir: &Path) -> String {
         .into()
 }
 
-/// A one second 320x180 VP9 WebM with an alpha channel, like animated
-/// stickers: decodes to a format the VA-API scaler refuses.
 fn transparent_clip(dir: &Path) -> String {
     let path = dir.join("clip.webm");
     let status = Command::new("ffmpeg")
@@ -75,7 +72,6 @@ struct Run {
     frames: Vec<(u32, u32, usize)>,
 }
 
-/// Plays until `done` holds for the run so far, or `limit` passes.
 async fn play(
     mut player: Player,
     mut signals: UnboundedReceiver<Signal>,
@@ -105,7 +101,6 @@ async fn play(
     run
 }
 
-/// Hands `signal` to `player`, and returns the frame it announced.
 fn deliver(player: &mut Player, signal: Signal) -> Option<Frame> {
     match signal {
         Signal::Opened { result, size } => player.finish_open(result, size),
@@ -174,7 +169,6 @@ async fn a_looping_clip_keeps_playing_past_its_end() {
         "states: {:?}",
         run.states
     );
-    // Thirty frames a second, for more than one pass.
     assert!(run.frames.len() > 40, "{} frames", run.frames.len());
 }
 
@@ -260,7 +254,6 @@ async fn a_drag_of_seeks_lands_on_the_last_and_shows_it_while_paused() {
 async fn a_resize_reaches_the_frames_playing_and_paused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (mut player, mut signals) = open(clip(dir.path()), Playback::Watch);
-    // Whether a frame of `size` came within `limit`.
     let mut frame_of = async |player: &mut Player, size: (u32, u32), limit: Duration| {
         let deadline = Instant::now() + limit;
         loop {
@@ -285,7 +278,6 @@ async fn a_resize_reaches_the_frames_playing_and_paused() {
     );
 
     player.handle(Event::Pause);
-    // Lets the pause settle; no frame is this small.
     frame_of(&mut player, (0, 0), Duration::from_millis(300)).await;
     player.resize((320, 180));
     assert!(
@@ -323,7 +315,6 @@ async fn pausing_while_opening_holds_the_pipeline_once_ready() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (mut player, mut signals) = open(clip(dir.path()), Playback::Watch);
     player.handle(Event::Play);
-    // Pause immediately before the background `Pipeline::open` finishes.
     player.handle(Event::Pause);
     assert!(matches!(player.state(), PlayerState::Paused(_)));
 

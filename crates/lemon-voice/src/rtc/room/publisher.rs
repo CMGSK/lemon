@@ -1,19 +1,12 @@
-//! Serializes local track mutations, SDP offers and route replacement.
-//! The room driver delivers replies without acquiring the publisher lock.
 use super::*;
 
 pub(super) struct PublicationManager {
     state: Arc<RwLock<RoomState>>,
     e2ee: Option<Arc<FrameCryptor>>,
     pub(super) negotiation: negotiation::Negotiation,
-    /// Serializes publisher SDP offer/answer exchanges so two publishes never collide.
     publish_lock: Arc<Mutex<()>>,
     publications: std::sync::Mutex<Publications>,
-    /// The last `(minimum, desired)` asked of the publisher's BWE, which a
-    /// rejoin's new publisher needs too.
     publisher_bwe: std::sync::Mutex<Option<(u64, u64)>>,
-    /// What the publisher peer may send, in bits per second. Zero until the
-    /// first estimate.
     egress_estimate: AtomicU64,
 }
 
@@ -43,8 +36,6 @@ impl PublicationManager {
             .try_lock()
             .context("publication in progress")
     }
-    /// Invalidate old routes in the same critical section that swaps peers.
-    /// The driver polls the returned future alongside incoming SDP replies.
     pub(super) async fn replace(
         self: &Arc<Self>,
         next: RoomState,
@@ -95,8 +86,6 @@ impl PublicationManager {
     }
 
     pub(super) async fn set_track_muted(&self, track: PublishedTrack, muted: bool) {
-        // The capture gate has already switched. Serialize the server update
-        // with rerouting so it always uses the new SID after a rejoin.
         let _guard = self.publish_lock.lock().await;
         let sid = self.publications.lock().unwrap().set_muted(track, muted);
         let Some(sid) = sid else {
@@ -124,8 +113,6 @@ impl PublicationManager {
             .is_ok_and(|s| s.publisher.video_needs_sync())
     }
 
-    /// Sends an encoded video/audio frame (applying LiveKit E2EE automatically if configured).
-    /// Frames sent while a rejoin publishes the track again are dropped.
     pub(super) fn write_frame(
         &self,
         track: &PublishedTrack,
@@ -136,8 +123,6 @@ impl PublicationManager {
         if !permission.allowed() {
             return;
         }
-        // Snapshot the peer handle and route metadata, then release both locks
-        // before running E2EE encryption so reconnects never stall on AES-GCM.
         let publisher = match self.state.try_read() {
             Ok(st) => st.publisher.clone(),
             Err(_) => return,
@@ -178,7 +163,6 @@ impl PublicationManager {
         });
     }
 
-    /// The bandwidth str0m estimates the publisher can send, once known.
     pub(super) fn egress_estimate(&self) -> Option<u64> {
         Some(self.egress_estimate.load(Ordering::Relaxed)).filter(|&bps| bps > 0)
     }
@@ -190,7 +174,6 @@ impl PublicationManager {
         }
     }
 
-    /// The new session after a rejoin knows none of our tracks.
     async fn republish(&self, tracks: Vec<publications::Unrouted>) -> Result<()> {
         for track in tracks {
             match self

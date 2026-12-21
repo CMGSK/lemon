@@ -15,8 +15,6 @@ pub(super) struct SliderSpec {
     pub(super) default: u8,
 }
 
-/// Picks a percentage up to `spec.max`, with an accent slider, crisp percentage
-/// readout, and a reset icon whenever it differs from `spec.default`.
 pub(super) fn slider_field(
     spec: SliderSpec,
     value: impl Fn(&App) -> u8 + Copy + 'static,

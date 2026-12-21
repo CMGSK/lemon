@@ -1,15 +1,8 @@
-//! The memory of captured frames, used again once a frame is done with.
-//!
-//! A frame is megabytes, which the allocator would hand back to the system
-//! after each one, and then every page of the next would fault in again.
-
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
 
-/// How many finished frames wait to be used again, which covers the one being
-/// captured while the encoder and the preview still hold theirs.
 const MAX_SPARE: usize = 3;
 
 type Spare = Arc<Mutex<Vec<Vec<u8>>>>;
@@ -20,10 +13,8 @@ pub struct FrameBuffers {
 }
 
 impl FrameBuffers {
-    /// A buffer of `len` bytes, holding whatever was last written to it.
     pub fn take(&self, len: usize) -> FrameBuffer {
         let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
-        // The capture has changed size, so the old ones fit nothing.
         spare.retain(|bytes| bytes.len() == len);
         let bytes = spare.pop();
         drop(spare);
@@ -40,7 +31,6 @@ pub struct FrameBuffer {
 }
 
 impl FrameBuffer {
-    /// The finished frame. Its memory is spare again when the last clone drops.
     pub fn freeze(self) -> Bytes {
         Bytes::from_owner(self)
     }

@@ -8,16 +8,12 @@ use gpui_kit::*;
 use lemon_theme::tokens::Tokens;
 
 const TRACK: Pixels = px(3.);
-/// Thicker under the pointer and while held, easier to aim at.
 const TRACK_ACTIVE: Pixels = px(5.);
-/// The knob at the fill's end, shown while the track is active.
 const KNOB: Pixels = px(12.);
 
 type ScrubHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 type HoldHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// A rounded rail, filled in the accent to a fraction, that follows a press and the drag after
-/// it, wherever the pointer goes until the button lifts.
 #[derive(IntoElement)]
 pub struct ScrubTrack {
     id: ElementId,
@@ -27,8 +23,6 @@ pub struct ScrubTrack {
 }
 
 impl ScrubTrack {
-    /// `on_scrub` hears the fraction under the pointer, from 0 to 1;
-    /// `on_hold` hears true on a press, and false once it lifts.
     pub fn new(
         id: impl Into<ElementId>,
         filled: f32,
@@ -131,7 +125,6 @@ impl RenderOnce for ScrubTrack {
     }
 }
 
-/// A track's press, and who hears about it.
 #[derive(Clone)]
 struct Grip {
     held: Entity<bool>,
@@ -152,7 +145,6 @@ impl Grip {
         (self.on_scrub)(fraction, window, cx);
     }
 
-    /// Follows the pointer across the whole window while the press lasts.
     fn follow(self, bounds: Bounds<Pixels>, window: &mut Window) {
         let lift = self.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
@@ -161,7 +153,6 @@ impl Grip {
             }
             match event.pressed_button {
                 Some(MouseButton::Left) => self.scrub(fraction(event.position, bounds), window, cx),
-                // The lift happened outside the window.
                 _ => self.hold(false, window, cx),
             }
         });

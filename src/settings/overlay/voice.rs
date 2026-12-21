@@ -1,5 +1,3 @@
-//! Which devices calls use and how loud they are.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     h_flex,
@@ -44,7 +42,6 @@ pub(super) fn sections(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    // Empty until the sound server answers.
     let devices = window.use_keyed_state("audio-devices", cx, |_, cx| {
         refresh(cx);
         AudioDevices::default()
@@ -106,7 +103,6 @@ pub(super) fn sections(
     out
 }
 
-/// Lists the devices again, keeping the old list until the sound server answers.
 fn refresh(cx: &mut Context<AudioDevices>) {
     let listed = RUNTIME.spawn_blocking(|| {
         AudioDevices::list()
@@ -255,15 +251,12 @@ fn device_dropdown(
         })
 }
 
-/// What a dropdown picks between, and what it calls each. No device stands for
-/// the system's default. A chosen device stays listed while it is unplugged.
 fn choices(connected: &[String], chosen: Option<&str>) -> Vec<(Option<String>, SharedString)> {
     let connected_choices = connected
         .iter()
         .map(|name| (Some(name.clone()), name.into()));
     let missing = chosen.filter(|chosen| !connected.iter().any(|name| name == chosen));
     let missing = missing.map(|name| {
-        // Without any connected, they may just not be listed yet.
         let label = match connected {
             [] => name.to_owned(),
             _ => format!("{name} (not connected)"),

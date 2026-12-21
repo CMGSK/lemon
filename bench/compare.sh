@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Prints the median of every numeric field in two benchmark JSON lines files
-# and the change between them.
-#
-#   bench/compare.sh before.jsonl after.jsonl
 set -euo pipefail
 (($# == 2)) || { echo "usage: $0 before.jsonl after.jsonl" >&2; exit 1; }
 

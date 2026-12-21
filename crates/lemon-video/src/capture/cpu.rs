@@ -1,6 +1,3 @@
-//! Captured RGB in system memory, converted to tightly-packed NV12 (and scaled
-//! if needed).
-
 use bytes::Bytes;
 use gstreamer as gst;
 use yuv::{
@@ -11,7 +8,6 @@ use yuv::{
 use super::frame_buffers::FrameBuffers;
 use crate::settings::Resolution;
 
-/// 32-bit RGB pixel formats supported by the screen capturer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PixelFormat {
     Bgrx,
@@ -27,7 +23,6 @@ pub enum PixelFormat {
 }
 
 impl PixelFormat {
-    /// 8-bit formats queried against VA-API `vapostproc` DMA-BUF import.
     pub const GPU_ALL: [Self; 4] = [Self::Bgrx, Self::Bgra, Self::Rgbx, Self::Rgba];
 
     #[inline(always)]
@@ -69,7 +64,6 @@ impl PixelFormat {
     }
 }
 
-/// A captured frame in system memory.
 pub struct RgbImage<'a> {
     pub pixels: &'a [u8],
     pub stride: u32,
@@ -78,22 +72,15 @@ pub struct RgbImage<'a> {
     pub format: PixelFormat,
 }
 
-/// Backing storage of a captured NV12 frame.
 #[derive(Debug, Clone)]
 pub enum FrameData {
-    /// Tightly-packed NV12 (`width * height * 3 / 2` bytes) in system memory,
-    /// reference-counted for zero-copy handoff to GStreamer `Buffer::from_slice`.
     Cpu(Bytes),
-    /// NV12 frame staying in GPU video memory (`memory:VAMemory`) straight from
-    /// `vapostproc`, paired with the owning `gst.va.display.handle` context so
-    /// the VA-API encoder binds to the exact same `GstVaDisplay`.
     Gpu {
         sample: gst::Sample,
         va_context: gst::Context,
     },
 }
 
-/// Captured NV12 frame, either in GPU video memory or tightly packed in RAM.
 #[derive(Debug, Clone)]
 pub struct CapturedFrame {
     pub width: u32,
@@ -129,8 +116,6 @@ pub struct CpuConverter {
 }
 
 impl CpuConverter {
-    /// `image` as tightly-packed NV12, scaled to fit `resolution`. `None` for
-    /// an empty or truncated image.
     pub fn convert(&mut self, image: &RgbImage, resolution: Resolution) -> Option<CapturedFrame> {
         let RgbImage {
             pixels,
@@ -228,7 +213,6 @@ impl CpuConverter {
         })
     }
 
-    /// Converts `image`, whose sides are even, at its own size.
     fn convert_unscaled(
         &mut self,
         convert: UnscaledConverter,
@@ -239,8 +223,7 @@ impl CpuConverter {
         let (stride, width) = (image.stride as usize, image.width as usize);
         let body_height = image.height - 2;
         let (body, last) = image.pixels.split_at(stride * body_height as usize);
-        // The library skips rows that end before the stride does without an
-        // error, and the last row of a cropped image does.
+        // yuv silently skips a last row shorter than the stride.
         self.last_rows.clear();
         self.last_rows.extend_from_slice(&last[..width * 4]);
         self.last_rows
@@ -286,8 +269,6 @@ type UnscaledConverter = fn(
     YuvConversionMode,
 ) -> Result<(), YuvError>;
 
-/// The library's converter for a frame that keeps its size. The formats it
-/// lacks are rare, and take the scaling path at a scale of one.
 fn unscaled_converter(format: PixelFormat) -> Option<UnscaledConverter> {
     match format {
         PixelFormat::Bgrx | PixelFormat::Bgra => Some(bgra_to_yuv_nv12),
@@ -296,8 +277,6 @@ fn unscaled_converter(format: PixelFormat) -> Option<UnscaledConverter> {
     }
 }
 
-/// Monomorphized scaled 8-bit RGB -> NV12 conversion, dispatching to AVX-512F
-/// or AVX2 gather loops at runtime on x86-64.
 #[allow(clippy::too_many_arguments)]
 fn convert_scaled_8bit<const R: usize, const G: usize, const B: usize>(
     pixels: &[u8],
@@ -313,7 +292,7 @@ fn convert_scaled_8bit<const R: usize, const G: usize, const B: usize>(
     #[cfg(target_arch = "x86_64")]
     {
         if std::arch::is_x86_feature_detected!("avx512f") {
-            // SAFETY: CPU feature detection confirmed AVX-512F.
+            // SAFETY: AVX-512F was detected.
             unsafe {
                 convert_scaled_8bit_avx512::<R, G, B>(
                     pixels, stride_us, in_h_us, out_w_us, out_h_us, x_map, x_map_i32, y_dst, uv_dst,
@@ -322,7 +301,7 @@ fn convert_scaled_8bit<const R: usize, const G: usize, const B: usize>(
             return;
         }
         if std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: CPU feature detection confirmed AVX2.
+            // SAFETY: AVX2 was detected.
             unsafe {
                 convert_scaled_8bit_avx2::<R, G, B>(
                     pixels, stride_us, in_h_us, out_w_us, out_h_us, x_map, x_map_i32, y_dst, uv_dst,
@@ -525,7 +504,6 @@ unsafe fn avx512_pair_to_nv12<const R: usize, const G: usize, const B: usize>(
         c235,
     );
 
-    // 2x2 chroma box average in every even 32-bit lane (0, 2, 4, ..., 14).
     let r_v = _mm512_add_epi32(r0, r1);
     let g_v = _mm512_add_epi32(g0, g1);
     let b_v = _mm512_add_epi32(b0, b1);
@@ -580,7 +558,6 @@ unsafe fn avx512_pair_to_nv12<const R: usize, const G: usize, const B: usize>(
         ),
         c240,
     );
-    // Interleave [u0, v0, u1, v1, ..., u7, v7] in 16 i32 lanes and pack to 16 u8s.
     let uv = _mm512_mask_blend_epi32(0xAAAA, u, _mm512_slli_epi64(v, 32));
 
     unsafe {
@@ -855,8 +832,6 @@ unsafe fn convert_scaled_8bit_avx2<const R: usize, const G: usize, const B: usiz
 mod tests {
     use super::*;
 
-    /// The library and the scaling path round colours differently, by at most
-    /// two steps of 255.
     #[track_caller]
     fn assert_close(got: &[u8], expected: &[u8]) {
         assert_eq!(got.len(), expected.len());
@@ -866,8 +841,6 @@ mod tests {
 
     #[test]
     fn a_frame_that_keeps_its_size_matches_the_scaling_path() {
-        // Widths around the vector sizes, with padding after each row but
-        // the last, as in a cropped window.
         for width in [2usize, 16, 30, 66, 130] {
             let (height, stride) = (6usize, width * 4 + 12);
             let pixels: Vec<u8> = (0..stride * height - 12)
@@ -949,11 +922,8 @@ mod tests {
             )
             .unwrap();
 
-        // xRGB pure red: [X, R=255, G=0, B=0]
         let xrgb = [0, 255, 0, 0].repeat(4);
-        // xRGB_210LE pure red: R=1023 at bits 20..30
         let xrgb10 = (0x3ffu32 << 20).to_le_bytes().repeat(4);
-        // xBGR_210LE pure red: R=1023 at bits 0..10
         let xbgr10 = 0x3ffu32.to_le_bytes().repeat(4);
 
         for (format, pixels) in [

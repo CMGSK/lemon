@@ -1,6 +1,3 @@
-//! The two-factor code as six boxes. One hidden input takes the typing,
-//! so pasting a whole code works; the boxes only show what it holds.
-
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
@@ -14,7 +11,6 @@ pub(super) const DIGITS: usize = 6;
 const BOX_WIDTH: f32 = 44.;
 const BOX_HEIGHT: f32 = 52.;
 
-/// The code's digits so far, without the spaces or dashes some apps show.
 pub(super) fn digits(text: &str) -> String {
     text.chars()
         .filter(char::is_ascii_digit)
@@ -22,8 +18,6 @@ pub(super) fn digits(text: &str) -> String {
         .collect()
 }
 
-/// Whether `text` could still be a code being typed or pasted: at most six
-/// digits, with only spaces or dashes between them.
 pub(super) fn plausible(text: &str) -> bool {
     text.chars()
         .all(|c| c.is_ascii_digit() || c == ' ' || c == '-')
@@ -44,10 +38,8 @@ pub(super) fn boxes(state: &Entity<InputState>, input: Input, window: &Window, c
             .justify_center()
             .w(px(BOX_WIDTH))
             .h(px(BOX_HEIGHT))
-            // A wider gap splits the code into two threes.
             .when(index == DIGITS / 2, |cell| cell.ml(px(8.)))
             .rounded(t.radius(Radius::Control))
-            // The box the next digit goes in is lit like a picked segment.
             .map(|cell| {
                 if current {
                     capsule(cell, cx)

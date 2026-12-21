@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs the screen-capture FPS gate benchmark in release mode.
-# `nix develop -c bench/capture_gate.sh [out.jsonl] [repeats]`
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-target/bench/capture_gate.jsonl}

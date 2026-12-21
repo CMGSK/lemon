@@ -1,5 +1,3 @@
-//! Which of a document's spoilers its reader has clicked open.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -8,13 +6,10 @@ use lemon_components::markup::{Rich, Span, SpanKind};
 #[derive(Default)]
 pub struct Spoilers {
     shown: HashSet<usize>,
-    /// Text with its shown spoilers marked, by the address of its spans, so
-    /// a paragraph keeps one copy and its styling stays cached.
     marked: HashMap<usize, (Arc<[Span]>, Rich)>,
 }
 
 impl Spoilers {
-    /// Shows the spoiler; whether it was hidden.
     pub fn reveal(&mut self, index: usize) -> bool {
         let hidden = self.shown.insert(index);
         if hidden {
@@ -27,7 +22,6 @@ impl Spoilers {
         self.shown.contains(&index)
     }
 
-    /// `rich` with the spoilers shown so far marked as shown.
     pub fn apply(&mut self, rich: &Rich) -> Rich {
         let shows = |span: &Span| matches!(span.kind, SpanKind::Spoiler { index, shown: false } if self.shown.contains(&index));
         if !rich.spans.iter().any(shows) {

@@ -1,10 +1,7 @@
-// Samples an NV12 frame and converts it to RGB using the frame's colorimetry
-// matrix (BT.601 or BT.709) and range (limited or full).
-
 struct ColorParams {
-    // x = y_offset, y = y_scale, z = rv, w = gu
+    // y offset, y scale, r from v, g from u
     a: vec4<f32>,
-    // x = gv, y = bu, z/w = padding
+    // g from v, b from u, padding
     b: vec4<f32>,
 }
 
@@ -18,7 +15,6 @@ struct Varyings {
     @location(0) uv: vec2<f32>,
 }
 
-// One triangle covering the viewport.
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> Varyings {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));

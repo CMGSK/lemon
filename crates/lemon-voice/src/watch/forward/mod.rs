@@ -1,6 +1,3 @@
-//! Decodes the watched share into NV12/DMA-BUF frames for the UI with
-//! demand-driven pacing, and emits 1 Hz stats from `str0m` + GStreamer.
-
 use crate::lifecycle::Worker;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,7 +26,6 @@ pub use delivery::Frame;
 use delivery::Gate;
 pub use delivery::{FrameSize, frame_sizes};
 use metrics::{Counters, Metrics};
-/// Running video decoder + stats emitter for one watched stream.
 pub(crate) struct VideoForwarder {
     packet_tx: std::sync::mpsc::SyncSender<(Box<MediaData>, MediaLease)>,
     dropped: AtomicBool,
@@ -49,9 +45,7 @@ impl VideoForwarder {
         frames: watch::Sender<Option<Frame>>,
         events: UnboundedSender<VoiceEvent>,
     ) -> std::io::Result<Self> {
-        // str0m may release a full reordering burst after a resubscribe. Hold
-        // 300 ms at 120 fps plus startup headroom while the decoder opens.
-        // The shared byte budget and 150 ms queue-age limit still apply.
+        // str0m can release a full reordering burst after a resubscribe.
         let (packet_tx, packet_rx) =
             std::sync::mpsc::sync_channel::<(Box<MediaData>, MediaLease)>(48);
 

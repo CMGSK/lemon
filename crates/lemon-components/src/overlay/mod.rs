@@ -6,11 +6,8 @@ mod cover;
 
 pub use cover::{PageCover, PageCovered};
 
-/// Generic event for closing an overlayed window
 pub struct OverlayCloseRequested;
 
-/// Lightweight one-shot cubic ease-out entrance clock for floating overlays.
-/// Requests animation frames only while settling and costs zero frames at rest.
 pub struct Entrance {
     started: Instant,
     duration: Duration,
@@ -26,8 +23,6 @@ impl Entrance {
         }
     }
 
-    /// Returns eased progress in `0.0..=1.0`, advancing until settled.
-    /// Snaps straight to `1.0` when reduced motion is enabled.
     pub fn progress(&mut self, window: &mut Window, cx: &App) -> f32 {
         if self.done || cx.reduce_motion() {
             self.done = true;

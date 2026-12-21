@@ -1,5 +1,3 @@
-//! TURN owns permission refresh and channel bindings. str0m sees a second UDP
-//! socket whose local address is the allocation, even for TCP/TLS to the relay.
 use anyhow::{Context, Result};
 use livekit_protocol::IceServer;
 use std::{
@@ -46,7 +44,6 @@ impl Relay {
                 .iter()
                 .filter_map(move |url| Endpoint::parse(url).map(|endpoint| (endpoint, s)))
         });
-        // Race a bounded set so a blocked UDP listener cannot starve TLS.
         use futures::StreamExt;
         let mut pending = futures::stream::FuturesUnordered::new();
         for (endpoint, server) in attempts.take(6) {
@@ -121,7 +118,6 @@ impl Relay {
     }
 }
 
-// Also stops the TURN listener when an allocation loses the race or times out.
 struct Session(Client);
 impl Drop for Session {
     fn drop(&mut self) {
@@ -372,7 +368,6 @@ mod tests {
         server.close().await.unwrap();
     }
 
-    // Use a throwaway certificate and a private root store for this test only.
     #[tokio::test]
     #[ignore = "requires the OpenSSL command line"]
     async fn authenticated_turn_over_tls() {

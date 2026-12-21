@@ -10,7 +10,6 @@ use fluxer_client::{MessageEvent, Session};
 use fluxer_model::{ChannelId, Message, UserId};
 use lemon_state::Nonce;
 
-/// one queue per channel with pending sends, owned by the current session
 pub struct SendQueue {
     session: Session,
     author: UserId,
@@ -28,7 +27,6 @@ impl ChannelQueue {
         if self.in_flight.is_some() {
             return None;
         }
-        // Failed sends stay visible for retry without blocking later messages
         self.pending.iter().find(|send| send.error.is_none())
     }
 
@@ -121,9 +119,7 @@ impl SendQueue {
         }
     }
 
-    /// An echo can arrive before the POST finishes or after it reports an error.
-    /// Keeping the slot occupied until the POST finishes separates delivery
-    /// confirmation from request completion and prevents the next POST from starting early.
+    // The echo can arrive before the POST finishes, so the slot stays taken until it does.
     pub(super) fn acknowledge(&mut self, message: &Message) -> Option<Nonce> {
         if message.author.id != self.author {
             return None;

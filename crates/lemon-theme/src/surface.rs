@@ -1,6 +1,3 @@
-//! Surface and control primitives: glass sheets, floating cards, lit
-//! capsules and icon buttons.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, tooltip::Tooltip};
 use gpui_kit::*;
@@ -8,8 +5,6 @@ use gpui_kit::*;
 use crate::motion;
 use crate::tokens::{Radius, Tokens};
 
-/// A floating pane of glass over the window frost: the content sheet and the
-/// inspector.
 pub fn sheet(cx: &App) -> Div {
     let t = Tokens::get(cx);
     div()
@@ -19,7 +14,6 @@ pub fn sheet(cx: &App) -> Div {
         .overflow_hidden()
 }
 
-/// Anything above the sheet: popovers, the palette, the call card.
 pub fn raised(cx: &App) -> Div {
     let t = Tokens::get(cx);
     div()
@@ -28,24 +22,19 @@ pub fn raised(cx: &App) -> Div {
         .shadow(t.float_shadow())
 }
 
-/// The lit pill behind a selected row or segment.
 pub fn capsule<E: Styled>(el: E, cx: &App) -> E {
     let t = Tokens::get(cx);
     el.bg(t.capsule).shadow(t.capsule_shadow())
 }
 
-/// Keeps a press on a control from also starting a window drag.
 pub fn press_guard<E: InteractiveElement>(el: E) -> E {
     el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
-/// A square, borderless icon button that lights up on hover.
 pub fn icon_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
     icon_button_sized(id, icon, ICON_SIZE, cx)
 }
 
-/// An [`icon_button`] with a larger or smaller icon, its square growing to
-/// match.
 pub fn icon_button_sized(
     id: impl Into<ElementId>,
     icon: IconName,
@@ -57,15 +46,12 @@ pub fn icon_button_sized(
     plain_button_sized(id, icon, icon_size, cx).hover(move |s| s.bg(hover).text_color(ink))
 }
 
-/// An icon button with no hover style yet, for callers that set their own.
 pub fn plain_button(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Stateful<Div> {
     plain_button_sized(id, icon, ICON_SIZE, cx)
 }
 
-/// The icon size buttons use unless they ask for another.
 const ICON_SIZE: f32 = 16.;
 
-/// A [`plain_button`] with a larger or smaller icon.
 pub fn plain_button_sized(
     id: impl Into<ElementId>,
     icon: IconName,
@@ -89,10 +75,6 @@ pub fn plain_button_sized(
     )
 }
 
-/// Marks a button as switched on, such as a muted mic, easing the tint in
-/// and out. Pass a button with no hover style: this owns it, so hovering a
-/// lit button deepens its tint rather than swapping in the plain hover.
-/// `rest` is the fill the button has while off, which the tint lays over.
 pub fn toggled(
     button: Stateful<Div>,
     key: impl Into<ElementId>,
@@ -114,8 +96,6 @@ pub fn toggled(
         .hover(move |s| s.bg(hover_fill).text_color(hover_text))
 }
 
-/// The colours a [`toggled`] button wears right now, for a control that
-/// paints itself, such as one that stays lit while its popover is open.
 pub struct Lit {
     pub fill: Hsla,
     pub hover_fill: Hsla,
@@ -145,7 +125,6 @@ pub fn lit(
     }
 }
 
-/// A plain-text tooltip on any interactive element.
 pub trait Tip: StatefulInteractiveElement + Sized {
     fn tip(self, text: impl Into<SharedString>) -> Self {
         let text = text.into();

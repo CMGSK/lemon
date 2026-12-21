@@ -1,5 +1,3 @@
-//! Inputs grouped into one card, the focused row lit a little.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Icon,
@@ -12,7 +10,6 @@ use lemon_theme::tokens::{Radius, Tokens};
 
 const ROW_HEIGHT: f32 = 44.;
 
-/// A card holding `rows`.
 pub(super) fn group(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
     let t = Tokens::get(cx);
     div()
@@ -26,8 +23,6 @@ pub(super) fn group(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div
         .children(rows)
 }
 
-/// One input row: its icon, the input, and an optional control at the end.
-/// Clicking anywhere in the row focuses the input.
 pub(super) fn row(
     icon: IconName,
     state: &Entity<InputState>,

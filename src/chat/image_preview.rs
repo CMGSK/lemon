@@ -7,21 +7,15 @@ use super::zoom_origin::ZoomOrigin;
 
 pub type ImagePreviewHandler = Rc<dyn Fn(ImagePreview, &mut App)>;
 
-/// A picture to open in the viewer, and where it opens from.
 #[derive(Clone)]
 pub struct ImagePreview {
     pub full_size_url: SharedString,
     pub animated: bool,
-    /// The thumbnail, already loaded, shown while the full size loads.
     pub still: SharedString,
-    /// The full image's size, or failing that the thumbnail's, which has its
-    /// shape.
     pub size: Size<Pixels>,
     pub origin: ZoomOrigin,
 }
 
-/// Makes `element`, which shows `picture` with corners of `radius`, open it
-/// in the viewer on click, growing from where it sits. `key` is its id.
 pub fn previewable(
     element: Stateful<Div>,
     key: ElementId,

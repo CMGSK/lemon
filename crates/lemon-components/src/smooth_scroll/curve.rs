@@ -1,30 +1,18 @@
-//! The path a wheel glide takes: a fixed-length ease-out that lands exactly
-//! on its target, and keeps its speed when another notch arrives mid-flight.
-
-/// Shortest and longest glide, in seconds. Longer distances take longer, so a
-/// fast spin doesn't teleport and a single notch doesn't drag.
 const MIN_DURATION: f32 = 0.12;
 const MAX_DURATION: f32 = 0.22;
 const BASE_DURATION: f32 = 0.10;
 const DURATION_PER_PX: f32 = 0.0007;
 
-/// A cubic Hermite from `start` to `target` over `duration`, leaving at
-/// `velocity` and arriving at rest. With `velocity` at `3 * distance /
-/// duration` it is exactly an ease-out cubic; anything between zero and that
-/// stays monotonic, so it never overshoots.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Curve {
     start: f32,
     target: f32,
-    /// Leaving speed, in pixels per second.
     velocity: f32,
     duration: f32,
     elapsed: f32,
 }
 
 impl Curve {
-    /// A glide from rest: an ease-out cubic, fastest on the first frame so
-    /// the wheel feels immediate.
     pub(super) fn new(start: f32, target: f32) -> Self {
         let duration = duration_for(target - start);
         Self {
@@ -36,10 +24,6 @@ impl Curve {
         }
     }
 
-    /// Heads for `target` from where this glide is now, as a fresh ease-out
-    /// that never leaves slower than the glide is already moving, so every
-    /// notch reads as a push and a spin builds speed. Turning around starts
-    /// fresh, so reversal is instant rather than braking first.
     pub(super) fn retarget(&self, target: f32) -> Self {
         let start = self.position();
         let distance = target - start;
@@ -47,9 +31,6 @@ impl Curve {
         if distance == 0. || velocity * distance <= 0. {
             return Self::new(start, target);
         }
-        // Monotonic only while `velocity <= 3 * distance / duration`: when
-        // already moving faster than a fresh ease-out would leave, land
-        // sooner instead of slowing down or overshooting.
         let duration = duration_for(distance)
             .min(3. * distance / velocity)
             .max(MIN_DURATION);
@@ -62,13 +43,11 @@ impl Curve {
         }
     }
 
-    /// Moves the whole glide by `by`, for content that shifted under it.
     pub(super) fn shift(&mut self, by: f32) {
         self.start += by;
         self.target += by;
     }
 
-    /// Advances by `dt` seconds. Returns whether it is still moving.
     pub(super) fn advance(&mut self, dt: f32) -> bool {
         self.elapsed = (self.elapsed + dt.max(0.)).min(self.duration);
         self.elapsed < self.duration
@@ -89,7 +68,6 @@ impl Curve {
             + self.target * to_target
     }
 
-    /// Current speed, in pixels per second.
     pub(super) fn velocity(&self) -> f32 {
         let u = self.progress();
         let u2 = u * u;

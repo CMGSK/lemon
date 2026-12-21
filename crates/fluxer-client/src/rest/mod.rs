@@ -1,6 +1,3 @@
-//! Fluxer's REST API: finding an instance, signing in, and the requests a
-//! signed-in session makes.
-
 mod auth;
 mod guilds;
 mod media;
@@ -28,7 +25,6 @@ pub use upload::AttachmentUpload;
 const USER_AGENT: &str = concat!("lemon/", env!("CARGO_PKG_VERSION"));
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a request may take, answer included, unless it says otherwise.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -101,7 +97,6 @@ impl Client {
         })
     }
 
-    /// The server's own name and image, as its admins branded it.
     pub fn identity(&self) -> &Identity {
         &self.identity
     }
@@ -128,8 +123,6 @@ impl Session {
         self.client.limits.clone()
     }
 
-    /// Self-hosted admins can change the rules at any time; Fluxer's own
-    /// instances change them only with a release.
     pub fn self_hosted(&self) -> bool {
         self.client.self_hosted
     }
@@ -160,7 +153,7 @@ impl Session {
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
-        // Session tokens go in raw, with no "Bearer " prefix.
+        // No "Bearer " prefix for session tokens.
         self.client
             .request(method, path)
             .header(AUTHORIZATION, &self.authorization)
@@ -296,7 +289,6 @@ mod tests {
             let (mut socket, _) = listener.accept().await.unwrap();
             assert_ne!(socket.read(&mut [0; 4096]).await.unwrap(), 0);
             socket.write_all(answer.as_bytes()).await.unwrap();
-            // Every later connection opens and stays silent.
             let mut silent = Vec::new();
             loop {
                 silent.push(listener.accept().await.unwrap());
@@ -304,7 +296,6 @@ mod tests {
         });
         let client = Client::connect(&origin).await.unwrap();
 
-        // From here on, time jumps to the next deadline once all is quiet.
         tokio::time::pause();
         let hour = Duration::from_secs(3600);
         let answer = tokio::time::timeout(hour, client.resume("local-test"))

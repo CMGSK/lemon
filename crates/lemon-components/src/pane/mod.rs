@@ -1,6 +1,3 @@
-//! The content sheet's header, which doubles as the window's title bar: what
-//! the pane shows, then a row of bare tool buttons on the trailing edge.
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -37,7 +34,6 @@ impl PaneHeader {
     }
 }
 
-/// A header tool: a bare icon that lights up to ink while `on`.
 pub fn tool_button(id: impl Into<ElementId>, icon: IconName, on: bool, cx: &App) -> Stateful<Div> {
     let t = Tokens::get(cx);
     let (hover, ink) = (t.hover, t.ink);

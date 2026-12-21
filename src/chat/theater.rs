@@ -2,18 +2,13 @@ use gpui_kit::*;
 
 use crate::media::player::MediaPlayer;
 
-/// A watched clip, with what its controls and a fullscreen view need.
 #[derive(Clone)]
 pub struct Stage {
     pub player: Entity<MediaPlayer>,
-    /// Where the clip lives on the web.
     pub page: Option<SharedString>,
-    /// The box it shows in inline, which also gives its aspect.
     pub shown: Size<Pixels>,
 }
 
-/// The clip watched fullscreen, if any. The main view shows it above
-/// everything while it is set.
 #[derive(Default)]
 pub struct Theater(Option<Stage>);
 

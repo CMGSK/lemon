@@ -43,17 +43,11 @@ use lemon_theme::tokens::Tokens;
 
 pub const PAGE_SIZE: usize = 50;
 const PREFETCH_ROWS: usize = 40;
-/// Six pages leave room to reverse direction during a fetch.
 const WINDOW_ROWS: usize = PAGE_SIZE * 6;
 const LIST_OVERDRAW: Pixels = px(400.);
 const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
-/// Brief hover-intent delay before starting GIF / looping clip playback so
-/// scrolling past animated rows under a stationary cursor doesn't trigger
-/// parallel GIF decodes and GStreamer pipelines.
 const HOVER_PLAY_DELAY: Duration = Duration::from_millis(120);
-/// How long a message stays marked after jumping to it.
 const JUMP_HIGHLIGHT: Duration = Duration::from_secs(2);
-/// The least room left above a message jumped to, as Fluxer leaves.
 const REVEAL_PADDING: Pixels = px(16.);
 
 pub struct ChannelView {
@@ -72,19 +66,12 @@ pub struct ChannelView {
     history_pill: Entity<HistoryPill>,
     composer: Entity<Composer>,
     history: History,
-    /// Complete while we have the live end. When reading further back,
-    /// newer pages are fetched again as the reader scrolls down.
     newer: History,
     live_during_fetch: bool,
-    /// Isolated leaf views for rows that animate on hover (animated avatar,
-    /// GIF, looping clip), so row hover never re-renders `ChannelView`.
     animated_rows: RefCell<HashMap<RowKey, Entity<AnimatedMessageRow>>>,
-    /// Rows arriving, settling after a send, or showing why one failed.
     row_motions: RowMotions<RowKey>,
     reaction_toggles: ReactionToggles,
-    /// The message just jumped to, until the timer clears it.
     jumped: Option<(fluxer_model::MessageId, Task<()>)>,
-    /// The messages around one being jumped to that isn't loaded.
     _fetching_jump: Option<Task<()>>,
     permissions: Option<ChannelPermissions>,
     _catching_up: Option<Task<()>>,
@@ -113,10 +100,6 @@ impl RowKey {
     }
 }
 
-/// Floating "Jump to latest" pill isolated in its own leaf view so its
-/// fade-in/fade-out `transition` animates only the button and never marks
-/// `ChannelView` as `owner_animating` (which would disable `gpui-fast`'s GPU
-/// scroll layer).
 struct JumpButton {
     channel_key: SharedString,
     shown: bool,
@@ -177,17 +160,10 @@ impl Render for JumpButton {
     }
 }
 
-/// Isolated leaf view for a single animated message row so hovering in/out
-/// toggles `.playing(...)` only for that row without re-rendering
-/// `ChannelView` or any sibling rows.
 struct AnimatedMessageRow {
     channel: WeakEntity<ChannelView>,
     index: usize,
     playing: bool,
-    /// What the row's hover listener last heard. gpui-fast holds listeners
-    /// still while the wheel scrolls but hides `.hover()` styles in every
-    /// frame it draws then, and a playing GIF draws frames, so the row paints
-    /// its highlight from this.
     hovered: bool,
     hover_delay: Option<Task<()>>,
 }
@@ -247,10 +223,8 @@ impl Render for AnimatedMessageRow {
     }
 }
 
-/// The newest page of a channel's messages, oldest first.
 pub type NewestPage = prefetch::Pending<Vec<Message>>;
 
-/// Fetches a channel's newest page.
 pub fn newest_page(session: &Session, channel: &ChannelId) -> NewestPage {
     let (session, channel) = (session.clone(), *channel);
     prefetch::request(async move {
@@ -268,7 +242,6 @@ impl EventEmitter<Typed> for ChannelView {}
 
 impl EventEmitter<LemonWish> for ChannelView {}
 
-/// Asks for the emoji picker beside `beside`, to react to `message` with.
 pub struct ReactionPickRequested {
     pub message: Option<MessageId>,
     pub beside: Bounds<Pixels>,
@@ -276,7 +249,6 @@ pub struct ReactionPickRequested {
 
 impl EventEmitter<ReactionPickRequested> for ChannelView {}
 
-/// Asks to confirm deleting `message`, with why the last try failed.
 pub struct DeleteRequested {
     pub message: MessageId,
     pub error: Option<SharedString>,
@@ -309,7 +281,6 @@ impl ChannelView {
         &self.name
     }
 
-    /// Takes on what the channel is called and allows now.
     pub fn channel_changed(&mut self, channel: &ChannelSelected, cx: &mut Context<Self>) {
         if (&self.name, self.kind) != (&channel.name, channel.kind) {
             self.name = channel.name.clone();
@@ -542,8 +513,6 @@ impl ChannelView {
         }
         let top = self.scroller.logical_scroll_top().item_ix;
         let from_front = self.scroller.is_following_tail() || top >= len / 2;
-        // A slow request can finish after the reader has reversed direction.
-        // Never discard the viewport or a page being used as a cursor.
         if (from_front && matches!(self.history, History::Loading { .. }))
             || (!from_front && matches!(self.newer, History::Loading { .. }))
         {
@@ -589,8 +558,6 @@ impl ChannelView {
                 self.sync_recent_speakers(cx);
                 self.sync_animated_rows(cx);
                 self.splice_scroller(0..0, added);
-                // The old first row may lose its day divider, and the new
-                // first one may gain the channel welcome.
                 self.remeasure_scroller(0..1);
                 self.remeasure_scroller(added..added + 1);
                 if complete {
@@ -606,7 +573,6 @@ impl ChannelView {
         cx.notify();
     }
 
-    /// Settles sends that `page` shows were delivered.
     fn acknowledge(&mut self, page: &[Message], cx: &mut Context<Self>) {
         let confirmed = self.sends.update(cx, |sends, _| {
             page.iter()
@@ -620,14 +586,11 @@ impl ChannelView {
         }
     }
 
-    /// Brings the view up to date with `newest` after it was out of sight,
-    /// where live events for it may have been missed.
     pub fn catch_up(&mut self, newest: NewestPage, cx: &mut Context<Self>) {
         if !matches!(self.newer, History::Complete) {
             return;
         }
         match (&self.history, self.timeline.oldest_id()) {
-            // The first page is still on its way, and is as new.
             (History::Loading { .. }, None) => return,
             (History::Failed(_), None) => return self.load(newest, cx),
             _ => {}
@@ -636,7 +599,6 @@ impl ChannelView {
     }
 
     fn caught_up(&mut self, newest: Result<Vec<Message>, SharedString>, cx: &mut Context<Self>) {
-        // What is shown stays when the check fails; live events still apply.
         let Ok(page) = newest else { return };
         self.acknowledge(&page, cx);
         let whole = page.len() < PAGE_SIZE;
@@ -652,7 +614,6 @@ impl ChannelView {
                 self.trim_history(cx);
             }
             None => {
-                // Too much was missed to fill in: start over from the newest.
                 self.timeline.restart(page, media);
                 self.sync_recent_speakers(cx);
                 self.animated_rows.borrow_mut().clear();
@@ -733,8 +694,6 @@ impl ChannelView {
         cx.notify();
     }
 
-    /// Turns this account's `emoji` on `message` on or off. Shows it at once
-    /// and takes it back if the server refuses.
     pub fn react(
         &mut self,
         message: &MessageId,
@@ -781,7 +740,6 @@ impl ChannelView {
                     return;
                 }
                 if !settled.refused {
-                    // Clicked again just as the last request landed.
                     this.send_reaction(message, emoji, wanted, window, cx);
                 } else if let Some(change) = this
                     .timeline
@@ -794,7 +752,6 @@ impl ChannelView {
         .detach();
     }
 
-    /// Flips this account's `emoji` on `message`, as clicking its chip does.
     pub fn toggle_reaction(
         &mut self,
         message: &MessageId,
@@ -856,8 +813,7 @@ impl ChannelView {
         let media = self.session.media();
         let mut replies = Vec::new();
         let change = match event {
-            // Appending a live event across an unloaded gap would skip
-            // messages on the next "after" fetch.
+            // Appending across an unloaded gap would skip messages on the next fetch.
             MessageEvent::Created(_) if !matches!(self.newer, History::Complete) => {
                 self.live_during_fetch = true;
                 return;
@@ -866,7 +822,6 @@ impl ChannelView {
                 let change = self.timeline.receive(message, media);
                 match change {
                     Some(Change::Inserted(at)) if at + 1 == self.timeline.len() => {
-                        // Rises in only where you'd watch it land.
                         if !self.scrolled_up
                             && let Some(entry) = self.timeline.get(at)
                         {
@@ -921,7 +876,6 @@ impl ChannelView {
                 })
             }
         };
-        // Each reply's index holds until the change to the original lands.
         for index in replies {
             self.apply_change(Change::Replaced(index), cx);
         }
@@ -931,8 +885,6 @@ impl ChannelView {
         }
     }
 
-    /// Makes the draft answer the message `id`, pinging its author unless
-    /// it is ours or a webhook's.
     fn start_reply(
         &mut self,
         id: &fluxer_model::MessageId,
@@ -957,8 +909,6 @@ impl ChannelView {
             .update(cx, |composer, cx| composer.reply_to(replying, window, cx));
     }
 
-    /// Whether we may delete the message at `entry`: ours, or anyone's in a
-    /// guild channel where we have Manage Messages.
     fn can_delete(&self, entry: &Entry, cx: &App) -> bool {
         entry.author.id == self.me.id
             || self
@@ -967,9 +917,6 @@ impl ChannelView {
                 .is_some_and(|permissions| permissions.can(Permissions::MANAGE_MESSAGES, cx))
     }
 
-    /// Asks to confirm deleting message `id`, or deletes it at once when
-    /// `skip_confirm`, as Shift does in Fluxer. A failure then asks after all,
-    /// saying why.
     fn request_delete(&mut self, id: &MessageId, skip_confirm: bool, cx: &mut Context<Self>) {
         let message = *id;
         if !skip_confirm {
@@ -993,8 +940,6 @@ impl ChannelView {
         .detach();
     }
 
-    /// Deletes message `id`, and takes it out once the server has rather than
-    /// waiting for the gateway to say so.
     pub fn delete(&self, id: &MessageId, cx: &mut Context<Self>) -> Task<api::Result<()>> {
         let (session, channel, id) = (self.session.clone(), self.channel, *id);
         let request = {
@@ -1019,14 +964,11 @@ impl ChannelView {
         })
     }
 
-    /// Message `id` as a confirmation shows it, or `None` once it is gone.
     pub fn preview(&self, id: &MessageId) -> Option<AnyElement> {
         let entry = self.timeline.get(self.timeline.index_of(id)?)?;
         Some(MessageRow::new(entry, false).into_any_element())
     }
 
-    /// Scrolls to the message `id` and highlights it,
-    /// fetches the messages around it when it isn't loaded.
     fn jump_to(
         &mut self,
         id: &fluxer_model::MessageId,
@@ -1052,8 +994,6 @@ impl ChannelView {
         ));
     }
 
-    /// Swaps what is loaded for `page`, fetched around `id`, and jumps to
-    /// it. Nothing changes when the fetch failed or `id` is gone.
     fn land_jump(
         &mut self,
         id: &fluxer_model::MessageId,
@@ -1066,7 +1006,6 @@ impl ChannelView {
         let Some(older) = page.iter().position(|message| message.id == *id) else {
             return;
         };
-        // Scrolling may have loaded it while the page was on its way.
         if let Some(index) = self.timeline.index_of(id) {
             return self.reveal(index, id, window, cx);
         }
@@ -1075,15 +1014,11 @@ impl ChannelView {
         self.sync_recent_speakers(cx);
         self.animated_rows.borrow_mut().clear();
         self._catching_up = None;
-        // The server fills the older half when there is enough history:
-        // `limit / 2` newer, the rest older.
         self.history = if older < PAGE_SIZE - 1 - PAGE_SIZE / 2 {
             History::Complete
         } else {
             History::Idle
         };
-        // Newer pages load as the reader scrolls down, or all at once
-        // through "Jump to latest".
         self.newer = History::Idle;
         self.live_during_fetch = false;
         self.scroller.reset(self.timeline.len());
@@ -1096,7 +1031,6 @@ impl ChannelView {
         cx.notify();
     }
 
-    /// Scrolls to the loaded message `id` at `index` and marks it a moment.
     fn reveal(
         &mut self,
         index: usize,
@@ -1113,15 +1047,9 @@ impl ChannelView {
                     item_ix: index,
                     offset_in_item: px(0.),
                 });
-                // A row drawn before (one just above the view) has its height
-                // already, so settle it now, before any frame shows it at the
-                // top.
                 if let Some(row) = self.scroller.bounds_for_item(index) {
                     self.scroller.scroll_by(settle_by(view, row));
                 } else {
-                    // One never drawn has no height yet. Wait for a frame to lay
-                    // it out and measure them. The first callback runs before
-                    // that frame, so wait for the second.
                     let scroller = self.scroller.clone();
                     window.on_next_frame(move |window, _| {
                         window.on_next_frame(move |window, _| {
@@ -1147,8 +1075,6 @@ impl ChannelView {
         self.refresh_rows(cx);
     }
 
-    /// Redraws the rows, including the animated ones that render on their
-    /// own, after which message is marked changed.
     fn refresh_rows(&mut self, cx: &mut Context<Self>) {
         for row in self.animated_rows.borrow().values() {
             row.update(cx, |_, cx| cx.notify());
@@ -1157,8 +1083,6 @@ impl ChannelView {
     }
 
     fn apply_change(&mut self, change: Change, cx: &mut Context<Self>) {
-        // Pure tail inserts never shift any existing row index, so avoid an
-        // O(timeline) rescan of `animated_rows` on every incoming message.
         if !matches!(change, Change::Inserted(at) if at + 1 == self.timeline.len()) {
             self.sync_animated_rows(cx);
         }
@@ -1166,9 +1090,6 @@ impl ChannelView {
         cx.notify();
     }
 
-    /// Moves the list's rows as `change` moved the timeline. Splicing
-    /// remeasures the neighbours, whose grouping may change, and keeps the
-    /// list pinned to the bottom when it was there.
     fn follow(&self, change: Change) {
         match change {
             Change::Inserted(at) => self.splice_scroller(at..at, 1),
@@ -1181,8 +1102,6 @@ impl ChannelView {
         }
     }
 
-    /// Keeps cached `AnimatedMessageRow` indices in sync with `self.timeline`
-    /// and drops entries that were removed or stopped animating.
     fn sync_animated_rows(&self, cx: &mut App) {
         let mut animated = self.animated_rows.borrow_mut();
         if animated.is_empty() {
@@ -1208,8 +1127,6 @@ impl ChannelView {
         });
     }
 
-    /// Shows the loading pill only while older history is on its way and the
-    /// oldest row is in view, which prefetching ahead makes rare.
     fn sync_history_pill(&self, cx: &mut App) {
         let shown = matches!(self.history, History::Loading { .. })
             && !self.timeline.is_empty()
@@ -1227,9 +1144,6 @@ impl ChannelView {
 
     fn on_scrolled(&mut self, cx: &mut Context<Self>) {
         let top = self.scroller.logical_scroll_top().item_ix;
-        // Check each end on its own: a window fetched around a jump can be
-        // short enough to be near both, and the older end may have nothing
-        // left to load.
         if top < PREFETCH_ROWS {
             self.load_older(cx);
         }
@@ -1239,8 +1153,6 @@ impl ChannelView {
             self.load_newer(cx);
         }
         self.sync_history_pill(cx);
-        // Only update the isolated `JumpButton` leaf entity so crossing the
-        // bottom threshold never re-renders `ChannelView`.
         let up = !matches!(self.newer, History::Complete) || self.is_scrolled_up();
         self.set_scrolled_up(up, cx);
     }
@@ -1253,13 +1165,9 @@ impl ChannelView {
         if self.scroller.is_scrolled_to_end().unwrap_or(false) {
             return false;
         }
-        // `is_scrolled_to_end` returns `None` while any off-screen row is
-        // unmeasured, so compare against the measured scroll extent too.
         -self.scroller.scroll_px_offset_for_scrollbar().y < max - px(2.)
     }
 
-    /// Same check without reading the pixel scroll offset, so `gpui-fast`
-    /// keeps its GPU scroll layer active while rendering `ChannelView`.
     fn is_scrolled_up_for_render(&self) -> bool {
         self.scroller.max_offset_for_scrollbar().y > px(0.)
             && !self.scroller.is_following_tail()
@@ -1287,8 +1195,6 @@ impl ChannelView {
         }
         let neighbor = old_range.start.checked_sub(1);
         self.scroller.splice(old_range, count);
-        // The last row carries `pb_4()`, so remeasure the new last row and the
-        // survivor next to the splice when "last" may have flipped.
         if let Some(last) = self.scroller.item_count().checked_sub(1) {
             self.scroller.remeasure_items(last..last + 1);
             if let Some(neighbor) = neighbor.filter(|neighbor| *neighbor != last) {
@@ -1382,9 +1288,7 @@ impl ChannelView {
                     let mut animated = this.animated_rows.borrow_mut();
                     animated.insert(key.clone(), entity.clone());
                     const MAX_ANIMATED_ROWS: usize = 64;
-                    // Evict the row furthest from the currently rendered `index`
-                    // directly — never borrow `this.scroller` inside the `list`
-                    // item callback while `gpui-fast` holds a mutable borrow on it.
+                    // `this.scroller` is already borrowed inside the `list` callback.
                     if animated.len() > MAX_ANIMATED_ROWS
                         && let Some(evict_key) = animated
                             .iter()
@@ -1428,9 +1332,7 @@ impl ChannelView {
             let _ = weak.update(cx, |this, cx| this.on_scrolled(cx));
         });
 
-        // Query only tail/end state during `render()` (not the pixel offset)
-        // so `gpui-fast` keeps its GPU scroll layer active, while deferring
-        // the `JumpButton` notification out of `render()`.
+        // Reading the pixel offset here would turn off gpui-fast's scroll layer.
         let scrolled_up =
             !matches!(self.newer, History::Complete) || self.is_scrolled_up_for_render();
         if scrolled_up != self.scrolled_up {
@@ -1456,8 +1358,6 @@ impl ChannelView {
                     .child(smooth)
                     .vertical_scrollbar(&self.scroller),
             )
-            // `List::prepaint` can resume tail-following after `render()` has
-            // already run; reconcile on the next frame if it did.
             .when(scrolled_up, |this| {
                 let scroller = self.scroller.clone();
                 let view = cx.weak_entity();
@@ -1551,14 +1451,10 @@ impl ChannelView {
     }
 }
 
-/// How a jump scrolls to its message, from where the list last drew it.
 #[derive(Debug, PartialEq)]
 enum Reveal {
-    /// It is in full view already, so the scroll stays put.
     Stay,
-    /// Scrolling this far settles it.
     By(Pixels),
-    /// It was never drawn, so its height is unknown.
     Unmeasured,
 }
 
@@ -1570,8 +1466,6 @@ fn reveal_step(view: Bounds<Pixels>, row: Option<Bounds<Pixels>>) -> Reveal {
     }
 }
 
-/// How far to scroll so `row` sits as Fluxer settles a jump: centred, but
-/// never so high that the start of a tall message leaves the view.
 fn settle_by(view: Bounds<Pixels>, row: Bounds<Pixels>) -> Pixels {
     let at = ((view.size.height - row.size.height) / 2.).max(REVEAL_PADDING);
     row.top() - view.top() - at
@@ -1719,7 +1613,6 @@ mod tests {
                 .collect()
         }
 
-        /// Whether this account's `emoji` shows on `message`.
         pub(in crate::chat) fn reacted_for_test(
             &self,
             message: &fluxer_model::MessageId,
@@ -1750,12 +1643,10 @@ mod tests {
             ))
         };
         assert_eq!(reveal_step(view, row(300., 80.)), Reveal::Stay);
-        // Cut off at the bottom: brought up to sit centred, 260px down.
         assert_eq!(
             reveal_step(view, row(650., 80.)),
             Reveal::By(px(650. - 100. - 260.))
         );
-        // Taller than the view: its start stays in sight, just under the top.
         assert_eq!(
             reveal_step(view, row(150., 900.)),
             Reveal::By(px(150. - 100. - 16.))
@@ -1820,14 +1711,12 @@ mod tests {
             window.draw(cx).clear(cx);
         });
 
-        // Click directly on the centered button near the bottom (x=150, y=170).
         let on_button = point(px(150.), px(170.));
         cx.simulate_mouse_down(on_button, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(on_button, MouseButton::Left, Modifiers::default());
         assert_eq!(jump_clicks.get(), 1);
         assert_eq!(underneath_clicks.get(), 0);
 
-        // Clicking beside the button still reaches the message viewport below.
         let beside_button = point(px(20.), px(170.));
         cx.simulate_mouse_down(beside_button, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(beside_button, MouseButton::Left, Modifiers::default());
@@ -1863,16 +1752,13 @@ mod tests {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             assert!(scroller.is_following_tail());
-            // Scroll away from the bottom (like dragging the scrollbar up).
             let max = scroller.max_offset_for_scrollbar().y;
             assert!(max > px(0.));
             scroller.set_offset_from_scrollbar(point(px(0.), -(max - px(80.))));
             window.draw(cx).clear(cx);
             assert!(!scroller.is_following_tail());
-            // Older rows above remain unmeasured, so `is_scrolled_to_end` is `None`.
             assert_eq!(scroller.is_scrolled_to_end(), None);
 
-            // Dragging back to the bottom resumes tail follow immediately.
             let max = scroller.max_offset_for_scrollbar().y;
             scroller.set_offset_from_scrollbar(point(px(0.), -max));
             assert!(scroller.is_following_tail());

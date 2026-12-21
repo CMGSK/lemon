@@ -2,11 +2,9 @@ use gpui_kit::*;
 
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// How far the badge sits in from the media's top-left corner.
 const INSET: Pixels = px(6.);
 
-/// The "GIF" tag in the top-left corner of animated media. Goes inside the
-/// media's frame, which must be `relative`.
+// The parent must be `relative`.
 pub fn gif_badge(cx: &App) -> Div {
     let t = Tokens::get(cx);
     div()

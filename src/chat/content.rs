@@ -3,8 +3,6 @@ use crate::members::guild_roles::Roles;
 use lemon_components::markup::document::Mentioned;
 use lemon_components::markup::{Document, Reader, Rich, inline_with};
 
-/// A message's text as it reads: its markdown rendered, mentions as labels,
-/// links clickable.
 pub fn content(source: &str, names: &Names, roles: &Roles) -> Document {
     let name = |tag: &str| named(tag, names, roles);
     Document::new(
@@ -17,7 +15,6 @@ pub fn content(source: &str, names: &Names, roles: &Roles) -> Document {
     )
 }
 
-/// The same for one line, with no blocks: block markup stays as written.
 pub fn inline_content(source: &str, names: &Names, roles: &Roles) -> Rich {
     let name = |tag: &str| named(tag, names, roles);
     inline_with(
@@ -35,8 +32,6 @@ fn named(tag: &str, names: &Names, roles: &Roles) -> Option<Mentioned> {
         .map(|found| (found.label, found.color))
 }
 
-/// Serializes approved shortcodes to native emoji tags while keeping
-/// code, escaped punctuation and link targets as entered.
 pub(super) fn expand_emotes(source: &str, emojis: &[fluxer_model::GuildEmoji]) -> String {
     use lemon_components::markup::markdown::{Block, Inline, parse};
 

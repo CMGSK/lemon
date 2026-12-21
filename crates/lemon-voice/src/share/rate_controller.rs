@@ -1,22 +1,9 @@
-//! When a new bitrate target is worth a keyframe.
-//!
-//! The VA-API encoders start a new stream at every bitrate change, so each
-//! change costs a keyframe. A screen share rarely fills its target and the
-//! uplink estimate wanders with it. Following every tiny swing sends needless
-//! keyframes, while ignoring real congestion lets packets queue up and stall
-//! video into freeze/fast-forward bursts. So we back off quickly on sustained
-//! congestion and climb back cautiously once the link recovers.
-
 use std::time::{Duration, Instant};
 
-/// How long severe congestion (`<= 55%` of configured rate) must hold before dropping.
 const SEVERE_CONGESTED_FOR: Duration = Duration::from_millis(250);
-/// How long moderate congestion (`<= 85%` of configured rate) must hold before dropping.
 const CONGESTED_FOR: Duration = Duration::from_millis(600);
-/// How long recovery (`>= 120%` of configured rate) must hold before climbing back up.
 const RECOVERED_FOR: Duration = Duration::from_secs(5);
 
-/// Which side of the encoder's rate the target is on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
     Below,
@@ -58,7 +45,6 @@ impl RateController {
         now: Instant,
         keyframe_due: bool,
     ) -> Option<u64> {
-        // A user retune can bypass the congestion timers like a scheduled keyframe.
         let changed = std::mem::replace(&mut self.ceiling, ceiling) != ceiling;
         self.retarget(
             video_bitrate(ceiling, estimate),
@@ -67,9 +53,6 @@ impl RateController {
         )
     }
 
-    /// The bitrate to reconfigure the encoder to, when `target` is worth it.
-    /// `keyframe_due`: the next frame is a keyframe anyway, so any real
-    /// change is free.
     fn retarget(&mut self, target: u64, now: Instant, keyframe_due: bool) -> Option<u64> {
         if target == 0 || self.configured == 0 {
             return None;
@@ -111,16 +94,9 @@ impl RateController {
     }
 }
 
-/// Room left for the audio tracks and packet headers when reserving BWE.
 const AUDIO_HEADROOM: u64 = 1_000_000;
-/// The stream audio, the mic and packet headers, kept out of the estimate
-/// before video takes the rest.
 const AUDIO_RESERVE: u64 = 300_000;
-/// Below this a screen is unreadable, so video stops yielding to congestion.
 const MIN_VIDEO_BITRATE: u64 = 250_000;
-/// Video gets what the settings allow, lowered to 90% of the uplink headroom
-/// beside the audio so we stay below congestion instead of oscillating against
-/// the link ceiling and stalling frames behind queued packets.
 fn video_bitrate(ceiling: u64, estimate: Option<u64>) -> u64 {
     match estimate {
         Some(bps) => {
@@ -188,12 +164,10 @@ mod tests {
         let start = Instant::now();
         let mut policy = RateController::new(10 * MBPS, start);
 
-        // Transient dip resets the wait when target recovers.
         assert_eq!(policy.retarget(7 * MBPS, start, false), None);
         let t1 = start + Duration::from_millis(300);
         assert_eq!(policy.retarget(10 * MBPS, t1, false), None);
 
-        // Sustained moderate congestion backs off after CONGESTED_FOR.
         let t2 = t1 + Duration::from_millis(100);
         assert_eq!(policy.retarget(7 * MBPS, t2, false), None);
         assert_eq!(
@@ -203,12 +177,10 @@ mod tests {
         let t3 = t2 + CONGESTED_FOR;
         assert_eq!(policy.retarget(7 * MBPS, t3, false), Some(7 * MBPS));
 
-        // Severe congestion drops even faster (SEVERE_CONGESTED_FOR).
         assert_eq!(policy.retarget(3 * MBPS, t3, false), None);
         let t4 = t3 + SEVERE_CONGESTED_FOR;
         assert_eq!(policy.retarget(3 * MBPS, t4, false), Some(3 * MBPS));
 
-        // Recovery waits RECOVERED_FOR before climbing back up.
         assert_eq!(policy.retarget(10 * MBPS, t4, false), None);
         assert_eq!(policy.retarget(10 * MBPS, t4 + CONGESTED_FOR, false), None);
         assert_eq!(

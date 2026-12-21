@@ -1,25 +1,15 @@
-//! Where the viewer puts a picture: fitted to the window without upscaling,
-//! magnified on request, and panned no further than it overhangs.
-
 use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
 
-/// The share of the window a fitted picture may fill.
 const FIT: f32 = 0.7;
-/// How much bigger a magnified picture is than a fitted one.
 const MAGNIFIED: f32 = 2.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
-    /// Where the picture sits, in window coordinates.
     pub bounds: Bounds<Pixels>,
-    /// `pan`, held within reach.
     pub pan: Point<Pixels>,
-    /// How far it can pan each way: half of what overhangs the window.
     pub pan_limit: Point<Pixels>,
 }
 
-/// Places a picture of `natural` size in a window of `viewport` size,
-/// centered and then moved by `pan`.
 pub fn place(
     natural: Size<Pixels>,
     viewport: Size<Pixels>,
@@ -48,8 +38,6 @@ pub fn place(
     }
 }
 
-/// The pan that magnifies a fitted picture about `pointer`, so the spot under
-/// it stays put; `place` holds it within reach.
 pub fn magnify_at(
     natural: Size<Pixels>,
     viewport: Size<Pixels>,
@@ -101,7 +89,6 @@ mod tests {
     #[test]
     fn magnifying_keeps_the_clicked_spot_under_the_pointer() {
         let natural = size(px(2000.), px(1000.));
-        // A quarter of the way across the fitted picture, halfway down.
         let pointer = point(px(325.), px(400.));
         let pan = magnify_at(natural, WINDOW, pointer);
         let placed = place(natural, WINDOW, true, pan).bounds;

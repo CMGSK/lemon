@@ -1,14 +1,3 @@
-//! Pure-Rust LiveKit FrameCryptor E2EE (PBKDF2-HMAC-SHA256 + AES-128-GCM).
-//!
-//! Wire-compatible with LiveKit's `FrameCryptor` / `E2eeOptions(EncryptionType::Gcm)`
-//! using `KeyProvider::with_shared_key(KeyProviderOptions::default(), key)`:
-//! - Key derivation: PBKDF2-HMAC-SHA256, 100_000 iterations, salt `"LKFrameEncryptionKey"`, 16-byte key
-//! - Layout: `[unencrypted_header][ciphertext + 16B GCM tag][12B IV][1B iv_len (12)][1B key_index (0)]`
-//! - AAD: `unencrypted_header`
-//! - H.264: RBSP emulation prevention (`00 00 03`) applied to everything after the header so
-//!   the RTP packetizer and SFU never see accidental Annex-B start codes.
-//! - AV1: livekit-client's OBU-preserving layout, see [`av1`].
-
 mod av1;
 
 use std::num::NonZeroU32;
@@ -63,16 +52,12 @@ impl FrameCryptor {
         }
         let unencrypted_len = unencrypted_prefix_len(codec, frame)?;
         if unencrypted_len >= frame.len() {
-            // Parameter-set-only H.264 frame (SPS/PPS without slice): pass through untouched.
             return Some(frame.to_vec());
         }
         let header = &frame[..unencrypted_len];
         let iv = self.next_iv()?;
         let trailer_len = TAG_LEN + IV_LENGTH + 2;
 
-        // Encrypt in-place in a single output buffer. For H.264, >97% of
-        // AES-GCM ciphertexts contain zero `00 00 {00..=03}` sequences and
-        // return this buffer directly with zero second allocation or memcpy.
         let mut out = Vec::with_capacity(frame.len() + trailer_len + 8);
         out.extend_from_slice(frame);
         let tag = self
@@ -93,9 +78,6 @@ impl FrameCryptor {
         {
             let split = unencrypted_len + rel_pos;
             let tail_len = out.len() - split;
-            // In >98% of frames the only `00 00 {00..=03}` is inside the
-            // 14-byte IV trailer at the very end; escape that tiny tail in
-            // place without allocating or copying the whole video frame.
             if tail_len <= 64 {
                 let mut stack = [0u8; 64];
                 stack[..tail_len].copy_from_slice(&out[split..]);
@@ -243,8 +225,7 @@ impl FrameCryptor {
         Some(out)
     }
 
-    // LiveKit transmits the full IV. Scope the counter to a random sender session
-    // and fail closed at exhaustion, even across RTP clock resets and parallel tracks.
+    // An IV must never repeat under one key, so stop when the counter runs out.
     fn next_iv(&self) -> Option<[u8; IV_LENGTH]> {
         let n = self
             .send_counter
@@ -257,13 +238,10 @@ impl FrameCryptor {
     }
 }
 
-/// Number of leading bytes left unencrypted per LiveKit FrameCryptor rules.
 fn unencrypted_prefix_len(codec: Codec, data: &[u8]) -> Option<usize> {
     match codec {
         Codec::Opus => Some(1.min(data.len())),
         Codec::H264 => {
-            // Find the first VCL NAL unit (type 1 = non-IDR slice, type 5 = IDR slice)
-            // and leave everything up through its NAL header + 1 byte unencrypted.
             let mut i = 0;
             while i + 4 <= data.len() {
                 let start_len = if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
@@ -291,7 +269,6 @@ fn unencrypted_prefix_len(codec: Codec, data: &[u8]) -> Option<usize> {
             Some(data.len())
         }
         Codec::Vp8 => {
-            // Bit 0 == 0 means keyframe (10-byte uncompressed header), else delta (3 bytes).
             let is_keyframe = (data.first()? & 0x01) == 0;
             Some(if is_keyframe { 10 } else { 3 }.min(data.len()))
         }
@@ -305,8 +282,6 @@ fn has_zero_byte(w: u64) -> bool {
     (w.wrapping_sub(0x0101_0101_0101_0101) & !w & 0x8080_8080_8080_8080) != 0
 }
 
-/// Fast SWAR scan: returns the start index of the first `00 00 {00..=03}`
-/// sequence in `data`, skipping 8 non-zero bytes per iteration.
 #[inline]
 fn find_first_rbsp_escape(data: &[u8]) -> Option<usize> {
     let mut i = 0;
@@ -327,8 +302,6 @@ fn find_first_rbsp_escape(data: &[u8]) -> Option<usize> {
     None
 }
 
-/// Inserts H.264 emulation prevention byte `0x03` after `0x00 0x00` before `0x00..=0x03`,
-/// skipping 8 non-zero bytes at a time via SWAR and copying unmodified runs in bulk.
 fn write_rbsp(src: &[u8], dst: &mut Vec<u8>) {
     let mut zeros = 0u8;
     let mut run_start = 0;
@@ -359,8 +332,6 @@ fn write_rbsp(src: &[u8], dst: &mut Vec<u8>) {
     dst.extend_from_slice(&src[run_start..]);
 }
 
-/// Strips H.264 emulation prevention byte `0x03` following `0x00 0x00`,
-/// skipping 8 non-zero bytes at a time via SWAR and copying unmodified runs in bulk.
 fn remove_rbsp_into(src: &[u8], dst: &mut Vec<u8>) {
     let mut zeros = 0u8;
     let mut run_start = 0;
@@ -411,8 +382,6 @@ mod tests {
         assert!(c.encrypt(Codec::Opus, 1, &data).is_none());
     }
 
-    // livekit-client 2.26.3 FrameCryptor, shared key with default PBKDF2
-    // options and makeIV fixed to 010203040506070800000000 for reproducibility.
     #[test]
     fn matches_livekit_client_in_both_directions() {
         for (codec, plain, encrypted) in [
@@ -454,8 +423,6 @@ mod tests {
             .collect()
     }
 
-    /// A temporal delimiter, sequence header and frame encrypted by livekit-client's
-    /// `av1Utils.ts` (Fluxer desktop), received without the delimiter the packetizer dropped.
     #[test]
     fn av1_decrypts_livekit_client_frames() {
         let cryptor = FrameCryptor::from_shared_key(b"super-secret-room-key").unwrap();
@@ -471,28 +438,22 @@ mod tests {
     fn opus_h264_av1_encrypt_decrypt_roundtrip() {
         let cryptor = FrameCryptor::from_shared_key(b"super-secret-room-key").unwrap();
 
-        // Opus: first TOC byte stays unencrypted.
         let opus = vec![0xFC, 1, 2, 3, 4, 5, 6, 7, 8];
         let enc = cryptor.encrypt(Codec::Opus, 960, &opus).unwrap();
         assert_eq!(enc[0], opus[0]);
         assert_ne!(&enc[1..opus.len()], &opus[1..]);
         assert_eq!(cryptor.decrypt(Codec::Opus, &enc).unwrap(), opus);
 
-        // H.264 Annex-B with SPS + IDR slice containing 0x00 0x00 0x01 patterns.
         let mut h264 = vec![
-            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xe0, 0x1f, // SPS
-            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, // IDR NAL + 1st byte
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xe0, 0x1f, 0x00, 0x00, 0x00, 0x01, 0x65, 0x88,
         ];
         h264.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0xaa, 0xbb]);
         let enc_h264 = cryptor.encrypt(Codec::H264, 3000, &h264).unwrap();
         assert_eq!(&enc_h264[..14], &h264[..14]);
-        // Ensure no accidental 00 00 01 start code in encrypted slice body.
         let encrypted_body = &enc_h264[14..enc_h264.len() - IV_LENGTH - 2];
         assert!(!encrypted_body.windows(3).any(|w| w == [0, 0, 1]));
         assert_eq!(cryptor.decrypt(Codec::H264, &enc_h264).unwrap(), h264);
 
-        // AV1: temporal delimiter + sequence header + frame. OBU headers and the first frame
-        // byte stay clear, and decrypt accepts the frame without the delimiter the packetizer drops.
         let av1 = [
             0x12, 0x00, 0x0a, 0x03, 0xa1, 0xa2, 0xa3, 0x32, 0x03, 0xf0, 0xf1, 0xf2,
         ];
@@ -514,7 +475,6 @@ mod bench {
 
     use super::FrameCryptor;
 
-    /// Encrypts and decrypts 1,000 64 KiB frames per codec.
     #[test]
     #[ignore]
     fn e2ee_benchmark() {

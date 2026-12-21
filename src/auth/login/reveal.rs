@@ -1,30 +1,18 @@
-//! The burst that opens the app after signing in: the lemon, lit head-on,
-//! breaks into cells from its middle outward and the app shows through
-//! where they fall.
-
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
 use super::stage::{RIM, veil};
 
-/// How long the burst runs, in time actually drawn.
 const LENGTH: Duration = Duration::from_millis(950);
-/// A beat with the whole lemon lit before it starts to break.
 const HOLD: Duration = Duration::from_millis(120);
-/// The most one frame moves the burst along. The main view's first frames
-/// can be slow, and a burst that jumps past them looks like it stuttered;
-/// held to this, it slows down for them instead.
 const LONGEST_FRAME: Duration = Duration::from_millis(1000 / 50);
 
-/// A view of its own, so asking for its frames redraws only the burst and
-/// not the app beneath it.
 pub struct Reveal {
     shown: Duration,
     last_frame: Option<Instant>,
 }
 
-/// The burst has finished and can be dropped.
 pub struct Revealed;
 
 impl EventEmitter<Revealed> for Reveal {}
@@ -60,9 +48,6 @@ impl Render for Reveal {
     }
 }
 
-/// How far down the fall order cells have gone after `shown`: slow while
-/// the lemon itself breaks, faster as the edge races to the corners, and
-/// past the last cell and its rim by the end.
 fn fallen(shown: Duration) -> f32 {
     let run = (LENGTH - HOLD).as_secs_f32();
     let progress = (shown.saturating_sub(HOLD).as_secs_f32() / run).clamp(0., 1.);

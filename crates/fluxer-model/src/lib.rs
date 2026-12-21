@@ -1,7 +1,3 @@
-//! Fluxer's wire types, as the REST API and the gateway send them.
-//!
-//! Nothing here does I/O: every type is plain data parsed with serde.
-
 mod guild;
 mod id;
 mod instance;

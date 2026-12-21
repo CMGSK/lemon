@@ -1,7 +1,3 @@
-//! The flood that pours Lemon mode in or out. Juice rises over the window,
-//! the theme changes while it covers everything, and it drains away to show
-//! the new look. Pouring out uses paler, fizzier lemonade.
-
 mod tide;
 
 use std::time::Instant;
@@ -10,7 +6,6 @@ use gpui_kit::*;
 
 use crate::settings::AppSettings;
 
-/// The flood has drained away and can go.
 pub(crate) struct Drained;
 
 pub(crate) struct LemonFlood {
@@ -21,10 +16,8 @@ pub(crate) struct LemonFlood {
 
 impl EventEmitter<Drained> for LemonFlood {}
 
-/// What is poured: juice going in, lemonade coming out.
 #[derive(Clone, Copy)]
 struct Pour {
-    /// The juice in front and the darker layer showing behind it.
     front: u32,
     back: u32,
     foam: u32,
@@ -45,16 +38,11 @@ const LEMONADE: Pour = Pour {
     bubbles: 90,
 };
 
-/// Points along the surface, this many pixels apart.
 const SURFACE_STEP: f32 = 12.;
-/// How thick the foam on the surface is.
 const FOAM: f32 = 6.;
-/// How far the layer behind stands above the front one.
 const BEHIND: f32 = 18.;
 
 impl LemonFlood {
-    /// Starts pouring: juice into Lemon mode when `lemon`, lemonade out of it
-    /// otherwise.
     pub(crate) fn new(lemon: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let run = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(tide::FLIP).await;
@@ -109,7 +97,6 @@ fn paint_flood(pour: Pour, t: f32, bounds: Bounds<Pixels>, window: &mut Window) 
             })
             .collect()
     };
-    // Each layer is everything under its surface.
     let fill_under = |surface: &[(f32, f32)], color: u32, window: &mut Window| {
         let mut points: Vec<Point<Pixels>> = surface.iter().map(|&(x, y)| at(x, y)).collect();
         points.push(at(width, height));
@@ -119,7 +106,6 @@ fn paint_flood(pour: Pour, t: f32, bounds: Bounds<Pixels>, window: &mut Window) 
     fill_under(&wave(1.7, BEHIND), pour.back, window);
     let front = wave(0., 0.);
     fill_under(&front, pour.front, window);
-    // A band of foam riding the surface.
     let mut foam: Vec<Point<Pixels>> = front.iter().map(|&(x, y)| at(x, y)).collect();
     foam.extend(front.iter().rev().map(|&(x, y)| at(x, y + FOAM)));
     paint_polygon(&foam, Hsla::from(rgb(pour.foam)).opacity(0.85), window);

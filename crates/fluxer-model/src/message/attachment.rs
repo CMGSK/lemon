@@ -1,5 +1,3 @@
-//! A file sent with a message.
-
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]

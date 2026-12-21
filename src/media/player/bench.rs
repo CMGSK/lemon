@@ -1,14 +1,3 @@
-//! End-to-end benchmark for inline video / GIFV playback:
-//! 1. GStreamer 1080p60 -> 400x225 decode+scale+convert process CPU time, plus
-//!    UI-thread `open()` and `drop()` call latency.
-//! 2. Headless GPUI `ChatTimelineView` (25 rich messages + 1 playing `ClipFrame`)
-//!    measuring parent timeline re-renders and per-frame UI render cost across
-//!    incoming video frames using `gpui-kit`'s `HeadlessAppContext`.
-//!
-//! ```sh
-//! nix develop -c bench/inline_video.sh
-//! ```
-
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -44,7 +33,6 @@ fn process_cpu_ms() -> f64 {
     ts.tv_sec as f64 * 1e3 + ts.tv_nsec as f64 / 1e6
 }
 
-/// Generates a 2-second 1920x1080 @ 60 fps MP4 clip (120 frames).
 fn make_1080p60_clip(dir: &Path) -> String {
     let path = dir.join("clip_1080p60.mp4");
     let status = Command::new("ffmpeg")
@@ -73,8 +61,6 @@ fn make_1080p60_clip(dir: &Path) -> String {
         .into()
 }
 
-/// Realistic chat timeline view hosting 25 rich message rows plus 1 playing
-/// inline `ClipFrame`, counting how many times the parent view re-renders.
 struct ChatTimelineView {
     messages: Vec<(SharedString, Rich)>,
     clip: Clip,
@@ -157,7 +143,6 @@ fn inline_video_benchmark() {
     let dir = tempfile::tempdir().expect("tempdir");
     let uri = make_1080p60_clip(dir.path());
 
-    // --- Part 1: GStreamer 1080p60 -> inline (400x225) & fullscreen (1920x1080) ---
     let run_pipeline = |target_size: (u32, u32)| {
         let uri = uri.clone();
         crate::runtime::RUNTIME.block_on(async move {
@@ -207,7 +192,6 @@ fn inline_video_benchmark() {
     let (inline_cpu_ms, inline_frames, open_us, drop_us) = run_pipeline((400, 225));
     let (fullscreen_cpu_ms, fullscreen_frames, _, _) = run_pipeline((1920, 1080));
 
-    // --- Part 2: Headless GPUI ChatTimelineView with playing inline ClipFrame ---
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
         Arc::new(assets::AllAssets),
@@ -230,7 +214,6 @@ fn inline_video_benchmark() {
         .expect("open headless window")
         .into();
 
-    // First frame mounts `ClipFrame` and starts playback; settle until frames flow.
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))
         .expect("initial frame");
     for _ in 0..20 {
@@ -242,9 +225,6 @@ fn inline_video_benchmark() {
         .expect("settle frame");
     }
 
-    // Measure 60 video ticks (~1 second at 60 fps) using `window.draw(cx)`
-    // (preserving gpui-fast's retained render tree, matching production frames):
-    // counts parent `ChatTimelineView` re-renders AND UI-thread draw cost.
     let renders_before = renders.load(Ordering::Relaxed);
     let mut ui_frame_ms = Vec::with_capacity(60);
     for _ in 0..60 {

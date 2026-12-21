@@ -1,19 +1,13 @@
-//! The mute switch as its own view. While you talk muted it glows and shakes
-//! every frame, and only this button redraws for it, not the dock or the call
-//! around it.
-
 use gpui_kit::*;
 
 use crate::call::{MutedVoiceLevel, VoiceSwitches};
 use lemon_components::muted_voice_cue::muted_voice_cue;
 use lemon_theme::surface::Tip as _;
 
-/// Draws the switch in its place's style, lit while `muted`.
 pub type SwitchLook = fn(muted: bool, window: &mut Window, cx: &mut App) -> Stateful<Div>;
 
 pub struct MuteButton {
     look: SwitchLook,
-    /// How loudly you talk while muted, while you are in a call.
     level: Option<Entity<MutedVoiceLevel>>,
     _level: Option<Subscription>,
     _switches: Subscription,
@@ -35,7 +29,6 @@ impl MuteButton {
         button
     }
 
-    /// Follows the call you are in, or none.
     pub fn follow(&mut self, level: Option<Entity<MutedVoiceLevel>>, cx: &mut Context<Self>) {
         if self.level.as_ref().map(Entity::entity_id) == level.as_ref().map(Entity::entity_id) {
             return;
@@ -74,7 +67,6 @@ mod tests {
     use crate::call::{MutedVoiceLevel, VoiceSwitches};
     use crate::settings::AppSettings;
 
-    /// Stands in for the dock or the call bar around the button.
     struct Host {
         button: Entity<MuteButton>,
         renders: Rc<Cell<usize>>,
@@ -113,7 +105,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let (host_before, button_before) = (host_renders.get(), button_redraws.get());
 
-        // A second of talking muted, sampled at display rate.
         for step in 1..=60 {
             level.update(cx, |level, cx| level.set(step as f32 / 60., cx));
             cx.update(|window, cx| window.draw(cx).clear(cx));

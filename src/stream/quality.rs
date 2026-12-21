@@ -1,6 +1,3 @@
-//! The pickers for how a screen share looks. A pick is saved in settings, so
-//! it holds for every call and survives a restart; a running share follows.
-
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -29,7 +26,6 @@ impl Knob {
         }
     }
 
-    /// For Settings, where the server limit isn't known yet.
     pub fn description(self) -> &'static str {
         match self {
             Self::Resolution => {
@@ -50,8 +46,6 @@ impl Knob {
         }
     }
 
-    /// Shows `shown` picked, dimming what `caps` rules out.
-    /// Stretched, it fills its parent's width.
     pub fn picker(self, shown: StreamQuality, caps: Caps, stretch: bool, cx: &App) -> Div {
         match self {
             Self::Resolution => pick(self.id(), RESOLUTIONS, shown, caps, stretch, cx, |q| {
@@ -66,8 +60,6 @@ impl Knob {
         }
     }
 
-    /// The options as a titled column of radio rows, `shown` picked and what
-    /// `caps` rules out dimmed with its reason.
     pub fn radios(self, shown: StreamQuality, caps: Caps, cx: &App) -> Div {
         let rows = match self {
             Self::Resolution => radios(self.id(), RESOLUTIONS, shown, caps, cx, |q| {
@@ -97,7 +89,6 @@ impl Knob {
             .children(rows)
     }
 
-    /// How `quality` reads for this knob, as its picker names it.
     pub fn value(self, quality: StreamQuality) -> &'static str {
         fn find<T: PartialEq>(options: &[(T, &'static str)], value: T) -> &'static str {
             options

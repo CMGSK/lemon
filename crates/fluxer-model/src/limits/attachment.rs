@@ -1,4 +1,3 @@
-//! How many files a message may carry, and how large each may be.
 use super::MatchedRules;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,7 +7,6 @@ pub struct AttachmentLimits {
 }
 
 impl Default for AttachmentLimits {
-    /// Fluxer's release defaults, which discovery leaves out.
     fn default() -> Self {
         Self {
             max_file_size: 25 * 1024 * 1024,

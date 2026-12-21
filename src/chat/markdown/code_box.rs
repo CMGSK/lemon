@@ -1,25 +1,17 @@
-//! A code block drawn like an editor: a header with its language and a copy
-//! button over the code, which wraps inside a box no wider than a message
-//! reads well at.
-
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::copy_button::CopyButton;
 use lemon_theme::tokens::{Radius, Tokens};
 
-/// The widest a code block grows, however wide the chat.
 const MAX_WIDTH: Pixels = px(640.);
 
 pub struct CodeBox {
     pub id: ElementId,
     pub language: Option<SharedString>,
-    /// The code as written, for copying.
     pub source: SharedString,
-    /// The code drawn, highlighted.
     pub code: AnyElement,
     pub font: SharedString,
-    /// The text size around it.
     pub size: Pixels,
 }
 
@@ -108,7 +100,6 @@ mod tests {
     fn a_long_line_wraps_inside_the_box(cx: &mut TestAppContext) {
         let size = code_box(px(300.), cx);
         assert_eq!(size.width, px(300.));
-        // Wrapped onto many rows, not left as two.
         assert!(size.height > px(150.), "{size:?}");
     }
 

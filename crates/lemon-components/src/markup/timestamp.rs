@@ -1,11 +1,8 @@
-//! How a `<t:unix:style>` tag reads, in the reader's time zone.
-
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::markdown::TimestampStyle;
 
-/// The tag's time as its style shows it, or `None` past what a calendar holds.
 pub fn format(unix: i64, style: TimestampStyle, now: Timestamp, zone: &TimeZone) -> Option<String> {
     let time = Timestamp::from_second(unix).ok()?;
     let pattern = match style {
@@ -26,7 +23,6 @@ pub fn format(unix: i64, style: TimestampStyle, now: Timestamp, zone: &TimeZone)
     )
 }
 
-/// "in 5 minutes", "3 days ago": the largest whole unit between the two.
 fn relative(time: Timestamp, now: Timestamp) -> String {
     let seconds = time.as_second() - now.as_second();
     let past = seconds < 0;
@@ -62,7 +58,6 @@ fn relative(time: Timestamp, now: Timestamp) -> String {
 mod tests {
     use super::*;
 
-    // Tuesday, 4 March 2025, 09:05:07 UTC.
     const TIME: i64 = 1_741_079_107;
 
     fn at(style: TimestampStyle) -> String {

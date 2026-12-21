@@ -1,15 +1,10 @@
-//! Where links start and end in text, the ways Fluxer's markdown writes them.
-
 use std::ops::Range;
 
 const SCHEMES: [&str; 2] = ["https://", "http://"];
 
-/// Closing punctuation that ends a sentence rather than the URL.
 const TRAILING: &[char] = &['.', ',', ':', ';', '!', '?', '\'', '"', '*'];
-/// Marks that are part of a URL unless they close the same mark before it.
 const MARKS: [char; 2] = ['_', '~'];
 
-/// A `[label](url)` link, as byte ranges of the text it was found in.
 #[derive(Debug, PartialEq)]
 pub struct Masked {
     pub label: Range<usize>,
@@ -17,16 +12,11 @@ pub struct Masked {
     pub len: usize,
 }
 
-/// The length of the bare `http(s)://` URL that `text` starts with.
-/// `before` is the character just before it: a `_` or `~` there opens a
-/// mark that a run of the same character ending the URL closes.
 pub fn bare(text: &str, before: Option<char>) -> Option<usize> {
     let scheme = scheme(text)?;
     let mut end = text
         .find(|c: char| c.is_whitespace() || c == '<')
         .unwrap_or(text.len());
-    // Count parentheses once in O(N) instead of rescanning the URL on every
-    // trailing `)` (which was O(N^2) on URLs with many closing parens).
     let (mut open_parens, mut close_parens) = (0usize, 0usize);
     for byte in text[..end].bytes() {
         match byte {
@@ -55,7 +45,6 @@ pub fn bare(text: &str, before: Option<char>) -> Option<usize> {
     (end > scheme).then_some(end)
 }
 
-/// `<https://…>`: the URL's range, and the length with its brackets.
 pub fn angle(text: &str) -> Option<(Range<usize>, usize)> {
     let inner = text.strip_prefix('<')?;
     let url = &inner[..inner.find('>')?];
@@ -64,7 +53,6 @@ pub fn angle(text: &str) -> Option<(Range<usize>, usize)> {
     valid.then(|| (1..1 + url.len(), url.len() + 2))
 }
 
-/// `[label](https://…)` at the start of `text`.
 pub fn masked(text: &str) -> Option<Masked> {
     let label_end = closing(text, '[', ']')?;
     let after = &text[label_end + 1..];
@@ -87,8 +75,6 @@ pub fn masked(text: &str) -> Option<Masked> {
     })
 }
 
-/// Every link in `text` as the byte range of its source: the bare URL, the
-/// `<…>` with its brackets, or the whole `[label](…)`.
 pub fn ranges(text: &str) -> Vec<Range<usize>> {
     let mut links = Vec::new();
     let mut index = 0;
@@ -118,8 +104,6 @@ fn scheme(text: &str) -> Option<usize> {
         .map(|scheme| scheme.len())
 }
 
-/// The index of the `close` matching the `open` that `text` starts with,
-/// skipping backslash escapes.
 fn closing(text: &str, open: char, close: char) -> Option<usize> {
     let mut chars = text.char_indices();
     if chars.next()?.1 != open {

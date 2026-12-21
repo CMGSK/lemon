@@ -1,11 +1,7 @@
-//! Whether the window is in front, slow to say it left so a quick look at
-//! another window changes nothing.
-
 use std::time::Duration;
 
 use gpui_kit::{Context, Subscription, Task, Window};
 
-/// Fluxer's.
 const LEAVE_DELAY: Duration = Duration::from_millis(800);
 
 pub struct WindowFocus {

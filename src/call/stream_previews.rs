@@ -1,6 +1,3 @@
-//! The latest preview of each share in the call, shown to those not watching
-//! it.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +16,6 @@ pub struct StreamPreviews {
     session: Session,
     guild: GuildId,
     channel: ChannelId,
-    /// By the streamer's voice connection.
     previews: HashMap<String, Preview>,
 }
 
@@ -57,8 +53,6 @@ impl StreamPreviews {
         self.previews.get(connection_id)?.image.clone()
     }
 
-    /// Polls the previews of the streams of `connection_ids`, and lets go of
-    /// the rest.
     pub fn sync(&mut self, mut connection_ids: HashSet<String>, cx: &mut Context<Self>) {
         self.previews.retain(|connection_id, preview| {
             let kept = connection_ids.remove(connection_id);
@@ -86,7 +80,6 @@ impl StreamPreviews {
                 let fetched = spawn_cancellable(fetch(session.clone(), stream.clone()))
                     .await
                     .unwrap_or_else(|error| Err(error.into()));
-                // A failed fetch keeps the preview shown.
                 let found = match fetched {
                     Ok(image) => {
                         let found = image.is_some();
@@ -120,7 +113,6 @@ impl StreamPreviews {
     }
 }
 
-/// `None` while the streamer has yet to upload one.
 async fn fetch(session: Session, stream: StreamKey) -> api::Result<Option<RenderImage>> {
     let Some(jpeg) = session.stream_preview(&stream).await? else {
         return Ok(None);
@@ -136,7 +128,6 @@ fn decode(jpeg: &[u8]) -> Option<RenderImage> {
     let mut pixels = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg)
         .ok()?
         .into_rgba8();
-    // GPUI render images use BGRA.
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }

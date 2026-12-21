@@ -1,6 +1,3 @@
-//! What the open chat does when the gateway comes back with a new session,
-//! which never replays the messages sent in between.
-
 use fluxer_client::GatewayEvent;
 
 use super::app::{run, select_channel, sent, wait_for_deliveries};

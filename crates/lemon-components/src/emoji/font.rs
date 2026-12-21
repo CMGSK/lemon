@@ -3,7 +3,6 @@ use std::process::Command;
 
 use swash::FontRef;
 
-/// The font Chromium picks for emoji through fontconfig, which Fluxer shows.
 pub const FAMILY: &str = lemon_theme::fonts::EMOJI;
 
 pub struct EmojiFont {
@@ -12,8 +11,6 @@ pub struct EmojiFont {
 }
 
 impl EmojiFont {
-    /// Locates the color emoji font without scanning every system font when
-    /// standard locations or `fc-match` resolve it directly.
     pub fn find() -> Option<Self> {
         if let Some(font) = find_in_known_paths() {
             return Some(font);
@@ -31,8 +28,6 @@ impl EmojiFont {
         Some(Self { fonts, face })
     }
 
-    /// Fontdb maps the file for the duration of a cache miss. Only the
-    /// requested glyph needs to stay resident afterwards.
     pub fn with_font<T>(&self, load: impl FnOnce(FontRef<'_>) -> Option<T>) -> Option<T> {
         self.fonts.with_face_data(self.face, |data, index| {
             load(FontRef::from_index(data, index as usize)?)
