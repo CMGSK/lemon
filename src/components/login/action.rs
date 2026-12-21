@@ -4,7 +4,7 @@
 
 use gpui_kit::*;
 
-use lemon_theme::button;
+use lemon_theme::controls::button;
 use lemon_theme::surface::press_guard;
 use lemon_theme::tokens::{Radius, Tokens};
 

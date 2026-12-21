@@ -4,7 +4,7 @@
 
 use gpui_kit::{BoxShadow, Hsla, hsla, point, px};
 
-use super::tokens::{Look, Tokens, hex};
+use super::{Look, Tokens, hex};
 
 /// The pulp brown every outline, shadow and letter is drawn in.
 const PULP: u32 = 0x3b2a00;

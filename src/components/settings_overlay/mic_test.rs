@@ -8,7 +8,7 @@ use super::layout::row;
 use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
 use crate::voice::{DeafenHold, VoiceSwitches};
-use lemon_theme::button;
+use lemon_theme::controls::button;
 use lemon_theme::tokens::{Radius, Tokens};
 use lemon_voice::{MicTest, MicTrace};
 

@@ -16,7 +16,7 @@ use lemon_components::emoji_text::EmojiText;
 use lemon_components::user_avatar::{UserAvatar, corner};
 use lemon_components::window_focus::WindowFocus;
 use lemon_theme::tokens::{Radius, Tokens};
-use lemon_theme::{button, motion};
+use lemon_theme::{controls::button, motion};
 use lemon_voice::ParticipantIdentity;
 
 /// Width over height.

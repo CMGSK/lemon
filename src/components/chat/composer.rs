@@ -30,7 +30,7 @@ use crate::settings::AppSettings;
 use fluxer_client::AttachmentUpload;
 use fluxer_model::{AttachmentLimits, MessageId, ReplyTo};
 use lemon_components::emoji_text::EmojiText;
-use lemon_theme::button;
+use lemon_theme::controls::button;
 use lemon_theme::surface::{Lit, Tip as _, icon_button_sized, lit};
 use lemon_theme::tokens::{BAR_HEIGHT, GUTTER, Radius, Tokens};
 

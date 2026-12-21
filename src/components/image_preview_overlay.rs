@@ -11,8 +11,8 @@ use crate::components::chat::ImagePreview;
 use crate::image_lru::ImageLru;
 use lemon_components::image_fit::{self, Placement};
 use lemon_components::modal_overlay::OverlayCloseRequested;
+use lemon_theme::motion::{Shape, Zoom};
 use lemon_theme::tokens::{Radius, Tokens};
-use lemon_theme::zoom::{Shape, Zoom};
 
 const IMAGE_DRAG_THRESHOLD: f64 = 4.0;
 const CLOSE_BUTTON: Pixels = px(36.);

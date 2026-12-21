@@ -6,7 +6,7 @@ use crate::components::context_menu::channel_menu;
 use crate::components::{ClickHandler, HoverHandler};
 use fluxer_model::ChannelKind;
 use lemon_components::emoji_text::EmojiText;
-use lemon_theme::glide::Glide;
+use lemon_theme::motion::Glide;
 use lemon_theme::motion::{self, HoverFade};
 use lemon_theme::tokens::{Radius, Tokens};
 

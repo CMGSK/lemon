@@ -14,7 +14,7 @@ use super::mic_test::MicTestControl;
 use super::slider_field::{SliderSpec, slider_field};
 use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
-use lemon_theme::segmented::segmented;
+use lemon_theme::controls::segmented;
 use lemon_theme::surface::Tip as _;
 use lemon_voice::DeviceSettings;
 use lemon_voice::{AudioDevices, NoiseSuppression};

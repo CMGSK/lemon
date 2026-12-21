@@ -11,6 +11,12 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::motion::{Presence, ReducedMotion, Transition, transition};
 use gpui_kit::*;
 
+mod glide;
+mod zoom;
+
+pub use glide::Glide;
+pub use zoom::{Pose, Shape, Zoom};
+
 /// Hover and press color fades.
 pub const QUICK: Duration = Duration::from_millis(120);
 /// Fades, pops and short slides.

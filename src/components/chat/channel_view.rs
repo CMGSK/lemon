@@ -35,7 +35,7 @@ use fluxer_model::{
 };
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_state::Nonce;
-use lemon_theme::button;
+use lemon_theme::controls::button;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::Tokens;
 
@@ -1644,7 +1644,7 @@ mod tests {
     };
 
     use super::{ChannelView, Delivery, Reveal, reveal_step};
-    use lemon_theme::button;
+    use lemon_theme::controls::button;
 
     impl ChannelView {
         pub(in crate::components::chat) fn submit_for_test(

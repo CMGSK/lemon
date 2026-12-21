@@ -2,20 +2,12 @@
 //! the controls drawn on them. `docs/design.md` explains the decisions.
 
 pub mod brand;
-pub mod button;
+pub mod controls;
 pub mod fonts;
-pub mod glide;
-pub mod hue;
-mod lemon;
 pub mod motion;
-pub mod segmented;
 pub mod surface;
-pub mod switch;
-pub mod theme_import;
 pub mod tokens;
-pub mod waveform;
 pub mod window_chrome;
-pub mod zoom;
 
 use std::time::Duration;
 

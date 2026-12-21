@@ -16,8 +16,8 @@ use crate::components::chat::Author;
 use crate::components::loadable::Loadable;
 use crate::components::profile_trigger::{ProfileRequested, emit_from};
 use lemon_components::pane_header::PaneHeader;
-use lemon_theme::button;
-use lemon_theme::segmented::segmented;
+use lemon_theme::controls::button;
+use lemon_theme::controls::segmented;
 use lemon_theme::tokens::{Radius, Tokens};
 
 const BODY_PADDING: f32 = 16.;

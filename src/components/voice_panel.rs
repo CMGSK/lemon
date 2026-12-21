@@ -15,10 +15,10 @@ use gpui_kit::*;
 use crate::components::share_split::{Place, share_split};
 use crate::settings::AppSettings;
 use crate::voice::{CallState, VoiceCall};
-use lemon_theme::button;
+use lemon_theme::controls::Waveform;
+use lemon_theme::controls::button;
 use lemon_theme::surface::{Tip as _, plain_button, toggled};
 use lemon_theme::tokens::{Radius, Tokens};
-use lemon_theme::waveform::Waveform;
 use lemon_voice::{NoiseSuppression, denoise};
 
 const ACTION_HEIGHT: f32 = 30.;

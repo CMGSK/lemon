@@ -6,7 +6,7 @@ use gpui_kit::*;
 
 use crate::components::share_caps::{Block, Caps};
 use crate::settings::AppSettings;
-use lemon_theme::segmented::segmented;
+use lemon_theme::controls::segmented;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::{Radius, Tokens};
 use lemon_video::{Encoder, FrameRate, Resolution, StreamQuality};

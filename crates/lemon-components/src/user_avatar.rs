@@ -1,6 +1,6 @@
 use gpui_kit::*;
 
-use lemon_theme::{hue, tokens::Tokens};
+use lemon_theme::tokens::{Tokens, hue};
 
 /// The corner radius of an avatar `size` across, driven by [`AvatarShape`]
 /// independently of `corner_radius`. Rings drawn around an avatar use it too,

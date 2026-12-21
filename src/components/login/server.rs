@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::probe::{Probe, Signal};
 use lemon_theme::tokens::Tokens;
-use lemon_theme::{brand, hue};
+use lemon_theme::{brand, tokens::hue};
 
 /// The guild rail's tile size and corner, so the server looks the same
 /// before and after signing in.

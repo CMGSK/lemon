@@ -13,8 +13,8 @@ use crate::components::settings_overlay::layout;
 pub(super) use emoji::{Access, EmojiPage};
 use lemon_components::modal_overlay::{Entrance, OverlayCloseRequested};
 use lemon_components::user_avatar::{AvatarSource, UserAvatar};
-use lemon_theme::glide::Glide;
 use lemon_theme::motion;
+use lemon_theme::motion::Glide;
 use lemon_theme::tokens::{Radius, Tokens};
 
 /// The community the settings belong to, as the sidebar shows it.

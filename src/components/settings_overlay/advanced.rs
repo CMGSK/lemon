@@ -4,7 +4,7 @@ use gpui_kit::*;
 
 use super::layout::{matches_query, row, section};
 use crate::settings::AppSettings;
-use lemon_theme::switch::toggle_switch;
+use lemon_theme::controls::toggle_switch;
 
 pub(super) fn sections(query: &str, cx: &App) -> Vec<AnyElement> {
     let terms = [

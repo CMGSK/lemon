@@ -5,7 +5,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::glide::Glide;
+use crate::motion::Glide;
 use crate::surface::Tip as _;
 use crate::tokens::{Radius, Tokens};
 

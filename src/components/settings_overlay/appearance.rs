@@ -5,8 +5,8 @@ use super::slider_field::{SliderSpec, slider_field};
 use super::theme_families::families;
 use super::theme_picker::ThemePicker;
 use crate::settings::{AppSettings, ThemeChoice};
-use lemon_theme::segmented::segmented;
-use lemon_theme::switch::toggle_switch;
+use lemon_theme::controls::segmented;
+use lemon_theme::controls::toggle_switch;
 use lemon_theme::tokens::{AvatarShape, Radius};
 
 pub(super) fn sections(

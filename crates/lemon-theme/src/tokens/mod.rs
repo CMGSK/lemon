@@ -5,6 +5,12 @@
 use gpui_kit::{App, BoxShadow, Global, Hsla, Pixels, hsla, point, px, rgb};
 use serde::{Deserialize, Serialize};
 
+pub mod hue;
+mod import;
+mod lemon;
+
+pub use import::{extract_themes_from_vsix, import_theme_file, parse_json_themes};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -272,7 +278,7 @@ impl Tokens {
     pub fn new(look: Look) -> Self {
         let a = |alpha: f32| if look.glass { alpha } else { 1. };
         match look.palette {
-            Palette::Lemon => super::lemon::tokens(look),
+            Palette::Lemon => lemon::tokens(look),
             Palette::Custom { mode, palette } => custom_tokens(look, mode, palette, a),
             Palette::Dark(DarkTheme::Default) => {
                 let ink = hsla(225. / 360., 0.30, 0.96, 1.);
@@ -447,7 +453,7 @@ impl Tokens {
     /// across dark surfaces.
     pub fn sheet_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
-            return super::lemon::sticker(3.);
+            return lemon::sticker(3.);
         }
         let strength = if self.is_dark() { 0.30 } else { 0.09 };
         vec![
@@ -462,7 +468,7 @@ impl Tokens {
     /// enough to avoid 8-bit gradient banding on dark themes.
     pub fn float_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
-            return super::lemon::sticker(5.);
+            return lemon::sticker(5.);
         }
         let strength = if self.is_dark() { 0.38 } else { 0.14 };
         vec![
@@ -477,7 +483,7 @@ impl Tokens {
     /// a short, subtle lift so they never cast wide dark halos over chat.
     pub fn card_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
-            return super::lemon::sticker(3.);
+            return lemon::sticker(3.);
         }
         let strength = if self.is_dark() { 0.24 } else { 0.08 };
         vec![
@@ -491,7 +497,7 @@ impl Tokens {
     /// Small lit controls: a selected row, a segment, a round button.
     pub fn capsule_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
-            return super::lemon::sticker(2.);
+            return lemon::sticker(2.);
         }
         let strength = if self.is_dark() { 0.14 } else { 0.10 };
         vec![self.bevel(), shadow(0., 1., 3., 0., strength)]
@@ -501,7 +507,7 @@ impl Tokens {
     /// and the ink that sits on it.
     pub fn tint(&self, hue: f32) -> (Hsla, Hsla) {
         if self.is_lemon() {
-            return super::lemon::tint(hue);
+            return lemon::tint(hue);
         }
         let h = hue / 360.;
         if self.is_dark() {

@@ -17,10 +17,10 @@ use crate::runtime::{RUNTIME, spawn_cancellable};
 use crate::settings::AppSettings;
 use lemon_components::modal_overlay::Entrance;
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::button;
+use lemon_theme::controls::button;
 use lemon_theme::surface::{Tip as _, icon_button, raised as raised_surface};
-use lemon_theme::theme_import::{import_theme_file, parse_json_themes};
 use lemon_theme::tokens::{CustomTheme, Mode, Radius, Tokens};
+use lemon_theme::tokens::{import_theme_file, parse_json_themes};
 
 const POPULAR: [&str; 4] = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);

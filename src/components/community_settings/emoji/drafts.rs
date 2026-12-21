@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use super::{Draft, EmojiPage, Source, import, preview};
 use crate::components::settings_overlay::layout::{field, section};
-use lemon_theme::button;
+use lemon_theme::controls::button;
 use lemon_theme::surface::{Tip as _, icon_button};
 use lemon_theme::tokens::Tokens;
 

@@ -22,7 +22,7 @@ use lemon_components::emoji_text::EmojiText;
 use lemon_components::smooth_scroll::SmoothScroll;
 use lemon_components::user_avatar::corner;
 use lemon_state::Presence;
-use lemon_theme::button;
+use lemon_theme::controls::button;
 use lemon_theme::tokens::{Radius, Tokens};
 
 /// Every row in the uniform list, section labels included.

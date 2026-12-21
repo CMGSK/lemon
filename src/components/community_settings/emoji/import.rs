@@ -10,8 +10,8 @@ use super::{EmojiPage, Source};
 use crate::components::settings_overlay::layout::section;
 use crate::components::seven_tv::{Emote, Sort};
 use lemon_components::animated_image;
-use lemon_theme::button;
-use lemon_theme::segmented::segmented;
+use lemon_theme::controls::button;
+use lemon_theme::controls::segmented;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::{Radius, Tokens};
 

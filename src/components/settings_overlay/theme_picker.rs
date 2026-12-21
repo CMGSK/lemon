@@ -12,8 +12,8 @@ use super::layout::section;
 use super::theme_families::{ThemeRef, families};
 use crate::settings::{AppSettings, Settings};
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::button;
-use lemon_theme::segmented::segmented;
+use lemon_theme::controls::button;
+use lemon_theme::controls::segmented;
 use lemon_theme::surface::Tip as _;
 use lemon_theme::tokens::{DarkTheme, LightTheme, Mode, Radius, Tokens};
 
