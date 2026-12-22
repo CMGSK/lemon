@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -13,18 +13,21 @@ use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::e2ee::FrameCryptor;
-use super::peer::{AddedMediaInfo, EncodedFrame, PeerEvent, PeerRole, RtcPeer};
+use super::peer::{EncodedFrame, RtcPeer};
 pub use super::publications::PublishedTrack;
 use super::publications::{self, Publications, Route, TrackRequest};
 use super::sdp::prioritize_video_codec_in_sdp;
 use super::session::{Session, leave_action};
-use super::signal::{SignalClient, SignalEvent, SignalEvents, Terminated};
+use super::signal::{SignalClient, SignalEvents, Terminated};
+mod connection;
 mod driver;
 mod negotiation;
 mod publisher;
 mod reconnect;
-use super::stun;
+mod remote_tracks;
 use crate::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource};
+use connection::Connection;
+use driver::Driver;
 use lemon_video::VideoResolution;
 pub(crate) use negotiation::TrackPublishTimeout;
 use publisher::PublicationManager;
@@ -135,30 +138,22 @@ impl LiveKitRoom {
                 None => Ok(None),
             }
         };
-        let (e2ee, (signal, join_response, signal_events)) =
-            tokio::try_join!(e2ee_fut, connect_signal(url, token, auto_subscribe))?;
-
-        let (publisher, pub_events, subscriber, sub_events) =
-            spawn_peers(url, &join_response).await?;
-
-        let mut participants_map = HashMap::new();
-        for p in &join_response.other_participants {
-            let rp = participant_from_proto(p);
-            participants_map.insert(rp.identity.clone(), rp);
-        }
-        let initial_participants: Vec<RemoteParticipant> =
-            participants_map.values().cloned().collect();
-        let state = Arc::new(RwLock::new(RoomState {
-            signal,
-            publisher,
-            subscriber,
-        }));
+        let (e2ee, connection) =
+            tokio::try_join!(e2ee_fut, Connection::open(url, token, auto_subscribe))?;
+        let participants = connection.participants();
+        let state = Arc::new(RwLock::new(connection.state));
         let publisher = Arc::new(PublicationManager::new(state.clone(), e2ee.clone()));
+
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let _ = event_tx.send(RoomEvent::Connected {
+            participants: participants.values().cloned().collect(),
+        });
 
         let shared = Arc::new(RoomShared {
             url: url.to_owned(),
-            session: std::sync::Mutex::new(Session::joined(&join_response, token.to_owned())),
-            local_identity: join_response
+            session: std::sync::Mutex::new(Session::joined(&connection.join, token.to_owned())),
+            local_identity: connection
+                .join
                 .participant
                 .as_ref()
                 .map(|p| p.identity.clone())
@@ -167,23 +162,13 @@ impl LiveKitRoom {
             e2ee,
             state,
             publisher,
-            participants: RwLock::new(participants_map),
-        });
-
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let _ = event_tx.send(RoomEvent::Connected {
-            participants: initial_participants,
+            participants: RwLock::new(participants),
         });
 
         let driver_cancel = CancellationToken::new();
-        tokio::spawn(driver::run(
-            shared.clone(),
-            signal_events,
-            pub_events,
-            sub_events,
-            event_tx,
-            driver_cancel.clone(),
-        ));
+        tokio::spawn(
+            Driver::new(shared.clone(), connection.events, event_tx).run(driver_cancel.clone()),
+        );
 
         Ok((
             Self {
@@ -359,14 +344,18 @@ impl LiveKitRoom {
     pub async fn close(&self) {
         self.driver_cancel.cancel();
         self.shared.publisher.negotiation.cancel();
-        let st = self.shared.state.read().await;
-        st.publisher.shutdown();
-        st.subscriber.shutdown();
-        st.signal.close().await;
+        self.shared.hang_up().await;
     }
 }
 
 impl RoomShared {
+    async fn hang_up(&self) {
+        let state = self.state.read().await;
+        state.publisher.shutdown();
+        state.subscriber.shutdown();
+        state.signal.close().await;
+    }
+
     async fn resume(&self) -> Result<SignalEvents> {
         let _guard = self.publisher.try_idle()?;
         let (sid, token) = {
@@ -389,34 +378,6 @@ impl RoomShared {
         st.signal = client;
         Ok(events)
     }
-}
-
-async fn connect_signal(
-    url: &str,
-    token: &str,
-    auto_subscribe: bool,
-) -> Result<(Arc<SignalClient>, proto::JoinResponse, SignalEvents)> {
-    SignalClient::connect(url, token, auto_subscribe)
-        .await
-        .context("LiveKit signal connect failed")
-}
-
-async fn spawn_peers(
-    url: &str,
-    join_response: &proto::JoinResponse,
-) -> Result<(
-    RtcPeer,
-    mpsc::UnboundedReceiver<PeerEvent>,
-    RtcPeer,
-    mpsc::UnboundedReceiver<PeerEvent>,
-)> {
-    let bind_ip = stun::local_bind_ip(url).await?;
-    let servers = &join_response.ice_servers;
-    let ((publisher, pub_events), (subscriber, sub_events)) = tokio::try_join!(
-        RtcPeer::spawn(PeerRole::Publisher, bind_ip, servers, Some(4_000_000)),
-        RtcPeer::spawn(PeerRole::Subscriber, bind_ip, servers, None),
-    )?;
-    Ok((publisher, pub_events, subscriber, sub_events))
 }
 
 async fn send_trickles(signal: &SignalClient, candidates: &[String], target: proto::SignalTarget) {

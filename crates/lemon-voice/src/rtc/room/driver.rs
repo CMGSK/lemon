@@ -1,429 +1,305 @@
+use std::ops::ControlFlow;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use futures::future::BoxFuture;
+use livekit_protocol as proto;
+use str0m::media::MediaData;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use super::connection::{Connection, ConnectionEvents};
 use super::reconnect::ReconnectPolicy;
-use super::*;
+use super::remote_tracks::RemoteTracks;
+use super::{RoomEvent, RoomShared, TrickleCandidateInit, negotiation, send_trickles};
+use crate::rtc::peer::{MediaLease, PeerEvent};
+use crate::rtc::session::Session;
+use crate::rtc::signal::SignalEvent;
+use crate::types::TrackKind;
+use proto::leave_request::Action;
+use proto::signal_response::Message;
 
-async fn announce_restored(shared: &RoomShared, events: &mpsc::UnboundedSender<RoomEvent>) {
-    let _ = events.send(RoomEvent::Reconnected);
-    for participant in shared.participants.read().await.values() {
-        for publication in participant.publications.values() {
-            let _ = events.send(RoomEvent::TrackPublished {
-                participant: participant.clone(),
-                publication: publication.clone(),
-            });
-        }
-    }
+enum Interruption {
+    Lost(String),
+    Ended(String),
 }
 
-pub(super) async fn run(
+type Step = ControlFlow<Interruption>;
+
+fn lost(reason: impl Into<String>) -> Step {
+    ControlFlow::Break(Interruption::Lost(reason.into()))
+}
+
+fn ended(reason: impl Into<String>) -> Step {
+    ControlFlow::Break(Interruption::Ended(reason.into()))
+}
+
+pub(super) struct Driver {
     shared: Arc<RoomShared>,
-    mut signal_events: SignalEvents,
-    mut pub_events: mpsc::UnboundedReceiver<PeerEvent>,
-    mut sub_events: mpsc::UnboundedReceiver<PeerEvent>,
-    event_tx: mpsc::UnboundedSender<RoomEvent>,
-    cancel: CancellationToken,
-) {
-    let mut restoring: Option<futures::future::BoxFuture<'static, Result<()>>> = None;
-    let mut policy = ReconnectPolicy::default();
-    let mut decrypt_failures = 0u64;
-    let mut mid_to_pub: HashMap<Mid, RemotePublication> = HashMap::new();
-    loop {
+    incoming: ConnectionEvents,
+    events: mpsc::UnboundedSender<RoomEvent>,
+    tracks: RemoteTracks,
+    restoring: Option<BoxFuture<'static, Result<()>>>,
+    policy: ReconnectPolicy,
+    decrypt_failures: u64,
+}
+
+impl Driver {
+    pub(super) fn new(
+        shared: Arc<RoomShared>,
+        incoming: ConnectionEvents,
+        events: mpsc::UnboundedSender<RoomEvent>,
+    ) -> Self {
+        Self {
+            shared,
+            incoming,
+            tracks: RemoteTracks::new(events.clone()),
+            events,
+            restoring: None,
+            policy: ReconnectPolicy::default(),
+            decrypt_failures: 0,
+        }
+    }
+
+    pub(super) async fn run(mut self, cancel: CancellationToken) {
+        cancel.run_until_cancelled(self.drive()).await;
+    }
+
+    async fn drive(&mut self) {
         let reason = loop {
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                result = async { restoring.as_mut().unwrap().await }, if restoring.is_some() => {
-                    if let Err(error) = result {
-                        break format!("media restoration failed: {error:#}");
-                    }
-                    restoring = None;
-                    policy.restored();
-                    announce_restored(&shared, &event_tx).await;
-                }
-                ev = sub_events.recv() => match ev {
-                    Some(PeerEvent::LocalCandidate(candidate)) => {
-                        let signal = shared.state.read().await.signal.clone();
-                        send_trickles(&signal, &[candidate], proto::SignalTarget::Subscriber).await;
-                    }
-                    Some(PeerEvent::MediaAdded(info)) => {
-                        handle_subscriber_media_added(&shared, &mut mid_to_pub, info, &event_tx).await;
-                    }
-                    Some(PeerEvent::MediaResumed(info)) => {
-                        let same = mid_to_pub
-                            .get(&info.mid)
-                            .is_some_and(|p| !info.track_id.is_empty() && p.sid.as_str() == info.track_id);
-                        if !same {
-                            handle_subscriber_media_added(&shared, &mut mid_to_pub, info, &event_tx).await;
-                        }
-                    }
-                    Some(PeerEvent::MediaPaused { mid }) => {
-                        if let Some(publication) = mid_to_pub.remove(&mid) {
-                            let _ = event_tx.send(RoomEvent::TrackUnsubscribed { publication });
-                        }
-                    }
-                    Some(PeerEvent::MediaData(mut data, lease)) => {
-                        if let Some(pub_info) = mid_to_pub.get(&data.mid) {
-                            if pub_info.kind != TrackKind::Video
-                                && let Some(cryptor) = &shared.e2ee
-                            {
-                                let codec = data.params.spec().codec;
-                                match cryptor.decrypt(codec, &data.data) {
-                                    Some(plain) => data.data = Arc::from(plain),
-                                    None => {
-                                        decrypt_failures += 1;
-                                        if decrypt_failures.is_power_of_two() {
-                                            eprintln!(
-                                                "voice: {decrypt_failures} frames failed to decrypt (last: {codec:?}, {} bytes from {})",
-                                                data.data.len(),
-                                                pub_info.sid.0,
-                                            );
-                                        }
-                                        continue;
-                                    }
-                                }
-                            }
-                            let _ = event_tx.send(RoomEvent::MediaData {
-                                track_sid: pub_info.sid.clone(),
-                                data, lease,
-                            });
-                        }
-                    }
-                    Some(PeerEvent::IngressStats(stats)) => {
-                        if let Some(pub_info) = mid_to_pub.get(&stats.mid) {
-                            let _ = event_tx.send(RoomEvent::SubscriberIngressStats {
-                                track_sid: pub_info.sid.clone(),
-                                stats,
-                            });
-                        }
-                    }
-                    Some(PeerEvent::PeerStats(stats, relayed)) => {
-                        let _ = event_tx.send(RoomEvent::SubscriberPeerStats(stats, relayed));
-                    }
-                    Some(_) => {}
-                    None => break "subscriber peer closed".to_owned(),
-                },
-                ev = pub_events.recv() => match ev {
-                    Some(PeerEvent::LocalCandidate(candidate)) => {
-                        let signal = shared.state.read().await.signal.clone();
-                        send_trickles(&signal, &[candidate], proto::SignalTarget::Publisher).await;
-                    }
-                    Some(PeerEvent::KeyframeRequest { mid }) => {
-                        let track = shared.publisher.by_mid(mid);
-                        if let Some(track) = track {
-                            let _ = event_tx.send(RoomEvent::KeyframeRequested(track));
-                        }
-                    }
-                    Some(PeerEvent::BweEstimate(bps)) => {
-                        shared.publisher.estimate(bps);
-                    }
-                    Some(_) => {}
-                    None => break "publisher peer closed".to_owned(),
-                },
-                sig = signal_events.recv() => match sig {
-                    Some(SignalEvent::Message(msg)) => {
-                        use proto::{signal_response::Message, leave_request::Action};
-                        match *msg {
-                            Message::RefreshToken(token) => shared.session.lock().unwrap().refresh(token),
-                            Message::Leave(leave) => {
-                                let reason = format!("{:?}", leave.reason());
-                                match policy.leave(&leave, restoring.is_some()) {
-                                    Action::Disconnect => {
-                                        shared.publisher.negotiation.cancel();
-                                        let _ = event_tx.send(RoomEvent::Disconnected(reason));
-                                        return;
-                                    }
-                                    Action::Resume => {
-                                        let resumed = tokio::select! {
-                                            _ = cancel.cancelled() => return,
-                                            result = shared.resume() => result,
-                                        };
-                                        match resumed {
-                                            Ok(events) => {
-                                                signal_events = events;
-                                                continue;
-                                            }
-                                            Err(error) if ReconnectPolicy::terminal(&error) => {
-                                                let _ = event_tx.send(RoomEvent::Disconnected(error.to_string()));
-                                                return;
-                                            }
-                                            Err(_) => {}
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                                break reason;
-                            }
-                            msg => handle_signal(msg, &shared, &mut mid_to_pub, &event_tx).await,
-                        }
-                    }
-                    Some(SignalEvent::Close(reason)) => {
-                        break reason;
-                    }
-                    None => {
-                        break "signal stream closed".to_owned();
-                    }
-                },
-            }
-        };
-
-        let retrying = restoring.take().is_some();
-        shared.publisher.negotiation.cancel();
-        let Some(delays) = policy.rejoin(retrying) else {
-            let _ = event_tx.send(RoomEvent::Disconnected(reason));
-            return;
-        };
-
-        let _ = event_tx.send(RoomEvent::Reconnecting);
-        {
-            let st = shared.state.read().await;
-            st.publisher.shutdown();
-            st.subscriber.shutdown();
-            st.signal.close().await;
-        }
-
-        shared.publisher.estimate(0);
-        let mut reconnected = None;
-        for backoff in delays {
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                _ = tokio::time::sleep(backoff) => {}
-            }
-            let attempt = async {
-                let token = shared.session.lock().unwrap().token.clone();
-                let (sig, join_resp, sig_ev) =
-                    connect_signal(&shared.url, &token, shared.auto_subscribe).await?;
-                let (p, p_ev, s, s_ev) = spawn_peers(&shared.url, &join_resp).await?;
-                Ok::<_, anyhow::Error>((sig, join_resp, sig_ev, p, p_ev, s, s_ev))
+            let reason = match self.serve().await {
+                Interruption::Lost(reason) => reason,
+                Interruption::Ended(reason) => break reason,
             };
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                result = attempt => match result {
-                    Ok(session) => {
-                        reconnected = Some(session);
-                        break;
-                    }
-                    Err(error) if ReconnectPolicy::terminal(&error) => {
-                        let _ = event_tx.send(RoomEvent::Disconnected(format!("{error:#}")));
-                        return;
-                    }
-                    Err(_) => continue,
-                },
+            if let Err(reason) = self.rejoin(reason).await {
+                break reason;
             }
-        }
-
-        let Some((sig, join_resp, new_sig_ev, new_pub, new_pub_ev, new_sub, new_sub_ev)) =
-            reconnected
-        else {
-            let _ = event_tx.send(RoomEvent::Disconnected(reason));
-            return;
         };
-
-        let next = RoomState {
-            signal: sig,
-            publisher: new_pub,
-            subscriber: new_sub,
-        };
-        restoring = Some(tokio::select! {
-            _ = cancel.cancelled() => return,
-            restore = shared.publisher.replace(next) => restore,
-        });
-        {
-            let mut session = shared.session.lock().unwrap();
-            *session = Session::joined(&join_resp, std::mem::take(&mut session.token));
-        }
-        mid_to_pub.clear();
-        {
-            let mut participants = shared.participants.write().await;
-            participants.clear();
-            for p in &join_resp.other_participants {
-                let rp = participant_from_proto(p);
-                participants.insert(rp.identity.clone(), rp);
-            }
-        }
-        signal_events = new_sig_ev;
-        pub_events = new_pub_ev;
-        sub_events = new_sub_ev;
-    }
-}
-
-async fn handle_subscriber_media_added(
-    shared: &RoomShared,
-    mid_to_pub: &mut HashMap<Mid, RemotePublication>,
-    info: AddedMediaInfo,
-    event_tx: &mpsc::UnboundedSender<RoomEvent>,
-) {
-    // The msid is `<participant_sid>|<track_sid>`, or the track id is the sid.
-    let candidate_sids = [
-        info.track_id.clone(),
-        info.stream_id
-            .split('|')
-            .nth(1)
-            .unwrap_or_default()
-            .to_owned(),
-    ];
-
-    let found = {
-        let participants = shared.participants.read().await;
-        participants
-            .values()
-            .flat_map(|p| p.publications.values())
-            .find(|pub_info| {
-                candidate_sids
-                    .iter()
-                    .any(|sid| !sid.is_empty() && sid == pub_info.sid.as_str())
-            })
-            .cloned()
-    };
-
-    let publication = found.unwrap_or_else(|| RemotePublication {
-        participant_sid: info
-            .stream_id
-            .split('|')
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-        participant_identity: ParticipantIdentity::from(info.stream_id.as_str()),
-        sid: TrackSid::from(if !info.track_id.is_empty() {
-            info.track_id.clone()
-        } else {
-            format!("mid-{}", info.mid)
-        }),
-        kind: match info.kind {
-            MediaKind::Video => TrackKind::Video,
-            MediaKind::Audio => TrackKind::Audio,
-        },
-        source: TrackSource::Unknown,
-    });
-
-    if info.kind == MediaKind::Video {
-        let sub = shared.state.read().await.subscriber.clone();
-        sub.request_keyframe(info.mid);
+        self.shared.publisher.negotiation.cancel();
+        self.send(RoomEvent::Disconnected(reason));
     }
 
-    if let Some(previous) = mid_to_pub.insert(info.mid, publication.clone()) {
-        let _ = event_tx.send(RoomEvent::TrackUnsubscribed {
-            publication: previous,
-        });
-    }
-
-    let _ = event_tx.send(RoomEvent::TrackSubscribed {
-        mid: info.mid,
-        publication,
-    });
-}
-
-async fn handle_signal(
-    msg: proto::signal_response::Message,
-    shared: &RoomShared,
-    mid_to_pub: &mut HashMap<Mid, RemotePublication>,
-    event_tx: &mpsc::UnboundedSender<RoomEvent>,
-) {
-    use proto::signal_response::Message;
-    match msg {
-        Message::Offer(desc) => negotiation::accept_offer(shared, desc).await,
-        Message::Answer(desc) => shared.publisher.negotiation.answer(desc.sdp),
-        Message::Trickle(trickle) => {
-            if let Ok(init) = serde_json::from_str::<TrickleCandidateInit>(&trickle.candidate_init)
-            {
-                let st = shared.state.read().await;
-                match proto::SignalTarget::try_from(trickle.target) {
-                    Ok(proto::SignalTarget::Publisher) => {
-                        st.publisher.add_remote_candidate(init.candidate);
-                    }
-                    Ok(proto::SignalTarget::Subscriber) => {
-                        st.subscriber.add_remote_candidate(init.candidate);
-                    }
-                    Err(_) => {}
+    async fn serve(&mut self) -> Interruption {
+        loop {
+            let step = tokio::select! {
+                result = async { self.restoring.as_mut().unwrap().await }, if self.restoring.is_some() => {
+                    self.restored(result).await
                 }
+                event = self.incoming.subscriber.recv() => self.on_subscriber(event).await,
+                event = self.incoming.publisher.recv() => self.on_publisher(event).await,
+                event = self.incoming.signal.recv() => self.on_signal(event).await,
+            };
+            if let ControlFlow::Break(interruption) = step {
+                return interruption;
             }
         }
-        Message::TrackPublished(resp) => shared.publisher.negotiation.published(resp),
-        Message::RequestResponse(resp) => shared.publisher.negotiation.request_response(resp),
-        Message::Update(update) => {
-            handle_participant_update(shared, mid_to_pub, update.participants, event_tx).await;
-        }
-        _ => {}
     }
-}
 
-async fn handle_participant_update(
-    shared: &RoomShared,
-    mid_to_pub: &mut HashMap<Mid, RemotePublication>,
-    updates: Vec<proto::ParticipantInfo>,
-    event_tx: &mpsc::UnboundedSender<RoomEvent>,
-) {
-    for p in updates {
-        if p.identity == shared.local_identity {
-            continue;
+    async fn restored(&mut self, result: Result<()>) -> Step {
+        if let Err(error) = result {
+            return lost(format!("media restoration failed: {error:#}"));
         }
-        let identity = ParticipantIdentity::from(p.identity.as_str());
-        let state = proto::participant_info::State::try_from(p.state)
-            .unwrap_or(proto::participant_info::State::Active);
-
-        if state == proto::participant_info::State::Disconnected {
-            if let Some(prev) = shared.participants.write().await.remove(&identity) {
-                for publication in prev.publications.values() {
-                    unsubscribe_track(mid_to_pub, publication, event_tx);
-                    let _ = event_tx.send(RoomEvent::TrackUnpublished {
-                        participant: prev.clone(),
-                        publication: publication.clone(),
-                    });
-                }
-                let _ = event_tx.send(RoomEvent::ParticipantDisconnected(identity));
-            }
-            continue;
-        }
-
-        let next = participant_from_proto(&p);
-        let prev = shared
-            .participants
-            .write()
-            .await
-            .insert(identity.clone(), next.clone());
-
-        let prev_sids: HashSet<TrackSid> = prev
-            .as_ref()
-            .map(|old| old.publications.keys().cloned().collect())
-            .unwrap_or_default();
-        let next_sids: HashSet<TrackSid> = next.publications.keys().cloned().collect();
-
-        for sid in next_sids.difference(&prev_sids) {
-            if let Some(publication) = next.publications.get(sid) {
-                let _ = event_tx.send(RoomEvent::TrackPublished {
-                    participant: next.clone(),
+        self.restoring = None;
+        self.policy.restored();
+        self.send(RoomEvent::Reconnected);
+        for participant in self.shared.participants.read().await.values() {
+            for publication in participant.publications.values() {
+                self.send(RoomEvent::TrackPublished {
+                    participant: participant.clone(),
                     publication: publication.clone(),
                 });
             }
         }
+        Step::Continue(())
+    }
 
-        if let Some(old) = prev {
-            for sid in prev_sids.difference(&next_sids) {
-                if let Some(publication) = old.publications.get(sid) {
-                    unsubscribe_track(mid_to_pub, publication, event_tx);
-                    let _ = event_tx.send(RoomEvent::TrackUnpublished {
-                        participant: next.clone(),
-                        publication: publication.clone(),
+    async fn on_subscriber(&mut self, event: Option<PeerEvent>) -> Step {
+        let Some(event) = event else {
+            return lost("subscriber peer closed");
+        };
+        match event {
+            PeerEvent::LocalCandidate(candidate) => {
+                self.shared
+                    .trickle(candidate, proto::SignalTarget::Subscriber)
+                    .await;
+            }
+            PeerEvent::MediaAdded(info) => self.tracks.added(&self.shared, info).await,
+            PeerEvent::MediaResumed(info) => self.tracks.resumed(&self.shared, info).await,
+            PeerEvent::MediaPaused { mid } => self.tracks.paused(mid),
+            PeerEvent::MediaData(data, lease) => self.media(data, lease),
+            PeerEvent::IngressStats(stats) => {
+                if let Some(publication) = self.tracks.get(stats.mid) {
+                    self.send(RoomEvent::SubscriberIngressStats {
+                        track_sid: publication.sid.clone(),
+                        stats,
                     });
                 }
             }
+            PeerEvent::PeerStats(stats, relayed) => {
+                self.send(RoomEvent::SubscriberPeerStats(stats, relayed));
+            }
+            PeerEvent::Connected
+            | PeerEvent::KeyframeRequest { .. }
+            | PeerEvent::BweEstimate(_) => {}
         }
+        Step::Continue(())
+    }
+
+    fn media(&mut self, mut data: Box<MediaData>, lease: MediaLease) {
+        let Some(publication) = self.tracks.get(data.mid) else {
+            return;
+        };
+        let track_sid = publication.sid.clone();
+        if publication.kind != TrackKind::Video
+            && let Some(cryptor) = &self.shared.e2ee
+        {
+            let codec = data.params.spec().codec;
+            let Some(plain) = cryptor.decrypt(codec, &data.data) else {
+                self.decrypt_failures += 1;
+                if self.decrypt_failures.is_power_of_two() {
+                    eprintln!(
+                        "voice: {} frames failed to decrypt (last: {codec:?}, {} bytes from {})",
+                        self.decrypt_failures,
+                        data.data.len(),
+                        track_sid.0,
+                    );
+                }
+                return;
+            };
+            data.data = Arc::from(plain);
+        }
+        self.send(RoomEvent::MediaData {
+            track_sid,
+            data,
+            lease,
+        });
+    }
+
+    async fn on_publisher(&mut self, event: Option<PeerEvent>) -> Step {
+        let Some(event) = event else {
+            return lost("publisher peer closed");
+        };
+        match event {
+            PeerEvent::LocalCandidate(candidate) => {
+                self.shared
+                    .trickle(candidate, proto::SignalTarget::Publisher)
+                    .await;
+            }
+            PeerEvent::KeyframeRequest { mid } => {
+                if let Some(track) = self.shared.publisher.by_mid(mid) {
+                    self.send(RoomEvent::KeyframeRequested(track));
+                }
+            }
+            PeerEvent::BweEstimate(bps) => self.shared.publisher.estimate(bps),
+            _ => {}
+        }
+        Step::Continue(())
+    }
+
+    async fn on_signal(&mut self, event: Option<SignalEvent>) -> Step {
+        let message = match event {
+            Some(SignalEvent::Message(message)) => *message,
+            Some(SignalEvent::Close(reason)) => return lost(reason),
+            None => return lost("signal stream closed"),
+        };
+        let publisher = &self.shared.publisher;
+        match message {
+            Message::RefreshToken(token) => self.shared.session.lock().unwrap().refresh(token),
+            Message::Leave(leave) => return self.on_leave(leave).await,
+            Message::Offer(offer) => negotiation::accept_offer(&self.shared, offer).await,
+            Message::Answer(answer) => publisher.negotiation.answer(answer.sdp),
+            Message::Trickle(trickle) => self.shared.add_candidate(&trickle).await,
+            Message::TrackPublished(response) => publisher.negotiation.published(response),
+            Message::RequestResponse(response) => publisher.negotiation.request_response(response),
+            Message::Update(update) => {
+                self.tracks.update(&self.shared, update.participants).await;
+            }
+            _ => {}
+        }
+        Step::Continue(())
+    }
+
+    async fn on_leave(&mut self, leave: proto::LeaveRequest) -> Step {
+        let reason = format!("{:?}", leave.reason());
+        match self.policy.leave(&leave, self.restoring.is_some()) {
+            Action::Disconnect => ended(reason),
+            Action::Resume => match self.shared.resume().await {
+                Ok(signal) => {
+                    self.incoming.signal = signal;
+                    Step::Continue(())
+                }
+                Err(error) if ReconnectPolicy::terminal(&error) => ended(format!("{error:#}")),
+                Err(_) => lost(reason),
+            },
+            Action::Reconnect => lost(reason),
+        }
+    }
+
+    async fn rejoin(&mut self, reason: String) -> Result<(), String> {
+        let retrying = self.restoring.take().is_some();
+        self.shared.publisher.negotiation.cancel();
+        let Some(delays) = self.policy.rejoin(retrying) else {
+            return Err(reason);
+        };
+        let _ = self.events.send(RoomEvent::Reconnecting);
+        self.shared.hang_up().await;
+        self.shared.publisher.estimate(0);
+
+        let connection = match self.shared.reconnect(delays).await {
+            Ok(Some(connection)) => connection,
+            Ok(None) => return Err(reason),
+            Err(error) => return Err(format!("{error:#}")),
+        };
+        let participants = connection.participants();
+        self.restoring = Some(self.shared.publisher.replace(connection.state).await);
+        {
+            let mut session = self.shared.session.lock().unwrap();
+            *session = Session::joined(&connection.join, std::mem::take(&mut session.token));
+        }
+        self.tracks.clear();
+        *self.shared.participants.write().await = participants;
+        self.incoming = connection.events;
+        Ok(())
+    }
+
+    fn send(&self, event: RoomEvent) {
+        let _ = self.events.send(event);
     }
 }
 
-fn unsubscribe_track(
-    mid_to_pub: &mut HashMap<Mid, RemotePublication>,
-    publication: &RemotePublication,
-    event_tx: &mpsc::UnboundedSender<RoomEvent>,
-) {
-    let mut removed = 0;
-    mid_to_pub.retain(|_, p| {
-        if p.sid == publication.sid {
-            removed += 1;
-            false
-        } else {
-            true
+impl RoomShared {
+    async fn trickle(&self, candidate: String, target: proto::SignalTarget) {
+        let signal = self.state.read().await.signal.clone();
+        send_trickles(&signal, &[candidate], target).await;
+    }
+
+    async fn reconnect(
+        &self,
+        delays: impl Iterator<Item = Duration>,
+    ) -> Result<Option<Connection>> {
+        for delay in delays {
+            tokio::time::sleep(delay).await;
+            let token = self.session.lock().unwrap().token.clone();
+            match Connection::open(&self.url, &token, self.auto_subscribe).await {
+                Ok(connection) => return Ok(Some(connection)),
+                Err(error) if ReconnectPolicy::terminal(&error) => return Err(error),
+                Err(_) => {}
+            }
         }
-    });
-    for _ in 0..removed {
-        let _ = event_tx.send(RoomEvent::TrackUnsubscribed {
-            publication: publication.clone(),
-        });
+        Ok(None)
+    }
+
+    async fn add_candidate(&self, trickle: &proto::TrickleRequest) {
+        let Ok(init) = serde_json::from_str::<TrickleCandidateInit>(&trickle.candidate_init) else {
+            return;
+        };
+        let state = self.state.read().await;
+        let peer = match proto::SignalTarget::try_from(trickle.target) {
+            Ok(proto::SignalTarget::Publisher) => &state.publisher,
+            Ok(proto::SignalTarget::Subscriber) => &state.subscriber,
+            Err(_) => return,
+        };
+        peer.add_remote_candidate(init.candidate);
     }
 }

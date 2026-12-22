@@ -1,6 +1,7 @@
 use super::*;
 use futures::{SinkExt, StreamExt};
 use prost::Message as _;
+use proto::participant_info::State;
 use proto::{
     leave_request::Action, signal_request::Message as Request, signal_response::Message as Response,
 };
@@ -411,4 +412,55 @@ async fn dropping_the_room_without_closing_it_still_leaves() {
     })
     .await
     .expect("the signaling socket stays open after the room is dropped");
+}
+
+fn participant(state: State, tracks: &[&str]) -> Response {
+    let tracks = tracks.iter().map(|sid| proto::TrackInfo {
+        sid: (*sid).to_owned(),
+        ..Default::default()
+    });
+    Response::Update(proto::ParticipantUpdate {
+        participants: vec![proto::ParticipantInfo {
+            identity: "remote".into(),
+            state: state as i32,
+            tracks: tracks.collect(),
+            ..Default::default()
+        }],
+    })
+}
+
+#[tokio::test]
+async fn participant_updates_announce_only_what_changed() {
+    timeout(Duration::from_secs(5), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connected, mut ws) = tokio::join!(
+            LiveKitRoom::connect(&url, "token", false, None),
+            join(&listener)
+        );
+        let (room, mut events) = connected.unwrap();
+        let _ = events.recv().await;
+
+        send(&mut ws, participant(State::Active, &["mic"])).await;
+        send(&mut ws, participant(State::Active, &["mic", "screen"])).await;
+        send(&mut ws, participant(State::Active, &["screen"])).await;
+        send(&mut ws, participant(State::Disconnected, &["screen"])).await;
+
+        let mut seen = Vec::new();
+        while seen.len() < 5 {
+            seen.push(match events.recv().await.unwrap() {
+                RoomEvent::TrackPublished { publication, .. } => format!("+{}", publication.sid.0),
+                RoomEvent::TrackUnpublished { publication, .. } => {
+                    format!("-{}", publication.sid.0)
+                }
+                RoomEvent::ParticipantDisconnected(identity) => format!("left {}", identity.0),
+                _ => continue,
+            });
+        }
+        assert_eq!(seen, ["+mic", "+screen", "-mic", "-screen", "left remote"]);
+        assert!(room.remote_participants().await.is_empty());
+        room.close().await;
+    })
+    .await
+    .unwrap();
 }
