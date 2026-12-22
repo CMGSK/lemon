@@ -186,7 +186,7 @@ impl ActiveCall {
                     Some(Request::Watch(streamer)) => self.screenshare.watch(&self.room, streamer).await,
                     Some(Request::ShowStream(shown)) => self.screenshare.show(&self.room, shown).await,
                     Some(Request::Mute { muted, deafened }) => self.audio.mute(muted, deafened).await,
-                    Some(Request::StartShare(id, settings, cancel)) => if !cancel.is_cancelled() { self.share(id, settings, cancel); },
+                    Some(Request::StartShare(id, settings, target, cancel)) => if !cancel.is_cancelled() { self.share(id, settings, target, cancel); },
                     Some(Request::ConfigureShare(settings)) => {
                         if let Some(share) = &self.share {
                             share.configure(settings);
@@ -217,10 +217,17 @@ impl ActiveCall {
             }
         }
     }
-    fn share(&mut self, id: ShareId, settings: ShareSettings, cancel: CancellationToken) {
+    fn share(
+        &mut self,
+        id: ShareId,
+        settings: ShareSettings,
+        target: CaptureTarget,
+        cancel: CancellationToken,
+    ) {
         self.share = Some(Share::start(
             id,
             settings,
+            target,
             self.room.clone(),
             self.events.clone(),
             cancel,

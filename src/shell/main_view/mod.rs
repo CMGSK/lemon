@@ -52,6 +52,7 @@ use crate::settings::overlay::{Page, SettingsDoor};
 use crate::shell::dock::{Dock, SettingsRequested};
 use crate::shell::guild_rail::{GuildChanged, GuildRail, GuildSelected, HomeSelected};
 use crate::shell::sidebar_resize::{self, SidebarDrag};
+use crate::stream::share_picker::ShareDoor;
 use fluxer_client::{Authenticated, Gateway, Session};
 use fluxer_model::{AccountLimits, ChannelId, GuildId, GuildRole, UserId};
 use lemon_components::emoji;
@@ -110,7 +111,7 @@ pub struct MainView {
     aim: Intent<Aim>,
     last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 19],
+    _subscriptions: [Subscription; 21],
     emoji_permissions_changed: Option<Subscription>,
 }
 
@@ -230,6 +231,12 @@ impl MainView {
                     this.open_settings(page, window, cx);
                 }
             }),
+            cx.observe_global_in::<ShareDoor>(window, |this, window, cx| {
+                if let Some(call) = ShareDoor::call(cx) {
+                    this.pick_share(call, window, cx);
+                }
+            }),
+            cx.on_app_quit(|_, _| lemon_video::end_casts()),
             cx.subscribe(&dock, |this, _, _: &ShowCall, cx| this.show_call(cx)),
             cx.subscribe_in(&dock, window, Self::open_profile),
             cx.subscribe_in(&channels, window, Self::open_profile),

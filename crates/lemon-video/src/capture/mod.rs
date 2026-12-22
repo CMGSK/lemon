@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod cast;
 mod cpu;
 mod desktop;
 #[cfg(target_os = "linux")]
@@ -6,11 +8,15 @@ mod frame_buffers;
 #[cfg(target_os = "linux")]
 mod gpu;
 #[cfg(target_os = "linux")]
+mod niri;
+#[cfg(target_os = "linux")]
 mod portal;
 mod preview_frames;
 mod publisher;
+mod snapshot;
 #[cfg(target_os = "linux")]
 mod stream;
+mod target;
 
 use tokio::sync::{mpsc, watch};
 
@@ -18,6 +24,8 @@ pub use cpu::{CapturedFrame, FrameData};
 #[cfg(test)]
 pub(crate) use cpu::{CpuConverter, PixelFormat, RgbImage};
 pub use publisher::LocalVideoSource;
+pub use snapshot::snapshot;
+pub use target::{CaptureSource, CaptureSources, CaptureTarget};
 
 use crate::settings::{Resolution, ShareSettings};
 use publisher::Publisher;
@@ -39,22 +47,48 @@ pub struct ScreenCapture {
 
 #[cfg(target_os = "linux")]
 fn open_cast(
+    target: &CaptureTarget,
     runtime: &tokio::runtime::Handle,
     mut stopped: watch::Receiver<bool>,
     events: pipewire::channel::Sender<stream::Control>,
-) -> ashpd::Result<Option<portal::Cast>> {
+) -> anyhow::Result<Option<cast::Cast>> {
+    let ended = move || {
+        events.send(stream::Control::Ended).ok();
+    };
     runtime.block_on(async {
         tokio::select! {
             biased;
             _ = stopped.changed() => Ok(None),
-            cast = portal::ask(move || { events.send(stream::Control::Ended).ok(); }) => cast,
+            cast = async {
+                match target {
+                    CaptureTarget::Ask => Ok(portal::ask(ended).await?),
+                    target => niri::open(target, ended).await.map(Some),
+                }
+            } => cast,
         }
     })
+}
+
+pub fn can_list_sources() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("NIRI_SOCKET").is_some()
+}
+
+pub async fn end_casts() {
+    #[cfg(target_os = "linux")]
+    niri::end_all().await;
+}
+
+pub fn sources() -> anyhow::Result<CaptureSources> {
+    #[cfg(target_os = "linux")]
+    return niri::sources();
+    #[cfg(not(target_os = "linux"))]
+    anyhow::bail!("only niri can list its windows")
 }
 
 impl ScreenCapture {
     pub fn start(
         settings: watch::Receiver<ShareSettings>,
+        target: CaptureTarget,
     ) -> (Self, mpsc::UnboundedReceiver<CaptureEvent>) {
         let (events, received) = mpsc::unbounded_channel();
         let (stop, stopped) = watch::channel(false);
@@ -72,14 +106,15 @@ impl ScreenCapture {
                 #[cfg(target_os = "linux")]
                 {
                     pipewire::init();
-                    match open_cast(&runtime, stopped.clone(), sender.clone()) {
+                    match open_cast(&target, &runtime, stopped.clone(), sender.clone()) {
                         Ok(Some(cast)) => {
+                            let _session = cast.session;
                             stream::run(cast.remote, cast.node, sender, commands, publisher);
                             return;
                         }
                         Ok(None) => return,
                         Err(error) => {
-                            eprintln!("voice: portal unavailable ({error})");
+                            eprintln!("voice: could not start the screen cast ({error:#})");
                         }
                     }
                 }

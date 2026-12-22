@@ -4,6 +4,7 @@ use gpui_kit::*;
 
 use crate::call::{Sharing, VoiceCall};
 use crate::stream::share_menu;
+use crate::stream::share_picker::ShareDoor;
 use lemon_components::button::{IconButton, Side};
 use lemon_components::control::Tone;
 use lemon_theme::tokens::{Radius, Tokens};
@@ -56,10 +57,11 @@ pub fn share_split(
         .on_click({
             let call = call.clone();
             move |_, _, cx| {
-                call.update(cx, |call, cx| match on {
-                    true => call.stop_sharing(cx),
-                    false => call.share(cx),
-                });
+                if on {
+                    call.update(cx, |call, cx| call.stop_sharing(cx));
+                } else {
+                    ShareDoor::open(&call, cx);
+                }
             }
         });
     let toggle = match place {

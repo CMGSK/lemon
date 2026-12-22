@@ -14,7 +14,8 @@ use crate::rtc::room::{LiveKitRoom, PublishedTrack};
 use crate::share::rate_controller::RateController;
 use crate::types::TrackSource;
 use lemon_video::{
-    CaptureEvent, LocalVideoSource, PreviewFrames, Resolution, ScreenCapture, ShareSettings,
+    CaptureEvent, CaptureTarget, LocalVideoSource, PreviewFrames, Resolution, ScreenCapture,
+    ShareSettings,
 };
 
 mod audio_worker;
@@ -45,13 +46,14 @@ impl Share {
     pub fn start(
         id: ShareId,
         settings: ShareSettings,
+        target: CaptureTarget,
         room: LiveKitRoom,
         events: UnboundedSender<VoiceEvent>,
         cancel: CancellationToken,
     ) -> Self {
         let (sender, settings_rx) = watch::channel(settings);
         let (keyframe_tx, keyframe_rx) = watch::channel(None);
-        let (capture, captured) = ScreenCapture::start(settings_rx.clone());
+        let (capture, captured) = ScreenCapture::start(settings_rx.clone(), target);
         let publisher = Publisher {
             id,
             room,

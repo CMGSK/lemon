@@ -12,7 +12,7 @@ use crate::runtime::RUNTIME;
 use crate::settings::AppSettings;
 use fluxer_client::{Gateway, Session, VoiceServer, VoiceSession};
 use fluxer_model::{CallLimits, ChannelId, GuildId, StreamKey};
-use lemon_video::ShareSettings;
+use lemon_video::{CaptureTarget, ShareSettings};
 use lemon_voice::{
     AudioSettings, DeviceStatus, Frame, FrameSize, LiveStream, Microphone, ParticipantIdentity,
     PreviewUploader, ShareId, StreamAudio, StreamStats, StreamViewer, StreamVolumes,
@@ -427,13 +427,14 @@ impl VoiceCall {
         cx.notify();
     }
 
-    pub fn share(&mut self, cx: &mut Context<Self>) {
+    pub fn share(&mut self, target: CaptureTarget, cx: &mut Context<Self>) {
         let CallState::Live(live) = &mut self.state else {
             return;
         };
         if live.sharing == Sharing::Off {
             live.share_id = live.share_id.next();
-            live.connection.share(live.share_id, self.share_settings);
+            live.connection
+                .share(live.share_id, self.share_settings, target);
             live.sharing = Sharing::Starting;
             cx.notify();
         }

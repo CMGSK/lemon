@@ -63,6 +63,7 @@ libc = "0.2"
 clipboard-rs = { version = "0.3.6", default-features = false }
 pipewire = "0.10"
 ashpd = { version = "0.14.3", default-features = false }
+zbus = { version = "6.6", default-features = false }
 yuv = "0.8.23"
 wgpu = { version = "31.0.1", default-features = false }
 raw-window-handle = "0.6"

@@ -4938,6 +4938,7 @@ dependencies = [
  "str0m",
  "tokio",
  "yuv",
+ "zbus 6.6.0",
 ]
 
 [[package]]

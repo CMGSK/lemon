@@ -8,6 +8,7 @@ use crate::settings::overlay::SettingsDoor;
 use crate::stream::presets;
 use crate::stream::quality::Knob;
 use crate::stream::share_caps::{Caps, DisplayCaps};
+use crate::stream::share_picker::ShareDoor;
 use lemon_components::button::Button;
 use lemon_components::card::section_label;
 use lemon_components::nav::NavItem;
@@ -191,13 +192,11 @@ fn header(
             .disabled(true)
             .tip("Available once the call connects"),
         Some(_) => action.on_click(move |_, window, cx| {
-            call.update(cx, |call, cx| {
-                if on {
-                    call.stop_sharing(cx);
-                } else {
-                    call.share(cx);
-                }
-            });
+            if on {
+                call.update(cx, |call, cx| call.stop_sharing(cx));
+            } else {
+                ShareDoor::open(&call, cx);
+            }
             menu.update(cx, |menu, cx| menu.dismiss(window, cx));
         }),
     };

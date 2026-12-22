@@ -24,7 +24,7 @@ pub enum Control {
 }
 
 pub fn run(
-    remote: OwnedFd,
+    remote: Option<OwnedFd>,
     node: u32,
     sender: pw::channel::Sender<Control>,
     control: pw::channel::Receiver<Control>,
@@ -149,14 +149,17 @@ struct Capture {
 
 impl Capture {
     fn open(
-        remote: OwnedFd,
+        remote: Option<OwnedFd>,
         node: u32,
         state: &Rc<RefCell<State>>,
         control: pw::channel::Sender<Control>,
     ) -> Result<Self, pw::Error> {
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
-        let core = context.connect_fd_rc(remote, None)?;
+        let core = match remote {
+            Some(remote) => context.connect_fd_rc(remote, None)?,
+            None => context.connect_rc(None)?,
+        };
         let stream = StreamRc::new(
             core.clone(),
             "lemon-screen-capture",

@@ -4,12 +4,14 @@ use gpui_kit::*;
 
 use super::MainView;
 use super::fetch_ahead::Aim;
+use crate::call::VoiceCall;
 use crate::chat::delete_confirm::DeleteConfirm;
 use crate::chat::{ChannelView, DeleteRequested, ImagePreview, ReactionPickRequested};
 use crate::emoji::picker::{EmojiPicker, Server};
 use crate::media::image_preview::ImagePreviewOverlay;
 use crate::members::profile_card::ProfileCard;
 use crate::members::profile_trigger::{Gesture, ProfileRequested};
+use crate::stream::share_picker::{SharePicker, SourcePicked};
 use fluxer_model::ReactionEmoji;
 use lemon_components::overlay::Appear;
 use lemon_state::Presence;
@@ -27,6 +29,25 @@ impl MainView {
         self.show_overlay(window, cx, |focus, _, cx| {
             ImagePreviewOverlay::new(image.clone(), images, focus, cx)
         });
+    }
+
+    pub(super) fn pick_share(
+        &mut self,
+        call: Entity<VoiceCall>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let quality = call.read(cx).share_settings().quality();
+        let appear = Appear::new(motion::STANDARD, cx);
+        let picker = self.show_popup(appear, window, cx, |popup, _, cx| {
+            SharePicker::new(quality, popup, cx)
+        });
+        if let Some(picker) = picker {
+            cx.subscribe(&picker, move |_, _, picked: &SourcePicked, cx| {
+                call.update(cx, |call, cx| call.share(picked.0.clone(), cx));
+            })
+            .detach();
+        }
     }
 
     pub(super) fn confirm_delete(

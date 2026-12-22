@@ -1,4 +1,3 @@
-use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
 use ashpd::desktop::screencast::{
@@ -9,11 +8,7 @@ use ashpd::desktop::{CreateSessionOptions, PersistMode, ResponseError, Session};
 use futures::StreamExt as _;
 use tokio::task::JoinHandle;
 
-pub struct Cast {
-    pub remote: OwnedFd,
-    pub node: u32,
-    _session: CastSession,
-}
+use super::cast::Cast;
 
 struct CastSession {
     session: Arc<Session<Screencast>>,
@@ -87,9 +82,9 @@ pub async fn ask(closed: impl FnOnce() + Send + 'static) -> ashpd::Result<Option
     };
     match picked.await {
         Ok((remote, node)) => Ok(Some(Cast {
-            remote,
+            remote: Some(remote),
             node,
-            _session: guard,
+            session: Box::new(guard),
         })),
         Err(ashpd::Error::Response(ResponseError::Cancelled)) => Ok(None),
         Err(error) => Err(error),

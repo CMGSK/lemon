@@ -3,6 +3,7 @@ pub(crate) mod presets;
 pub(crate) mod quality;
 pub(crate) mod share_caps;
 pub(crate) mod share_menu;
+pub(crate) mod share_picker;
 pub(crate) mod share_split;
 pub(crate) mod stats;
 #[cfg(target_os = "linux")]

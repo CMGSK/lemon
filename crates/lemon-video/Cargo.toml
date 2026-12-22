@@ -16,6 +16,7 @@ fluxer-model.workspace = true
 futures.workspace = true
 image = { workspace = true, features = ["jpeg"] }
 serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 str0m.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 yuv.workspace = true
@@ -28,9 +29,9 @@ gstreamer-app = { workspace = true, features = ["v1_20"] }
 gstreamer-video.workspace = true
 libc.workspace = true
 pipewire.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 lemon-bench.workspace = true
-serde_json.workspace = true
 fastrand.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

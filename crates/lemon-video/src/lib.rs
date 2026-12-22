@@ -7,8 +7,9 @@ mod preview;
 mod settings;
 
 pub use capture::{
-    CaptureEvent, CapturedFrame, FrameData, LocalVideoSource, PreviewFrame, PreviewFrames,
-    ScreenCapture,
+    CaptureEvent, CaptureSource, CaptureSources, CaptureTarget, CapturedFrame, FrameData,
+    LocalVideoSource, PreviewFrame, PreviewFrames, ScreenCapture, can_list_sources, end_casts,
+    snapshot, sources,
 };
 pub use codec::{DecodedVideoFrame, VideoDecoder, VideoEncoder, is_keyframe};
 pub use frame::{Colorimetry, DmaBufFrame, DmaBufPlane, Nv12Frame, VideoResolution};

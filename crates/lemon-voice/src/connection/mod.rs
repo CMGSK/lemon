@@ -24,7 +24,7 @@ use crate::watch::viewers::{StreamViewer, Viewers};
 use crate::watch::{LiveStream, Screenshare, parse_identity};
 use fluxer_client::VoiceServer;
 use lemon_video::PreviewFrames;
-use lemon_video::ShareSettings;
+use lemon_video::{CaptureTarget, ShareSettings};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]
@@ -69,7 +69,7 @@ enum Request {
     Watch(Option<ParticipantIdentity>),
     ShowStream(bool),
     Mute { muted: bool, deafened: bool },
-    StartShare(ShareId, ShareSettings, CancellationToken),
+    StartShare(ShareId, ShareSettings, CaptureTarget, CancellationToken),
     ConfigureShare(ShareSettings),
     StopSharing,
     StreamAudio(StreamAudio),
@@ -140,12 +140,12 @@ impl VoiceConnection {
         self.control.muted_voice.clone()
     }
 
-    pub fn share(&self, id: ShareId, settings: ShareSettings) {
+    pub fn share(&self, id: ShareId, settings: ShareSettings, target: CaptureTarget) {
         let Some(token) = self.control.start_share() else {
             return;
         };
         self.requests
-            .unbounded_send(Request::StartShare(id, settings, token))
+            .unbounded_send(Request::StartShare(id, settings, target, token))
             .ok();
     }
 
