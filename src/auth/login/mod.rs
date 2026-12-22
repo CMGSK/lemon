@@ -231,7 +231,7 @@ impl LoginView {
                     },
                     |this, result, window, cx| match result {
                         Ok(LoginOutcome::LoggedIn(authenticated)) => {
-                            this.finish(Ok(authenticated), window, cx)
+                            this.finish(Ok(authenticated), window, cx);
                         }
                         Ok(LoginOutcome::TotpRequired(challenge)) => {
                             this.request = None;

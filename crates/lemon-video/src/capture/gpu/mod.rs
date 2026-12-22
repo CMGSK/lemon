@@ -119,17 +119,14 @@ fn opengl_layouts() -> Vec<(PixelFormat, Vec<u64>)> {
     let layouts = if pipeline.set_state(gst::State::Paused).is_ok()
         && pipeline.state(gst::ClockTime::from_seconds(2)).0.is_ok()
     {
-        upload
-            .static_pad("sink")
-            .map(|pad| {
-                let caps = pad.query_caps(Some(&filter));
-                PixelFormat::GPU_ALL
-                    .into_iter()
-                    .map(|format| (format, parse_drm_modifiers(&caps, format)))
-                    .filter(|(_, mods)| !mods.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
+        upload.static_pad("sink").map_or_default(|pad| {
+            let caps = pad.query_caps(Some(&filter));
+            PixelFormat::GPU_ALL
+                .into_iter()
+                .map(|format| (format, parse_drm_modifiers(&caps, format)))
+                .filter(|(_, mods)| !mods.is_empty())
+                .collect()
+        })
     } else {
         Vec::new()
     };
@@ -475,9 +472,8 @@ fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
                     gst::ElementFactory::make("videoscale").build(),
                 )
             {
-                let threads = std::thread::available_parallelism()
-                    .map(|n| n.get().clamp(2, 4) as u32)
-                    .unwrap_or(2);
+                let threads =
+                    std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4) as u32);
                 if vscale.has_property("n-threads") {
                     vscale.set_property("n-threads", threads);
                 }

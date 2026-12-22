@@ -106,7 +106,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
                 }
                 let on_click = self.on_select.clone().map(|on_select| {
                     Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        on_select(value, window, cx)
+                        on_select(value, window, cx);
                     }) as _
                 });
                 let row = row

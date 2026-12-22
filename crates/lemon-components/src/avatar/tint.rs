@@ -44,7 +44,7 @@ fn average(bgra: &[u8]) -> Option<Hsla> {
         }
         count += 1;
         for (total, c) in sum.iter_mut().zip([r, g, b]) {
-            *total += c as u32;
+            *total += u32::from(c);
         }
     }
     let [r, g, b] = sum;

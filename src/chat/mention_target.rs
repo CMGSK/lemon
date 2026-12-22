@@ -83,7 +83,7 @@ impl MentionTarget {
 
     pub fn wire(&self) -> String {
         match self {
-            Self::User { id, .. } => format!("<@{}>", id),
+            Self::User { id, .. } => format!("<@{id}>"),
             Self::Role { id, .. } => format!("<@&{id}>"),
             Self::Everyone => "@everyone".to_owned(),
             Self::Here => "@here".to_owned(),

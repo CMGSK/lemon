@@ -82,7 +82,7 @@ impl Output {
             colorimetry: format.colorimetry,
             pts_ns: pts,
             dmabuf,
-            decode_time: submission.map(|it| it.pushed.elapsed()).unwrap_or_default(),
+            decode_time: submission.map_or_default(|it| it.pushed.elapsed()),
             sample,
         })
     }

@@ -210,7 +210,7 @@ impl ThemeImporter {
         }
 
         let ext_id = ext.id.clone();
-        let download_url = ext.download_url.clone();
+        let download_url = ext.download_url;
         self.variants.insert(ext_id.clone(), VariantState::Loading);
         cx.notify();
 

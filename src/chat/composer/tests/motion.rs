@@ -30,7 +30,7 @@ fn reply(composer: &Entity<Composer>, cx: &mut VisualTestContext) {
                 mention: Some(true),
             };
             composer.reply_to(replying, window, cx);
-        })
+        });
     });
 }
 

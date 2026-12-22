@@ -51,7 +51,7 @@ pub fn run(
     };
     let _control = control.attach(capture.mainloop.loop_(), {
         let (mainloop, stream) = (capture.mainloop.clone(), capture.stream.clone());
-        let (node, state) = (capture.node, state.clone());
+        let (node, state) = (capture.node, state);
         move |message| match message {
             Control::Stop => mainloop.quit(),
             Control::Ended => {
@@ -89,7 +89,7 @@ pub(crate) struct FrameGate {
 impl FrameGate {
     #[inline]
     fn period(fps: u32) -> Duration {
-        Duration::from_secs_f64(1.0 / fps.max(1) as f64)
+        Duration::from_secs_f64(1.0 / f64::from(fps.max(1)))
     }
 
     #[inline]
@@ -271,8 +271,7 @@ impl State {
     fn dmabuf_layouts(&self) -> Vec<(PixelFormat, Vec<u64>)> {
         self.gpu
             .as_ref()
-            .map(|gpu| gpu.layouts().to_vec())
-            .unwrap_or_default()
+            .map_or_default(|gpu| gpu.layouts().to_vec())
     }
 
     fn process(&mut self, stream: &Stream) -> Next {
@@ -611,16 +610,7 @@ mod bench {
             connect_flags(&[(PixelFormat::Bgrx, vec![0])]).contains(StreamFlags::MAP_BUFFERS);
 
         println!(
-            "BENCH {{\"hz240_to_30_ms\":{:.3},\"hz240_to_30_frames\":{},\"hz240_to_15_ms\":{:.3},\"hz240_to_15_frames\":{},\"hz144_to_30_ms\":{:.3},\"hz144_to_30_frames\":{},\"hz144_to_60_ms\":{:.3},\"hz144_to_60_frames\":{},\"dmabuf_map_buffers\":{}}}",
-            hz240_30_ms,
-            hz240_30_frames,
-            hz240_15_ms,
-            hz240_15_frames,
-            hz144_30_ms,
-            hz144_30_frames,
-            hz144_60_ms,
-            hz144_60_frames,
-            dmabuf_maps,
+            "BENCH {{\"hz240_to_30_ms\":{hz240_30_ms:.3},\"hz240_to_30_frames\":{hz240_30_frames},\"hz240_to_15_ms\":{hz240_15_ms:.3},\"hz240_to_15_frames\":{hz240_15_frames},\"hz144_to_30_ms\":{hz144_30_ms:.3},\"hz144_to_30_frames\":{hz144_30_frames},\"hz144_to_60_ms\":{hz144_60_ms:.3},\"hz144_to_60_frames\":{hz144_60_frames},\"dmabuf_map_buffers\":{dmabuf_maps}}}",
         );
     }
 }

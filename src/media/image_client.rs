@@ -292,8 +292,7 @@ mod bench {
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1e3;
         let per_req_us = (elapsed_ms * 1e3) / requests as f64;
         println!(
-            "BENCH {{\"requests\":{requests},\"total_ms\":{:.3},\"per_req_us\":{:.3}}}",
-            elapsed_ms, per_req_us
+            "BENCH {{\"requests\":{requests},\"total_ms\":{elapsed_ms:.3},\"per_req_us\":{per_req_us:.3}}}"
         );
     }
 

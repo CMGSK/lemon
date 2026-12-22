@@ -82,7 +82,7 @@ impl MainView {
         }
         self.set_pane(Some(Pane::Voice), cx);
         self.channels.update(cx, |channels, cx| {
-            channels.set_selected(self.guild.as_ref().map(|_| call_channel), cx)
+            channels.set_selected(self.guild.as_ref().map(|_| call_channel), cx);
         });
         cx.notify();
     }
@@ -153,11 +153,10 @@ impl MainView {
         let guild = self
             .guild
             .as_ref()
-            .map(|guild| guild.name.clone())
-            .unwrap_or_default();
+            .map_or_default(|guild| guild.name.clone());
         self.call = call;
         self.dock.update(cx, |dock, cx| {
-            dock.set_call(entity.clone().map(|call| (call, guild)), cx)
+            dock.set_call(entity.clone().map(|call| (call, guild)), cx);
         });
         self.channels
             .update(cx, |channels, cx| channels.set_call(entity, cx));

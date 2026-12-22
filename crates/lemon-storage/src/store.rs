@@ -92,7 +92,7 @@ impl Store {
         let settings = sqlx::query_scalar("SELECT data FROM settings WHERE id = 1")
             .fetch_optional(&self.pool)
             .await?;
-        Ok(settings.map(|Json(settings)| settings).unwrap_or_default())
+        Ok(settings.map_or_default(|Json(settings)| settings))
     }
 
     pub async fn save_settings(&self, settings: &impl Serialize) -> Result<()> {

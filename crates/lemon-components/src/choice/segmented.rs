@@ -123,7 +123,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
                 }
                 let on_click = self.on_select.clone().map(|on_select| {
                     Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        on_select(value, window, cx)
+                        on_select(value, window, cx);
                     }) as _
                 });
                 pressable(focusable(segment, Vec::new(), ring), on_click).into_any_element()

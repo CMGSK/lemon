@@ -39,7 +39,7 @@ impl Composer {
     pub fn set_recent_speakers(&self, speakers: Vec<MentionTarget>, cx: &mut Context<Self>) {
         if let Some(mentions) = &self.mentions {
             mentions.completion.update(cx, |completion, cx| {
-                completion.set_recent_speakers(speakers, cx)
+                completion.set_recent_speakers(speakers, cx);
             });
         }
     }
@@ -52,7 +52,7 @@ impl Composer {
     ) {
         if let Some(mentions) = &self.mentions {
             mentions.completion.update(cx, |completion, cx| {
-                completion.push_recent_speaker(speaker, limit, cx)
+                completion.push_recent_speaker(speaker, limit, cx);
             });
         }
     }
@@ -126,7 +126,7 @@ impl Composer {
             return;
         };
         self.input.update(cx, |input, cx| {
-            insert_mention(input, query, &target, window, cx)
+            insert_mention(input, query, &target, window, cx);
         });
         self.focus(window, cx);
     }

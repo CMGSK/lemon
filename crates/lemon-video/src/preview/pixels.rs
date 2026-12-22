@@ -380,7 +380,8 @@ fn fit(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     if longest <= max_side {
         return (width, height);
     }
-    let shrink = |side: u32| ((side as u64 * max_side as u64 / longest as u64) as u32).max(1);
+    let shrink =
+        |side: u32| ((u64::from(side) * u64::from(max_side) / u64::from(longest)) as u32).max(1);
     (shrink(width), shrink(height))
 }
 

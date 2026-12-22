@@ -129,7 +129,7 @@ impl VoiceView {
             active.insert(connection_id.clone());
             let card = if let Some(card) = self.cards.get(&connection_id) {
                 card.update(cx, |card, cx| {
-                    card.sync(member, !current, stream, &previews, cx)
+                    card.sync(member, !current, stream, &previews, cx);
                 });
                 card.clone()
             } else {

@@ -18,7 +18,7 @@ fn ask(
             let (cancel, delete) = (hear.clone(), hear.clone());
             let (dismiss, confirm) = (hear.clone(), hear.clone());
             Dialog::new("ask", "Delete it?", &focus, 1., move |_, _| {
-                dismiss.hear("dismiss")
+                dismiss.hear("dismiss");
             })
             .closing(closing)
             .on_confirm(move |_, _| confirm.hear("confirm"))

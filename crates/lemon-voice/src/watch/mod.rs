@@ -195,7 +195,7 @@ impl Screenshare {
                 Effect::Clear => self.clear_video(),
                 Effect::Subscribe(track, enabled) => {
                     room.set_subscribed(&track.participant_sid, &track.sid, enabled)
-                        .await
+                        .await;
                 }
                 Effect::Enable(sid, enabled) => room.set_track_enabled(&sid, enabled).await,
                 Effect::End(streamer) => {

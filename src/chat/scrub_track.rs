@@ -73,7 +73,7 @@ impl RenderOnce for ScrubTrack {
                 hovered.update(cx, |hovered, cx| {
                     *hovered = *over;
                     cx.notify();
-                })
+                });
             })
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 if let Some(bounds) = bounds.get() {

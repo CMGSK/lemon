@@ -373,7 +373,7 @@ impl Connection {
         if payload.s.is_some() {
             self.seq = payload.s;
         }
-        let raw_d = payload.d.map(RawValue::get).unwrap_or("null");
+        let raw_d = payload.d.map_or("null", RawValue::get);
         let event = match payload.t {
             Some("READY") => {
                 self.sent_members = None;
@@ -506,8 +506,7 @@ impl Connection {
     }
 
     fn refused(&mut self, d: Option<&RawValue>) -> Result<(), Disconnect> {
-        let Ok(Refusal { code, message }) =
-            serde_json::from_str(d.map(RawValue::get).unwrap_or("null"))
+        let Ok(Refusal { code, message }) = serde_json::from_str(d.map_or("null", RawValue::get))
         else {
             eprintln!("gateway: skipped a malformed gateway error");
             return Ok(());

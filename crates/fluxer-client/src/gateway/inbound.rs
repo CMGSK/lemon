@@ -530,12 +530,12 @@ mod bench {
 
     fn parse_ready(text: &str) -> ReadyPayload {
         let payload: Payload<'_> = serde_json::from_str(text).unwrap();
-        serde_json::from_str(payload.d.map(RawValue::get).unwrap_or("null")).unwrap()
+        serde_json::from_str(payload.d.map_or("null", RawValue::get)).unwrap()
     }
 
     fn parse_message(text: &str) -> Message {
         let payload: Payload<'_> = serde_json::from_str(text).unwrap();
-        serde_json::from_str(payload.d.map(RawValue::get).unwrap_or("null")).unwrap()
+        serde_json::from_str(payload.d.map_or("null", RawValue::get)).unwrap()
     }
 
     #[test]
@@ -563,7 +563,7 @@ mod bench {
         let t_ready = Instant::now();
         for _ in 0..10 {
             let payload: Payload<'_> = serde_json::from_str(&ready_text).unwrap();
-            let raw_d = payload.d.map(RawValue::get).unwrap_or("null");
+            let raw_d = payload.d.map_or("null", RawValue::get);
             let ready: ReadyPayload = serde_json::from_str(raw_d).unwrap();
             black_box(ready.guilds.len());
         }
@@ -579,7 +579,7 @@ mod bench {
         let t_msg = Instant::now();
         for _ in 0..5_000 {
             let payload: Payload<'_> = serde_json::from_str(&message_text).unwrap();
-            let raw_d = payload.d.map(RawValue::get).unwrap_or("null");
+            let raw_d = payload.d.map_or("null", RawValue::get);
             let msg: Message = serde_json::from_str(raw_d).unwrap();
             black_box(msg.id);
         }

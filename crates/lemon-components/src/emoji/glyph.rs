@@ -70,7 +70,7 @@ impl RenderOnce for EmojiGlyph {
                     canvas(
                         |_, _, _| {},
                         move |bounds, _, window, cx| {
-                            paint(&emoji, bounds, scale, headroom, window, cx)
+                            paint(&emoji, bounds, scale, headroom, window, cx);
                         },
                     )
                     .size(size),

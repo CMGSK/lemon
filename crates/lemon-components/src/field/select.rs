@@ -57,8 +57,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
             .options
             .iter()
             .find(|(value, _)| *value == self.selected)
-            .map(|(_, label)| label.clone())
-            .unwrap_or_default();
+            .map_or_default(|(_, label)| label.clone());
         let (options, selected, on_select) = (self.options, self.selected, self.on_select);
         let trigger = KitButton::new(self.id)
             .w_full()

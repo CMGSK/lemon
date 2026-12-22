@@ -822,7 +822,7 @@ mod tests {
         let mut timeline = Timeline::default();
         timeline.prepend(
             vec![
-                original.clone(),
+                original,
                 reply("2", "1", Some(json!({
                     "id": "1", "channel_id": "5", "type": 0, "content": "see\nhttps://a.test",
                     "timestamp": "2026-01-01T10:00:00Z", "author": {"id": "2", "username": "user2"},

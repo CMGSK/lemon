@@ -185,10 +185,10 @@ impl MainView {
                 |this, _, guild: &GuildSelected, window, cx| this.select_guild(guild, window, cx),
             ),
             cx.subscribe(&servers, |this, _, GuildChanged(guild), cx| {
-                this.open_guild_changed(guild, cx)
+                this.open_guild_changed(guild, cx);
             }),
             cx.subscribe_in(&servers, window, |this, _, _: &HomeSelected, window, cx| {
-                this.show_home(window, cx)
+                this.show_home(window, cx);
             }),
             cx.subscribe_in(
                 &channels,
@@ -203,15 +203,15 @@ impl MainView {
                 window,
                 |this, channels, request: &CloseDmRequested, window, cx| {
                     channels.update(cx, |channels, cx| {
-                        channels.close_dm(request, this.session.clone(), window, cx)
+                        channels.close_dm(request, this.session.clone(), window, cx);
                     });
                 },
             ),
             cx.subscribe(&servers, |this, _, pointing: &Pointing<GuildId>, cx| {
-                this.point(Aim::Guild(pointing.at), pointing.entered, cx)
+                this.point(Aim::Guild(pointing.at), pointing.entered, cx);
             }),
             cx.subscribe(&channels, |this, _, pointing: &Pointing<ChannelId>, cx| {
-                this.point(Aim::Channel(pointing.at), pointing.entered, cx)
+                this.point(Aim::Channel(pointing.at), pointing.entered, cx);
             }),
             cx.subscribe_in(
                 &channels,
@@ -222,7 +222,7 @@ impl MainView {
                 &dock,
                 window,
                 |this, _, _: &SettingsRequested, window, cx| {
-                    this.open_settings(Page::Profile, window, cx)
+                    this.open_settings(Page::Profile, window, cx);
                 },
             ),
             cx.observe_global_in::<SettingsDoor>(window, |this, window, cx| {
@@ -234,7 +234,7 @@ impl MainView {
             cx.subscribe_in(&dock, window, Self::open_profile),
             cx.subscribe_in(&channels, window, Self::open_profile),
             cx.observe_global_in::<Theater>(window, |this, window, cx| {
-                this.theater_changed(window, cx)
+                this.theater_changed(window, cx);
             }),
             cx.observe_global_in::<AppSettings>(window, Self::sync_juice),
             Self::paste_when_unfocused(window, cx),

@@ -64,7 +64,7 @@ fn opens_profile_at(
         .cursor_pointer()
         .on_prepaint(move |bounds, _, _| measured.set(bounds))
         .on_hover(move |entered, _, cx| {
-            on_request(pointed(Gesture::Pointed { entered: *entered }), cx)
+            on_request(pointed(Gesture::Pointed { entered: *entered }), cx);
         })
         .on_click(move |_, _, cx| clicked(request(Gesture::Clicked), cx))
 }

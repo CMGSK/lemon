@@ -44,7 +44,7 @@ impl Tab {
                 .any(|name| name.to_lowercase().contains(&query))
             })
             .collect();
-        listed.sort_by_cached_key(|person| (person.name.to_lowercase(), person.user.id.to_owned()));
+        listed.sort_by_cached_key(|person| (person.name.to_lowercase(), person.user.id));
         listed
     }
 

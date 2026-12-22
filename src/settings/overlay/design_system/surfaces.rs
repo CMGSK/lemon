@@ -55,7 +55,7 @@ fn examples(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
             )
             .description("A changed slider gets a reset button.")
             .reset("design-card-reset", level != 100, move |_, cx| {
-                reset_level(100, cx)
+                reset_level(100, cx);
             }),
         );
     vec![

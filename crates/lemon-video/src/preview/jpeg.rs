@@ -42,7 +42,10 @@ fn attempts() -> impl Iterator<Item = (u32, u8)> {
         Some(if quality >= MIN_QUALITY + QUALITY_STEP {
             (side, quality - QUALITY_STEP)
         } else {
-            (((side as f64 * SIDE_STEP) as u32).max(MIN_SIDE), quality)
+            (
+                ((f64::from(side) * SIDE_STEP) as u32).max(MIN_SIDE),
+                quality,
+            )
         })
     })
     .take(ATTEMPTS)

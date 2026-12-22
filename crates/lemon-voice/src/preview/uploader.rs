@@ -49,7 +49,7 @@ impl PreviewUploader {
                         .upload_stream_preview(&stream, &channel, &jpeg)
                         .await
                         .inspect_err(|error| {
-                            eprintln!("voice: couldn't upload the stream preview: {error}")
+                            eprintln!("voice: couldn't upload the stream preview: {error}");
                         })
                         .is_ok()
                 } else {

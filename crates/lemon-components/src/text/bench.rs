@@ -353,7 +353,7 @@ fn bench_overlapping_highlights() -> f64 {
     for _ in 0..iters {
         black_box(highlights(black_box(&spans), &styles));
     }
-    start.elapsed().as_secs_f64() * 1e6 / iters as f64
+    start.elapsed().as_secs_f64() * 1e6 / f64::from(iters)
 }
 
 fn bench_non_emoji_segmentation() -> f64 {

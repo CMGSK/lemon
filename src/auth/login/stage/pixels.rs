@@ -10,7 +10,7 @@ pub(super) fn bgra(color: Hsla) -> Bgra {
 
 #[inline]
 fn blend_over(dst: Bgra, src: Bgra) -> Bgra {
-    let a = src[3] as u32;
+    let a = u32::from(src[3]);
     if a == 255 || dst[3] == 0 {
         return src;
     }
@@ -18,12 +18,12 @@ fn blend_over(dst: Bgra, src: Bgra) -> Bgra {
         return dst;
     }
     let inv = 255 - a;
-    let out_a = a + (dst[3] as u32 * inv + 127) / 255;
+    let out_a = a + (u32::from(dst[3]) * inv + 127) / 255;
     if out_a == 0 {
         return [0, 0, 0, 0];
     }
     let ch = |s: u8, d: u8| -> u8 {
-        let num = s as u32 * a + (d as u32 * dst[3] as u32 * inv + 127) / 255;
+        let num = u32::from(s) * a + (u32::from(d) * u32::from(dst[3]) * inv + 127) / 255;
         ((num + out_a / 2) / out_a).min(255) as u8
     };
     [

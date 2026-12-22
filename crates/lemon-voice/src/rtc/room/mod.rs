@@ -156,8 +156,7 @@ impl LiveKitRoom {
                 .join
                 .participant
                 .as_ref()
-                .map(|p| p.identity.clone())
-                .unwrap_or_default(),
+                .map_or_default(|p| p.identity.clone()),
             auto_subscribe,
             e2ee,
             state,
@@ -243,7 +242,7 @@ impl LiveKitRoom {
         self.shared.publisher.unpublish_track(track).await
     }
     pub async fn set_track_muted(&self, track: PublishedTrack, muted: bool) {
-        self.shared.publisher.set_track_muted(track, muted).await
+        self.shared.publisher.set_track_muted(track, muted).await;
     }
     pub async fn set_subscribed(
         &self,

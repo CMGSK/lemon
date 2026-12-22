@@ -178,7 +178,7 @@ impl Tray {
         for index in landings {
             self.relayout();
             let (x, id) = (self.bodies[index].x, self.bodies[index].id);
-            for other in self.bodies.iter_mut() {
+            for other in &mut self.bodies {
                 if other.id != id && other.landed && other.leaving.is_none() {
                     let distance = other.x - x;
                     if distance.abs() < TILE * 2. {

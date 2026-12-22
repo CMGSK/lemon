@@ -156,7 +156,7 @@ impl ChannelList {
                             cx.emit(Pointing {
                                 at,
                                 entered: *entered,
-                            })
+                            });
                         }))
                         .into_any_element(),
                 )

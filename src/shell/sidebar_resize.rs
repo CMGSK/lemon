@@ -12,7 +12,7 @@ impl Render for SidebarDrag {
 }
 
 pub(crate) fn width(cx: &App) -> Pixels {
-    px(clamp(AppSettings::get(cx).sidebar_width) as f32)
+    px(f32::from(clamp(AppSettings::get(cx).sidebar_width)))
 }
 
 pub(crate) fn follow(x: Pixels, left: Pixels, cx: &mut App) -> bool {

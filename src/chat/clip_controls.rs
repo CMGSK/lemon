@@ -321,7 +321,7 @@ fn track(
             held.update(cx, |held, cx| {
                 *held = hold;
                 cx.notify();
-            })
+            });
         },
     )
 }

@@ -108,7 +108,7 @@ impl RenderOnce for HoverToolbar {
                                 .cursor_pointer()
                                 .hover(move |el| el.bg(hover))
                                 .on_click(move |_, window, cx| {
-                                    actions.toggle(reaction.clone(), window, cx)
+                                    actions.toggle(reaction.clone(), window, cx);
                                 })
                                 .child(EmojiGlyph::new(emoji, GLYPH)),
                         )
@@ -132,7 +132,7 @@ impl RenderOnce for HoverToolbar {
                         IconButton::new("toolbar-delete", IconName::Trash, "Delete")
                             .tone(Tone::Danger)
                             .on_click(move |event, window, cx| {
-                                on_delete(event.modifiers().shift, window, cx)
+                                on_delete(event.modifiers().shift, window, cx);
                             }),
                     )
                 }),

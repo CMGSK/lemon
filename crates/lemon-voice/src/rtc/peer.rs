@@ -386,10 +386,9 @@ async fn drain_outputs(
                 }
                 Event::MediaAdded(added) => {
                     event_tx.lost.remove(&added.mid);
-                    let (stream_id, track_id) = rtc
-                        .media(added.mid)
-                        .map(|media| (media.stream_id().to_owned(), media.track_id().to_owned()))
-                        .unwrap_or_default();
+                    let (stream_id, track_id) = rtc.media(added.mid).map_or_default(|media| {
+                        (media.stream_id().to_owned(), media.track_id().to_owned())
+                    });
                     event_tx.send(PeerEvent::MediaAdded(AddedMediaInfo {
                         mid: added.mid,
                         kind: added.kind,

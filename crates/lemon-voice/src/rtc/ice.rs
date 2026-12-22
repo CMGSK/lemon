@@ -137,8 +137,7 @@ impl IceTransport {
     }
     fn packet(source: SocketAddr, local: SocketAddr, bytes: &[u8]) -> Incoming<'_> {
         Receive::new(Protocol::Udp, source, local, bytes)
-            .map(Incoming::Packet)
-            .unwrap_or(Incoming::Ignored)
+            .map_or(Incoming::Ignored, Incoming::Packet)
     }
     pub(super) fn try_direct(&mut self) -> Result<Option<Incoming<'_>>> {
         match self.socket.try_recv_from(&mut self.direct_buf) {

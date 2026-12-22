@@ -74,7 +74,6 @@ fn login_stage_benchmark() {
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1e3;
     let per_frame_ms = elapsed_ms / frames as f64;
     println!(
-        "BENCH {{\"frames\":{frames},\"total_ms\":{:.3},\"per_frame_ms\":{:.3}}}",
-        elapsed_ms, per_frame_ms
+        "BENCH {{\"frames\":{frames},\"total_ms\":{elapsed_ms:.3},\"per_frame_ms\":{per_frame_ms:.3}}}"
     );
 }

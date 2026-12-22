@@ -14,7 +14,7 @@ fn ask(fixture: &Fixture, cx: &mut AsyncApp) {
             cx.emit(DeleteRequested {
                 message: MessageId::new(11),
                 error: None,
-            })
+            });
         });
     });
 }

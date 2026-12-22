@@ -15,11 +15,7 @@ pub(super) struct Session {
 impl Session {
     pub fn joined(join: &proto::JoinResponse, token: String) -> Self {
         Self {
-            sid: join
-                .participant
-                .as_ref()
-                .map(|p| p.sid.clone())
-                .unwrap_or_default(),
+            sid: join.participant.as_ref().map_or_default(|p| p.sid.clone()),
             token,
             ..Default::default()
         }

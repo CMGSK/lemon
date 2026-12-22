@@ -262,7 +262,7 @@ fn mode_choice(chosen: ThemeChoice) -> Segmented<ThemeChoice> {
         AppSettings::update(cx, |s| {
             s.theme = mode;
             s.lemon = false;
-        })
+        });
     })
 }
 

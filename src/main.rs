@@ -53,7 +53,7 @@ fn main() {
             cx.open_window(options, |window, cx| {
                 window
                     .observe_window_appearance(|window, cx| {
-                        settings::AppSettings::follow_system(cx, window.appearance())
+                        settings::AppSettings::follow_system(cx, window.appearance());
                     })
                     .detach();
                 let lemon = cx.new(|cx| Lemon::new(window, cx));

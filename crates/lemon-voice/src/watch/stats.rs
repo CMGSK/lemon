@@ -122,8 +122,7 @@ impl Snapshot {
             .map(|d| d.as_secs_f64() * 1000.0);
         let proto = format!(
             "{:?}",
-            pair.map(|p| p.protocol)
-                .unwrap_or(str0m::net::Protocol::Udp)
+            pair.map_or(str0m::net::Protocol::Udp, |p| p.protocol)
         )
         .to_ascii_lowercase();
         let local = pair.map(|p| format!("{} {proto}", p.local.addr));

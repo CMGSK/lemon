@@ -75,7 +75,7 @@ impl ChannelView {
                         .and_then(|row| row.item.mention_target())
                 {
                     self.composer.update(cx, |composer, cx| {
-                        composer.push_recent_speaker(speaker, MAX_MEMBERS, cx)
+                        composer.push_recent_speaker(speaker, MAX_MEMBERS, cx);
                     });
                 }
             }

@@ -64,7 +64,7 @@ impl Lookahead {
 
     pub fn profile(&mut self, guild: Option<&GuildId>, user: &UserId) -> Pending<Arc<Profile>> {
         let session = self.session.clone();
-        let (guild, user) = (guild.cloned(), *user);
+        let (guild, user) = (guild.copied(), *user);
         self.profiles.get((guild, user), move || {
             prefetch::request(
                 async move { session.profile(guild.as_ref(), &user).await.map(Arc::new) },

@@ -49,7 +49,7 @@ impl Lemon {
                 let store = Store::open()
                     .await
                     .inspect_err(|error| {
-                        eprintln!("lemon: can't open preferences database: {error}")
+                        eprintln!("lemon: can't open preferences database: {error}");
                     })
                     .ok();
                 let settings = AppSettings::load(store.clone()).await;

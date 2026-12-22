@@ -75,11 +75,19 @@ tempfile = "=3.27.0"
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
+cast_lossless = "warn"
+cloned_instead_of_copied = "warn"
 dbg_macro = "warn"
+explicit_iter_loop = "warn"
+implicit_clone = "warn"
+manual_let_else = "warn"
+map_unwrap_or = "warn"
 self_named_module_files = "warn"
+semicolon_if_nothing_returned = "warn"
 todo = "warn"
 undocumented_unsafe_blocks = "warn"
 unimplemented = "warn"
+uninlined_format_args = "warn"
 
 [package]
 name = "lemon"

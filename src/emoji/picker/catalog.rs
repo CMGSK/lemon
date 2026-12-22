@@ -55,7 +55,7 @@ impl Tile {
                 }
             }
             Self::Letter(letter) => vec![format!("regional_indicator_{letter}")],
-            Self::Custom(emoji) => vec![emoji.name.to_string()],
+            Self::Custom(emoji) => vec![emoji.name.clone()],
         }
     }
 
@@ -63,7 +63,7 @@ impl Tile {
         match self {
             Self::Unicode(emoji) => emoji.name().to_owned(),
             Self::Letter(letter) => format!("regional indicator {letter}"),
-            Self::Custom(emoji) => emoji.name.to_string(),
+            Self::Custom(emoji) => emoji.name.clone(),
         }
     }
 

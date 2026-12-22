@@ -386,7 +386,7 @@ async fn resume_includes_subscription_and_visibility_edits_during_handshake() {
         room.close().await;
     })
     .await
-    .unwrap()
+    .unwrap();
 }
 
 pub(crate) async fn loopback_room() -> (LiveKitRoom, Server) {

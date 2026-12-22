@@ -199,7 +199,7 @@ impl Publisher {
                 TrackSource::Screenshare,
                 codec,
                 size,
-                bitrate.min(u32::MAX as u64) as u32,
+                bitrate.min(u64::from(u32::MAX)) as u32,
                 STREAM,
             )
             .await?;

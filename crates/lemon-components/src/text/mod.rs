@@ -741,32 +741,29 @@ fn render_prepared(
             .cloned()
             .collect(),
     };
-    let custom_images = emoji_url
-        .map(|emoji_url| {
-            placed
-                .iter()
-                .filter_map(|emoji| {
-                    let Draw::Custom { id, animated } = emoji.draw else {
-                        return None;
-                    };
-                    let animated = animated && !cx.reduce_motion();
-                    let url =
-                        emoji_url(id, animated, if sizing == Sizing::Jumbo { 128 } else { 64 });
-                    let url = sized(&url, px(layout?.size), window);
-                    let image = if animated {
-                        let key = ElementId::NamedChild(
-                            Arc::new(image_id.clone().unwrap_or_else(|| "emoji".into())),
-                            format!("custom-{}-{}", order.unwrap_or_default(), emoji.start).into(),
-                        );
-                        crate::picture::frame(key, &url, window, cx)
-                    } else {
-                        window.use_asset::<SizedImage>(&url.into(), cx)
-                    };
-                    image.and_then(Result::ok).map(|image| (emoji.start, image))
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let custom_images = emoji_url.map_or_default(|emoji_url| {
+        placed
+            .iter()
+            .filter_map(|emoji| {
+                let Draw::Custom { id, animated } = emoji.draw else {
+                    return None;
+                };
+                let animated = animated && !cx.reduce_motion();
+                let url = emoji_url(id, animated, if sizing == Sizing::Jumbo { 128 } else { 64 });
+                let url = sized(&url, px(layout?.size), window);
+                let image = if animated {
+                    let key = ElementId::NamedChild(
+                        Arc::new(image_id.clone().unwrap_or_else(|| "emoji".into())),
+                        format!("custom-{}-{}", order.unwrap_or_default(), emoji.start).into(),
+                    );
+                    crate::picture::frame(key, &url, window, cx)
+                } else {
+                    window.use_asset::<SizedImage>(&url.into(), cx)
+                };
+                image.and_then(Result::ok).map(|image| (emoji.start, image))
+            })
+            .collect::<Vec<_>>()
+    });
 
     let has_pills = !meta.pills.is_empty();
     let needs_canvas = has_pills || !placed.is_empty();

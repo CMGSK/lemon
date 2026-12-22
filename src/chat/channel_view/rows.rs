@@ -127,7 +127,7 @@ pub(super) fn build_message_row(
             move |emoji, window, cx| {
                 toggle_view
                     .update(cx, |this, cx| {
-                        this.toggle_reaction(&toggle_id, emoji, window, cx)
+                        this.toggle_reaction(&toggle_id, emoji, window, cx);
                     })
                     .ok();
             },
@@ -138,7 +138,7 @@ pub(super) fn build_message_row(
                         cx.emit(ReactionPickRequested {
                             message: Some(message),
                             beside,
-                        })
+                        });
                     })
                     .ok();
             },
@@ -147,7 +147,7 @@ pub(super) fn build_message_row(
             let (delete_view, delete_id) = (view.clone(), *id);
             message = message.on_delete(move |skip_confirm, _, cx| {
                 delete_view.update(cx, |this, cx| {
-                    this.request_delete(&delete_id, skip_confirm, cx)
+                    this.request_delete(&delete_id, skip_confirm, cx);
                 });
             });
         }

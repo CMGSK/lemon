@@ -97,8 +97,7 @@ impl RemoteTracks {
             .write()
             .await
             .insert(next.identity.clone(), next.clone())
-            .map(|participant| participant.publications)
-            .unwrap_or_default();
+            .map_or_default(|participant| participant.publications);
         for (sid, publication) in &next.publications {
             if !previous.contains_key(sid) {
                 self.send(RoomEvent::TrackPublished {

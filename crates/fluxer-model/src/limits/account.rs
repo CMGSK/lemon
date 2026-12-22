@@ -59,8 +59,7 @@ impl AccountLimits {
     fn features(&self, guild: Option<&GuildId>) -> &[String] {
         guild
             .and_then(|guild| self.guild_features.get(guild))
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+            .map_or_default(Vec::as_slice)
     }
 
     pub fn set_rules(&mut self, rules: Arc<LimitConfig>) {

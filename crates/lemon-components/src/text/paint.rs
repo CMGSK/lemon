@@ -45,7 +45,7 @@ pub fn paint(
         let pen = point(pen.x, baseline);
         match emoji.draw {
             Draw::Glyph(metrics) => {
-                paint_glyph(&emoji.emoji, metrics, pen, layout.size, window, cx)
+                paint_glyph(&emoji.emoji, metrics, pen, layout.size, window, cx);
             }
             Draw::Image => paint_image(&emoji.emoji, pen, layout, window, cx),
             Draw::Custom { .. } => {

@@ -44,9 +44,10 @@ impl ChannelView {
         if self.timeline.is_empty() {
             return None;
         }
-        let error = match (&self.newer, &self.history) {
-            (History::Failed(error), _) | (_, History::Failed(error)) => error,
-            _ => return None,
+        let ((History::Failed(error), _) | (_, History::Failed(error))) =
+            (&self.newer, &self.history)
+        else {
+            return None;
         };
         let content = self.render_history_error(error.clone(), cx);
         Some(

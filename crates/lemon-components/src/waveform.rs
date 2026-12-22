@@ -47,7 +47,7 @@ impl Render for Waveform {
                     canvas(
                         |_, _, _| {},
                         move |bounds, _, window, _| {
-                            paint_bars(bounds, bars, height, None, color, window)
+                            paint_bars(bounds, bars, height, None, color, window);
                         },
                     )
                     .size_full(),
@@ -63,7 +63,7 @@ impl Render for Waveform {
                         canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                paint_bars(bounds, bars, height, Some(delta), color, window)
+                                paint_bars(bounds, bars, height, Some(delta), color, window);
                             },
                         )
                         .size_full(),

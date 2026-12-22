@@ -269,12 +269,6 @@ fn channel_list_benchmark() {
     let speaking_renders = renders.load(Ordering::Relaxed);
 
     println!(
-        "BENCH {{\"in_channel_30_us\":{:.3},\"render_300ch_ms\":{:.3},\"cross_guild_60_ms\":{:.3},\"cross_guild_renders\":{},\"speaking_60_ms\":{:.3},\"speaking_renders\":{}}}",
-        in_channel_30_us,
-        render_300ch_ms,
-        cross_guild_60_ms,
-        cross_guild_renders,
-        speaking_60_ms,
-        speaking_renders,
+        "BENCH {{\"in_channel_30_us\":{in_channel_30_us:.3},\"render_300ch_ms\":{render_300ch_ms:.3},\"cross_guild_60_ms\":{cross_guild_60_ms:.3},\"cross_guild_renders\":{cross_guild_renders},\"speaking_60_ms\":{speaking_60_ms:.3},\"speaking_renders\":{speaking_renders}}}",
     );
 }

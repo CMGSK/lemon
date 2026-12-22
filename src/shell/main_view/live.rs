@@ -30,7 +30,7 @@ impl MainView {
     ) {
         self.lookahead.guild_channels_changed(guild, change);
         self.channels.update(cx, |channels, cx| {
-            channels.channels_changed(guild, change, cx)
+            channels.channels_changed(guild, change, cx);
         });
         match change {
             ChannelChange::Upserted(channels) => {
@@ -119,7 +119,7 @@ impl MainView {
             }
             GatewayEvent::GuildFeatures(guild) => {
                 self.servers.update(cx, |rail, cx| rail.refresh(cx));
-                self.guild_features_changed(guild.id, guild.features, cx)
+                self.guild_features_changed(guild.id, guild.features, cx);
             }
             GatewayEvent::GuildRemoved(guild) => {
                 self.servers.update(cx, |rail, cx| rail.remove(&guild, cx));
@@ -165,10 +165,10 @@ impl MainView {
                     .update(cx, |channels, cx| channels.remove_dm(&id, cx));
             }
             GatewayEvent::GuildChannels(guild, change) => {
-                self.guild_channels_changed(&guild, &change, cx)
+                self.guild_channels_changed(&guild, &change, cx);
             }
             GatewayEvent::GuildRoles(guild, change) => {
-                self.guild_roles_changed(&guild, &change, cx)
+                self.guild_roles_changed(&guild, &change, cx);
             }
             GatewayEvent::GuildMember(guild, member) => {
                 self.directory
@@ -179,8 +179,8 @@ impl MainView {
             }
             GatewayEvent::RelationshipChanged(relationship) => {
                 self.friends.update(cx, |friends, cx| {
-                    friends.relationship_changed(relationship, cx)
-                })
+                    friends.relationship_changed(relationship, cx);
+                });
             }
             GatewayEvent::RelationshipRemoved(user) => self
                 .friends
@@ -202,7 +202,7 @@ impl MainView {
             }
             GatewayEvent::MemberList(update) => {
                 self.friends.update(cx, |friends, cx| {
-                    friends.member_presences(update.members(), cx)
+                    friends.member_presences(update.members(), cx);
                 });
                 self.directory
                     .update(cx, |dir, cx| dir.ingest_member_list(&update, cx));
@@ -272,7 +272,7 @@ impl MainView {
             }
         }
         self.voice.update(cx, |voice, cx| {
-            voice.replace_guild(&guild.id, guild.voice_states, self.session.media(), cx)
+            voice.replace_guild(&guild.id, guild.voice_states, self.session.media(), cx);
         });
         if self.guild.as_ref().is_some_and(|open| open.id == guild.id) {
             cx.notify();

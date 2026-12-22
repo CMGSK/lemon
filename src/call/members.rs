@@ -183,10 +183,7 @@ impl VoiceMembers {
     }
 
     pub fn in_channel(&self, channel: &ChannelId) -> &[VoiceMember] {
-        self.by_channel
-            .get(channel)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.by_channel.get(channel).map_or(&[], Vec::as_slice)
     }
 
     pub fn in_call(&self, call: &VoiceCall) -> Cow<'_, [VoiceMember]> {

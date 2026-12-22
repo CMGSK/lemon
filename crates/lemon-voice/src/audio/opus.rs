@@ -494,9 +494,7 @@ mod bench {
     }
 
     fn thread_count() -> usize {
-        std::fs::read_dir("/proc/self/task")
-            .map(|d| d.count())
-            .unwrap_or(0)
+        std::fs::read_dir("/proc/self/task").map_or(0, |d| d.count())
     }
 
     #[test]

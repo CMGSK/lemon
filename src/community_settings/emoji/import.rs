@@ -110,7 +110,7 @@ pub(super) fn seven_tv_card(
                     })
                     .tip(tile_tip(emote))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.add_emote(choice.clone(), window, cx)
+                        this.add_emote(choice.clone(), window, cx);
                     }))
                     .child(
                         div()
@@ -157,7 +157,7 @@ pub(super) fn seven_tv_card(
                                     .icon(IconName::Plus)
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.add_all_found(window, cx)
+                                        this.add_all_found(window, cx);
                                     })),
                             )
                         }),
@@ -195,10 +195,7 @@ pub(super) fn emote_image(
 }
 
 fn tile_tip(emote: &Emote) -> String {
-    let by = emote
-        .owner()
-        .map(|owner| format!(" by {owner}"))
-        .unwrap_or_default();
+    let by = emote.owner().map_or_default(|owner| format!(" by {owner}"));
     format!(
         "{}{by} · {} channels",
         emote.name,

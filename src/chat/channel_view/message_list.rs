@@ -50,7 +50,7 @@ impl ChannelView {
             .overflow_hidden()
             .child(
                 div()
-                    .id((ElementId::from(channel_key.clone()), "viewport"))
+                    .id((ElementId::from(channel_key), "viewport"))
                     .role(Role::Log)
                     .size_full()
                     .min_h_0()
@@ -67,7 +67,6 @@ impl ChannelView {
                             if scroller.max_offset_for_scrollbar().y <= px(0.)
                                 || scroller.is_following_tail()
                             {
-                                let view = view.clone();
                                 cx.defer(move |cx| {
                                     let _ = view.update(cx, |this, cx| this.on_scrolled(cx));
                                 });

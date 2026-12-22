@@ -286,9 +286,9 @@ mod tests {
             {"id": "13", "type": 0, "name": "new", "parent_id": "10", "position": 2},
         ]));
         tree.apply(&change);
-        let once = format!("{:?}", tree);
+        let once = format!("{tree:?}");
         tree.apply(&change);
-        assert_eq!(format!("{:?}", tree), once);
+        assert_eq!(format!("{tree:?}"), once);
     }
 
     #[test]

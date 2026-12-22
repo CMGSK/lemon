@@ -196,7 +196,7 @@ impl RenderOnce for Dialog {
             .occlude()
             .when_some(self.on_files, |card, on_files| {
                 card.on_drop(move |dropped: &ExternalPaths, window, cx| {
-                    on_files(dropped.paths().to_vec(), window, cx)
+                    on_files(dropped.paths().to_vec(), window, cx);
                 })
             })
             .child(header)

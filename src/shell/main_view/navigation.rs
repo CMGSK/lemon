@@ -61,10 +61,10 @@ impl MainView {
         self.sync_emote_menu(cx);
         self.emotes =
             Some(cx.new(|cx| GuildEmotes::new(guild.id, self.session.clone(), window, cx)));
-        let restore = self.last_channels.get(&guild.id).cloned();
+        let restore = self.last_channels.get(&guild.id).copied();
         let (tree, stale) = self.lookahead.tree(&guild.id);
         self.channels.update(cx, |channels, cx| {
-            channels.show_guild(guild, tree, stale, restore, cx)
+            channels.show_guild(guild, tree, stale, restore, cx);
         });
         cx.notify();
     }
@@ -294,7 +294,7 @@ impl MainView {
             cx.subscribe_in(&view, window, Self::confirm_delete),
             cx.subscribe(&view, |this, _, _: &Typed, cx| this.drop_lemon(cx)),
             cx.subscribe_in(&view, window, |this, _, wish: &LemonWish, window, cx| {
-                this.pour(wish, window, cx)
+                this.pour(wish, window, cx);
             }),
         ];
         OpenChat {

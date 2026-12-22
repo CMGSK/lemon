@@ -115,7 +115,7 @@ fn the_last_direct_message_opens_after_a_restart() {
         cx.update(|cx| {
             fixture
                 .main
-                .update(cx, |main, cx| main.select_friends_for_test(cx))
+                .update(cx, |main, cx| main.select_friends_for_test(cx));
         });
         fixture.restart(cx).await?;
         apply(ready(), &fixture.main, cx);
@@ -141,7 +141,7 @@ fn a_visit_before_the_direct_messages_arrive_still_ends_on_the_last_one() {
         cx.update(|cx| {
             fixture
                 .main
-                .update(cx, |main, cx| main.select_friends_for_test(cx))
+                .update(cx, |main, cx| main.select_friends_for_test(cx));
         });
         apply(ready(), &fixture.main, cx);
         assert_eq!(shown(&fixture.main, cx), None);

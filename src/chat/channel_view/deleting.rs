@@ -35,7 +35,7 @@ impl ChannelView {
                     cx.emit(DeleteRequested {
                         message,
                         error: Some(error.to_string().into()),
-                    })
+                    });
                 })
                 .ok();
             }
@@ -56,7 +56,7 @@ impl ChannelView {
                             channel_id: channel,
                         },
                         cx,
-                    )
+                    );
                 })
                 .ok();
             }

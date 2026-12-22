@@ -176,7 +176,7 @@ impl Composer {
             window
                 .update(cx, |_, window, cx| {
                     input.update(cx, |input, cx| {
-                        input.set_placeholder(placeholder, window, cx)
+                        input.set_placeholder(placeholder, window, cx);
                     });
                 })
                 .ok();
@@ -186,7 +186,7 @@ impl Composer {
     pub fn set_overwrites(&self, overwrites: Arc<[PermissionOverwrite]>, cx: &mut Context<Self>) {
         if let Some(mentions) = &self.mentions {
             mentions.completion.update(cx, |completion, cx| {
-                completion.set_overwrites(overwrites, cx)
+                completion.set_overwrites(overwrites, cx);
             });
         }
     }
@@ -346,7 +346,7 @@ impl Render for Composer {
                                 )
                                 .on_click(cx.listener(
                                     move |_, _, _, cx| {
-                                        cx.emit(EmojiPickRequested(emoji_bounds.get()))
+                                        cx.emit(EmojiPickRequested(emoji_bounds.get()));
                                     },
                                 )),
                             ),
@@ -395,7 +395,7 @@ impl Render for Composer {
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                this.accept_selected_mention(window, cx)
+                this.accept_selected_mention(window, cx);
             }))
             .capture_action(cx.listener(|this, _: &Escape, _, cx| this.escape(cx)))
             .child(input)

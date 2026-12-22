@@ -138,7 +138,7 @@ impl ChannelView {
         {
             permissions.overwrites = channel.overwrites.clone();
             self.composer.update(cx, |composer, cx| {
-                composer.set_overwrites(channel.overwrites.clone(), cx)
+                composer.set_overwrites(channel.overwrites.clone(), cx);
             });
             cx.notify();
         }
@@ -178,10 +178,10 @@ impl ChannelView {
 
         let subscriptions = [
             cx.subscribe(&composer, |this, _, submission: &Submit, cx| {
-                this.send(submission.clone(), cx)
+                this.send(submission.clone(), cx);
             }),
             cx.subscribe(&sends, |this, _, event: &SendFinished, cx| {
-                this.send_finished(event, cx)
+                this.send_finished(event, cx);
             }),
             cx.subscribe_in(
                 &composer,
@@ -202,7 +202,7 @@ impl ChannelView {
             ),
             cx.subscribe(&composer, |_, _, _: &Typed, cx| cx.emit(Typed)),
             cx.subscribe(&composer, |_, _, wish: &LemonWish, cx| {
-                cx.emit(LemonWish { lemon: wish.lemon })
+                cx.emit(LemonWish { lemon: wish.lemon });
             }),
         ];
 
@@ -270,7 +270,7 @@ impl ChannelView {
         }
         let speakers = self.timeline.recent_speakers(MAX_MEMBERS);
         self.composer.update(cx, |composer, cx| {
-            composer.set_recent_speakers(speakers, cx)
+            composer.set_recent_speakers(speakers, cx);
         });
     }
 
@@ -336,7 +336,7 @@ impl Render for ChannelView {
                 let at = window.mouse_position();
                 let paths = dropped.paths().to_vec();
                 this.composer.update(cx, |composer, cx| {
-                    composer.drop_files(paths, at, window, cx)
+                    composer.drop_files(paths, at, window, cx);
                 });
             }))
             .child(

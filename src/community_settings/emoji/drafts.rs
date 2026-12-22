@@ -50,8 +50,7 @@ fn row(draft: &Draft, busy: bool, window: &mut Window, cx: &mut Context<EmojiPag
         Source::File(path) => (
             Some(ImageSource::from(path.clone())),
             path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+                .map_or_default(|name| name.to_string_lossy().into_owned()),
         ),
         Source::SevenTv(emote) => {
             let source = import::emote_image(emote, ("emoji-draft", draft.key).into(), window, cx);

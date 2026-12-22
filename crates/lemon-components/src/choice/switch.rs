@@ -103,7 +103,7 @@ impl RenderOnce for Switch {
         }
         let on_click = self.on_toggle.map(|on_toggle| {
             Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                on_toggle(!checked, window, cx)
+                on_toggle(!checked, window, cx);
             }) as _
         });
         pressable(focusable(switch, Vec::new(), ring), on_click)

@@ -72,7 +72,7 @@ impl RenderOnce for PercentSlider {
             max,
             on_change,
         } = self;
-        let state = window.use_keyed_state(key.clone(), cx, |_, cx| {
+        let state = window.use_keyed_state(key, cx, |_, cx| {
             let slider = cx.new(|_| {
                 SliderState::new()
                     .min(0.)

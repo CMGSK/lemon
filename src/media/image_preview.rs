@@ -232,7 +232,7 @@ impl Render for ImagePreviewOverlay {
             content = content.cursor_pointer();
             if pan_limit == Point::default() {
                 content = content.on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    this.toggle_zoom(event.position(), window, cx)
+                    this.toggle_zoom(event.position(), window, cx);
                 }));
             } else {
                 let follow =

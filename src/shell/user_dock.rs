@@ -147,7 +147,7 @@ mod tests {
                 name: "Someone with a long name".into(),
                 avatar: None,
             };
-            div().w(px(MIN_WIDTH as f32)).child(UserDock::new(
+            div().w(px(f32::from(MIN_WIDTH))).child(UserDock::new(
                 me,
                 self.in_voice,
                 self.mute.clone(),

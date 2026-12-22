@@ -24,7 +24,7 @@ fn click(fixture: &Fixture, cx: &mut AsyncApp) -> Result<()> {
     fixture.window.update(cx, |_, window, cx| {
         let chat = active_chat(&fixture.main, cx).clone();
         chat.update(cx, |chat, cx| {
-            chat.toggle_reaction(&MESSAGE, lemon(), window, cx)
+            chat.toggle_reaction(&MESSAGE, lemon(), window, cx);
         });
     })
 }

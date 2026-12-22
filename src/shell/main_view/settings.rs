@@ -38,7 +38,7 @@ impl MainView {
     pub(super) fn sync_emote_menu(&self, cx: &mut Context<Self>) {
         let (create, manage) = self.emote_permissions(cx);
         self.channels.update(cx, |channels, cx| {
-            channels.set_emoji_settings(create || manage, cx)
+            channels.set_emoji_settings(create || manage, cx);
         });
     }
 

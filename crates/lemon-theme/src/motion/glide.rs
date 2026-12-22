@@ -46,7 +46,7 @@ impl Glide {
             spot.set(Some(Spot {
                 bounds,
                 offset: None,
-            }))
+            }));
         };
         canvas(mark, |_, _, _, _| {}).absolute().inset_0()
     }

@@ -108,7 +108,6 @@ impl Render for LemonJuice {
                 move |bounds, _, cx| {
                     let prev = area.replace(Some(bounds.size));
                     if has_lemons && prev != Some(bounds.size) {
-                        let view = view.clone();
                         cx.defer(move |cx| {
                             let _ = view.update(cx, |this, cx| {
                                 if this.sync_area() {

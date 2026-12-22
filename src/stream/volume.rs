@@ -78,7 +78,7 @@ impl StreamVolume {
             call.set_stream_volume(next, cx);
         });
         self.slider.update(cx, |slider, cx| {
-            slider.set_value(f32::from(next), window, cx)
+            slider.set_value(f32::from(next), window, cx);
         });
     }
 }

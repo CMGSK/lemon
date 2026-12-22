@@ -264,8 +264,7 @@ async fn run_loop(
             _ = ping_tick.tick() => {
                 let now_ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0);
+                    .map_or(0, |d| d.as_millis() as i64);
                 let ping = proto::SignalRequest {
                     message: Some(proto::signal_request::Message::PingReq(proto::Ping {
                         timestamp: now_ms,

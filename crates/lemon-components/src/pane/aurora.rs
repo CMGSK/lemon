@@ -92,7 +92,7 @@ impl Aurora {
 
 impl RenderOnce for Aurora {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let clock = window.use_keyed_state(self.id.clone(), cx, |_, _| Clock::default());
+        let clock = window.use_keyed_state(self.id, cx, |_, _| Clock::default());
         if !cx.reduce_motion() && window.is_window_active() {
             clock.update(cx, Clock::run);
         }

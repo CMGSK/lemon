@@ -117,7 +117,7 @@ impl FriendsPane {
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.friends
-                                .update(cx, |friends, cx| friends.load(window, cx))
+                                .update(cx, |friends, cx| friends.load(window, cx));
                         })),
                 )
                 .into_any_element(),

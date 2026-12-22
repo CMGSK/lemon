@@ -114,11 +114,11 @@ mod tests {
         for frame in 0..40 {
             let mut buf: Vec<f32> = (0..hop).map(|_| vocal_noise() * 0.015).collect();
             if frame >= 15 {
-                room_in += buf.iter().map(|&s| (s * s) as f64).sum::<f64>();
+                room_in += buf.iter().map(|&s| f64::from(s * s)).sum::<f64>();
             }
             assert!(denoiser.process(&mut buf, 48_000, true));
             if frame >= 15 {
-                room_out += buf.iter().map(|&s| (s * s) as f64).sum::<f64>();
+                room_out += buf.iter().map(|&s| f64::from(s * s)).sum::<f64>();
             }
         }
         let room_db = 10.0 * (room_out / room_in.max(1e-12)).log10();
@@ -130,11 +130,11 @@ mod tests {
             let env = 0.14 + 0.14 * phase.max(0.0);
             let mut buf: Vec<f32> = (0..hop).map(|_| vocal_noise() * env).collect();
             if frame >= 10 {
-                burst_in += buf.iter().map(|&s| (s * s) as f64).sum::<f64>();
+                burst_in += buf.iter().map(|&s| f64::from(s * s)).sum::<f64>();
             }
             assert!(denoiser.process(&mut buf, 48_000, true));
             if frame >= 10 {
-                burst_out += buf.iter().map(|&s| (s * s) as f64).sum::<f64>();
+                burst_out += buf.iter().map(|&s| f64::from(s * s)).sum::<f64>();
             }
         }
         let burst_db = 10.0 * (burst_out / burst_in.max(1e-12)).log10();

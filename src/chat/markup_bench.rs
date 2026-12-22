@@ -87,7 +87,6 @@ fn markup_and_video_benchmark() {
     let lru_spin_600f_ms = t_lru.elapsed().as_secs_f64() * 1e3;
 
     println!(
-        "BENCH {{\"markup_adv_ms\":{:.3},\"timeline_prepend_5k_ms\":{:.3},\"lru_spin_600f_ms\":{:.3}}}",
-        markup_adv_ms, timeline_prepend_5k_ms, lru_spin_600f_ms,
+        "BENCH {{\"markup_adv_ms\":{markup_adv_ms:.3},\"timeline_prepend_5k_ms\":{timeline_prepend_5k_ms:.3},\"lru_spin_600f_ms\":{lru_spin_600f_ms:.3}}}",
     );
 }

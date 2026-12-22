@@ -215,8 +215,7 @@ fn card<'a>(embed: &'a Embed, siblings: impl Iterator<Item = &'a Embed>) -> Card
         description: embed
             .description
             .as_deref()
-            .map(|text| Document::new(text, &Reader::local()))
-            .unwrap_or_default(),
+            .map_or_default(|text| Document::new(text, &Reader::local())),
         fields: fields(&embed.fields),
         thumbnail,
         media,

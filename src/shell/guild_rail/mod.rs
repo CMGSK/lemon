@@ -147,7 +147,7 @@ impl Render for GuildRail {
                             cx.emit(Pointing {
                                 at: id,
                                 entered: *entered,
-                            })
+                            });
                         }))
                         .into_any_element()
                 })
