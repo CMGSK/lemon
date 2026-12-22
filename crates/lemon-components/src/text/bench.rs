@@ -14,6 +14,7 @@ use super::EmojiText;
 use super::highlights::{Styles, highlights};
 use crate::emoji;
 use crate::markup::{Rich, Span, SpanKind};
+use lemon_bench::{millis, report};
 use lemon_theme::fonts;
 use lemon_theme::tokens::{AvatarShape, DarkTheme, Look, Palette, Radius};
 
@@ -374,7 +375,7 @@ fn bench_non_emoji_segmentation() -> f64 {
 }
 
 #[core::prelude::v1::test]
-#[ignore = "benchmark: runs headless GPUI full-frame EmojiText benchmark"]
+#[ignore = "benchmark"]
 fn emoji_text_render_benchmark() {
     let frames: usize = std::env::var("LEMON_BENCH_FRAMES")
         .ok()
@@ -439,7 +440,7 @@ fn emoji_text_render_benchmark() {
         .update_window(handle, |_, window, cx| {
             let t0 = Instant::now();
             window.render_frame(cx);
-            t0.elapsed().as_secs_f64() * 1e3
+            millis(t0)
         })
         .expect("cold frame");
 
@@ -454,7 +455,7 @@ fn emoji_text_render_benchmark() {
             });
             let t0 = Instant::now();
             window.render_frame(cx);
-            t0.elapsed().as_secs_f64() * 1e3
+            millis(t0)
         })
         .expect("svg arrival frame");
 
@@ -511,7 +512,7 @@ fn emoji_text_render_benchmark() {
                 });
                 let t0 = Instant::now();
                 window.render_frame(cx);
-                t0.elapsed().as_secs_f64() * 1e3
+                millis(t0)
             })
             .expect("steady frame");
         frame_ms_samples.push(ms);
@@ -522,18 +523,17 @@ fn emoji_text_render_benchmark() {
     let p95_ms = frame_ms_samples[(frame_ms_samples.len() * 95 / 100).min(frames - 1)];
     let mean_ms = total_ms / frames as f64;
 
-    let report = json!({
+    report(json!({
         "emoji_font_ready": emoji_font_ready,
         "elements_per_frame": elements_per_frame,
         "frames": frames,
-        "cold_frame_ms": (cold_frame_ms * 1000.0).round() / 1000.0,
-        "svg_arrival_frame_ms": (svg_arrival_frame_ms * 1000.0).round() / 1000.0,
-        "emoji_render_only_us": (render_only_median_us * 10.0).round() / 10.0,
-        "steady_mean_ms": (mean_ms * 1000.0).round() / 1000.0,
-        "steady_median_ms": (median_ms * 1000.0).round() / 1000.0,
-        "steady_p95_ms": (p95_ms * 1000.0).round() / 1000.0,
-        "highlights_120_spans_us": (highlights_us * 100.0).round() / 100.0,
-        "segment_non_emoji_us": (segment_non_emoji_us * 1000.0).round() / 1000.0,
-    });
-    println!("BENCH {report}");
+        "cold_frame_ms": cold_frame_ms,
+        "svg_arrival_frame_ms": svg_arrival_frame_ms,
+        "emoji_render_only_us": render_only_median_us,
+        "steady_mean_ms": mean_ms,
+        "steady_median_ms": median_ms,
+        "steady_p95_ms": p95_ms,
+        "highlights_120_spans_us": highlights_us,
+        "segment_non_emoji_us": segment_non_emoji_us,
+    }));
 }

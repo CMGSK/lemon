@@ -56,7 +56,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 1. Inventory the state held in `components/` entities: messages, channels, members, presence, voice states and read state. Done, in [current.md](current.md). Lemon keeps no read state.
 2. Pull the gateway-event reducers out of `MainView::apply_live` into GPUI-free state types. Views keep render-only fields. Done for messages (`MessageLog`) and for friends and presence (`Friends`). The member directory and voice members answer with view types, so they move with the D7 view split. The channel list mixes its data with fold and selection state and has no tests, so it gets both in D7.
 3. Write proptests for message reconciliation: ordering, duplicates, edits and deletes in any order, and confirming an optimistic send by nonce. Done. The proptest found six bugs, each now pinned by a regression test ([changes](changes.md)).
-4. Measure channel switching and the number of renders per event before and after. Partly done. `bench/timeline.sh` measures the timeline under live traffic before and after. D5 did not change invalidation, so renders per event and channel switching frame times move to D7 ([benchmarks](benchmarks.md)).
+4. Measure channel switching and the number of renders per event before and after. Partly done. `cargo benchmark run timeline` measures the timeline under live traffic before and after. D5 did not change invalidation, so renders per event and channel switching frame times move to D7 ([benchmarks](benchmarks.md)).
 
 ## D6: persistence and assets → `lemon-storage`
 

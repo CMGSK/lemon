@@ -589,16 +589,6 @@ impl Timeline {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn bench_prepend_pages(pages: Vec<Vec<Message>>, media: &Media) -> usize {
-    let mut timeline = Timeline::default();
-    let mut total = 0;
-    for page in pages {
-        total += timeline.prepend(page, media);
-    }
-    total
-}
-
 fn compute_animates(author: &Author, attachments: &[Attachment], embeds: &[EmbedView]) -> bool {
     author
         .avatar

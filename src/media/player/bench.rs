@@ -18,21 +18,10 @@ use super::pipeline::{AudioOut, Options, Signal};
 use super::sound::Sound;
 use super::state::{Event, Playback, PlayerState};
 use crate::chat::{Clip, ClipFrame, Picture};
+use lemon_bench::{millis, process_cpu_ms, report};
 use lemon_components::markup::{Rich, Span, SpanKind};
 use lemon_components::text::EmojiText;
 use lemon_theme::fonts;
-
-fn process_cpu_ms() -> f64 {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid place to write the time.
-    unsafe {
-        libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut ts);
-    }
-    ts.tv_sec as f64 * 1e3 + ts.tv_nsec as f64 / 1e6
-}
 
 fn make_1080p60_clip(dir: &Path) -> String {
     let path = dir.join("clip_1080p60.mp4");
@@ -138,7 +127,7 @@ impl Render for ChatTimelineView {
 }
 
 #[core::prelude::v1::test]
-#[ignore = "benchmark: measures 1080p60 GStreamer sink CPU, open/drop latency, and GPUI timeline isolation"]
+#[ignore = "benchmark"]
 fn inline_video_benchmark() {
     assert!(super::available(), "GStreamer elements missing");
     let dir = tempfile::tempdir().expect("tempdir");
@@ -236,25 +225,24 @@ fn inline_video_benchmark() {
             let _ = window.draw(cx);
         })
         .expect("playback frame");
-        ui_frame_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+        ui_frame_ms.push(millis(t0));
     }
     let timeline_renders_during_60_frames = renders.load(Ordering::Relaxed) - renders_before;
     ui_frame_ms.sort_by(f64::total_cmp);
     let ui_median_ms = ui_frame_ms[ui_frame_ms.len() / 2];
     let ui_total_ms: f64 = ui_frame_ms.iter().sum();
 
-    let report = json!({
+    report(json!({
         "inline_frames": inline_frames,
-        "inline_cpu_ms": (inline_cpu_ms * 100.0).round() / 100.0,
+        "inline_cpu_ms": inline_cpu_ms,
         "fullscreen_frames": fullscreen_frames,
-        "fullscreen_cpu_ms": (fullscreen_cpu_ms * 100.0).round() / 100.0,
-        "open_call_us": (open_us * 10.0).round() / 10.0,
-        "drop_call_us": (drop_us * 10.0).round() / 10.0,
+        "fullscreen_cpu_ms": fullscreen_cpu_ms,
+        "open_call_us": open_us,
+        "drop_call_us": drop_us,
         "timeline_renders_in_60_frames": timeline_renders_during_60_frames,
-        "ui_frame_median_ms": (ui_median_ms * 1000.0).round() / 1000.0,
-        "ui_60_frames_total_ms": (ui_total_ms * 100.0).round() / 100.0,
-    });
-    println!("BENCH {report}");
+        "ui_frame_median_ms": ui_median_ms,
+        "ui_60_frames_total_ms": ui_total_ms,
+    }));
 }
 
 fn handle_extra_signal(player: &mut Player, signal: Signal) {

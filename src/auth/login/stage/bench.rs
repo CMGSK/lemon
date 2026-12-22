@@ -8,9 +8,11 @@ use gpui_kit::{
     AppContext as _, Context, HeadlessAppContext, IntoElement, Render, Window, assets, init,
     platform, px, size,
 };
+use serde_json::json;
 
 use super::{Lamp, stage};
 use crate::auth::login::light::Light;
+use lemon_bench::{millis, report};
 
 struct StageBenchView {
     light: Rc<RefCell<Light>>,
@@ -27,7 +29,7 @@ impl Render for StageBenchView {
 }
 
 #[test]
-#[ignore]
+#[ignore = "benchmark"]
 fn login_stage_benchmark() {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
@@ -71,9 +73,11 @@ fn login_stage_benchmark() {
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .expect("frame");
     }
-    let elapsed_ms = t0.elapsed().as_secs_f64() * 1e3;
+    let elapsed_ms = millis(t0);
     let per_frame_ms = elapsed_ms / frames as f64;
-    println!(
-        "BENCH {{\"frames\":{frames},\"total_ms\":{elapsed_ms:.3},\"per_frame_ms\":{per_frame_ms:.3}}}"
-    );
+    report(json!({
+        "frames": frames,
+        "total_ms": elapsed_ms,
+        "per_frame_ms": per_frame_ms,
+    }));
 }

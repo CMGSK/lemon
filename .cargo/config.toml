@@ -1,4 +1,5 @@
 [alias]
+benchmark = "run --quiet --package lemon-bench --bin benchmark --"
 build-release = ["build", "--release"]
 run-release = ["run", "--release"]
 

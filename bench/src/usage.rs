@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
 #[derive(Debug, Clone)]
 pub struct Sample {
     at: Instant,
@@ -10,12 +12,25 @@ pub struct Sample {
 
 #[derive(Debug, Clone)]
 pub struct Usage {
-    pub cpu_percent: f64,
-    pub engines: BTreeMap<String, f64>,
-    pub rss_mib: f64,
-    pub peak_rss_mib: f64,
-    pub vram_mib: f64,
-    pub gtt_mib: f64,
+    cpu_percent: f64,
+    engines: BTreeMap<String, f64>,
+    rss_mib: f64,
+    peak_rss_mib: f64,
+    vram_mib: f64,
+    gtt_mib: f64,
+}
+
+impl Usage {
+    pub fn report(&self) -> Value {
+        json!({
+            "cpu_percent": self.cpu_percent,
+            "gpu_engine_percent": self.engines,
+            "rss_mib": self.rss_mib,
+            "peak_rss_mib": self.peak_rss_mib,
+            "vram_mib": self.vram_mib,
+            "gtt_mib": self.gtt_mib,
+        })
+    }
 }
 
 impl Sample {
@@ -27,7 +42,6 @@ impl Sample {
         }
     }
 
-    #[allow(dead_code)]
     pub fn at(&self) -> Instant {
         self.at
     }
@@ -64,6 +78,14 @@ fn rusage() -> libc::rusage {
         libc::getrusage(libc::RUSAGE_SELF, &mut usage);
         usage
     }
+}
+
+pub fn process_cpu_ms() -> f64 {
+    cpu_time().as_secs_f64() * 1e3
+}
+
+pub fn thread_count() -> usize {
+    std::fs::read_dir("/proc/self/task").map_or(0, |tasks| tasks.count())
 }
 
 fn cpu_time() -> Duration {

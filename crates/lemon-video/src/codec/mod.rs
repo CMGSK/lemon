@@ -1,4 +1,6 @@
 mod backend;
+#[cfg(test)]
+mod bench;
 mod decoder;
 mod dmabuf;
 mod elements;

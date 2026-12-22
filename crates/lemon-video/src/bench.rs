@@ -1,13 +1,16 @@
 use std::hint::black_box;
 use std::time::Instant;
 
+use serde_json::json;
+
 use crate::Colorimetry;
 use crate::Resolution;
 use crate::capture::{CpuConverter, PixelFormat, RgbImage};
 use crate::frame::nv12::nv12_to_bgra;
+use lemon_bench::{millis, report};
 
 #[test]
-#[ignore]
+#[ignore = "benchmark"]
 fn pixel_conversion_benchmark() {
     let (w, h) = (2560u32, 1440u32);
     let mut pixels = vec![0u8; (w * h * 4) as usize];
@@ -29,13 +32,13 @@ fn pixel_conversion_benchmark() {
     for _ in 0..30 {
         black_box(cpu.convert(&image, Resolution::P1080).unwrap());
     }
-    let rgb_to_nv12_scaled_30_ms = t_rgb_1080.elapsed().as_secs_f64() * 1e3;
+    let rgb_to_nv12_scaled_30_ms = millis(t_rgb_1080);
 
     let t_rgb_1440 = Instant::now();
     for _ in 0..30 {
         black_box(cpu.convert(&image, Resolution::P1440).unwrap());
     }
-    let rgb_to_nv12_1440p_30_ms = t_rgb_1440.elapsed().as_secs_f64() * 1e3;
+    let rgb_to_nv12_1440p_30_ms = millis(t_rgb_1440);
 
     let y_plane = vec![120u8; (w * h) as usize];
     let uv_plane = vec![140u8; (w * (h / 2)) as usize];
@@ -54,9 +57,15 @@ fn pixel_conversion_benchmark() {
         );
         black_box(bgra[0]);
     }
-    let nv12_to_bgra_1440p_30_ms = t_nv12.elapsed().as_secs_f64() * 1e3;
+    let nv12_to_bgra_1440p_30_ms = millis(t_nv12);
 
-    println!(
-        "BENCH {{\"rgb_to_nv12_scaled_30_ms\":{rgb_to_nv12_scaled_30_ms:.3},\"rgb_to_nv12_1440p_30_ms\":{rgb_to_nv12_1440p_30_ms:.3},\"nv12_to_bgra_1440p_30_ms\":{nv12_to_bgra_1440p_30_ms:.3}}}"
-    );
+    report(json!({
+
+        "rgb_to_nv12_scaled_30_ms": rgb_to_nv12_scaled_30_ms,
+
+        "rgb_to_nv12_1440p_30_ms": rgb_to_nv12_1440p_30_ms,
+
+        "nv12_to_bgra_1440p_30_ms": nv12_to_bgra_1440p_30_ms,
+
+    }));
 }

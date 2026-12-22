@@ -20,6 +20,7 @@ The table shows the layout after D9. `cargo tree` on each crate confirmed the la
 | `lemon-theme` | design tokens, text and control sizes, layout bounds, surfaces, motion, fonts, theme import from local files | GPUI | state, network. The Open VSX theme search is HTTP, so it stays in the binary. |
 | `lemon-components` | every shared control (buttons, fields, choices, dialogs, cards) and reusable widgets with no app knowledge: avatars, emoji, markup, smooth scroll, image fit, modal overlay, pane header | GPUI, `lemon-theme` | state, `fluxer-client`. Images load through GPUI's own HTTP client. |
 | `lemon` (root) | `main`, the Tokio runtime, the GPUI request bridge, asset wiring | everything | — |
+| `lemon-bench` (`bench/`) | building, running and comparing benchmarks, and what they share. Other crates use it only as a dev-dependency | serde_json, sha2 | anything in the app |
 
 Dependencies point down the table. Nothing below `lemon-theme` sees GPUI.
 

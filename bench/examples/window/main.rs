@@ -1,9 +1,5 @@
-#[path = "../../crates/lemon-voice/src/live_tests/content.rs"]
-mod content;
 mod feed;
 mod images;
-#[path = "../../crates/lemon-voice/src/live_tests/metrics.rs"]
-mod metrics;
 mod pacing;
 mod runtime;
 mod threads;
@@ -21,9 +17,10 @@ pub struct VideoResolution {
     pub height: u32,
 }
 
-use metrics::Sample;
 use pacing::Pacing;
 use view::BenchView;
+
+use lemon_bench::{Sample, report};
 
 const WARM_UP_LIMIT: Duration = Duration::from_secs(60);
 
@@ -95,7 +92,7 @@ fn main() {
                 let usage = Sample::now().usage_since(&start);
                 let thread_usage = threads::sample().usage_since(&threads);
                 let seconds = options.seconds as f64;
-                let report = json!({
+                report(json!({
                     "path": format!("{:?}", options.path),
                     "width": options.size.width,
                     "height": options.size.height,
@@ -103,18 +100,10 @@ fn main() {
                     "warm_up_seconds": warm_up.as_secs_f64(),
                     "fed_fps": (fed_after - fed_before) as f64 / seconds,
                     "shown": pacing.between(start.at(), start.at() + Duration::from_secs(options.seconds)),
-                    "process": {
-                        "cpu_percent": usage.cpu_percent,
-                        "gpu_engine_percent": usage.engines,
-                        "rss_mib": usage.rss_mib,
-                        "peak_rss_mib": usage.peak_rss_mib,
-                        "vram_mib": usage.vram_mib,
-                        "gtt_mib": usage.gtt_mib,
-                    },
+                    "process": usage.report(),
                     "main_thread_cpu_percent": thread_usage.main,
                     "threads": thread_usage.busiest(10),
-                });
-                println!("BENCH {report}");
+                }));
                 cx.update(|cx| cx.quit());
             })
             .detach();

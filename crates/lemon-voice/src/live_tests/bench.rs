@@ -4,18 +4,17 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::RUNTIME;
-use super::content::ScrollingPage;
-use super::metrics::Sample;
 use super::{Server, Streamer, Viewer};
 use crate::connection::VoiceEvent;
 use crate::watch::stats::VideoStats;
+use lemon_bench::{Sample, ScrollingPage, report};
 use lemon_video::VideoResolution;
 use lemon_video::{Encoder, ShareSettings};
 
 const WARM_UP: Duration = Duration::from_secs(2);
 
 #[test]
-#[ignore = "benchmark: needs livekit-server"]
+#[ignore = "benchmark"]
 fn screen_share_pipeline() {
     let encoder = match std::env::var("LEMON_BENCH_ENCODER").as_deref() {
         Ok("h264-cpu") => Encoder::H264Cpu,
@@ -24,7 +23,7 @@ fn screen_share_pipeline() {
         _ => Encoder::H264Gpu,
     };
     let height: u32 = env_number("LEMON_BENCH_HEIGHT", 1080);
-    let seconds: u64 = env_number("LEMON_BENCH_SECONDS", 5);
+    let seconds: u64 = env_number("LEMON_BENCH_SECONDS", 10);
     let size = VideoResolution {
         width: height * 16 / 9,
         height,
@@ -67,7 +66,7 @@ fn screen_share_pipeline() {
             }
         }
         let last = received.last();
-        let report = json!({
+        report(json!({
             "stack": "pure-rust str0m + livekit-signaling + gstreamer",
             "encoder_setting": format!("{encoder:?}"),
             "width": size.width,
@@ -89,16 +88,8 @@ fn screen_share_pipeline() {
                 "decode_ms": last.and_then(|s| s.decode_ms),
                 "samples": received.len(),
             },
-            "process": {
-                "cpu_percent": usage.cpu_percent,
-                "gpu_engine_percent": usage.engines,
-                "rss_mib": usage.rss_mib,
-                "peak_rss_mib": usage.peak_rss_mib,
-                "vram_mib": usage.vram_mib,
-                "gtt_mib": usage.gtt_mib,
-            },
-        });
-        println!("BENCH {report}");
+            "process": usage.report(),
+        }));
     });
 }
 

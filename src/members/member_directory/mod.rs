@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod bench;
+
 use std::collections::{HashMap, HashSet};
 use std::ops::BitOrAssign;
 
@@ -499,44 +502,6 @@ mod tests {
             "roles": [],
         }))
         .expect("member")
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    #[ignore = "memory benchmark, run alone with --ignored --nocapture"]
-    fn member_directory_memory() {
-        fn anonymous_kib() -> usize {
-            std::fs::read_to_string("/proc/self/status")
-                .unwrap()
-                .lines()
-                .find_map(|line| line.strip_prefix("RssAnon:"))
-                .unwrap()
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .parse()
-                .unwrap()
-        }
-        let mut dir = MemberDirectory::new(Media::new("https://media.test/").unwrap());
-        let guild = GuildId::new(1);
-        let mut user = member("1", "test", None, None);
-        let start = anonymous_kib();
-        let entry = dir.guilds.entry(guild).or_default();
-        for i in 0..50_000 {
-            user.user.id = UserId::new(100_000_000_000_000_000 + i);
-            user.user.username = format!("member{i}");
-            user.user.global_name = (i % 2 == 0).then(|| format!("Member {i}"));
-            user.user.avatar = (i % 3 != 0).then(|| format!("{i:032x}"));
-            upsert_member(entry, &user, false);
-        }
-        let cached = anonymous_kib();
-        assert_eq!(dir.search(&guild, "mem", &[], 10).len(), 10);
-        let searched = anonymous_kib();
-        println!(
-            "BENCH {{\"members\":50000,\"cached_kib\":{},\"after_search_kib\":{}}}",
-            cached.saturating_sub(start),
-            searched.saturating_sub(start)
-        );
     }
 
     #[test]

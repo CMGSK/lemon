@@ -8,6 +8,7 @@ use super::send_queue::Pending;
 use super::timeline::{Author, Timeline};
 use fluxer_client::Media;
 use fluxer_model::{Message, MessageId};
+use lemon_bench::{millis, report};
 
 const HELD: u64 = 5_000;
 
@@ -39,12 +40,8 @@ fn spread(count: u64, low: u64) -> impl Iterator<Item = u64> {
     (0..count).map(move |i| low + (i * 7_919) % HELD)
 }
 
-fn ms(start: Instant) -> f64 {
-    start.elapsed().as_secs_f64() * 1e3
-}
-
 #[test]
-#[ignore]
+#[ignore = "benchmark"]
 fn timeline_traffic_benchmark() {
     let media = Media::new("https://media.example.test").unwrap();
     let me = Author {
@@ -66,7 +63,7 @@ fn timeline_traffic_benchmark() {
     for page in pages {
         black_box(timeline.prepend(page, &media));
     }
-    let prepend_5k_ms = ms(start);
+    let prepend_5k_ms = millis(start);
     assert_eq!(timeline.len() as u64, HELD);
 
     let live: Vec<Message> = (HELD + 1..=HELD + 2_000)
@@ -77,7 +74,7 @@ fn timeline_traffic_benchmark() {
         black_box(timeline.receive(message, &media));
         black_box(timeline.trim(HELD as usize, true));
     }
-    let receive_2k_ms = ms(start);
+    let receive_2k_ms = millis(start);
     let low = timeline.oldest_id().unwrap().get();
 
     let edits: Vec<Message> = spread(2_000, low)
@@ -88,14 +85,14 @@ fn timeline_traffic_benchmark() {
     for message in edits {
         black_box(timeline.update(message, &media));
     }
-    let update_2k_ms = ms(start);
+    let update_2k_ms = millis(start);
 
     let ids: Vec<MessageId> = spread(10_000, low).map(MessageId::new).collect();
     let start = Instant::now();
     for id in &ids {
         black_box(timeline.index_of(id));
     }
-    let index_of_10k_ms = ms(start);
+    let index_of_10k_ms = millis(start);
 
     let mut next = HELD + 2_001;
     let sends: Vec<(Pending, Message, Message)> = (0..200)
@@ -118,7 +115,7 @@ fn timeline_traffic_benchmark() {
         black_box(timeline.receive(theirs, &media));
         black_box(timeline.confirm(&send.nonce, ours, &media));
     }
-    let send_200_ms = ms(start);
+    let send_200_ms = millis(start);
 
     let low = timeline.oldest_id().unwrap().get();
     let deletes: Vec<MessageId> = spread(500, low).map(MessageId::new).collect();
@@ -126,7 +123,7 @@ fn timeline_traffic_benchmark() {
     for id in &deletes {
         black_box(timeline.remove(id));
     }
-    let remove_500_ms = ms(start);
+    let remove_500_ms = millis(start);
 
     let newest = timeline.newest_id().unwrap().get();
     let page: Vec<Message> = (newest - 49..=newest)
@@ -136,18 +133,15 @@ fn timeline_traffic_benchmark() {
     for _ in 0..100 {
         black_box(timeline.catch_up(&page, false, &media));
     }
-    let catch_up_100_ms = ms(start);
+    let catch_up_100_ms = millis(start);
 
-    println!(
-        "BENCH {}",
-        json!({
-            "prepend_5k_ms": prepend_5k_ms,
-            "receive_2k_ms": receive_2k_ms,
-            "update_2k_ms": update_2k_ms,
-            "index_of_10k_ms": index_of_10k_ms,
-            "send_200_ms": send_200_ms,
-            "remove_500_ms": remove_500_ms,
-            "catch_up_100_ms": catch_up_100_ms,
-        })
-    );
+    report(json!({
+    "prepend_5k_ms": prepend_5k_ms,
+    "receive_2k_ms": receive_2k_ms,
+    "update_2k_ms": update_2k_ms,
+    "index_of_10k_ms": index_of_10k_ms,
+    "send_200_ms": send_200_ms,
+    "remove_500_ms": remove_500_ms,
+    "catch_up_100_ms": catch_up_100_ms,
+    }));
 }

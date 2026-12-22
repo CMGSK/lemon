@@ -1,5 +1,7 @@
 mod app;
 mod auth;
+#[cfg(test)]
+mod bench;
 mod call;
 mod channel_list;
 mod chat;
@@ -15,8 +17,6 @@ mod prefetch;
 mod runtime;
 mod settings;
 mod shell;
-#[cfg(test)]
-mod startup_bench;
 mod stream;
 mod widgets;
 

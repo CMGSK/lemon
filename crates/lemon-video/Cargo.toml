@@ -30,5 +30,7 @@ libc.workspace = true
 pipewire.workspace = true
 
 [dev-dependencies]
+lemon-bench.workspace = true
+serde_json.workspace = true
 fastrand.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

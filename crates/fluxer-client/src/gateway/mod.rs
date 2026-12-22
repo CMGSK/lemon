@@ -9,6 +9,8 @@ use crate::Session;
 use connection::{Connection, Endpoint};
 use wanted::{Search, Wanted};
 
+#[cfg(test)]
+mod bench;
 mod connection;
 mod inbound;
 mod outbound;

@@ -2243,6 +2243,7 @@ dependencies = [
  "bytes",
  "fluxer-model",
  "futures",
+ "lemon-bench",
  "reqwest",
  "serde",
  "serde_json",
@@ -4822,6 +4823,7 @@ dependencies = [
  "hashlink",
  "image",
  "jiff 1.0.3",
+ "lemon-bench",
  "lemon-components",
  "lemon-state",
  "lemon-storage",
@@ -4842,6 +4844,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lemon-bench"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "image",
+ "libc",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "lemon-components"
 version = "0.1.0"
 dependencies = [
@@ -4853,6 +4868,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "jiff 1.0.3",
+ "lemon-bench",
  "lemon-theme",
  "resvg",
  "serde_json",
@@ -4912,9 +4928,11 @@ dependencies = [
  "gstreamer-app",
  "gstreamer-video",
  "image",
+ "lemon-bench",
  "libc",
  "pipewire",
  "serde",
+ "serde_json",
  "str0m",
  "tokio",
  "yuv",
@@ -4935,6 +4953,7 @@ dependencies = [
  "fluxer-model",
  "futures",
  "gstreamer",
+ "lemon-bench",
  "lemon-video",
  "libc",
  "livekit-protocol",

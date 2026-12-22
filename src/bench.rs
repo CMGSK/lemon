@@ -5,11 +5,12 @@ use std::time::Instant;
 use gpui_kit::{HeadlessAppContext, assets, init, platform};
 use serde_json::json;
 
+use lemon_bench::{millis, report};
 use lemon_storage::DiskCache;
 use lemon_storage::disk_cache::BUDGET;
 
 #[test]
-#[ignore = "benchmark: measures DiskCache startup/read throughput, fonts::init, and EmojiFont::find"]
+#[ignore = "benchmark"]
 fn cold_startup_benchmark() {
     let dir = tempfile::tempdir().unwrap();
     let file_count = 5_000usize;
@@ -24,24 +25,24 @@ fn cold_startup_benchmark() {
         for key in &keys {
             seed.put(key, &payload).unwrap();
         }
-        let put_5k_ms = t_put.elapsed().as_secs_f64() * 1e3;
+        let put_5k_ms = millis(t_put);
         let t_rewrite = Instant::now();
         for key in &keys {
             seed.put(key, &payload).unwrap();
         }
-        (put_5k_ms, t_rewrite.elapsed().as_secs_f64() * 1e3)
+        (put_5k_ms, millis(t_rewrite))
     };
 
     let t_open = Instant::now();
     let cache = DiskCache::open_in_background(dir.path().into(), BUDGET).unwrap();
-    let open_ms = t_open.elapsed().as_secs_f64() * 1e3;
+    let open_ms = millis(t_open);
 
     let t_get = Instant::now();
     for key in &keys {
         let bytes = cache.get(black_box(key)).expect("cache hit");
         black_box(bytes);
     }
-    let get_5k_ms = t_get.elapsed().as_secs_f64() * 1e3;
+    let get_5k_ms = millis(t_get);
 
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
@@ -51,21 +52,20 @@ fn cold_startup_benchmark() {
     cx.update(init);
     let t_fonts = Instant::now();
     cx.update(lemon_theme::fonts::init);
-    let fonts_init_ms = t_fonts.elapsed().as_secs_f64() * 1e3;
+    let fonts_init_ms = millis(t_fonts);
 
     let t_emoji_font = Instant::now();
     let found = lemon_components::emoji::EmojiFont::find().is_some();
-    let emoji_font_ms = t_emoji_font.elapsed().as_secs_f64() * 1e3;
+    let emoji_font_ms = millis(t_emoji_font);
 
-    let report = json!({
+    report(json!({
         "files": file_count,
-        "disk_cache_open_ms": (open_ms * 1000.0).round() / 1000.0,
-        "disk_cache_get_5k_ms": (get_5k_ms * 100.0).round() / 100.0,
-        "disk_cache_put_5k_ms": (put_5k_ms * 100.0).round() / 100.0,
-        "disk_cache_rewrite_5k_ms": (rewrite_5k_ms * 100.0).round() / 100.0,
-        "fonts_init_ms": (fonts_init_ms * 100.0).round() / 100.0,
+        "disk_cache_open_ms": open_ms,
+        "disk_cache_get_5k_ms": get_5k_ms,
+        "disk_cache_put_5k_ms": put_5k_ms,
+        "disk_cache_rewrite_5k_ms": rewrite_5k_ms,
+        "fonts_init_ms": fonts_init_ms,
         "emoji_font_found": found,
-        "emoji_font_find_ms": (emoji_font_ms * 100.0).round() / 100.0,
-    });
-    println!("BENCH {report}");
+        "emoji_font_find_ms": emoji_font_ms,
+    }));
 }

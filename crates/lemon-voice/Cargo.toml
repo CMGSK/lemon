@@ -45,5 +45,6 @@ libc.workspace = true
 pipewire.workspace = true
 
 [dev-dependencies]
+lemon-bench.workspace = true
 base64.workspace = true
 tempfile.workspace = true

@@ -1,11 +1,11 @@
 # Benchmarks
 
-Every figure here is measured. Each milestone that can move a number reruns the matching suites and adds a column, or a row for build figures. Raw runs live under [`benchmarks/`](benchmarks/), one directory per milestone. `bench/compare.sh before.jsonl after.jsonl` prints medians and their deltas.
+Every figure here is measured. Each milestone that can move a number reruns the matching suites and adds a column, or a row for build figures. Raw runs live under [`benchmarks/`](benchmarks/), one directory per milestone. `cargo benchmark compare before.jsonl after.jsonl` prints medians and their deltas.
 
 ## Machine and method
 
 - 16 cores, 30 GB RAM, Linux 7.3.9 (CachyOS), ext4. Rust 1.100.1 from the nix dev shell.
-- Runtime suites use the existing `bench/*.sh` scripts in release mode, with 5 runs each. Values are medians.
+- Runtime suites run in release mode with 5 runs each. Values are medians. The runs here came from shell scripts, which `cargo benchmark` has since replaced ([how to run it](../../bench/README.md)). The field names are the same, except that SQLite, `track_sid_1m_ms` and the combined markup suite are gone.
 - Build timings run in a fresh worktree target directory. Incremental timings append a `const` to one file, or change one function body, then rebuild `--bin lemon`.
 
 ## Build
@@ -40,7 +40,7 @@ Both edits sit at the floor set by linking the 1.7 GiB dev binary. The split add
 
 Medians of 5 runs on the D0 binary at `5a17566`.
 
-### Gateway, WebRTC, SQLite: `bench/gateway_webrtc.sh`
+### Gateway, encryption, SQLite: `gateway`, `encryption`
 
 | Field | D0 |
 | --- | ---: |
@@ -52,7 +52,7 @@ Medians of 5 runs on the D0 binary at `5a17566`.
 | `track_sid_1m_ms` | 2.419 |
 | `sqlite_50_ms` | 1.735 |
 
-### Startup and disk cache: `bench/startup.sh`
+### Startup and disk cache: `startup`
 
 | Field | D0 |
 | --- | ---: |
@@ -61,7 +61,7 @@ Medians of 5 runs on the D0 binary at `5a17566`.
 | `fonts_init_ms` | 0.07 |
 | `emoji_font_find_ms` | 0.04 |
 
-### Markup, timeline, pixel conversion: `bench/markup_video.sh`
+### Markup, timeline, pixel conversion: `markup`, `timeline`, `pixels`
 
 | Field | D0 |
 | --- | ---: |
@@ -74,7 +74,7 @@ Medians of 5 runs on the D0 binary at `5a17566`.
 
 The first run of `markup_adv_ms` read 4.9 ms. That run was cold, so the median ignores it.
 
-### Channel list: `bench/channel_list.sh`
+### Channel list: `channel-list`
 
 | Field | D0 |
 | --- | ---: |
@@ -83,7 +83,7 @@ The first run of `markup_adv_ms` read 4.9 ms. That run was cold, so the median i
 | `cross_guild_60_ms` (renders) | 1.549 (0) |
 | `speaking_60_ms` (renders) | 19.962 (60) |
 
-### Emoji text frame: `bench/emoji.sh`
+### Emoji text frame: `text`
 
 | Field | D0 |
 | --- | ---: |
@@ -92,7 +92,7 @@ The first run of `markup_adv_ms` read 4.9 ms. That run was cold, so the median i
 | `steady_p95_ms` | 0.944 |
 | `emoji_render_only_us` | 79.2 |
 
-### Audio: `bench/denoise_mixer.sh`, `bench/opus.sh`
+### Audio: `audio`, `opus`
 
 | Field | D0 |
 | --- | ---: |
@@ -103,7 +103,7 @@ The first run of `markup_adv_ms` read 4.9 ms. That run was cold, so the median i
 | `enc_wall_ms` (15 speakers) | 42.21 |
 | `dec_wall_ms` (15 speakers) | 71.32 |
 
-### Inline video: `bench/inline_video.sh`
+### Inline video: `inline-video`
 
 | Field | D0 |
 | --- | ---: |
@@ -112,9 +112,9 @@ The first run of `markup_adv_ms` read 4.9 ms. That run was cold, so the median i
 | `ui_frame_median_ms` | 0.261 |
 | `timeline_renders_in_60_frames` | 0 |
 
-### Window: `bench/window.sh`
+### Window: `window`
 
-`examples/window_bench` runs under a headless gamescope at 60 Hz for 10 s. The figures are medians of 3 runs.
+A call window runs under a headless gamescope at 60 Hz for 10 s. The figures are medians of 3 runs.
 
 | Setup | fps | process CPU | main thread CPU | RSS |
 | --- | ---: | ---: | ---: | ---: |
@@ -125,7 +125,7 @@ The first run of `markup_adv_ms` read 4.9 ms. That run was cold, so the median i
 
 In the image runs most of the CPU is on `tokio-rt-worker` threads: 42.7 % of the 50.8 % at 1080p. The cause is not yet investigated.
 
-### Image client memory hits: `image_client::bench` (`runtime::bench` before D3)
+### Image client memory hits: `images`
 
 | Field | D0 |
 | --- | ---: |
@@ -133,9 +133,9 @@ In the image runs most of the CPU is on `tokio-rt-worker` threads: 42.7 % of the
 
 This benchmark never fills the 4 MiB memory budget, so it never measures eviction. D3 adds an eviction-heavy case before it touches the LRU.
 
-### Image memory cache eviction: `image_client::bench::mem_cache_benchmark` (D3)
+### Image memory cache eviction: `images` (D3)
 
-Puts 16 384 distinct 1 KiB items into the 4 MiB cache, so 4 096 stay resident and 12 288 puts evict, then reads the newest half 200 000 times. Run with `cargo test --release --bin lemon image_client::bench::mem_cache -- --ignored --nocapture`. Raw runs: [`benchmarks/d3/`](benchmarks/d3/).
+Puts 16 384 distinct 1 KiB items into the 4 MiB cache, so 4 096 stay resident and 12 288 puts evict, then reads the newest half 200 000 times. Raw runs: [`benchmarks/d3/`](benchmarks/d3/).
 
 | Field | Before (scan) | After (`hashlink::LinkedHashMap`) | Change |
 | --- | ---: | ---: | ---: |
@@ -146,7 +146,7 @@ The put cost was the full scan for the oldest entry, about 4 µs for each evicti
 
 ### Gateway, WebRTC, SQLite after the client move (D4)
 
-`bench/gateway_webrtc.sh`, medians of 5. Before is `6a9014b`, the last commit with the client in the binary. After is `1ba5713`, with the client in `crates/fluxer-client` and each benchmark beside the code it measures. Raw runs: [`benchmarks/d4/`](benchmarks/d4/).
+The gateway, encryption and SQLite benchmarks, medians of 5. Before is `6a9014b`, the last commit with the client in the binary. After is `1ba5713`, with the client in `crates/fluxer-client` and each benchmark beside the code it measures. Raw runs: [`benchmarks/d4/`](benchmarks/d4/).
 
 | Field | Before | After | Change |
 | --- | ---: | ---: | ---: |
@@ -173,7 +173,7 @@ The plan had `main_view` apply every ready gateway event in one entity update in
 
 An update costs about 0.13 µs of GPUI overhead, so batching would save about 2.6 ms per 20 000 events, plus whatever the observers do. The two observers in `main_view`, `sync_emote_menu` and the friends observer, recompute one permission flag and notify. Observers in other views were not measured. Frames do not improve either: with events already buffered, both loops run the whole burst without yielding, and GPUI redraws once per frame however many updates notified. The change was not made. D5 measures renders per event in the real views and revisits this if they are expensive.
 
-### Timeline under live traffic: `bench/timeline.sh` (D5)
+### Timeline under live traffic: `timeline` (D5)
 
 A timeline holding 5 000 messages takes, in order: 100 history pages, 2 000 live messages trimmed to 5 000, 2 000 edits and 10 000 lookups spread over the held range, 200 sends each overtaken by another message before it confirms, 500 deletes spread over the range, and 100 catch-ups with the newest page. Each field times one step. Medians of 5, release build. Before is `8c0ca6b`, the last commit before D5, with the benchmark copied in. After is `c548359`, with `MessageLog` and the D5 fixes. Each was built in its own target directory. Raw runs: [`benchmarks/d5/`](benchmarks/d5/).
 
@@ -191,7 +191,7 @@ Before, a lookup checked the id set and then scanned from the newest message, ab
 
 ### Markup, timeline, pixel conversion after D5
 
-`bench/markup_video.sh`, medians of 5, same two builds. The prepend now feeds its pages newest first, as scrolling back does. Oldest first, the id-ordered log keeps only the first page, so both sides were rerun with the new input. That is why `timeline_prepend_5k_ms` does not compare with the D0 table.
+The markup, timeline and pixel benchmarks, medians of 5, same two builds. The prepend now feeds its pages newest first, as scrolling back does. Oldest first, the id-ordered log keeps only the first page, so both sides were rerun with the new input. That is why `timeline_prepend_5k_ms` does not compare with the D0 table.
 
 | Field | Before | After | Change |
 | --- | ---: | ---: | ---: |
@@ -210,7 +210,7 @@ D5 did not change how views invalidate. `ChannelView` still notifies once for ea
 
 ### Startup and disk cache after D6
 
-`bench/startup.sh`, medians of 5, release build. Before is `2feed3a`, the last commit before D6, with the put and rewrite timers copied into its benchmark. After is `4f4798a`. Each was built in its own target directory. Raw runs: [`benchmarks/d6/`](benchmarks/d6/).
+The `startup` benchmark, medians of 5, release build. Before is `2feed3a`, the last commit before D6, with the put and rewrite timers copied into its benchmark. After is `4f4798a`. Each was built in its own target directory. Raw runs: [`benchmarks/d6/`](benchmarks/d6/).
 
 | Field | Before | After | Change |
 | --- | ---: | ---: | ---: |
@@ -225,7 +225,7 @@ The drop in `disk_cache_open_ms` does not make startup faster. Before, opening t
 
 ### Gateway, WebRTC, SQLite after D6
 
-`bench/gateway_webrtc.sh`, medians of 5, same two builds. The after runs are marked `-dirty` because docs were being edited while they ran. No source file differed.
+The gateway, encryption and SQLite benchmarks, medians of 5, same two builds. The after runs are marked `-dirty` because docs were being edited while they ran. No source file differed.
 
 | Field | Before | After | Change |
 | --- | ---: | ---: | ---: |
@@ -289,13 +289,13 @@ Medians of 5, release build, before (`03282d6`) and after run back to back in on
 | emoji `svg_arrival_frame_ms` | 1.711 | 1.009 | −41 % | 0.99–2.08 / 0.98–1.31 |
 | `markup_adv_ms` | 0.905 | 0.863 | −4.6 % | 0.75–3.35 / 0.83–2.63 |
 
-None of these is a change D7 made. Each range overlaps, apart from the emoji frame's, which misses by 7 µs. The rows `update_2k_ms` and `prepend_5k_ms` move in opposite directions, though they run the same log code. For a reading of the noise, `bench/markup_video.sh` also times the pixel conversion, which D7 did not touch and which stays in the binary. It ran 3 to 7 % slower in the after run, which came second: `rgb_to_nv12_scaled_30_ms` went from 32.35 to 33.81 ms, and the ranges do not overlap. The emoji bench now builds `lemon-components` alone, so before and after are different test binaries. The custom emoji URL function that replaced the media client is not exercised, because the bench draws no custom emoji.
+None of these is a change D7 made. Each range overlaps, apart from the emoji frame's, which misses by 7 µs. The rows `update_2k_ms` and `prepend_5k_ms` move in opposite directions, though they run the same log code. For a reading of the noise, the run also times the pixel conversion, which D7 did not touch and which stays in the binary. It ran 3 to 7 % slower in the after run, which came second: `rgb_to_nv12_scaled_30_ms` went from 32.35 to 33.81 ms, and the ranges do not overlap. The emoji bench now builds `lemon-components` alone, so before and after are different test binaries. The custom emoji URL function that replaced the media client is not exercised, because the bench draws no custom emoji.
 
 Renders per event are unchanged: 60 voice joins in another guild cause no render, and 60 speaking changes in the open guild cause 60. The audit behind the other views is in [current.md](current.md).
 
 ### Window after D7
 
-`bench/window.sh` with both builds passed in, so each setup ran before, then after, three times over. The `revision` field in the raw file names the checkout the script ran from. The build is told apart by `label` and `binary_sha256`. `examples/window_bench` draws no Lemon view, so D7 could reach it only through the build.
+The `window` benchmark with both builds, so each setup ran before, then after, three times over. The `revision` field in the raw file names the checkout the script ran from. The build is told apart by `label` and `binary_sha256`. That benchmark draws no Lemon view, so D7 could reach it only through the build.
 
 | Setup | CPU before | CPU after | main thread | RSS before | RSS after |
 | --- | ---: | ---: | ---: | ---: | ---: |

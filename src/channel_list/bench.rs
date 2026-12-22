@@ -17,6 +17,7 @@ use crate::shell::guild_rail::GuildSelected;
 use crate::widgets::loadable::Loadable;
 use fluxer_client::Media;
 use fluxer_model::{Channel, ChannelId, ChannelTree, GuildId, VoiceState};
+use lemon_bench::{millis, report};
 
 fn guild_id(n: u64) -> GuildId {
     GuildId::new(n)
@@ -110,7 +111,7 @@ pub(super) fn make_voice_state(
 }
 
 #[core::prelude::v1::test]
-#[ignore]
+#[ignore = "benchmark"]
 fn channel_list_benchmark() {
     let mut cx = HeadlessAppContext::with_platform(
         gpui_kit::platform::current_platform(true).text_system(),
@@ -237,7 +238,7 @@ fn channel_list_benchmark() {
         });
         let _ = cx.update_window(window_handle, |_, window, cx| window.draw(cx));
     }
-    let render_300ch_ms = render_start.elapsed().as_secs_f64() * 1e3 / 20.0;
+    let render_300ch_ms = millis(render_start) / 20.0;
 
     renders.store(0, Ordering::Relaxed);
     let cross_start = Instant::now();
@@ -252,7 +253,7 @@ fn channel_list_benchmark() {
         voice.update(&mut cx, |vm, cx| vm.apply(st, &media, cx));
         let _ = cx.update_window(window_handle, |_, window, cx| window.draw(cx));
     }
-    let cross_guild_60_ms = cross_start.elapsed().as_secs_f64() * 1e3;
+    let cross_guild_60_ms = millis(cross_start);
     let cross_guild_renders = renders.load(Ordering::Relaxed);
 
     renders.store(0, Ordering::Relaxed);
@@ -265,10 +266,22 @@ fn channel_list_benchmark() {
         speaking.update(&mut cx, |s, cx| s.set(active, cx));
         let _ = cx.update_window(window_handle, |_, window, cx| window.draw(cx));
     }
-    let speaking_60_ms = speak_start.elapsed().as_secs_f64() * 1e3;
+    let speaking_60_ms = millis(speak_start);
     let speaking_renders = renders.load(Ordering::Relaxed);
 
-    println!(
-        "BENCH {{\"in_channel_30_us\":{in_channel_30_us:.3},\"render_300ch_ms\":{render_300ch_ms:.3},\"cross_guild_60_ms\":{cross_guild_60_ms:.3},\"cross_guild_renders\":{cross_guild_renders},\"speaking_60_ms\":{speaking_60_ms:.3},\"speaking_renders\":{speaking_renders}}}",
-    );
+    report(json!({
+
+        "in_channel_30_us": in_channel_30_us,
+
+        "render_300ch_ms": render_300ch_ms,
+
+        "cross_guild_60_ms": cross_guild_60_ms,
+
+        "cross_guild_renders": cross_guild_renders,
+
+        "speaking_60_ms": speaking_60_ms,
+
+        "speaking_renders": speaking_renders,
+
+    }));
 }

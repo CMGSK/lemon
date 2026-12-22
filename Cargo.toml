@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["bench", "crates/*"]
 resolver = "3"
 
 [workspace.package]
@@ -10,6 +10,7 @@ rust-version = "1.100"
 [workspace.dependencies]
 fluxer-model = { path = "crates/fluxer-model" }
 fluxer-client = { path = "crates/fluxer-client" }
+lemon-bench = { path = "bench" }
 lemon-state = { path = "crates/lemon-state" }
 lemon-storage = { path = "crates/lemon-storage" }
 lemon-components = { path = "crates/lemon-components" }
@@ -136,6 +137,7 @@ gstreamer-app = { workspace = true, features = ["v1_20"] }
 gstreamer-video.workspace = true
 
 [dev-dependencies]
+lemon-bench.workspace = true
 gpui-kit = { workspace = true, features = ["gpui-fast", "component", "assets", "x11", "web-threads", "profiler", "test-support"] }
 tempfile.workspace = true
 

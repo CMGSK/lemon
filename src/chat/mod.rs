@@ -29,8 +29,6 @@ mod image_preview;
 mod lemon_phrase;
 pub(crate) mod link_rewrite;
 pub(crate) mod markdown;
-#[cfg(test)]
-pub(crate) mod markup_bench;
 mod mention;
 mod mention_completion;
 mod mention_picker;
@@ -74,5 +72,3 @@ pub(crate) use clip::Clip;
 pub(crate) use clip_frame::ClipFrame;
 #[cfg(test)]
 pub(crate) use picture::Picture;
-#[cfg(test)]
-pub(crate) use timeline::bench_prepend_pages;

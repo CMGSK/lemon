@@ -1,6 +1,4 @@
 mod bench;
-mod content;
-mod metrics;
 
 use std::net::{TcpListener, UdpSocket};
 use std::process::{Child, Command, Stdio};
@@ -25,6 +23,7 @@ use crate::watch::forward::Frame;
 use crate::watch::viewers::StreamViewer;
 use fluxer_client::VoiceServer;
 use fluxer_model::ShareLimits;
+use lemon_bench::ScrollingPage;
 use lemon_video::{Encoder, ShareSettings, StreamQuality, VideoEncoder, VideoResolution};
 
 static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
@@ -175,7 +174,7 @@ impl Streamer {
     }
 
     async fn join_with(server: &Server, size: VideoResolution, settings: ShareSettings) -> Self {
-        let mut page = content::ScrollingPage::new(size.width, size.height);
+        let mut page = ScrollingPage::new(size.width, size.height);
         Self::join_feeding(server, size, settings, move |_| page.next_frame()).await
     }
 
@@ -657,8 +656,7 @@ fn a_stream_remains_viewable_after_repeated_restarts() {
         for (round, encoder) in codecs.into_iter().enumerate() {
             if round > 0 {
                 streamer.settings.encoder = encoder;
-                let mut page =
-                    content::ScrollingPage::new(streamer.size.width, streamer.size.height);
+                let mut page = ScrollingPage::new(streamer.size.width, streamer.size.height);
                 streamer.publish_with(move |_| page.next_frame()).await;
             }
             let _stream = viewer.watch_streamer().await;

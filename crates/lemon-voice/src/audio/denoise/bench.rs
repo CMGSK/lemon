@@ -1,6 +1,8 @@
 use std::hint::black_box;
 use std::time::Instant;
 
+use serde_json::json;
+
 use super::denoiser::Denoiser;
 use super::gain::MakeUpGain;
 use super::model::Dpdfnet;
@@ -9,9 +11,10 @@ use crate::audio::desktop_audio::routing::{Graph, Props};
 use crate::audio::io::PlaybackMixer;
 use crate::audio::speaking::Speaking;
 use crate::types::TrackSid;
+use lemon_bench::{millis, report};
 
 #[test]
-#[ignore]
+#[ignore = "benchmark"]
 fn denoise_and_mixer_benchmark() {
     let mut stft = Stft::new(960);
     let base_hop: Vec<f32> = (0..480).map(|i| (i as f32 * 0.037).sin() * 0.3).collect();
@@ -24,7 +27,7 @@ fn denoise_and_mixer_benchmark() {
         });
         black_box(&hop);
     }
-    let stft_10k_ms = t_stft.elapsed().as_secs_f64() * 1e3;
+    let stft_10k_ms = millis(t_stft);
 
     let mut gain = MakeUpGain::new(480, 48_000);
     let t_gain = Instant::now();
@@ -33,7 +36,7 @@ fn denoise_and_mixer_benchmark() {
         gain.apply(&mut hop, true);
         black_box(&hop);
     }
-    let gain_50k_ms = t_gain.elapsed().as_secs_f64() * 1e3;
+    let gain_50k_ms = millis(t_gain);
 
     let mixer = PlaybackMixer::default();
     let sids: Vec<TrackSid> = (0..10)
@@ -65,7 +68,7 @@ fn denoise_and_mixer_benchmark() {
         mixer.mix(&mut out_buf[..384]);
         black_box(&out_buf[..384]);
     }
-    let mixer_10spk_ms = t_mix.elapsed().as_secs_f64() * 1e3;
+    let mixer_10spk_ms = millis(t_mix);
 
     let speaking = Speaking::default();
     let handles: Vec<_> = (0..10)
@@ -77,7 +80,7 @@ fn denoise_and_mixer_benchmark() {
             h.note_remote(&packet_pcm);
         }
     }
-    let speaking_50k_ms = t_speak.elapsed().as_secs_f64() * 1e3;
+    let speaking_50k_ms = millis(t_speak);
 
     let mut graph = Graph::default();
     let mk = |pairs: &[(&str, &str)]| -> Props {
@@ -140,10 +143,10 @@ fn denoise_and_mixer_benchmark() {
     for _ in 0..5_000 {
         black_box(graph.links("lemon-screen-audio-999", 999));
     }
-    let routing_5k_ms = t_route.elapsed().as_secs_f64() * 1e3;
+    let routing_5k_ms = millis(t_route);
 
     let model_path = dirs::cache_dir().map(|d| d.join("lemon/models/dpdfnet2_48khz_hr.onnx"));
-    let (dpdf_speech_ms, dpdf_silence_ms) = match model_path.filter(|p| p.is_file()) {
+    let (dpdf_speech_200_ms, dpdf_silence_200_ms) = match model_path.filter(|p| p.is_file()) {
         Some(path) => {
             let model = Dpdfnet::load(&path).expect("load cached DPDFNet");
             let mut denoiser = Denoiser::new(model);
@@ -157,7 +160,7 @@ fn denoise_and_mixer_benchmark() {
                 denoiser.process(&mut hop, 48_000, true);
                 black_box(&hop);
             }
-            let sp_ms = t_sp.elapsed().as_secs_f64() * 1e3;
+            let sp_ms = millis(t_sp);
 
             let mut silent = [0.0f32; 480];
             let t_si = Instant::now();
@@ -166,20 +169,19 @@ fn denoise_and_mixer_benchmark() {
                 denoiser.process(&mut silent, 48_000, true);
                 black_box(&silent);
             }
-            let si_ms = t_si.elapsed().as_secs_f64() * 1e3;
+            let si_ms = millis(t_si);
             (Some(sp_ms), Some(si_ms))
         }
         None => (None, None),
     };
 
-    println!(
-        "BENCH {{\"stft_10k_ms\":{:.3},\"gain_50k_ms\":{:.3},\"mixer_10spk_ms\":{:.3},\"speaking_50k_ms\":{:.3},\"routing_5k_ms\":{:.3},\"dpdf_speech_200_ms\":{},\"dpdf_silence_200_ms\":{}}}",
-        stft_10k_ms,
-        gain_50k_ms,
-        mixer_10spk_ms,
-        speaking_50k_ms,
-        routing_5k_ms,
-        dpdf_speech_ms.map_or_else(|| "null".into(), |v| format!("{v:.3}")),
-        dpdf_silence_ms.map_or_else(|| "null".into(), |v| format!("{v:.3}")),
-    );
+    report(json!({
+        "stft_10k_ms": stft_10k_ms,
+        "gain_50k_ms": gain_50k_ms,
+        "mixer_10spk_ms": mixer_10spk_ms,
+        "speaking_50k_ms": speaking_50k_ms,
+        "routing_5k_ms": routing_5k_ms,
+        "dpdf_speech_200_ms": dpdf_speech_200_ms,
+        "dpdf_silence_200_ms": dpdf_silence_200_ms,
+    }));
 }
