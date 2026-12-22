@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::motion::{Transition, transition};
+use gpui_kit::component::input::InputContent;
 use gpui_kit::component::{h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -18,6 +19,7 @@ use super::hover_scope::HoverScope;
 use super::image_preview::ImagePreview;
 use super::mention_completion::{MentionCompletion, MentionContext};
 use super::mention_query::MAX_MEMBERS;
+use super::message_editor::{EditorEvent, MessageEditor};
 use super::message_row::MessageRow;
 use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Nonce, Pending, SendFinished, SendQueue};
@@ -83,11 +85,19 @@ pub struct ChannelView {
     jumped: Option<(api::MessageId, Task<()>)>,
     /// The messages around one being jumped to that isn't loaded.
     _fetching_jump: Option<Task<()>>,
+    editing: Option<Editing>,
     permissions: Option<ChannelPermissions>,
     _catching_up: Option<Task<()>>,
     _subscriptions: [Subscription; 6],
     _roles_loaded: Option<Subscription>,
     _directory_updated: Option<Subscription>,
+}
+
+struct Editing {
+    id: MessageId,
+    editor: Entity<MessageEditor>,
+    _saving: Option<Task<()>>,
+    _events: Subscription,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -392,6 +402,7 @@ impl ChannelView {
             row_motions: RowMotions::default(),
             jumped: None,
             _fetching_jump: None,
+            editing: None,
             permissions: None,
             _catching_up: None,
             _subscriptions: subscriptions,
@@ -908,6 +919,119 @@ impl ChannelView {
         };
         self.composer
             .update(cx, |composer, cx| composer.reply_to(replying, window, cx));
+    }
+
+    /// Opens message `id` for editing, closes any other edit dialogs.
+    fn start_edit(&mut self, id: &MessageId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_ref().filter(|editing| editing.id == *id) {
+            let editor = editing.editor.clone();
+            return editor.update(cx, |editor, cx| editor.focus(window, cx));
+        }
+        let Some(entry) = self
+            .timeline
+            .index_of(id)
+            .and_then(|at| self.timeline.get(at))
+        else {
+            return;
+        };
+        let draft = InputContent::new(entry.source_text.to_string());
+        self.stop_editing();
+        let editor = cx.new(|cx| MessageEditor::new(draft, window, cx));
+        let events = cx.subscribe_in(
+            &editor,
+            window,
+            |this, _, event: &EditorEvent, window, cx| match event {
+                EditorEvent::Save => this.save_edit(window, cx),
+                EditorEvent::Cancel => this.finish_editing(window, cx),
+                EditorEvent::Changed => this.remeasure_editing(),
+            },
+        );
+        self.editing = Some(Editing {
+            id: id.clone(),
+            editor,
+            _saving: None,
+            _events: events,
+        });
+        self.remeasure_editing();
+        self.refresh_rows(cx);
+    }
+
+    /// Closes the edit and puts the cursor back in the composer.
+    fn finish_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_editing();
+        self.refresh_rows(cx);
+        self.composer
+            .update(cx, |composer, cx| composer.focus(window, cx));
+    }
+
+    fn stop_editing(&mut self) {
+        self.remeasure_editing();
+        self.editing = None;
+    }
+
+    /// The editor grows with its text, and the list keeps each row's height.
+    fn remeasure_editing(&self) {
+        let editing = self.editing.as_ref();
+        if let Some(at) = editing.and_then(|editing| self.timeline.index_of(&editing.id)) {
+            self.remeasure_scroller(at..at + 1);
+        }
+    }
+
+    /// Sends the edit, keeping the editor open until the server takes it.
+    /// As in Fluxer, emptying a message with only text asks to delete it.
+    fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = &self.editing else {
+            return;
+        };
+        let (id, editor) = (editing.id.clone(), editing.editor.clone());
+        let text = editor.read(cx).text(cx);
+        let text = text.trim();
+        let Some(entry) = self
+            .timeline
+            .index_of(&id)
+            .and_then(|at| self.timeline.get(at))
+        else {
+            return;
+        };
+        if text.is_empty() && entry.attachments.is_empty() && entry.embeds.is_empty() {
+            return cx.emit(DeleteRequested {
+                message: id,
+                error: None,
+            });
+        }
+        if text.is_empty() || text == entry.source_text.as_ref() {
+            return self.finish_editing(window, cx);
+        }
+        editor.update(cx, |editor, cx| editor.set_saving(cx));
+        let (session, channel, text) =
+            (self.session.clone(), self.channel.clone(), text.to_owned());
+        let request = {
+            let id = id.clone();
+            async move { session.edit_message(&channel, &id, &text).await }
+        };
+        let saving = spawn_request(
+            window,
+            cx,
+            request,
+            move |this, result, window, cx| match result {
+                Ok(message) => {
+                    if this
+                        .editing
+                        .as_ref()
+                        .is_some_and(|editing| editing.id == id)
+                    {
+                        this.finish_editing(window, cx);
+                    }
+                    this.apply_live(MessageEvent::Edited(message), cx);
+                }
+                Err(error) => {
+                    editor.update(cx, |editor, cx| editor.fail(error.to_string().into(), cx))
+                }
+            },
+        );
+        if let Some(editing) = &mut self.editing {
+            editing._saving = Some(saving);
+        }
     }
 
     /// Whether we may delete the message at `entry`: ours, or anyone's in a
@@ -1590,6 +1714,15 @@ fn build_message_row(
                     this.request_delete(&delete_id, skip_confirm, cx)
                 });
             });
+        }
+        if entry.author.id == this.me.id && entry.user_message {
+            let (edit_view, edit_id) = (view.clone(), id.clone());
+            row = row.on_edit(move |window, cx| {
+                edit_view.update(cx, |this, cx| this.start_edit(&edit_id, window, cx));
+            });
+            if let Some(editing) = this.editing.as_ref().filter(|editing| editing.id == *id) {
+                row = row.editor(editing.editor.clone());
+            }
         }
         let (view, id) = (view.clone(), id.clone());
         row = row.reacting(actions).on_reply(move |window, cx| {

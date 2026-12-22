@@ -29,6 +29,7 @@ mod mention_completion;
 mod mention_picker;
 mod mention_query;
 pub(crate) mod mention_target;
+mod message_editor;
 mod message_row;
 mod picture;
 mod picture_frame;

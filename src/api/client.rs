@@ -540,6 +540,19 @@ impl Session {
         self.send_expecting_nothing(request).await
     }
 
+    /// Replaces the text of `message`, which must be ours.
+    pub async fn edit_message(
+        &self,
+        channel: &ChannelId,
+        message: &MessageId,
+        content: &str,
+    ) -> Result<Message> {
+        let request = self
+            .request(Method::PATCH, &message_path(channel, message))
+            .json(&json!({ "content": content }));
+        self.send(request).await
+    }
+
     /// Deletes `message`: ours, or anyone's with Manage Messages.
     pub async fn delete_message(&self, channel: &ChannelId, message: &MessageId) -> Result<()> {
         let request = self.request(Method::DELETE, &message_path(channel, message));

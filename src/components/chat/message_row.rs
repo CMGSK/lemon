@@ -12,6 +12,7 @@ use super::embed::EmbedView;
 use super::embed_card::EmbedCard;
 use super::hover_toolbar::{HoverToolbar, share_hover};
 use super::image_preview::{ImagePreview, ImagePreviewHandler};
+use super::message_editor::MessageEditor;
 use super::picture_frame::PictureFrame;
 use super::reaction_bar::ReactionBar;
 use super::reactions::Reactions;
@@ -58,6 +59,7 @@ pub struct MessageRow {
     author_color: Option<u32>,
     time: SharedString,
     body: Option<Body>,
+    editor: Option<Entity<MessageEditor>>,
     reply: Option<Reply>,
     actions: MessageActions,
     attachments: Arc<[Attachment]>,
@@ -110,6 +112,7 @@ impl MessageRow {
                 entry.header_stamp()
             },
             body: entry.body.clone(),
+            editor: None,
             reply: entry.reply.clone(),
             actions: MessageActions {
                 text: entry.source_text.clone(),
@@ -158,6 +161,18 @@ impl MessageRow {
 
     pub fn on_reply(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.actions.on_reply = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_edit(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.actions.on_edit = Some(Rc::new(handler));
+        self
+    }
+
+    /// Shows `editor` in place of the body.
+    pub fn editor(mut self, editor: Entity<MessageEditor>) -> Self {
+        self.body = None;
+        self.editor = Some(editor);
         self
     }
 
@@ -418,6 +433,7 @@ impl RenderOnce for MessageRow {
                             .gap(px(1.))
                             .when(!self.continues_group, |this| this.child(header))
                             .children(body)
+                            .children(self.editor)
                             .children(attachments)
                             .children(embeds)
                             .when(self.reactions.shows_anything(), |this| {

@@ -18,14 +18,15 @@ const QUICK: usize = 4;
 const QUICK_TILE: Pixels = px(36.);
 const QUICK_GLYPH: Pixels = px(22.);
 
-pub type ReplyHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type ActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type DeleteHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// What a message's menu can do, for the message and every picture in it.
 #[derive(Clone, Default)]
 pub struct MessageActions {
     pub text: SharedString,
-    pub on_reply: Option<ReplyHandler>,
+    pub on_reply: Option<ActionHandler>,
+    pub on_edit: Option<ActionHandler>,
     pub on_delete: Option<DeleteHandler>,
 }
 
@@ -57,8 +58,13 @@ pub(super) fn message_items(menu: PopupMenu, actions: &MessageActions) -> PopupM
         }
         None => delete.disabled(),
     };
-    menu.item(row("Edit message", IconName::Pencil).disabled())
-        .item(reply)
+    let menu = menu.when_some(actions.on_edit.clone(), |menu, on_edit| {
+        menu.item(
+            row("Edit message", IconName::Pencil)
+                .on_click(move |_, window, cx| on_edit(window, cx)),
+        )
+    });
+    menu.item(reply)
         .item(row("Forward", IconName::Forward).disabled())
         .separator()
         .when(!actions.text.is_empty(), |menu| {

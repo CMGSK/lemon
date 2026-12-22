@@ -72,6 +72,9 @@ pub struct Entry {
     /// Kept while its text has mention tags, to name them again: when the
     /// roles load, and when a reply being sent quotes it.
     tagged: Option<Box<api::Message>>,
+    /// Written by someone, not a notice such as a join, so its author can
+    /// edit it.
+    pub user_message: bool,
 }
 
 #[derive(Clone)]
@@ -285,6 +288,7 @@ impl Entry {
             animates,
             tagged,
             reactions,
+            user_message: matches!(message.kind, MessageKind::Default | MessageKind::Reply),
         }
     }
 
@@ -338,6 +342,7 @@ impl Entry {
             animates,
             tagged: None,
             reactions: Reactions::default(),
+            user_message: true,
         }
     }
 
