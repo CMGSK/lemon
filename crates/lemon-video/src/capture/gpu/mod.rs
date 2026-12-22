@@ -1,4 +1,4 @@
-use std::os::fd::{BorrowedFd, IntoRawFd, RawFd};
+use std::os::fd::{BorrowedFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -248,6 +248,7 @@ impl GpuConverter {
         }
         let active = self.active.as_ref()?;
 
+        // SAFETY: the caller holds the PipeWire buffer that owns `fd` until this returns.
         let cloned_fd = unsafe { BorrowedFd::borrow_raw(image.fd) }
             .try_clone_to_owned()
             .ok()?;
@@ -256,8 +257,8 @@ impl GpuConverter {
             .metadata()
             .ok()
             .and_then(|m| usize::try_from(m.len()).ok())?;
-        let dup_fd = dup.into_raw_fd();
-        let mem = unsafe { active.allocator.alloc_dmabuf(dup_fd, mem_size) }.ok()?;
+        // SAFETY: `dup` is an open DMA-BUF and the allocator takes ownership of it.
+        let mem = unsafe { active.allocator.alloc_dmabuf(dup, mem_size) }.ok()?;
 
         let mut buf = gst::Buffer::new();
         {
@@ -354,18 +355,13 @@ fn sample_to_captured(
         slice.get(..total)?.to_vec()
     } else {
         let mut nv12 = Vec::with_capacity(total);
-        // SAFETY: `total <= capacity`, and all of `0..total` is written before `nv12` is returned.
-        #[allow(clippy::uninit_vec)]
-        unsafe {
-            nv12.set_len(total);
-        }
         for row in 0..h {
             let src = off_y + row * stride_y;
-            nv12[row * w..(row + 1) * w].copy_from_slice(slice.get(src..src + w)?);
+            nv12.extend_from_slice(slice.get(src..src + w)?);
         }
         for row in 0..h / 2 {
             let src = off_uv + row * stride_uv;
-            nv12[y_len + row * w..y_len + (row + 1) * w].copy_from_slice(slice.get(src..src + w)?);
+            nv12.extend_from_slice(slice.get(src..src + w)?);
         }
         nv12
     };

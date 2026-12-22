@@ -23,7 +23,7 @@ A risky refactor gets characterization tests before it lands. A bug fix gets a f
 
 - The root `Cargo.toml` is now both the workspace and the `lemon` package. `members = ["crates/*"]` arrives with the first crate in D2, because Cargo rejects a glob that matches nothing.
 - Every dependency version lives in `[workspace.dependencies]`, together with `default-features = false` where the old manifest had it. Each crate names its own features, so a future `fluxer-model` does not inherit tokio's runtime features.
-- `[workspace.lints]` denies `unsafe_op_in_unsafe_fn` and warns on `dbg!`, `todo!` and `unimplemented!`. None of them fire today.
+- `[workspace.lints]` denies `unsafe_op_in_unsafe_fn` and warns on `dbg!`, `todo!`, `unimplemented!` and `unsafe` without a `SAFETY` note. None of them fire today.
 - CI runs clippy and nextest with `--workspace`. `cargo test --doc` starts in D2, since a crate with only a binary has no doc tests to run. The flake only defines a dev shell, so it needs no change.
 - Bench scripts work without edits, because the binary is still `lemon` at the root.
 - Verification: `cargo tree -e features,normal,build,dev` prints the same 3 501 lines before and after, so every crate builds with the same features and the binary is unchanged. fmt, clippy `-D warnings` and nextest (571 passed, 38 skipped) all pass.

@@ -14,6 +14,7 @@ pub struct Target {
 
 // SAFETY: `StreamSurface` keeps both handles alive until the presenter thread has joined.
 unsafe impl Send for Target {}
+// SAFETY: as above.
 unsafe impl Sync for Target {}
 
 impl HasDisplayHandle for Target {
@@ -408,6 +409,7 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
+                        // SAFETY: the triangle covers the whole surface without blending.
                         load: wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() }),
                         store: wgpu::StoreOp::Store,
                     },

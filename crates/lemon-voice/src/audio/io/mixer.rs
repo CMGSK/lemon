@@ -23,7 +23,6 @@ struct TrackPlayback {
 }
 
 // SAFETY: one producer and one consumer, each touching only its own side of `read` and `write`.
-unsafe impl Send for TrackPlayback {}
 unsafe impl Sync for TrackPlayback {}
 
 impl TrackPlayback {

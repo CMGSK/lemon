@@ -77,6 +77,7 @@ unsafe_op_in_unsafe_fn = "deny"
 dbg_macro = "warn"
 self_named_module_files = "warn"
 todo = "warn"
+undocumented_unsafe_blocks = "warn"
 unimplemented = "warn"
 
 [package]

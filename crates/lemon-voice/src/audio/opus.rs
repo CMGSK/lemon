@@ -46,10 +46,6 @@ struct LibOpus {
     strerror: OpusStrerrorFn,
 }
 
-// SAFETY: the function pointers stay valid for the whole process.
-unsafe impl Send for LibOpus {}
-unsafe impl Sync for LibOpus {}
-
 impl LibOpus {
     fn get() -> Result<&'static Self> {
         static LIB: OnceLock<std::result::Result<LibOpus, String>> = OnceLock::new();
@@ -484,6 +480,7 @@ mod bench {
             tv_sec: 0,
             tv_nsec: 0,
         };
+        // SAFETY: `ts` is a valid place to write the time.
         unsafe {
             libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut ts);
         }

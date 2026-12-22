@@ -405,12 +405,13 @@ unsafe fn nv12_to_bgra_avx2(
     for row in (0..even_h).step_by(2) {
         let y0_row = &y_plane[row * stride_y..row * stride_y + width];
         let y1_row = &y_plane[(row + 1) * stride_y..(row + 1) * stride_y + width];
-        let uv_row = &uv_plane[(row / 2) * stride_uv..];
+        let uv_row = &uv_plane[(row / 2) * stride_uv..][..width.next_multiple_of(2)];
         let (out0_row, out1_row) =
             bgra[row * row_out_bytes..(row + 2) * row_out_bytes].split_at_mut(row_out_bytes);
 
         let mut col = 0;
         while col < simd_w {
+            // SAFETY: `col + 16 <= width`, and every row slice covers `width` pixels.
             unsafe {
                 let uv = _mm_loadu_si128(uv_row.as_ptr().add(col) as *const __m128i);
                 let u_s6 = _mm256_slli_epi16(
@@ -529,12 +530,13 @@ unsafe fn nv12_to_bgra_avx512(
     for row in (0..even_h).step_by(2) {
         let y0_row = &y_plane[row * stride_y..row * stride_y + width];
         let y1_row = &y_plane[(row + 1) * stride_y..(row + 1) * stride_y + width];
-        let uv_row = &uv_plane[(row / 2) * stride_uv..];
+        let uv_row = &uv_plane[(row / 2) * stride_uv..][..width.next_multiple_of(2)];
         let (out0_row, out1_row) =
             bgra[row * row_out_bytes..(row + 2) * row_out_bytes].split_at_mut(row_out_bytes);
 
         let mut col = 0;
         while col < simd_w {
+            // SAFETY: `col + 32 <= width`, and every row slice covers `width` pixels.
             unsafe {
                 let uv = _mm256_loadu_si256(uv_row.as_ptr().add(col) as *const __m256i);
                 let u_s6 = _mm512_slli_epi16(
@@ -684,6 +686,7 @@ mod tests {
 
             if std::arch::is_x86_feature_detected!("avx2") {
                 let mut avx2 = vec![0u8; w * h * 4];
+                // SAFETY: AVX2 was detected above.
                 unsafe {
                     nv12_to_bgra_avx2(&y, w, &uv, uv_stride, &mut avx2, w, h, colorimetry);
                 }
@@ -698,6 +701,7 @@ mod tests {
                 && std::arch::is_x86_feature_detected!("avx512f")
             {
                 let mut avx512 = vec![0u8; w * h * 4];
+                // SAFETY: AVX-512 was detected above.
                 unsafe {
                     nv12_to_bgra_avx512(&y, w, &uv, uv_stride, &mut avx512, w, h, colorimetry);
                 }
@@ -709,6 +713,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn a_short_uv_plane_panics_instead_of_reading_past_its_end() {
+        let (w, h) = (64, 2);
+        nv12_to_bgra(
+            &vec![0; w * h],
+            w,
+            &vec![0; w / 2],
+            w,
+            &mut vec![0; w * h * 4],
+            w,
+            h,
+            Colorimetry::BT709_LIMITED,
+        );
     }
 
     #[test]
@@ -732,9 +752,11 @@ mod tests {
 
         #[cfg(target_arch = "x86_64")]
         let avx2_ms = if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 was detected above.
             unsafe { nv12_to_bgra_avx2(&y, w, &uv, w, &mut out, w, h, colorimetry) };
             let t = Instant::now();
             for _ in 0..iters {
+                // SAFETY: AVX2 was detected above.
                 unsafe { nv12_to_bgra_avx2(&y, w, &uv, w, &mut out, w, h, colorimetry) };
                 std::hint::black_box(&out);
             }
@@ -747,9 +769,11 @@ mod tests {
         let avx512_ms = if std::arch::is_x86_feature_detected!("avx512bw")
             && std::arch::is_x86_feature_detected!("avx512f")
         {
+            // SAFETY: AVX-512 was detected above.
             unsafe { nv12_to_bgra_avx512(&y, w, &uv, w, &mut out, w, h, colorimetry) };
             let t = Instant::now();
             for _ in 0..iters {
+                // SAFETY: AVX-512 was detected above.
                 unsafe { nv12_to_bgra_avx512(&y, w, &uv, w, &mut out, w, h, colorimetry) };
                 std::hint::black_box(&out);
             }

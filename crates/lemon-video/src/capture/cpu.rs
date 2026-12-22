@@ -560,6 +560,7 @@ unsafe fn avx512_pair_to_nv12<const R: usize, const G: usize, const B: usize>(
     );
     let uv = _mm512_mask_blend_epi32(0xAAAA, u, _mm512_slli_epi64(v, 32));
 
+    // SAFETY: the caller leaves room for 16 bytes at each pointer.
     unsafe {
         _mm_storeu_si128(y_out0 as *mut __m128i, _mm512_cvtepi32_epi8(y0));
         _mm_storeu_si128(y_out1 as *mut __m128i, _mm512_cvtepi32_epi8(y1));
@@ -594,6 +595,7 @@ unsafe fn convert_scaled_8bit_avx512<const R: usize, const G: usize, const B: us
 
         let mut dx = 0;
         while dx < simd_w {
+            // SAFETY: `dx + 16 <= out_w`, and `x_map_i32` only points at pixels inside a row.
             unsafe {
                 let idx = _mm512_loadu_si512(x_map_i32.as_ptr().add(dx) as *const _);
                 let p0 = _mm512_i32gather_epi32::<1>(idx, row0.as_ptr() as *const _);
@@ -758,6 +760,7 @@ unsafe fn avx2_pair_to_nv12<const R: usize, const G: usize, const B: usize>(
     );
     let uv = _mm256_blend_epi32::<0xAA>(u, _mm256_slli_epi64::<32>(v));
 
+    // SAFETY: the caller leaves room for 8 bytes at each pointer.
     unsafe {
         (y_out0 as *mut u64).write_unaligned(pack8(y0));
         (y_out1 as *mut u64).write_unaligned(pack8(y1));
@@ -792,6 +795,7 @@ unsafe fn convert_scaled_8bit_avx2<const R: usize, const G: usize, const B: usiz
 
         let mut dx = 0;
         while dx < simd_w {
+            // SAFETY: `dx + 8 <= out_w`, and `x_map_i32` only points at pixels inside a row.
             unsafe {
                 let idx = _mm256_loadu_si256(x_map_i32.as_ptr().add(dx) as *const __m256i);
                 let p0 = _mm256_i32gather_epi32::<1>(row0.as_ptr() as *const i32, idx);
@@ -976,6 +980,7 @@ mod tests {
                 if std::arch::is_x86_feature_detected!("avx2") {
                     let mut sy = vec![0u8; out_w * out_h];
                     let mut suv = vec![0u8; out_w * (out_h / 2)];
+                    // SAFETY: AVX2 was detected above, and the buffers match the sizes given.
                     unsafe {
                         convert_scaled_8bit_avx2::<$r, $g, $b>(
                             &pixels,
@@ -996,6 +1001,7 @@ mod tests {
                 if std::arch::is_x86_feature_detected!("avx512f") {
                     let mut sy = vec![0u8; out_w * out_h];
                     let mut suv = vec![0u8; out_w * (out_h / 2)];
+                    // SAFETY: AVX-512 was detected above, and the buffers match the sizes given.
                     unsafe {
                         convert_scaled_8bit_avx512::<$r, $g, $b>(
                             &pixels,
