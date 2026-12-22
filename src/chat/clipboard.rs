@@ -13,11 +13,16 @@ thread_local! {
     static CLIPBOARD: OnceCell<Option<ClipboardContext>> = const { OnceCell::new() };
 }
 
+// Tests must not depend on what the desktop has copied.
+fn open() -> Option<ClipboardContext> {
+    (!cfg!(test)).then(ClipboardContext::new)?.ok()
+}
+
 // GPUI's X11 writer only offers text.
 pub(crate) fn write_image(format: ImageFormat, bytes: Vec<u8>) -> anyhow::Result<()> {
     CLIPBOARD.with(|context| {
         let clipboard = context
-            .get_or_init(|| ClipboardContext::new().ok())
+            .get_or_init(open)
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Couldn't open the system clipboard."))?;
         clipboard
@@ -29,9 +34,7 @@ pub(crate) fn write_image(format: ImageFormat, bytes: Vec<u8>) -> anyhow::Result
 // An empty list means files were offered but none can be pasted.
 pub(super) fn copied_paths() -> Option<Vec<PathBuf>> {
     CLIPBOARD.with(|context| {
-        let clipboard = context
-            .get_or_init(|| ClipboardContext::new().ok())
-            .as_ref()?;
+        let clipboard = context.get_or_init(open).as_ref()?;
         let formats = clipboard.available_formats().ok()?;
         if !formats.iter().any(|offered| offered == URI_LIST) {
             return None;
