@@ -60,10 +60,10 @@ pub async fn ask(closed: impl FnOnce() + Send + 'static) -> ashpd::Result<Option
         .available_cursor_modes()
         .await
         .unwrap_or_default()
-        .contains(CursorMode::Embedded)
-        .then_some(CursorMode::Embedded);
+        .contains(CursorMode::EMBEDDED)
+        .then_some(CursorMode::EMBEDDED);
     let sources = portal.available_source_types().await.unwrap_or_default()
-        & (SourceType::Monitor | SourceType::Window);
+        & (SourceType::MONITOR | SourceType::WINDOW);
     let options = SelectSourcesOptions::default()
         .set_cursor_mode(cursor)
         .set_sources((!sources.is_empty()).then_some(sources))
