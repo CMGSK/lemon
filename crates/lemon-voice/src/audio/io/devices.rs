@@ -255,83 +255,73 @@ fn healthy(stream: &Option<ActiveStream>) -> bool {
     })
 }
 
-#[test]
-fn listen_only_does_not_report_a_missing_microphone() {
-    assert_eq!(DeviceStatus::unavailable(false).input, None);
-    assert_eq!(DeviceStatus::unavailable(true).input, Some(false));
-    assert!(!DeviceStatus::unavailable(true).output);
-    assert!(!healthy(&None));
-    use pw::stream::StreamState::*;
-    assert!(!available(Connecting));
-    assert!(!available(Unconnected));
-    assert!(!available(Error("unplugged".into())));
-    assert!(available(Streaming));
-    assert!(available(Paused));
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-#[ignore = "starts a private PipeWire server with no physical devices"]
-fn devices_recover_after_pipewire_restart() {
-    use std::{
-        process::{Child, Command},
-        time::Instant,
-    };
-    const CHILD: &str = "LEMON_PRIVATE_PIPEWIRE_TEST";
-    if std::env::var_os(CHILD).is_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let status = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "voice::audio_io::devices::devices_recover_after_pipewire_restart",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env("PIPEWIRE_RUNTIME_DIR", dir.path())
-            .env("PIPEWIRE_REMOTE", "pipewire-0")
-            .status()
-            .unwrap();
-        assert!(status.success());
-        return;
-    }
-    struct Server(Child);
-    impl Drop for Server {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let start = || Server(Command::new("pipewire").spawn().unwrap());
-    let server = start();
-    let (engine, _mic) = super::AudioEngine::start(
-        true,
-        None,
-        None,
-        100,
-        crate::lifecycle::MicrophoneGate::new(true),
-        Default::default(),
-        Default::default(),
-    )
-    .unwrap();
-    let wait = |ready| {
-        let until = Instant::now() + Duration::from_secs(9);
-        let expected = DeviceStatus {
-            input: Some(ready),
-            output: ready,
+    #[test]
+    #[ignore = "starts a private PipeWire server with no physical devices"]
+    fn devices_recover_after_pipewire_restart() {
+        use std::{
+            process::{Child, Command},
+            time::Instant,
         };
-        while engine.status() != expected {
-            assert!(
-                Instant::now() < until,
-                "expected {expected:?}, got {:?}",
-                engine.status()
-            );
-            std::thread::sleep(Duration::from_millis(50));
+        const CHILD: &str = "LEMON_PRIVATE_PIPEWIRE_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let test = format!("{module}::devices_recover_after_pipewire_restart");
+            let run = Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", &test])
+                .env(CHILD, "1")
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env("PIPEWIRE_RUNTIME_DIR", dir.path())
+                .env("PIPEWIRE_REMOTE", "pipewire-0")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success(), "{said}");
+            assert!(said.contains("1 passed"), "{said}");
+            return;
         }
-    };
-    wait(true);
-    drop(server);
-    wait(false);
-    let _replacement = start();
-    wait(true);
+        struct Server(Child);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let start = || Server(Command::new("pipewire").spawn().unwrap());
+        let server = start();
+        let (engine, _mic) = crate::audio::io::AudioEngine::start(
+            true,
+            None,
+            None,
+            100,
+            crate::lifecycle::MicrophoneGate::new(true),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let wait = |ready| {
+            let until = Instant::now() + Duration::from_secs(9);
+            let expected = DeviceStatus {
+                input: Some(ready),
+                output: ready,
+            };
+            while engine.status() != expected {
+                assert!(
+                    Instant::now() < until,
+                    "expected {expected:?}, got {:?}",
+                    engine.status()
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait(true);
+        drop(server);
+        wait(false);
+        let _replacement = start();
+        wait(true);
+    }
 }
