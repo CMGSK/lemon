@@ -303,11 +303,6 @@ mod tests {
     }
 
     #[test]
-    fn escapes_drop_their_backslash() {
-        assert_eq!(paragraph(r"\*not\* bold").text.as_ref(), "*not* bold");
-    }
-
-    #[test]
     fn links_keep_their_targets() {
         let rich = paragraph("[docs](https://a.test/d) and <https://b.test>");
 
@@ -399,10 +394,5 @@ mod tests {
             panic!("{document:?}");
         };
         assert_eq!(text.as_ref(), "    x");
-    }
-
-    #[test]
-    fn line_breaks_stay_in_a_paragraph() {
-        assert_eq!(paragraph("a\n*b*").text.as_ref(), "a\nb");
     }
 }

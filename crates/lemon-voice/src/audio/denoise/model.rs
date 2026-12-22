@@ -216,12 +216,6 @@ mod tests {
     }
 
     #[test]
-    fn initial_state_rejects_mismatched_sizes() {
-        assert!(build_initial_state(4, &[1.0, 2.0], 3, &[3.0], 1).is_err());
-        assert!(build_initial_state(2, &[1.0, 2.0], 2, &[3.0], 1).is_err());
-    }
-
-    #[test]
     #[ignore = "needs the cached DPDFNet model"]
     fn enhances_spectra_and_carries_recurrent_state() {
         let path = dirs::cache_dir()

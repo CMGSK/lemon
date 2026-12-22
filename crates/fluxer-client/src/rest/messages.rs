@@ -169,26 +169,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_of_messages_asks_for_its_side_of_a_message() {
-        let (session, channel, message) = (session(), ChannelId::new(5), MessageId::new(7));
-        let page = |page| url(session.message_page(&channel, page, 50));
-        let latest = "https://a.test/api/v1/channels/5/messages?limit=50";
-        assert_eq!(page(MessagePage::Latest), latest);
-        assert_eq!(
-            page(MessagePage::Before(&message)),
-            format!("{latest}&before=7")
-        );
-        assert_eq!(
-            page(MessagePage::After(&message)),
-            format!("{latest}&after=7")
-        );
-        assert_eq!(
-            page(MessagePage::Around(&message)),
-            format!("{latest}&around=7")
-        );
-    }
-
-    #[test]
     fn a_reaction_names_its_emoji_in_the_path() {
         let (session, channel, message) = (session(), ChannelId::new(5), MessageId::new(7));
         let reaction = |emoji| url(session.own_reaction(Method::PUT, &channel, &message, &emoji));

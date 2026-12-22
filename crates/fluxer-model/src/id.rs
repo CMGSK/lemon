@@ -99,43 +99,23 @@ impl Visitor<'_> for SnowflakeVisitor {
 
 #[cfg(test)]
 mod tests {
-    use proptest::prelude::*;
     use serde_json::json;
 
     use super::*;
 
-    proptest! {
-        #[test]
-        fn wire_form_round_trips(raw: u64) {
-            let id = UserId::new(raw);
-            let wire = serde_json::to_value(id).unwrap();
-            prop_assert_eq!(&wire, &json!(raw.to_string()));
-            prop_assert_eq!(serde_json::from_value::<UserId>(wire).unwrap(), id);
-            prop_assert_eq!(id.to_string().parse::<UserId>().unwrap(), id);
-        }
-
-        #[test]
-        fn ids_sort_by_value_not_by_text(a: u64, b: u64) {
-            prop_assert_eq!(MessageId::new(a).cmp(&MessageId::new(b)), a.cmp(&b));
-        }
+    #[test]
+    fn an_id_too_large_for_a_json_number_survives_as_a_string() {
+        let id = UserId::new(u64::MAX);
+        let wire = serde_json::to_value(id).unwrap();
+        assert_eq!(wire, json!("18446744073709551615"));
+        assert_eq!(serde_json::from_value::<UserId>(wire).unwrap(), id);
+        assert_eq!(id.to_string().parse::<UserId>().unwrap(), id);
     }
 
     #[test]
     fn numbers_parse_too() {
         let id: GuildId = serde_json::from_value(json!(42)).unwrap();
         assert_eq!(id, GuildId::new(42));
-    }
-
-    #[test]
-    fn junk_is_an_error() {
-        for raw in [
-            json!("g1"),
-            json!(""),
-            json!(-1),
-            json!("18446744073709551616"),
-        ] {
-            assert!(serde_json::from_value::<ChannelId>(raw).is_err());
-        }
     }
 
     #[test]

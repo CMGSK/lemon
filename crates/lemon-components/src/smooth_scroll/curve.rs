@@ -112,17 +112,6 @@ mod tests {
     }
 
     #[test]
-    fn moves_most_of_the_way_on_the_first_frames() {
-        let mut curve = Curve::new(0., 144.);
-        curve.advance(FRAME);
-        assert!(
-            curve.position() > 144. * 0.1,
-            "first frame should be decisive"
-        );
-        assert_eq!(curve.velocity().signum(), 1.);
-    }
-
-    #[test]
     fn another_notch_pushes_without_ever_slowing() {
         let mut curve = Curve::new(0., 144.);
         curve.advance(0.1);

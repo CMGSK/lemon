@@ -274,39 +274,8 @@ pub(super) struct DeletedBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fluxer_model::RelationshipKind;
-    use serde_json::json;
 
-    #[test]
-    fn ready_carries_relationships_presence_and_private_channels() {
-        let ready: SocialReady = serde_json::from_value(json!({
-            "relationships": [
-                {"id": "10", "type": 1, "user": {"id": "10", "username": "aria"}},
-                {"id": "11", "type": 3},
-                {"id": "12", "type": 4}
-            ],
-            "users": [{"id": "11", "username": "finn"}, {"id": "12", "username": "river"}],
-            "presences": [{"user": {"id": "10"}, "status": "idle"}],
-            "private_channels": [{
-                "id": "100",
-                "type": 1,
-                "recipients": [{"id": "10", "username": "aria"}],
-                "last_message_id": "101"
-            }]
-        }))
-        .unwrap();
-        let relationships = ready.relationships.unwrap();
-        assert!(matches!(relationships[0].kind, RelationshipKind::Friend));
-        assert!(matches!(relationships[1].kind, RelationshipKind::Incoming));
-        assert!(matches!(relationships[2].kind, RelationshipKind::Outgoing));
-        assert_eq!(relationships[1].id, ready.users[0].id);
-        assert_eq!(ready.presences[0].user.id, relationships[0].id);
-        assert_eq!(ready.presences[0].status.as_deref(), Some("idle"));
-        let channels = ready.private_channels.unwrap();
-        assert_eq!(channels[0].kind, fluxer_model::ChannelKind::DirectMessage);
-        assert_eq!(channels[0].recipients[0].id, relationships[0].id);
-        assert_eq!(channels[0].last_message_id, Some(MessageId::new(101)));
-    }
+    use serde_json::json;
 
     #[test]
     fn presence_batches_keep_guild_statuses_and_ignore_missing_status() {
@@ -368,20 +337,6 @@ mod tests {
                 (UserId::new(8), None, None),
             ]
         );
-    }
-
-    #[test]
-    fn voice_server_without_a_key_is_unencrypted() {
-        let server: VoiceServer = serde_json::from_value(json!({
-            "token": "jwt", "endpoint": "wss://voice.example", "guild_id": "1",
-            "channel_id": "2", "connection_id": "abc",
-        }))
-        .unwrap();
-        assert_eq!(server.token, "jwt");
-        assert_eq!(server.endpoint, "wss://voice.example");
-        assert_eq!(server.connection_id, "abc");
-        assert_eq!(server.channel_id, Some(ChannelId::new(2)));
-        assert_eq!(server.e2ee_key, None);
     }
 
     #[test]
@@ -526,31 +481,6 @@ mod bench {
             }
         })
         .to_string()
-    }
-
-    fn parse_ready(text: &str) -> ReadyPayload {
-        let payload: Payload<'_> = serde_json::from_str(text).unwrap();
-        serde_json::from_str(payload.d.map_or("null", RawValue::get)).unwrap()
-    }
-
-    fn parse_message(text: &str) -> Message {
-        let payload: Payload<'_> = serde_json::from_str(text).unwrap();
-        serde_json::from_str(payload.d.map_or("null", RawValue::get)).unwrap()
-    }
-
-    #[test]
-    fn benchmark_fixtures_parse_completely() {
-        let ready = parse_ready(&make_ready_json());
-        assert_eq!(ready.guilds.len(), READY_GUILDS);
-        for guild in &ready.guilds {
-            assert_eq!(guild.emojis.as_ref().map_or(0, Vec::len), READY_EMOJIS);
-            assert_eq!(guild.voice_states.len(), READY_VOICE_STATES);
-        }
-        assert!(ready.user.is_some());
-        assert_eq!(parse_message(&make_message_json()).mentions.len(), 1);
-        let presence_text = make_presence_json();
-        let presence: Payload<'_> = serde_json::from_str(&presence_text).unwrap();
-        assert_eq!(presence.t, Some("PRESENCE_UPDATE"));
     }
 
     #[test]

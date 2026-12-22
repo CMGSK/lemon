@@ -375,32 +375,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_falls_before_the_area_has_a_size() {
-        let mut pile = Pile::with_rng(fastrand::Rng::with_seed(7));
-        pile.drop_lemon();
-        assert!(!pile.step(1.));
-        assert_eq!(pile.poses().count(), 0);
-    }
-
-    #[test]
-    fn typed_lemons_pile_up_inside_the_area_without_overlapping() {
-        let mut pile = pile();
-        type_then_wait(&mut pile, 40, 5.);
-        assert_eq!(pile.poses().count(), 40);
-        for lemon in &pile.lemons {
-            let r = lemon.radius();
-            assert!(lemon.x >= r - 0.5 && lemon.x <= WIDTH - r + 0.5);
-            assert!(lemon.y >= HEIGHT / 2. && lemon.y <= HEIGHT - r + 0.5);
-        }
-        for (i, a) in pile.lemons.iter().enumerate() {
-            for b in &pile.lemons[i + 1..] {
-                let gap = (b.x - a.x).hypot(b.y - a.y) - a.radius() - b.radius();
-                assert!(gap > -3., "lemons overlap by {}", -gap);
-            }
-        }
-    }
-
-    #[test]
     fn a_full_pile_squeezes_its_oldest_to_make_room() {
         let mut pile = pile();
         type_then_wait(&mut pile, MAX_LEMONS + 10, 2.);

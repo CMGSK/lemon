@@ -34,35 +34,40 @@ impl ReconnectPolicy {
     }
 }
 
-#[test]
-fn retry_budgets_are_bounded_and_reset_after_restoration() {
-    let mut policy = ReconnectPolicy::default();
-    let delays = policy
-        .rejoin(false)
-        .unwrap()
-        .map(|d| d.as_millis())
-        .collect::<Vec<_>>();
-    assert_eq!(delays, [250, 500, 1000, 2000, 4000, 4000, 4000, 4000]);
-    assert_eq!(
-        policy.rejoin(true).unwrap().next(),
-        Some(Duration::from_millis(500))
-    );
-    assert!(policy.rejoin(true).is_some());
-    assert!(policy.rejoin(true).is_none());
-    policy.restored();
-    assert_eq!(
-        policy.rejoin(false).unwrap().next(),
-        Some(Duration::from_millis(250))
-    );
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn incomplete_sessions_must_rejoin_instead_of_resuming() {
-    let policy = ReconnectPolicy::default();
-    let leave = proto::LeaveRequest {
-        action: Action::Resume as i32,
-        ..Default::default()
-    };
-    assert_eq!(policy.leave(&leave, false), Action::Resume);
-    assert_eq!(policy.leave(&leave, true), Action::Reconnect);
+    #[test]
+    fn retry_budgets_are_bounded_and_reset_after_restoration() {
+        let mut policy = ReconnectPolicy::default();
+        let delays = policy
+            .rejoin(false)
+            .unwrap()
+            .map(|d| d.as_millis())
+            .collect::<Vec<_>>();
+        assert_eq!(delays, [250, 500, 1000, 2000, 4000, 4000, 4000, 4000]);
+        assert_eq!(
+            policy.rejoin(true).unwrap().next(),
+            Some(Duration::from_millis(500))
+        );
+        assert!(policy.rejoin(true).is_some());
+        assert!(policy.rejoin(true).is_none());
+        policy.restored();
+        assert_eq!(
+            policy.rejoin(false).unwrap().next(),
+            Some(Duration::from_millis(250))
+        );
+    }
+
+    #[test]
+    fn incomplete_sessions_must_rejoin_instead_of_resuming() {
+        let policy = ReconnectPolicy::default();
+        let leave = proto::LeaveRequest {
+            action: Action::Resume as i32,
+            ..Default::default()
+        };
+        assert_eq!(policy.leave(&leave, false), Action::Resume);
+        assert_eq!(policy.leave(&leave, true), Action::Reconnect);
+    }
 }

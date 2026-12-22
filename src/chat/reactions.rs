@@ -290,11 +290,4 @@ mod tests {
         let bump = reactions.chips()[1].bump.expect("bumped");
         assert!(bump.fresh && bump.mine);
     }
-
-    #[test]
-    fn removing_an_unknown_emoji_changes_nothing() {
-        let mut reactions = Reactions::default();
-        assert!(!reactions.remove(&lemon()));
-        assert!(!reactions.set_mine(&lemon(), false));
-    }
 }

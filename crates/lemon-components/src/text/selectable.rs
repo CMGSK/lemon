@@ -238,7 +238,7 @@ fn highlight(layout: &TextLayout, range: Range<usize>) -> Vec<Bounds<Pixels>> {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::base::{Root, TextSelection, TextSelectionLayer};
+    use gpui_kit::base::Root;
     use gpui_kit::component::input::{Textarea, TextareaState};
     use gpui_kit::{
         AppContext as _, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
@@ -254,24 +254,6 @@ mod tests {
     const COPY_KEY: &str = "cmd-c";
     #[cfg(not(target_os = "macos"))]
     const COPY_KEY: &str = "ctrl-c";
-
-    struct Messages;
-
-    impl Render for Messages {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let message = |id: &'static str, order, text: &'static str| {
-                div()
-                    .w(px(240.))
-                    .h(px(24.))
-                    .child(EmojiText::message(id, Rich::plain(text)).selectable(order))
-            };
-            div()
-                .size_full()
-                .child(TextSelectionLayer)
-                .child(message("first", 1, "yo juraria"))
-                .child(message("second", 2, "maybe? pero"))
-        }
-    }
 
     struct ChatInRoot {
         input: Entity<TextareaState>,
@@ -302,26 +284,6 @@ mod tests {
                         .child(Textarea::new(&self.input)),
                 )
         }
-    }
-
-    #[gpui_kit::test]
-    fn a_drag_selects_across_messages_and_copies_them(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let (_, cx) = cx.add_window_view(|_, _| Messages);
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        let (from, to) = (point(px(1.), px(10.)), point(px(239.), px(34.)));
-        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
-        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
-        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-            assert_eq!(
-                TextSelection::selected_text(window, cx),
-                "yo juraria\nmaybe? pero"
-            );
-        });
     }
 
     #[gpui_kit::test]

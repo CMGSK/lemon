@@ -2258,7 +2258,6 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.13.2",
  "jiff 1.0.3",
- "proptest",
  "serde",
  "serde_json",
 ]

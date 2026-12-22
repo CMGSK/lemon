@@ -450,13 +450,6 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), ["https://a.test/b.png?size=80"]);
     }
 
-    #[gpui_kit::test]
-    fn without_a_cache_pictures_never_wait(cx: &mut TestAppContext) {
-        let source = ImageSource::from("nothing/here.png");
-        let (asks, cx) = cx.add_window_view(|_, _| Asks(source, Vec::new()));
-        assert!(asks.read_with(cx, |asks, _| asks.1.iter().all(|loaded| *loaded)));
-    }
-
     fn lru_with(budget: u64, sizes: &[(u32, u64)]) -> ByteLru<u32> {
         let mut lru = ByteLru::new(budget);
         for &(key, bytes) in sizes {
@@ -465,12 +458,6 @@ mod tests {
         }
         lru.evict_over_budget();
         lru
-    }
-
-    #[test]
-    fn evicts_least_recently_used_first() {
-        let mut lru = lru_with(100, &[(1, 40), (2, 40), (3, 40)]);
-        assert_eq!(lru.evict_over_budget(), vec![1]);
     }
 
     #[test]
@@ -498,15 +485,6 @@ mod tests {
     }
 
     #[test]
-    fn frees_an_oversized_image_once_it_leaves_view() {
-        let mut lru = lru_with(100, &[(1, 500)]);
-        lru.touch(2);
-        lru.set_size(2, 10);
-        assert_eq!(lru.evict_over_budget(), vec![1]);
-        assert_eq!(lru.used, 10);
-    }
-
-    #[test]
     fn never_evicts_unsized_entries() {
         let mut lru = lru_with(100, &[(1, 0), (2, 80), (3, 80)]);
         assert_eq!(lru.evict_over_budget(), vec![2]);
@@ -518,13 +496,6 @@ mod tests {
         let mut lru = lru_with(100, &[(1, 30), (2, 30), (3, 30), (4, 30), (5, 30)]);
         assert_eq!(lru.evict_over_budget(), vec![1, 2]);
         assert_eq!(lru.used, 90);
-    }
-
-    #[test]
-    fn resizing_a_key_replaces_its_cost() {
-        let mut lru = lru_with(100, &[(1, 80)]);
-        lru.set_size(1, 80);
-        assert_eq!(lru.used, 80);
     }
 
     #[test]

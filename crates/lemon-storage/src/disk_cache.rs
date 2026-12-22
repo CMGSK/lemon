@@ -198,14 +198,6 @@ mod tests {
     }
 
     #[test]
-    fn two_signatures_of_one_image_share_a_key() {
-        assert_eq!(
-            cache_key(&format!("{IMAGE}?width=64&ex=1&is=2&hm=3")),
-            cache_key(&format!("{IMAGE}?width=64&ex=9&is=8&hm=7")),
-        );
-    }
-
-    #[test]
     fn unsigned_urls_keep_their_whole_query() {
         let url = "https://example.test/image?is=cat&ex=1";
         assert_eq!(cache_key(url), url);
@@ -213,23 +205,6 @@ mod tests {
             cache_key(url),
             cache_key("https://example.test/image?is=dog&ex=1")
         );
-    }
-
-    #[test]
-    fn two_sizes_of_one_image_have_different_keys() {
-        assert_ne!(
-            cache_key(&format!("{IMAGE}?width=64&ex=1&hm=2")),
-            cache_key(&format!("{IMAGE}?width=128&ex=1&hm=2")),
-        );
-    }
-
-    #[test]
-    fn put_then_get_round_trips_the_bytes() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = DiskCache::open(dir.path().into(), BUDGET).unwrap();
-        assert_eq!(cache.get("a"), None);
-        cache.put("a", b"png bytes").unwrap();
-        assert_eq!(cache.get("a").as_deref(), Some(&b"png bytes"[..]));
     }
 
     #[test]

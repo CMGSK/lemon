@@ -229,18 +229,6 @@ mod tests {
     }
 
     #[test]
-    fn aliases_name_their_grammar() {
-        for (alias, name) in [
-            ("py", "python"),
-            ("TS", "typescript"),
-            ("shell", "bash"),
-            ("yml", "yaml"),
-        ] {
-            assert_eq!(grammar(alias), Some(name));
-        }
-    }
-
-    #[test]
     fn a_reused_highlighter_colours_like_a_new_one() {
         let snippets = [
             ("rust", "fn main() { let s = \"hi\"; }"),

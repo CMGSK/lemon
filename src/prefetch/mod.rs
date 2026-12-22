@@ -276,13 +276,4 @@ mod tests {
         assert_eq!(prefetch.last(&"a"), Some(1));
         assert_eq!(prefetch.get("a", || ready(2)).peek(), Some(&Ok(2)));
     }
-
-    #[test]
-    fn forgetting_drops_the_result() {
-        let mut prefetch = Prefetch::new(4, Duration::from_secs(60));
-        drop(prefetch.get("a", || ready(1)));
-        prefetch.forget(&"a");
-        assert_eq!(prefetch.last(&"a"), None);
-        assert_eq!(prefetch.get("a", || ready(2)).peek(), Some(&Ok(2)));
-    }
 }

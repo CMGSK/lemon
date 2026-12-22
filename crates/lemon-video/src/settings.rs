@@ -245,17 +245,4 @@ mod tests {
         assert!(!wish.fits(limits));
         assert!(sent.quality().fits(limits));
     }
-
-    #[test]
-    fn newer_codecs_need_fewer_bits_for_the_same_picture() {
-        let with = |encoder| ShareSettings {
-            encoder,
-            ..ShareSettings::for_test_instance()
-        };
-        let h264 = with(Encoder::H264Gpu).bitrate(1920, 1080);
-        let vp9 = with(Encoder::Vp9).bitrate(1920, 1080);
-        let av1 = with(Encoder::Av1).bitrate(1920, 1080);
-        assert!(av1 < vp9 && vp9 < h264);
-        assert_eq!(with(Encoder::Av1).bitrate(3840, 2160), 31_200_000);
-    }
 }

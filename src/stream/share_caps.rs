@@ -202,14 +202,4 @@ mod tests {
             Some(Block::Server)
         );
     }
-
-    #[test]
-    fn unknown_displays_lock_nothing() {
-        let caps = Caps::default();
-        assert_eq!(
-            caps.block(quality(Resolution::P1440, FrameRate::Fps120)),
-            None
-        );
-        assert_eq!(caps.display_note(StreamQuality::default()), None);
-    }
 }

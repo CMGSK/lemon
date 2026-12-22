@@ -102,23 +102,3 @@ impl From<proto::TrackType> for TrackKind {
         }
     }
 }
-
-#[cfg(test)]
-mod bench {
-    use std::hint::black_box;
-    use std::time::Instant;
-
-    use super::TrackSid;
-
-    #[test]
-    #[ignore]
-    fn track_sid_benchmark() {
-        let sid = TrackSid::from("TR_VC_0123456789ABCDEF");
-        let t_sid = Instant::now();
-        for _ in 0..1_000_000 {
-            black_box(sid.clone());
-        }
-        let track_sid_1m_ms = t_sid.elapsed().as_secs_f64() * 1e3;
-        println!("BENCH {{\"track_sid_1m_ms\":{track_sid_1m_ms:.3}}}");
-    }
-}

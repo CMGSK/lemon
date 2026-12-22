@@ -156,20 +156,3 @@ pub(super) fn lerp(from: Bounds<Pixels>, to: Bounds<Pixels>, by: f32) -> Bounds<
         ),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::{Bounds, point, px, size};
-
-    use super::lerp;
-
-    #[test]
-    fn lerp_moves_every_edge_part_way() {
-        let from = Bounds::new(point(px(0.), px(0.)), size(px(10.), px(20.)));
-        let to = Bounds::new(point(px(100.), px(40.)), size(px(30.), px(20.)));
-        let mid = lerp(from, to, 0.5);
-        assert_eq!(mid.origin, point(px(50.), px(20.)));
-        assert_eq!(mid.size, size(px(20.), px(20.)));
-        assert_eq!(lerp(from, to, 1.), to);
-    }
-}

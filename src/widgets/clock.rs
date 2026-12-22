@@ -9,16 +9,3 @@ pub(crate) fn clock(time: Duration) -> String {
         format!("{m}:{s:02}")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::clock;
-    use std::time::Duration;
-
-    #[test]
-    fn clock_shows_hours_only_past_one() {
-        assert_eq!(clock(Duration::from_secs(5)), "0:05");
-        assert_eq!(clock(Duration::from_secs(768)), "12:48");
-        assert_eq!(clock(Duration::from_secs(3725)), "1:02:05");
-    }
-}

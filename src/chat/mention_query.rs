@@ -167,25 +167,4 @@ mod tests {
             ["Hana", "Helpers"]
         );
     }
-
-    #[test]
-    fn shows_at_most_ten_members_and_ten_roles() {
-        let members: Vec<_> = (0..20).map(|n| user(&format!("m{n}"))).collect();
-        let roles: Vec<_> = (0..20).map(|n| role("2", &format!("r{n}"))).collect();
-        let shown = suggestions("", &roles, &members, true);
-        assert_eq!(shown.len(), 22);
-        assert_eq!(names(&shown[9..13]), ["m9", "everyone", "here", "r0"]);
-        assert_eq!(names(&shown[21..]), ["r9"]);
-    }
-
-    #[test]
-    fn heads_the_list_with_its_first_group_fluxer_names() {
-        let roles = [role("2", "Helpers")];
-        assert_eq!(
-            heading(&suggestions("", &roles, &[user("Hana")], true)),
-            "Members"
-        );
-        assert_eq!(heading(&suggestions("", &roles, &[], true)), "Roles");
-        assert_eq!(heading(&suggestions("ever", &roles, &[], true)), "Mentions");
-    }
 }

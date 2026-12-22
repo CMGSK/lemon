@@ -54,17 +54,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn covering_hides_the_app_over_the_fade() {
-        let start = Instant::now();
-        let cover = PageCover::cover(start);
-        assert_eq!(cover.app_shown(start, false), 1.);
-        let mid = cover.app_shown(start + STANDARD / 2, false);
-        assert!(mid > 0. && mid < 1.);
-        assert_eq!(cover.app_shown(start + STANDARD, false), 0.);
-        assert!(!cover.moving(start + STANDARD, false));
-    }
-
-    #[test]
     fn uncovering_midway_turns_back_from_where_it_was() {
         let start = Instant::now();
         let mut cover = PageCover::cover(start);

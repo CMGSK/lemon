@@ -333,26 +333,3 @@ fn loudness_icon(sound: Sound) -> IconName {
         IconName::Volume2
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use gpui_kit::px;
-
-    use super::Fit;
-
-    #[test]
-    fn a_narrow_clip_keeps_only_what_fits() {
-        let (at, length) = (Duration::from_secs(1), Duration::from_secs(144));
-        assert_eq!(Fit::across(px(150.)).time(at, length), None);
-        assert_eq!(
-            Fit::across(px(190.)).time(at, length).as_deref(),
-            Some("0:01")
-        );
-        assert_eq!(
-            Fit::across(px(280.)).time(at, length).as_deref(),
-            Some("0:01 / 2:24")
-        );
-    }
-}

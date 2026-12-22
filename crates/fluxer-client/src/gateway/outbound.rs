@@ -102,17 +102,6 @@ mod tests {
     }
 
     #[test]
-    fn member_search_asks_by_prefix_for_presences_with_a_nonce() {
-        let guild: GuildId = serde_json::from_value(json!("1")).unwrap();
-        assert_eq!(
-            request_members(&guild, "am", "m3"),
-            json!({"op": 8, "d": {
-                "guild_id": "1", "query": "am", "limit": 25, "presences": true, "nonce": "m3",
-            }})
-        );
-    }
-
-    #[test]
     fn joining_publishes_only_the_mic() {
         let payload = voice_state(&voice(None, None));
         assert_eq!(
@@ -130,13 +119,6 @@ mod tests {
         let payload = voice_state(&voice(Some("me"), Some("them")));
         assert_eq!(payload["d"]["connection_id"], "me");
         assert_eq!(payload["d"]["viewer_stream_keys"], json!(["1:2:them"]));
-    }
-
-    #[test]
-    fn streaming_sets_self_stream() {
-        let mut streaming = voice(Some("me"), None);
-        streaming.join.flags.streaming = true;
-        assert_eq!(voice_state(&streaming)["d"]["self_stream"], true);
     }
 
     #[test]

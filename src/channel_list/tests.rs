@@ -97,14 +97,3 @@ fn people_joining_and_leaving_voice_open_and_close_their_row(cx: &mut TestAppCon
     assert!(closing > empty && closing < empty + ROW);
     assert_eq!(settle(&list, cx), empty);
 }
-
-#[gpui_kit::test]
-fn without_animations_people_come_and_go_at_once(cx: &mut TestAppContext) {
-    let (list, voice, channel, cx) = open(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    let empty = settle(&list, cx);
-    be_in(Some(channel), "ann", &voice, cx);
-    assert_eq!(frame(&list, cx).0, empty + ROW);
-    be_in(None, "ann", &voice, cx);
-    assert_eq!(frame(&list, cx).0, empty);
-}

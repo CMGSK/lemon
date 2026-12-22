@@ -529,64 +529,69 @@ impl RemoteAudioDecoder {
     }
 }
 
-#[tokio::test]
-async fn failed_decoder_retries_only_while_subscribed() {
-    let (room, _ws) = crate::rtc::room::loopback_room().await;
-    let (events, _) = mpsc::unbounded();
-    let mut audio = SessionAudio {
-        room: room.clone(),
-        events,
-        gate: MicrophoneGate::new(true),
-        mic: None,
-        me: String::new(),
-        mic_bitrate: Default::default(),
-        pending_mic: None,
-        mic_publication: None,
-        device_status: None,
-        device_warning_after: Instant::now(),
-        pending_decoders: Default::default(),
-        decoder_warning: false,
-        remote_audio: Default::default(),
-        speaking: Default::default(),
-        deafened: false,
-        stream_audio: Default::default(),
-        audio: None,
-        settings: Default::default(),
-    };
-    let sid = TrackSid::from("mic");
-    let publication = RemotePublication {
-        sid: sid.clone(),
-        participant_sid: "remote".into(),
-        participant_identity: ParticipantIdentity::from("user_42_remote"),
-        kind: TrackKind::Audio,
-        source: TrackSource::Microphone,
-    };
-    let now = Instant::now();
-    let (tx, rx) = tokio_mpsc::channel(1);
-    drop(rx);
-    let active = Arc::new(std::sync::Mutex::new(true));
-    audio.remote_audio.insert(
-        sid.clone(),
-        RemoteAudioDecoder {
-            packet_tx: tx,
-            active: active.clone(),
-            publication: publication.clone(),
-            connection_id: None,
-            retry: Default::default(),
-        },
-    );
-    audio.recover_decoders(now).await;
-    assert!(!*active.lock().unwrap());
-    assert!(audio.decoder(&sid).is_none());
-    audio.recover_decoders(now + Duration::from_secs(1)).await;
-    assert!(audio.decoder(&sid).is_some());
-    audio.remote_audio.get_mut(&sid).unwrap().packet_tx = tokio_mpsc::channel(1).0;
-    audio.recover_decoders(now + Duration::from_secs(2)).await;
-    assert!(audio.pending_decoders.contains_key(&sid));
-    audio
-        .handle(&RoomEvent::TrackUnsubscribed { publication })
-        .await;
-    audio.recover_decoders(now + Duration::from_secs(10)).await;
-    assert!(audio.decoder(&sid).is_none());
-    room.close().await;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_decoder_retries_only_while_subscribed() {
+        let (room, _ws) = crate::rtc::room::loopback_room().await;
+        let (events, _) = mpsc::unbounded();
+        let mut audio = SessionAudio {
+            room: room.clone(),
+            events,
+            gate: MicrophoneGate::new(true),
+            mic: None,
+            me: String::new(),
+            mic_bitrate: Default::default(),
+            pending_mic: None,
+            mic_publication: None,
+            device_status: None,
+            device_warning_after: Instant::now(),
+            pending_decoders: Default::default(),
+            decoder_warning: false,
+            remote_audio: Default::default(),
+            speaking: Default::default(),
+            deafened: false,
+            stream_audio: Default::default(),
+            audio: None,
+            settings: Default::default(),
+        };
+        let sid = TrackSid::from("mic");
+        let publication = RemotePublication {
+            sid: sid.clone(),
+            participant_sid: "remote".into(),
+            participant_identity: ParticipantIdentity::from("user_42_remote"),
+            kind: TrackKind::Audio,
+            source: TrackSource::Microphone,
+        };
+        let now = Instant::now();
+        let (tx, rx) = tokio_mpsc::channel(1);
+        drop(rx);
+        let active = Arc::new(std::sync::Mutex::new(true));
+        audio.remote_audio.insert(
+            sid.clone(),
+            RemoteAudioDecoder {
+                packet_tx: tx,
+                active: active.clone(),
+                publication: publication.clone(),
+                connection_id: None,
+                retry: Default::default(),
+            },
+        );
+        audio.recover_decoders(now).await;
+        assert!(!*active.lock().unwrap());
+        assert!(audio.decoder(&sid).is_none());
+        audio.recover_decoders(now + Duration::from_secs(1)).await;
+        assert!(audio.decoder(&sid).is_some());
+        audio.remote_audio.get_mut(&sid).unwrap().packet_tx = tokio_mpsc::channel(1).0;
+        audio.recover_decoders(now + Duration::from_secs(2)).await;
+        assert!(audio.pending_decoders.contains_key(&sid));
+        audio
+            .handle(&RoomEvent::TrackUnsubscribed { publication })
+            .await;
+        audio.recover_decoders(now + Duration::from_secs(10)).await;
+        assert!(audio.decoder(&sid).is_none());
+        room.close().await;
+    }
 }

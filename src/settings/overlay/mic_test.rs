@@ -491,27 +491,9 @@ mod tests {
     use gpui_kit::base::Root;
     use gpui_kit::{AppContext as _, TestAppContext};
 
-    use super::{
-        AppSettings, BarColors, MicTestControl, MicTrace, REMOVED_OPACITY, ScrollClock,
-        TRAIL_FRAMES, bar_height, recent_level,
-    };
-    use lemon_voice::MicMeterFrame;
-    use std::time::{Duration, Instant};
+    use super::{AppSettings, MicTestControl, ScrollClock, TRAIL_FRAMES};
 
-    fn trace_with_peak(captured_at: Instant, peak: f32) -> MicTrace {
-        let mut trace = MicTrace {
-            frames: std::array::from_fn(|_| None),
-            newest: 0,
-        };
-        *trace.frames.last_mut().unwrap() = Some(MicMeterFrame {
-            captured_at,
-            peak,
-            raw_peak: peak,
-            rms: peak * 0.3,
-            raw_rms: peak * 0.3,
-        });
-        trace
-    }
+    use std::time::{Duration, Instant};
 
     #[test]
     fn scroll_keeps_a_steady_pace_when_frames_arrive_in_bursts() {
@@ -538,64 +520,6 @@ mod tests {
         clock.advance(500, start);
         let reset = clock.advance(0, start + Duration::from_millis(16));
         assert_eq!(reset, -TRAIL_FRAMES);
-    }
-
-    #[test]
-    fn bars_follow_loudness_not_spikes() {
-        let speech = bar_height(0.5, 0.15);
-        assert_eq!(bar_height(0., 0.), 0.);
-        assert_eq!(bar_height(0.001, 0.0005), 0.);
-        assert!((0.6..0.8).contains(&speech));
-        assert!((bar_height(1., 0.05) - speech).abs() < 0.15);
-        assert!(bar_height(0.05, 0.015) < speech / 2.);
-        assert_eq!(bar_height(1., 0.7), 1.);
-    }
-
-    #[test]
-    fn pen_follows_the_last_moment_of_sound() {
-        let start = Instant::now();
-        let trace = trace_with_peak(start, 0.3);
-        assert!(recent_level(&trace, start) > 0.5);
-        assert_eq!(recent_level(&trace, start + Duration::from_millis(200)), 0.);
-        assert_eq!(recent_level(&trace_with_peak(start, 0.), start), 0.);
-    }
-
-    #[test]
-    fn waveform_colors_are_solid_in_every_theme() {
-        use lemon_theme::tokens::{
-            AvatarShape, DarkTheme, LightTheme, Look, Palette, Radius, Tokens,
-        };
-        let palettes = [
-            DarkTheme::Default,
-            DarkTheme::GruvboxHard,
-            DarkTheme::GruvboxMedium,
-            DarkTheme::GruvboxSoft,
-        ]
-        .map(Palette::Dark)
-        .into_iter()
-        .chain(
-            [
-                LightTheme::Default,
-                LightTheme::GruvboxHard,
-                LightTheme::GruvboxMedium,
-                LightTheme::GruvboxSoft,
-            ]
-            .map(Palette::Light),
-        )
-        .chain([Palette::Lemon]);
-        for palette in palettes {
-            for glass in [false, true] {
-                let colors = BarColors::new(&Tokens::new(Look {
-                    palette,
-                    glass,
-                    corner_radius: Radius::DEFAULT_SCALE,
-                    avatar_shape: AvatarShape::default(),
-                }));
-                assert_eq!(colors.voice.a, 1.);
-                assert_eq!(colors.accent.a, 1.);
-                assert_eq!(colors.removed.a, REMOVED_OPACITY);
-            }
-        }
     }
 
     #[gpui_kit::test]

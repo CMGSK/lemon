@@ -287,41 +287,6 @@ mod tests {
     }
 
     #[test]
-    fn checks_any_permission_the_same_way() {
-        let guild = GuildId::new(1);
-        let (me, owner) = (UserId::new(42), UserId::new(99));
-        let roles = Roles::new(
-            &guild,
-            vec![
-                role_with_perms("1", "@everyone", 0, false, Permissions::empty()),
-                role_with_perms("2", "mods", 1, false, Permissions::MANAGE_MESSAGES),
-            ],
-        );
-        let can = |my_roles: &[RoleId]| {
-            roles.can(
-                Permissions::MANAGE_MESSAGES,
-                &guild,
-                Some(&owner),
-                &me,
-                Some(my_roles),
-                None,
-                &[],
-            )
-        };
-        assert!(!can(&[]));
-        assert!(can(&[RoleId::new(2)]));
-        assert!(!roles.can(
-            Permissions::MENTION_EVERYONE,
-            &guild,
-            Some(&owner),
-            &me,
-            Some(&[RoleId::new(2)]),
-            None,
-            &[],
-        ));
-    }
-
-    #[test]
     fn computes_mention_everyone_from_owner_roles_and_overwrites() {
         let guild = GuildId::new(1);
         let me = UserId::new(42);

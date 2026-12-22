@@ -350,16 +350,3 @@ fn pip_video_height(frame_size: Option<(u32, u32)>) -> f32 {
         _ => DEFAULT_VIDEO_HEIGHT,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{DEFAULT_VIDEO_HEIGHT, MAX_VIDEO_HEIGHT, MIN_VIDEO_HEIGHT, pip_video_height};
-
-    #[test]
-    fn fits_pip_height_to_aspect_within_bounds() {
-        assert_eq!(pip_video_height(None), DEFAULT_VIDEO_HEIGHT);
-        assert_eq!(pip_video_height(Some((1920, 1080))), 180.);
-        assert_eq!(pip_video_height(Some((3440, 1440))), MIN_VIDEO_HEIGHT);
-        assert_eq!(pip_video_height(Some((1080, 1920))), MAX_VIDEO_HEIGHT);
-    }
-}

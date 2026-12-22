@@ -96,24 +96,6 @@ impl AudioRetry {
     }
 }
 
-#[test]
-fn repeated_audio_failures_back_off_and_stop() {
-    let mut retry = AudioRetry::default();
-    let mut now = std::time::Instant::now();
-    for seconds in [1, 2, 4] {
-        retry.failed(now);
-        assert!(!retry.ready(now));
-        now += std::time::Duration::from_secs(seconds);
-        assert!(retry.ready(now));
-    }
-    let mut stable = retry;
-    retry.failed(now);
-    assert!(retry.exhausted());
-    now += std::time::Duration::from_secs(30);
-    stable.failed(now);
-    assert!(stable.ready(now + std::time::Duration::from_secs(1)));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +117,23 @@ mod tests {
         let video = Transmission::Video(token.child_token(), true);
         token.cancel();
         assert!(!audio.allowed() && !video.allowed());
+    }
+
+    #[test]
+    fn repeated_audio_failures_back_off_and_stop() {
+        let mut retry = AudioRetry::default();
+        let mut now = std::time::Instant::now();
+        for seconds in [1, 2, 4] {
+            retry.failed(now);
+            assert!(!retry.ready(now));
+            now += std::time::Duration::from_secs(seconds);
+            assert!(retry.ready(now));
+        }
+        let mut stable = retry;
+        retry.failed(now);
+        assert!(retry.exhausted());
+        now += std::time::Duration::from_secs(30);
+        stable.failed(now);
+        assert!(stable.ready(now + std::time::Duration::from_secs(1)));
     }
 }

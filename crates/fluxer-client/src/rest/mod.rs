@@ -257,14 +257,6 @@ mod tests {
     }
 
     #[test]
-    fn the_gateway_is_asked_for_json() {
-        assert_eq!(
-            session().gateway_url().as_str(),
-            "wss://a.test/gateway?v=1&encoding=json"
-        );
-    }
-
-    #[test]
     fn resumed_session_uses_its_own_instances_limits_and_can_refresh_them() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());

@@ -181,16 +181,21 @@ pub fn frame_sizes(
     sizes
 }
 
-#[test]
-fn late_decoder_callback_cannot_replace_a_new_stream() {
-    let (tx, rx) = watch::channel(None);
-    let make_gate = || Gate::new(ParticipantIdentity::from("a"), tx.clone(), Arc::default());
-    let old = make_gate();
-    let current = make_gate();
-    let frame = Arc::new(Nv12Frame::from_cpu_nv12(2, 2, vec![0; 4], 2, vec![0; 2], 2));
-    old.stop();
-    current.deliver(frame.clone());
-    old.publish(frame);
-    assert_eq!(rx.borrow().as_ref().unwrap().gate.id, current.id);
-    tx.send_replace(None);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_decoder_callback_cannot_replace_a_new_stream() {
+        let (tx, rx) = watch::channel(None);
+        let make_gate = || Gate::new(ParticipantIdentity::from("a"), tx.clone(), Arc::default());
+        let old = make_gate();
+        let current = make_gate();
+        let frame = Arc::new(Nv12Frame::from_cpu_nv12(2, 2, vec![0; 4], 2, vec![0; 2], 2));
+        old.stop();
+        current.deliver(frame.clone());
+        old.publish(frame);
+        assert_eq!(rx.borrow().as_ref().unwrap().gate.id, current.id);
+        tx.send_replace(None);
+    }
 }

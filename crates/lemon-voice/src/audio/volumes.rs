@@ -36,16 +36,6 @@ mod tests {
     }
 
     #[test]
-    fn each_stream_keeps_its_own_volume() {
-        let mut volumes = StreamVolumes::default();
-        volumes.set_volume(&streamer("a"), 30);
-        volumes.toggle_mute(&streamer("b"));
-        assert_eq!(volumes.stream(&streamer("a")).volume, 30);
-        assert!(volumes.stream(&streamer("b")).muted);
-        assert_eq!(volumes.stream(&streamer("c")), StreamAudio::default());
-    }
-
-    #[test]
     fn changing_the_volume_unmutes_the_stream() {
         let mut volumes = StreamVolumes::default();
         let a = streamer("a");

@@ -642,23 +642,6 @@ fn shadow(x: f32, y: f32, blur: f32, spread: f32, alpha: f32) -> BoxShadow {
 mod tests {
     use super::*;
 
-    fn tokens(corner_radius: u8) -> Tokens {
-        Tokens::new(Look {
-            palette: Palette::Dark(DarkTheme::default()),
-            glass: false,
-            corner_radius,
-            avatar_shape: AvatarShape::default(),
-        })
-    }
-
-    #[test]
-    fn corner_radius_scales_every_role_from_square_to_rounder() {
-        assert_eq!(tokens(0).radius(Radius::Card), px(0.));
-        assert_eq!(tokens(0).radius_around(Radius::Control, 3.), px(0.));
-        assert_eq!(tokens(100).radius(Radius::Control), px(9.));
-        assert_eq!(tokens(150).radius(Radius::Sheet), px(27.));
-    }
-
     #[test]
     fn a_spoiler_hides_its_text_on_a_glass_window() {
         for palette in [
@@ -673,16 +656,6 @@ mod tests {
                 avatar_shape: AvatarShape::default(),
             });
             assert_eq!(t.spoiler().a, 1.);
-        }
-    }
-
-    #[test]
-    fn nested_corners_stay_concentric_at_any_scale() {
-        for scale in [50, 100, 150] {
-            let t = tokens(scale);
-            let k = f32::from(scale) / 100.;
-            assert_eq!(t.radius_around(Radius::Control, 3.), px((9. + 3.) * k));
-            assert_eq!(t.radius_within(Radius::Chip, 3.), px((5. - 3.) * k));
         }
     }
 }

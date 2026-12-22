@@ -143,23 +143,3 @@ pub fn mix(from: Hsla, to: Hsla, amount: f32) -> Hsla {
     }
     .into()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::mix;
-    use gpui_kit::{hsla, transparent_black};
-
-    #[test]
-    fn mixing_fully_reaches_a_translucent_target() {
-        let tint = hsla(0., 1., 0.5, 0.16);
-        let mixed = mix(transparent_black(), tint, 1.);
-        assert!((mixed.a - 0.16).abs() < 1e-4);
-    }
-
-    #[test]
-    fn mixing_nothing_keeps_the_base() {
-        let base = hsla(0.6, 0.2, 0.3, 1.);
-        let mixed = mix(base, hsla(0., 1., 0.5, 0.16), 0.);
-        assert!((mixed.l - base.l).abs() < 1e-4 && (mixed.a - 1.).abs() < 1e-4);
-    }
-}

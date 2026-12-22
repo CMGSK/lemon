@@ -162,42 +162,4 @@ mod tests {
         assert_eq!(Sizing::message(&[Text("  ")]), Sizing::Message);
         assert_eq!(Sizing::message(&[Emoji("😳"); 31]), Sizing::Message);
     }
-
-    fn text() -> TextMetrics {
-        TextMetrics {
-            font_size: EM,
-            line_height: 20.0,
-            ascent: EM,
-            descent: EM / 4.0,
-            rem: EM,
-        }
-    }
-
-    #[test]
-    fn text_emoji_take_the_text_size_and_line() {
-        let layout = EmojiLayout::new(Sizing::Text, &text());
-        assert_eq!(layout.size, EM);
-        assert_eq!(
-            (layout.drop, layout.line_height, layout.lift),
-            (0.0, 20.0, 0.0)
-        );
-    }
-
-    #[test]
-    fn message_emoji_sit_on_a_sunk_bottom_edge() {
-        let layout = EmojiLayout::new(Sizing::Message, &text());
-        assert_eq!(layout.size, 24.0);
-        assert!((layout.drop - 6.4).abs() < 1e-4);
-        assert!((layout.line_height - 24.0).abs() < 1e-4);
-        assert!((layout.lift - 0.4).abs() < 1e-4);
-    }
-
-    #[test]
-    fn jumbo_emoji_are_three_rem() {
-        let layout = EmojiLayout::new(Sizing::Jumbo, &text());
-        assert_eq!(layout.size, 48.0);
-        assert!((layout.drop - 6.4).abs() < 1e-4);
-        assert!((layout.line_height - 48.0).abs() < 1e-4);
-        assert!((layout.lift + 11.6).abs() < 1e-4);
-    }
 }

@@ -68,18 +68,6 @@ impl Continuity {
     }
 }
 
-#[test]
-fn old_keyframe_cannot_acknowledge_newer_loss() {
-    let c = Continuity::default();
-    c.lost();
-    let first = c.epoch();
-    c.lost();
-    c.synced(first);
-    assert_eq!(c.epoch() & 1, 1);
-    c.synced(c.epoch());
-    assert_eq!(c.epoch() & 1, 0);
-}
-
 pub struct EncodedFrame {
     pub permission: Transmission,
     pub keyframe: Option<bool>,
@@ -148,17 +136,6 @@ impl MediaLease {
             received: Instant::now(),
         })
     }
-}
-
-#[test]
-fn media_budget_limits_bytes_and_small_packets_until_consumed() {
-    let budget = Arc::new(tokio::sync::Semaphore::new(128 * 1024));
-    assert!(MediaLease::acquire(&budget, 128 * 1024 + 1).is_none());
-    let first = MediaLease::acquire(&budget, 1).unwrap();
-    let second = MediaLease::acquire(&budget, 1).unwrap();
-    assert!(MediaLease::acquire(&budget, 1).is_none());
-    drop((first, second));
-    assert!(MediaLease::acquire(&budget, 128 * 1024).is_some());
 }
 
 struct PeerOutput {
@@ -706,141 +683,169 @@ async fn run_peer_loop(
     }
 }
 
-#[test]
-fn saturated_video_reserves_audio_and_signals_recovery() {
-    let (cmd_tx, mut rx) = mpsc::channel(64);
-    let peer = RtcPeer {
-        cmd_tx,
-        audio: Arc::new(tokio::sync::Semaphore::new(1)),
-        video: Arc::new(tokio::sync::Semaphore::new(1)),
-        continuity: Default::default(),
-        local_candidates_sdp: Default::default(),
-    };
-    let token = tokio_util::sync::CancellationToken::new();
-    let frame = |keyframe| EncodedFrame {
-        permission: match keyframe {
-            Some(key) => Transmission::Video(token.clone(), key),
-            None => Transmission::Desktop(token.clone()),
-        },
-        keyframe,
-        mid: Mid::new(),
-        pt: Pt::from(96),
-        wallclock: Instant::now(),
-        rtp_time: MediaTime::new(0, str0m::media::Frequency::NINETY_KHZ),
-        data: Arc::from([1]),
-    };
-    peer.write_frame(frame(Some(true)));
-    assert!(!peer.video_ready());
-    peer.write_frame(frame(Some(false)));
-    assert!(peer.video_needs_sync());
-    peer.write_frame(frame(None));
-    let PeerCmd::WriteFrame(_, permit, continuity, epoch) = rx.try_recv().unwrap() else {
-        panic!()
-    };
-    drop(permit);
-    continuity.synced(epoch);
-    assert!(peer.video_needs_sync() && peer.video_ready());
-    assert!(matches!(
-        rx.try_recv().unwrap(),
-        PeerCmd::WriteFrame(EncodedFrame { keyframe: None, .. }, ..)
-    ));
-    peer.write_frame(frame(Some(true)));
-    let PeerCmd::WriteFrame(_, _, continuity, epoch) = rx.try_recv().unwrap() else {
-        panic!()
-    };
-    continuity.synced(epoch);
-    assert!(!peer.video_needs_sync());
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn reused_subscriber_mid_refreshes_msid_and_emits_media_added() {
-    let now = Instant::now();
-    let mut offerer = Rtc::new(now);
-    let mut change = offerer.sdp_api();
-    let mid = change.add_media(
-        MediaKind::Video,
-        Direction::SendOnly,
-        Some("PA_1|TR_first".into()),
-        Some("TR_first".into()),
-        None,
-    );
-    let (offer1, pending1) = change.apply().unwrap();
-    let offer1_sdp = offer1.to_sdp_string();
+    #[test]
+    fn old_keyframe_cannot_acknowledge_newer_loss() {
+        let c = Continuity::default();
+        c.lost();
+        let first = c.epoch();
+        c.lost();
+        c.synced(first);
+        assert_eq!(c.epoch() & 1, 1);
+        c.synced(c.epoch());
+        assert_eq!(c.epoch() & 1, 0);
+    }
 
-    let mut subscriber = Rtc::new(now);
-    let mut pending = None;
-    let (events, mut event_rx) = mpsc::unbounded_channel();
-    let mut output = PeerOutput {
-        candidates: Default::default(),
-        events,
-        budget: Arc::new(tokio::sync::Semaphore::new(1024 * 1024)),
-        lost: Default::default(),
-    };
+    #[test]
+    fn media_budget_limits_bytes_and_small_packets_until_consumed() {
+        let budget = Arc::new(tokio::sync::Semaphore::new(128 * 1024));
+        assert!(MediaLease::acquire(&budget, 128 * 1024 + 1).is_none());
+        let first = MediaLease::acquire(&budget, 1).unwrap();
+        let second = MediaLease::acquire(&budget, 1).unwrap();
+        assert!(MediaLease::acquire(&budget, 1).is_none());
+        drop((first, second));
+        assert!(MediaLease::acquire(&budget, 128 * 1024).is_some());
+    }
 
-    let (tx, mut rx) = oneshot::channel();
-    assert!(handle_cmd(
-        &mut subscriber,
-        &mut pending,
-        &mut output,
-        PeerCmd::AcceptOffer {
-            sdp: offer1_sdp.clone(),
-            reply: tx,
-        },
-    ));
-    let ans1 = rx.try_recv().unwrap().unwrap();
-    offerer
-        .sdp_api()
-        .accept_answer(pending1, SdpAnswer::from_sdp_string(&ans1).unwrap())
-        .unwrap();
-    assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_first");
+    #[test]
+    fn saturated_video_reserves_audio_and_signals_recovery() {
+        let (cmd_tx, mut rx) = mpsc::channel(64);
+        let peer = RtcPeer {
+            cmd_tx,
+            audio: Arc::new(tokio::sync::Semaphore::new(1)),
+            video: Arc::new(tokio::sync::Semaphore::new(1)),
+            continuity: Default::default(),
+            local_candidates_sdp: Default::default(),
+        };
+        let token = tokio_util::sync::CancellationToken::new();
+        let frame = |keyframe| EncodedFrame {
+            permission: match keyframe {
+                Some(key) => Transmission::Video(token.clone(), key),
+                None => Transmission::Desktop(token.clone()),
+            },
+            keyframe,
+            mid: Mid::new(),
+            pt: Pt::from(96),
+            wallclock: Instant::now(),
+            rtp_time: MediaTime::new(0, str0m::media::Frequency::NINETY_KHZ),
+            data: Arc::from([1]),
+        };
+        peer.write_frame(frame(Some(true)));
+        assert!(!peer.video_ready());
+        peer.write_frame(frame(Some(false)));
+        assert!(peer.video_needs_sync());
+        peer.write_frame(frame(None));
+        let PeerCmd::WriteFrame(_, permit, continuity, epoch) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        drop(permit);
+        continuity.synced(epoch);
+        assert!(peer.video_needs_sync() && peer.video_ready());
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            PeerCmd::WriteFrame(EncodedFrame { keyframe: None, .. }, ..)
+        ));
+        peer.write_frame(frame(Some(true)));
+        let PeerCmd::WriteFrame(_, _, continuity, epoch) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        continuity.synced(epoch);
+        assert!(!peer.video_needs_sync());
+    }
 
-    let paused_sdp = offer1_sdp.replace("a=sendonly", "a=inactive");
-    let (tx, mut rx) = oneshot::channel();
-    assert!(handle_cmd(
-        &mut subscriber,
-        &mut pending,
-        &mut output,
-        PeerCmd::AcceptOffer {
-            sdp: paused_sdp,
-            reply: tx,
-        },
-    ));
-    rx.try_recv().unwrap().unwrap();
+    #[test]
+    fn reused_subscriber_mid_refreshes_msid_and_emits_media_added() {
+        let now = Instant::now();
+        let mut offerer = Rtc::new(now);
+        let mut change = offerer.sdp_api();
+        let mid = change.add_media(
+            MediaKind::Video,
+            Direction::SendOnly,
+            Some("PA_1|TR_first".into()),
+            Some("TR_first".into()),
+            None,
+        );
+        let (offer1, pending1) = change.apply().unwrap();
+        let offer1_sdp = offer1.to_sdp_string();
 
-    let reused_sdp = offer1_sdp
-        .replace("PA_1|TR_first", "PA_1|TR_second")
-        .replace("TR_first", "TR_second");
-    let (tx, mut rx) = oneshot::channel();
-    assert!(handle_cmd(
-        &mut subscriber,
-        &mut pending,
-        &mut output,
-        PeerCmd::AcceptOffer {
-            sdp: reused_sdp,
-            reply: tx,
-        },
-    ));
-    rx.try_recv().unwrap().unwrap();
-    assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_second");
-    assert_eq!(subscriber.media(mid).unwrap().stream_id(), "PA_1|TR_second");
+        let mut subscriber = Rtc::new(now);
+        let mut pending = None;
+        let (events, mut event_rx) = mpsc::unbounded_channel();
+        let mut output = PeerOutput {
+            candidates: Default::default(),
+            events,
+            budget: Arc::new(tokio::sync::Semaphore::new(1024 * 1024)),
+            lost: Default::default(),
+        };
 
-    let direct_replace_sdp = offer1_sdp
-        .replace("PA_1|TR_first", "PA_1|TR_third")
-        .replace("TR_first", "TR_third");
-    let (tx, mut rx) = oneshot::channel();
-    assert!(handle_cmd(
-        &mut subscriber,
-        &mut pending,
-        &mut output,
-        PeerCmd::AcceptOffer {
-            sdp: direct_replace_sdp,
-            reply: tx,
-        },
-    ));
-    rx.try_recv().unwrap().unwrap();
-    assert!(matches!(
-        event_rx.try_recv().unwrap(),
-        PeerEvent::MediaPaused { mid: paused } if paused == mid
-    ));
-    assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_third");
+        let (tx, mut rx) = oneshot::channel();
+        assert!(handle_cmd(
+            &mut subscriber,
+            &mut pending,
+            &mut output,
+            PeerCmd::AcceptOffer {
+                sdp: offer1_sdp.clone(),
+                reply: tx,
+            },
+        ));
+        let ans1 = rx.try_recv().unwrap().unwrap();
+        offerer
+            .sdp_api()
+            .accept_answer(pending1, SdpAnswer::from_sdp_string(&ans1).unwrap())
+            .unwrap();
+        assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_first");
+
+        let paused_sdp = offer1_sdp.replace("a=sendonly", "a=inactive");
+        let (tx, mut rx) = oneshot::channel();
+        assert!(handle_cmd(
+            &mut subscriber,
+            &mut pending,
+            &mut output,
+            PeerCmd::AcceptOffer {
+                sdp: paused_sdp,
+                reply: tx,
+            },
+        ));
+        rx.try_recv().unwrap().unwrap();
+
+        let reused_sdp = offer1_sdp
+            .replace("PA_1|TR_first", "PA_1|TR_second")
+            .replace("TR_first", "TR_second");
+        let (tx, mut rx) = oneshot::channel();
+        assert!(handle_cmd(
+            &mut subscriber,
+            &mut pending,
+            &mut output,
+            PeerCmd::AcceptOffer {
+                sdp: reused_sdp,
+                reply: tx,
+            },
+        ));
+        rx.try_recv().unwrap().unwrap();
+        assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_second");
+        assert_eq!(subscriber.media(mid).unwrap().stream_id(), "PA_1|TR_second");
+
+        let direct_replace_sdp = offer1_sdp
+            .replace("PA_1|TR_first", "PA_1|TR_third")
+            .replace("TR_first", "TR_third");
+        let (tx, mut rx) = oneshot::channel();
+        assert!(handle_cmd(
+            &mut subscriber,
+            &mut pending,
+            &mut output,
+            PeerCmd::AcceptOffer {
+                sdp: direct_replace_sdp,
+                reply: tx,
+            },
+        ));
+        rx.try_recv().unwrap().unwrap();
+        assert!(matches!(
+            event_rx.try_recv().unwrap(),
+            PeerEvent::MediaPaused { mid: paused } if paused == mid
+        ));
+        assert_eq!(subscriber.media(mid).unwrap().track_id(), "TR_third");
+    }
 }

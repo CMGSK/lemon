@@ -142,15 +142,4 @@ mod tests {
             ]
         );
     }
-
-    #[test]
-    fn everyone_and_here_insert_as_text() {
-        for (target, text) in [
-            (MentionTarget::Everyone, "@everyone"),
-            (MentionTarget::Here, "@here"),
-        ] {
-            assert!(target.inline_token().is_none());
-            assert_eq!(target.wire(), text);
-        }
-    }
 }

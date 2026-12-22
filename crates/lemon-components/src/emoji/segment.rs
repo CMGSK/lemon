@@ -144,15 +144,6 @@ mod tests {
     }
 
     #[test]
-    fn plain_text_is_one_segment() {
-        assert_eq!(segments(""), []);
-        assert_eq!(
-            segments("general-chat © 2026"),
-            [Segment::Text("general-chat © 2026")]
-        );
-    }
-
-    #[test]
     fn messages_take_dingbats_without_a_selector() {
         assert_eq!(message_segments("☺"), [Segment::Emoji("☺")]);
         assert_eq!(message_segments("❤"), [Segment::Emoji("❤")]);

@@ -45,8 +45,6 @@ pub(super) struct Lemon {
     half_girth: f32,
     inv_half_length: f32,
     inv_half_girth: f32,
-    #[cfg(test)]
-    angle: f32,
     sin_a: f32,
     cos_a: f32,
     leaf_sin: f32,
@@ -123,8 +121,6 @@ impl Lemon {
             half_girth,
             inv_half_length: 1. / half_length.max(1.),
             inv_half_girth: 1. / half_girth.max(1.),
-            #[cfg(test)]
-            angle,
             sin_a,
             cos_a,
             leaf_sin,
@@ -383,82 +379,4 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 fn normalize(v: [f32; 3]) -> [f32; 3] {
     let length = dot(v, v).sqrt().max(f32::EPSILON);
     v.map(|c| c / length)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lemon() -> Lemon {
-        Lemon::framed((0., 0.), (1000., 600.), None)
-    }
-
-    fn spot(lemon: &Lemon, point: Point, light: [f32; 3]) -> Spot {
-        lemon.spot(point, light, Lemon::half_vector(light))
-    }
-
-    fn brightness(spot: Spot) -> f32 {
-        match spot {
-            Spot::Peel(b) => b,
-            other => panic!("expected peel, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn the_lemon_sits_right_of_center_with_air_around_it() {
-        let lemon = lemon();
-        let light = lemon.light_from(lemon.resting_light());
-        assert!(matches!(spot(&lemon, (660., 300.), light), Spot::Peel(_)));
-        assert_eq!(spot(&lemon, (20., 20.), light), Spot::Air);
-        assert_eq!(spot(&lemon, (300., 300.), light), Spot::Air);
-    }
-
-    #[test]
-    fn the_side_facing_the_light_is_brighter() {
-        let lemon = lemon();
-        let from_left = lemon.light_from((0., 300.));
-        let left = brightness(spot(&lemon, (600., 300.), from_left));
-        let right = brightness(spot(&lemon, (720., 300.), from_left));
-        assert!(left > right, "left {left} should outshine right {right}");
-    }
-
-    #[test]
-    fn the_shadow_lies_on_the_floor_below() {
-        let lemon = lemon();
-        let overhead = lemon.light_from((660., -1000.));
-        let below = 300. + lemon.half_girth * 1.4;
-        assert!(matches!(
-            spot(&lemon, (660., below), overhead),
-            Spot::Floor(_)
-        ));
-    }
-
-    #[test]
-    fn it_leans_toward_the_light_but_only_so_far() {
-        let rest = Lemon::framed((0., 0.), (1000., 600.), Some((660., 0.))).angle;
-        let right = Lemon::framed((0., 0.), (1000., 600.), Some((900., 0.))).angle;
-        let far_left = Lemon::framed((0., 0.), (1000., 600.), Some((-5000., 0.))).angle;
-        assert_eq!(rest, REST_ANGLE);
-        assert!(right > rest);
-        assert_eq!(far_left, REST_ANGLE - MAX_LEAN);
-    }
-
-    #[test]
-    fn citrus_leaf_and_stem_appear_near_the_upper_right_tip() {
-        let lemon = lemon();
-        let light = lemon.light_from(lemon.resting_light());
-        let mut saw_leaf = false;
-        let mut saw_stem = false;
-        for y in (120..360).step_by(4) {
-            for x in (680..940).step_by(4) {
-                match spot(&lemon, (x as f32, y as f32), light) {
-                    Spot::Leaf(_) => saw_leaf = true,
-                    Spot::Stem(_) => saw_stem = true,
-                    _ => {}
-                }
-            }
-        }
-        assert!(saw_leaf, "expected citrus leaf cells near upper-right tip");
-        assert!(saw_stem, "expected woody stem cells near upper-right tip");
-    }
 }

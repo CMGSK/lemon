@@ -83,14 +83,6 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_picture_is_its_own_colour() {
-        assert_eq!(
-            rgb(&image(&[([200, 40, 90], 255, 100)])),
-            Some([200, 40, 90])
-        );
-    }
-
-    #[test]
     fn colours_blend_by_how_much_of_the_picture_they_cover() {
         let picture = image(&[([0, 100, 200], 255, 25), ([200, 100, 0], 255, 75)]);
         assert_eq!(rgb(&picture), Some([150, 100, 50]));

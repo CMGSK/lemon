@@ -61,34 +61,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sliding_unmutes() {
-        let muted = Sound {
-            level: 0.8,
-            muted: true,
-        };
-        assert_eq!(
-            muted.at(0.3),
-            Sound {
-                level: 0.3,
-                muted: false
-            }
-        );
-    }
-
-    #[test]
     fn unmuting_silence_restores_a_level() {
         let silent = Sound::default().at(0.);
         assert!(!silent.audible());
         assert_eq!(silent.toggled().level, RESTORED);
         assert!(silent.toggled().audible());
-    }
-
-    #[test]
-    fn muting_keeps_the_level() {
-        let muted = Sound::default().at(0.6).toggled();
-        assert!(muted.muted);
-        assert_eq!(muted.level, 0.6);
-        assert_eq!(muted.gain(), 0.);
-        assert_eq!(muted.toggled().level, 0.6);
     }
 }

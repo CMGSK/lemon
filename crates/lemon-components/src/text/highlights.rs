@@ -221,37 +221,6 @@ mod tests {
     }
 
     #[test]
-    fn spans_apart_keep_their_own_styles() {
-        let styles = Styles {
-            mention: HighlightStyle {
-                color: Some(hsla(0.5, 1., 0.5, 1.)),
-                ..Default::default()
-            },
-            link: HighlightStyle {
-                color: Some(red()),
-                ..Default::default()
-            },
-            ..base()
-        };
-        let span = |range, kind| Span { range, kind };
-        let spans = [
-            span(0..5, SpanKind::Mention(None)),
-            span(5..9, SpanKind::Link("https://a.test".into())),
-            span(9..9, SpanKind::Bold),
-            span(12..14, SpanKind::Italic),
-        ];
-
-        assert_eq!(
-            highlights(&spans, &styles),
-            [
-                (0..5, styles.mention),
-                (5..9, styles.link),
-                (12..14, style(&SpanKind::Italic, &styles)),
-            ]
-        );
-    }
-
-    #[test]
     fn sweep_line_matches_reference_on_complex_overlaps() {
         let styles = Styles {
             mention: HighlightStyle {

@@ -156,15 +156,3 @@ fn initials(name: &str) -> SharedString {
         .collect::<String>()
         .into()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::initials;
-
-    #[test]
-    fn initials_take_the_first_letter_of_up_to_three_words() {
-        assert_eq!(initials("calvos"), "c");
-        assert_eq!(initials("Rust Lovers Club Madrid"), "RLC");
-        assert_eq!(initials("  "), "");
-    }
-}

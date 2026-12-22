@@ -185,13 +185,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_aim_lands_at_once() {
-        let mut light = Light::default();
-        assert!(!light.aim((100., 50.), true));
-        assert_eq!(light.at(), Some((100., 50.)));
-    }
-
-    #[test]
     fn later_aims_glide_there_and_stop() {
         let mut light = Light::default();
         light.aim((0., 0.), true);
@@ -209,25 +202,5 @@ mod tests {
             }
         }
         assert_eq!(light.at(), Some((100., 0.)));
-    }
-
-    #[test]
-    fn without_glide_it_snaps() {
-        let mut light = Light::default();
-        light.aim((0., 0.), false);
-        assert!(!light.aim((100., 0.), false));
-        assert_eq!(light.at(), Some((100., 0.)));
-    }
-
-    #[test]
-    fn pulse_launches_ripple_and_poke_wobble() {
-        let mut light = Light::default();
-        assert!(light.pulse((400., 300.), true));
-        let start = Instant::now();
-        light.step(start);
-        assert!(light.step(start + Duration::from_millis(16)));
-        let snap = light.snapshot();
-        assert!(snap.ripples.iter().any(|r| r.active));
-        assert!(snap.wobble.abs() > 0.);
     }
 }

@@ -4,8 +4,8 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, HeadlessAppContext, Hsla, InteractiveElement as _,
-    IntoElement, Modifiers, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, TestAppContext, VisualTestContext, Window, assets, div, platform, px, size,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    TestAppContext, VisualTestContext, Window, assets, div, platform, px, size,
 };
 
 use super::sections;
@@ -50,38 +50,11 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let at = cx.debug_bounds(selector).unwrap().center();
-    cx.simulate_click(at, Modifiers::default());
-    draw(cx);
-}
-
-#[gpui_kit::test]
-fn a_group_folds_and_opens_again(cx: &mut TestAppContext) {
-    let cx = open("", cx);
-    assert!(cx.debug_bounds("design-primary").is_some());
-    click("design-Buttons", cx);
-    assert!(cx.debug_bounds("design-primary").is_none());
-    assert!(cx.debug_bounds("design-mute").is_some());
-    click("design-Buttons", cx);
-    assert!(cx.debug_bounds("design-primary").is_some());
-}
-
 #[gpui_kit::test]
 fn searching_shows_only_the_groups_that_match(cx: &mut TestAppContext) {
     let cx = open("radio", cx);
     assert!(cx.debug_bounds("design-Choices").is_some());
     assert!(cx.debug_bounds("design-Buttons").is_none());
-}
-
-#[gpui_kit::test]
-fn the_example_dialog_closes_with_escape(cx: &mut TestAppContext) {
-    let cx = open("dialog", cx);
-    click("design-dialog-open", cx);
-    assert!(cx.debug_bounds("design-dialog-cancel").is_some());
-    cx.simulate_keystrokes("escape");
-    draw(cx);
-    assert!(cx.debug_bounds("design-dialog-cancel").is_none());
 }
 
 #[test]

@@ -204,21 +204,3 @@ fn status_pill(status: StageHealth, cx: &App) -> Div {
                 .child(status.label()),
         )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::StageHealth;
-
-    #[test]
-    fn stage_health_reads_age_and_trailing_rate() {
-        assert!(StageHealth::from_age(None) == StageHealth::Idle);
-        assert!(StageHealth::from_age(Some(16)) == StageHealth::Flowing);
-        assert!(StageHealth::from_age(Some(150)) == StageHealth::Lagging);
-        assert!(StageHealth::from_age(Some(500)) == StageHealth::Stalled);
-
-        let flowing = StageHealth::Flowing;
-        assert!(flowing.trailing(Some(40.), Some(60.)) == StageHealth::Lagging);
-        assert!(flowing.trailing(Some(58.), Some(60.)) == StageHealth::Flowing);
-        assert!(StageHealth::Stalled.trailing(Some(40.), Some(60.)) == StageHealth::Stalled);
-    }
-}

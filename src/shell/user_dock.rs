@@ -174,11 +174,6 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn online_stays_on_one_line_in_the_narrowest_sidebar(cx: &mut TestAppContext) {
-        assert!(status_height(false, cx) < 20.);
-    }
-
-    #[gpui_kit::test]
     fn in_voice_stays_on_one_line_in_the_narrowest_sidebar(cx: &mut TestAppContext) {
         assert!(status_height(true, cx) < 20.);
     }

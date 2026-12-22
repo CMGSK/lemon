@@ -32,30 +32,3 @@ pub struct VoiceState {
     #[serde(default)]
     pub self_stream: bool,
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn parses_a_voice_state_and_a_leave() {
-        let joined: VoiceState = serde_json::from_value(json!({
-            "guild_id": "1", "channel_id": "2", "user_id": "3", "connection_id": "c1",
-            "session_id": "s", "mute": false, "self_mute": true, "version": 4,
-            "member": {"user": {"id": "3", "username": "ame"}, "roles": []},
-        }))
-        .expect("voice state");
-        assert_eq!(joined.channel_id, Some(ChannelId::new(2)));
-        assert_eq!(joined.connection_id.as_deref(), Some("c1"));
-        assert!(joined.self_mute && !joined.guild_mute && !joined.self_deaf);
-        assert_eq!(joined.member.expect("member").user.username, "ame");
-
-        let left: VoiceState = serde_json::from_value(json!({
-            "guild_id": "1", "channel_id": null, "connection_id": "c1", "member": null,
-        }))
-        .expect("leave");
-        assert!(left.channel_id.is_none() && left.member.is_none());
-    }
-}

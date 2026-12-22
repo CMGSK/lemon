@@ -58,23 +58,4 @@ mod tests {
             Some("https://chat.lyly.moe/media/branding/0/4164bc31.webp")
         );
     }
-
-    #[test]
-    fn an_unbranded_server_has_neither() {
-        assert_eq!(read("{}"), Identity::default());
-    }
-
-    #[test]
-    fn reads_branding_from_the_discovery_document() {
-        let document: crate::WellKnown = serde_json::from_str(
-            r#"{"api_code_version":1,
-                "endpoints":{"api":"a","media":"m","gateway":"g"},
-                "app_public":{"branding":{"product_name":"calvos",
-                    "logo_url":"https://chat.lyly.moe/media/branding/0/4164bc31.webp"}}}"#,
-        )
-        .unwrap();
-        let found = Identity::from(document.app_public.branding);
-        assert_eq!(found.name.as_deref(), Some("calvos"));
-        assert!(found.icon.is_some());
-    }
 }

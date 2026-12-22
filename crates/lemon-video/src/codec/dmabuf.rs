@@ -84,14 +84,6 @@ fn plane_size(pitch: u32, row_bytes: u32, rows: u32) -> Option<usize> {
     Some(span as usize)
 }
 
-#[test]
-fn rejects_bad_plane_layouts() {
-    assert_eq!(plane_size(8, 6, 3), Some(22));
-    assert_eq!(plane_size(3, 4, 3), None);
-    assert_eq!(plane_size(8, 6, 0), None);
-    assert_eq!(plane_size(u32::MAX, 6, 2), None);
-}
-
 pub fn add_video_meta_probe(appsink: &gst_app::AppSink) {
     if let Some(sink_pad) = appsink.static_pad("sink") {
         sink_pad.add_probe(gst::PadProbeType::QUERY_DOWNSTREAM, |_, info| {
@@ -102,5 +94,18 @@ pub fn add_video_meta_probe(appsink: &gst_app::AppSink) {
             }
             gst::PadProbeReturn::Ok
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_bad_plane_layouts() {
+        assert_eq!(plane_size(8, 6, 3), Some(22));
+        assert_eq!(plane_size(3, 4, 3), None);
+        assert_eq!(plane_size(8, 6, 0), None);
+        assert_eq!(plane_size(u32::MAX, 6, 2), None);
     }
 }

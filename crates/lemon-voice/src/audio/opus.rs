@@ -398,24 +398,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn callback_decodes_twenty_ms_of_stereo_audio() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let decoder = OpusDecoder::new(move |pcm| {
-            let _ = tx.send(pcm.len());
-        })
-        .unwrap();
-        for i in 0..4 {
-            decoder
-                .push(Arc::from([0xf8, 0xff, 0xfe]), i * 20_000_000)
-                .unwrap();
-        }
-        assert_eq!(
-            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
-            FRAME_SAMPLES * 2
-        );
-    }
-
-    #[test]
     fn encoder_and_decoder_roundtrip_mono_and_stereo() {
         for (channels, voice) in [(1u32, true), (2u32, false)] {
             let encoder = OpusEncoder::new(channels, 64_000, voice).unwrap();

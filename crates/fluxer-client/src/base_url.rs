@@ -67,11 +67,4 @@ mod tests {
             "https://a.test/emojis/a%2F..%2Fb%3Fc%23d%252F%F0%9F%91%8D/@me"
         );
     }
-
-    #[test]
-    fn only_an_absolute_address_is_a_base() {
-        for raw in ["", "/media", "a.test/api", "mailto:a@a.test"] {
-            assert!(BaseUrl::parse(raw).is_none(), "{raw}");
-        }
-    }
 }

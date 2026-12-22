@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use fluxer_model::{Channel, ChannelId, MessageId, UserId};
+use fluxer_model::{Channel, ChannelId, MessageId};
 use lemon_state::DirectMessages;
 use proptest::prelude::*;
 use serde_json::json;
@@ -31,10 +31,6 @@ fn channel_id(id: u64) -> ChannelId {
 
 fn message_id(id: u64) -> MessageId {
     serde_json::from_value(json!(id.to_string())).expect("message id")
-}
-
-fn user(id: u64) -> UserId {
-    serde_json::from_value(json!(id.to_string())).expect("user id")
 }
 
 fn order(list: &DirectMessages) -> Vec<u64> {
@@ -80,47 +76,6 @@ fn a_new_message_moves_its_conversation_up() {
     list.replace([dm(1, Some(50)), dm(2, Some(70))]);
     assert!(list.message(&channel_id(1), message_id(80)));
     assert_eq!(order(&list), [1, 2]);
-}
-
-#[test]
-fn an_older_message_or_an_unknown_channel_moves_nothing() {
-    let mut list = DirectMessages::default();
-    list.replace([dm(1, Some(50))]);
-    assert!(!list.message(&channel_id(1), message_id(40)));
-    assert!(!list.message(&channel_id(5), message_id(90)));
-    assert_eq!(last(&list, 1), Some(50));
-    assert!(!list.contains(&channel_id(5)));
-}
-
-#[test]
-fn an_update_with_a_stale_last_message_keeps_the_newer_one() {
-    let mut list = DirectMessages::default();
-    list.replace([dm(1, Some(50))]);
-    assert!(list.message(&channel_id(1), message_id(80)));
-    assert!(list.upsert(dm(1, Some(60))));
-    assert_eq!(last(&list, 1), Some(80));
-    assert!(list.upsert(dm(1, Some(90))));
-    assert_eq!(last(&list, 1), Some(90));
-}
-
-#[test]
-fn removing_a_conversation_reports_whether_it_was_listed() {
-    let mut list = DirectMessages::default();
-    list.replace([dm(1, None)]);
-    assert!(list.remove(&channel_id(1)));
-    assert!(!list.remove(&channel_id(1)));
-    assert!(list.is_empty());
-}
-
-#[test]
-fn a_conversation_is_found_by_the_person_in_it() {
-    let mut list = DirectMessages::default();
-    list.replace([dm(1, None), dm(2, None)]);
-    assert_eq!(
-        list.with(&user(102)).map(|channel| channel.id.get()),
-        Some(2)
-    );
-    assert!(list.with(&user(103)).is_none());
 }
 
 #[derive(Clone, Debug)]

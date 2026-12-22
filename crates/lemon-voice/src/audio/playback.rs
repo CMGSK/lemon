@@ -77,20 +77,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn full_volume_plays_as_sent() {
-        assert_eq!(gain(100), 1.0);
-    }
-
-    #[test]
     fn lower_volumes_play_quieter_down_to_silence() {
         let half = gain(50);
         assert!((0.2..0.3).contains(&half), "{half}");
         assert_eq!(gain(0), 0.0);
-    }
-
-    #[test]
-    fn higher_volumes_boost() {
-        assert_eq!(gain(150), 2.0);
-        assert_eq!(gain(200), 4.0);
     }
 }

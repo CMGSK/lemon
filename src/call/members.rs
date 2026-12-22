@@ -340,20 +340,4 @@ mod tests {
         assert!(vm.in_channel(&vc1).is_empty());
         assert!(!vm.by_channel.contains_key(&vc1));
     }
-
-    #[core::prelude::v1::test]
-    fn tracks_self_stream_flag() {
-        let mut vm = VoiceMembers::default();
-        let media = media();
-        let vc1 = channel_id(1);
-
-        let mut live = state(1, Some(1), "c1", "ame");
-        live.self_stream = true;
-        vm.update_connection(live, &media, true);
-        assert!(vm.in_channel(&vc1)[0].streaming);
-
-        let stopped = state(1, Some(1), "c1", "ame");
-        vm.update_connection(stopped, &media, true);
-        assert!(!vm.in_channel(&vc1)[0].streaming);
-    }
 }

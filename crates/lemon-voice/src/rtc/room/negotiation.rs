@@ -214,31 +214,36 @@ pub(super) async fn accept_offer(shared: &RoomShared, desc: proto::SessionDescri
     }
 }
 
-#[test]
-fn replies_are_scoped_to_the_current_exchange() {
-    let negotiation = Negotiation::default();
-    let (tx, mut rx) = oneshot::channel();
-    let guard = negotiation.begin(Pending::Track("new".into(), tx));
-    negotiation.answer("unrelated".into());
-    negotiation.published(proto::TrackPublishedResponse {
-        cid: "old".into(),
-        track: Some(Default::default()),
-    });
-    assert!(matches!(
-        rx.try_recv(),
-        Err(oneshot::error::TryRecvError::Empty)
-    ));
-    drop(guard);
-    assert!(matches!(
-        rx.try_recv(),
-        Err(oneshot::error::TryRecvError::Closed)
-    ));
-    let (tx, mut rx) = oneshot::channel();
-    let _guard = negotiation.begin(Pending::Answer(tx));
-    negotiation.published(proto::TrackPublishedResponse {
-        cid: "new".into(),
-        track: Some(Default::default()),
-    });
-    negotiation.answer("expected".into());
-    assert_eq!(rx.try_recv().unwrap(), "expected");
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_are_scoped_to_the_current_exchange() {
+        let negotiation = Negotiation::default();
+        let (tx, mut rx) = oneshot::channel();
+        let guard = negotiation.begin(Pending::Track("new".into(), tx));
+        negotiation.answer("unrelated".into());
+        negotiation.published(proto::TrackPublishedResponse {
+            cid: "old".into(),
+            track: Some(Default::default()),
+        });
+        assert!(matches!(
+            rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        drop(guard);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+        let (tx, mut rx) = oneshot::channel();
+        let _guard = negotiation.begin(Pending::Answer(tx));
+        negotiation.published(proto::TrackPublishedResponse {
+            cid: "new".into(),
+            track: Some(Default::default()),
+        });
+        negotiation.answer("expected".into());
+        assert_eq!(rx.try_recv().unwrap(), "expected");
+    }
 }

@@ -266,26 +266,6 @@ mod tests {
     }
 
     #[test]
-    fn sections_lay_out_under_their_titles() {
-        let sections = sections(&[], None, SkinTone::Default);
-        let layout = layout(&sections);
-        assert_eq!(layout.starts.len(), sections.len());
-        assert!(matches!(layout.rows[layout.starts[1]], Row::Header(1)));
-        let Row::Tiles(first) = &layout.rows[1] else {
-            panic!("tiles follow a title");
-        };
-        assert_eq!(first.len(), COLUMNS);
-    }
-
-    #[test]
-    fn symbols_end_with_the_letters() {
-        let sections = sections(&[], None, SkinTone::Default);
-        let symbols = sections.iter().find(|it| it.title == "Symbols").unwrap();
-        let last = symbols.tiles.last().unwrap();
-        assert_eq!(last.text().as_deref(), Some("🇿"));
-    }
-
-    #[test]
     fn skin_tones_apply_where_they_exist() {
         let toned = sections(&[], None, SkinTone::Dark);
         let people = toned

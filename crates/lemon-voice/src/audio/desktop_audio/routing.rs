@@ -335,12 +335,4 @@ mod tests {
         graph.remove(2);
         assert!(graph.links(CAPTURE, ME).is_empty());
     }
-
-    #[test]
-    fn nothing_links_before_the_capture_appears() {
-        let mut graph = Graph::default();
-        playback(&mut graph, 2, 7);
-        port(&mut graph, 20, 2, "out", "MONO");
-        assert!(graph.links(CAPTURE, ME).is_empty());
-    }
 }

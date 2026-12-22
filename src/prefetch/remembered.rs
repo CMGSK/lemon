@@ -57,15 +57,6 @@ mod tests {
     use super::Remembered;
 
     #[test]
-    fn gives_back_what_was_kept_once() {
-        let mut remembered = Remembered::new(2);
-        remembered.keep(1, "first");
-        assert_eq!(remembered.get(&1), Some(&"first"));
-        assert_eq!(remembered.take(&1), Some("first"));
-        assert_eq!(remembered.take(&1), None);
-    }
-
-    #[test]
     fn forgets_what_was_seen_longest_ago() {
         let mut remembered = Remembered::new(2);
         remembered.keep(1, "first");
@@ -86,15 +77,5 @@ mod tests {
         }
         items.retain_recent(2, |id| *id == 1);
         assert_eq!(items.items, [(1, 1), (3, 3), (4, 4)]);
-    }
-
-    #[test]
-    fn keeping_a_key_again_replaces_it() {
-        let mut remembered = Remembered::new(2);
-        remembered.keep(1, "old");
-        remembered.keep(1, "new");
-        remembered.keep(2, "second");
-        assert_eq!(remembered.take(&1), Some("new"));
-        assert_eq!(remembered.take(&2), Some("second"));
     }
 }

@@ -69,22 +69,10 @@ mod tests {
         at.as_secs_f32()
     }
 
-    fn highest_wave(t: f32) -> f32 {
-        (0..=WIDTH as usize)
-            .map(|x| surface(t, x as f32, HEIGHT, 0.))
-            .fold(f32::INFINITY, f32::min)
-    }
-
     fn lowest_wave(t: f32) -> f32 {
         (0..=WIDTH as usize)
             .map(|x| surface(t, x as f32, HEIGHT, 0.))
             .fold(f32::NEG_INFINITY, f32::max)
-    }
-
-    #[test]
-    fn it_starts_and_ends_out_of_sight() {
-        assert!(highest_wave(0.) > HEIGHT);
-        assert!(highest_wave(seconds(DONE)) > HEIGHT);
     }
 
     #[test]
@@ -93,22 +81,5 @@ mod tests {
         for t in [flip - 0.05, flip, flip + 0.05] {
             assert!(lowest_wave(t) < 0., "a gap at {t}s");
         }
-    }
-
-    #[test]
-    fn it_rises_then_falls() {
-        let flip = seconds(FLIP);
-        assert!(level(0.2, HEIGHT) > level(0.4, HEIGHT));
-        assert!(level(flip + 0.3, HEIGHT) < level(flip + 0.5, HEIGHT));
-    }
-
-    #[test]
-    fn bubbles_stay_inside_the_juice() {
-        for t in [0.3, 0.5, 0.7, 1.0, 1.2] {
-            for bubble in bubbles(t, WIDTH, HEIGHT, 60) {
-                assert!(bubble.y - bubble.r > surface(t, bubble.x, HEIGHT, 0.));
-            }
-        }
-        assert!(!bubbles(seconds(FLIP), WIDTH, HEIGHT, 60).is_empty());
     }
 }

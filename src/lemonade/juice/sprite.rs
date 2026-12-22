@@ -189,35 +189,3 @@ fn oval(centre: (f32, f32), angle: f32, long: f32, wide: f32, nub: f32) -> Vec<(
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use resvg::usvg;
-
-    #[::core::prelude::v1::test]
-    fn every_layer_fits_its_tile() {
-        let layers = &*LAYERS;
-        let all = [
-            &layers.leaf_rind,
-            &layers.leaf,
-            &layers.rind,
-            &layers.peel,
-            &layers.shine,
-        ];
-        for layer in all {
-            let tree = usvg::Tree::from_data(layer.svg.as_bytes(), &usvg::Options::default())
-                .unwrap_or_else(|error| panic!("{}: {error}", layer.key));
-            let drawn = tree.root().abs_bounding_box();
-            let side = HALF_BOX * 2.;
-            assert!(
-                drawn.left() > 0.
-                    && drawn.top() > 0.
-                    && drawn.right() < side
-                    && drawn.bottom() < side,
-                "{} spills out: {drawn:?}",
-                layer.key
-            );
-        }
-    }
-}

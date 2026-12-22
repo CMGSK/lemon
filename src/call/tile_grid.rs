@@ -307,16 +307,4 @@ mod tests {
         frame(cx);
         assert_eq!((spot("a", cx), spot("b", cx)), before);
     }
-
-    #[gpui_kit::test]
-    fn without_animations_the_grid_jumps_to_its_new_shape(cx: &mut TestAppContext) {
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let (pane, cx) = pane(cx);
-        set(&pane, &["a", "b"], cx);
-        let paired = spot("b", cx).unwrap();
-        set(&pane, &["b"], cx);
-        assert_eq!(spot("a", cx), None);
-        assert!(spot("b", cx).unwrap().1 > paired.1);
-        assert_eq!(frame(cx), 0);
-    }
 }

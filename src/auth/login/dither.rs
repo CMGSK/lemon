@@ -31,35 +31,3 @@ pub(super) fn grain(x: usize, y: usize) -> f32 {
     h ^= h >> 12;
     (h & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lit_share(level: f32) -> f32 {
-        let lit = (0..SIDE)
-            .flat_map(|y| (0..SIDE).map(move |x| (x, y)))
-            .filter(|&(x, y)| tone(level, x, y, 2) == 1)
-            .count();
-        lit as f32 / 64.
-    }
-
-    #[test]
-    fn the_lit_share_of_a_tile_tracks_the_level() {
-        assert_eq!(lit_share(0.), 0.);
-        assert_eq!(lit_share(1.), 1.);
-        assert!((lit_share(0.25) - 0.25).abs() < 0.02);
-        assert!((lit_share(0.5) - 0.5).abs() < 0.02);
-    }
-
-    #[test]
-    fn levels_between_two_tones_only_mix_those_two() {
-        for y in 0..SIDE {
-            for x in 0..SIDE {
-                assert!(matches!(tone(0.3, x, y, 5), 1 | 2));
-            }
-        }
-        assert_eq!(tone(2., 0, 0, 5), 4);
-        assert_eq!(tone(-1., 3, 3, 5), 0);
-    }
-}

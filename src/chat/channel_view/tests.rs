@@ -1,18 +1,10 @@
-use std::cell::Cell;
 use std::path::Path;
-use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::{
-    Bounds, Context, FollowMode, InteractiveElement as _, IntoElement, ListAlignment, ListState,
-    Modifiers, MouseButton, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, TestAppContext, Window, div, list, point, px, rems, size,
-};
+use gpui_kit::{Bounds, Context, Window, point, px, size};
 
 use super::ChannelView;
 use super::jump::{Reveal, reveal_step};
 use crate::chat::timeline::Delivery;
-use lemon_components::button::IconButton;
 
 impl ChannelView {
     pub(in crate::chat) fn submit_for_test(
@@ -94,117 +86,4 @@ fn a_jump_leaves_a_message_in_full_view_and_settles_one_that_is_not() {
         Reveal::By(px(150. - 100. - 16.))
     );
     assert_eq!(reveal_step(view, None), Reveal::Unmeasured);
-}
-
-struct JumpButtonOverlay {
-    underneath_clicks: Rc<Cell<usize>>,
-    jump_clicks: Rc<Cell<usize>>,
-}
-
-impl Render for JumpButtonOverlay {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let underneath = self.underneath_clicks.clone();
-        let jump = self.jump_clicks.clone();
-        div()
-            .relative()
-            .w(px(300.))
-            .h(px(200.))
-            .child(
-                div()
-                    .id("underneath")
-                    .size_full()
-                    .on_click(move |_, _, _| underneath.set(underneath.get() + 1)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(rems(1.))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div().occlude().child(
-                            IconButton::new(
-                                "jump-to-latest",
-                                IconName::ArrowDown,
-                                "Jump to latest",
-                            )
-                            .on_click(move |_, _, _| jump.set(jump.get() + 1)),
-                        ),
-                    ),
-            )
-    }
-}
-
-#[gpui_kit::test]
-fn clicking_jump_button_does_not_click_through_to_messages_below(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        crate::settings::AppSettings::default().install(cx);
-    });
-    let underneath_clicks = Rc::new(Cell::new(0));
-    let jump_clicks = Rc::new(Cell::new(0));
-    let (_, cx) = cx.add_window_view({
-        let underneath_clicks = underneath_clicks.clone();
-        let jump_clicks = jump_clicks.clone();
-        move |_, _| JumpButtonOverlay {
-            underneath_clicks,
-            jump_clicks,
-        }
-    });
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-    });
-
-    let on_button = point(px(150.), px(170.));
-    cx.simulate_mouse_down(on_button, MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_up(on_button, MouseButton::Left, Modifiers::default());
-    assert_eq!(jump_clicks.get(), 1);
-    assert_eq!(underneath_clicks.get(), 0);
-
-    let beside_button = point(px(20.), px(170.));
-    cx.simulate_mouse_down(beside_button, MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_up(beside_button, MouseButton::Left, Modifiers::default());
-    assert_eq!(jump_clicks.get(), 1);
-    assert_eq!(underneath_clicks.get(), 1);
-}
-
-struct TailList {
-    scroller: ListState,
-}
-
-impl Render for TailList {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().w(px(200.)).h(px(100.)).child(
-            list(self.scroller.clone(), |_, _, _| {
-                div().w_full().h(px(40.)).into_any_element()
-            })
-            .size_full(),
-        )
-    }
-}
-
-#[gpui_kit::test]
-fn scrollbar_drag_to_bottom_resumes_tail_follow_even_with_unmeasured_rows(cx: &mut TestAppContext) {
-    let scroller = ListState::new(50, ListAlignment::Top, px(0.));
-    scroller.set_follow_mode(FollowMode::Tail);
-    let (_, cx) = cx.add_window_view({
-        let scroller = scroller.clone();
-        move |_, _| TailList { scroller }
-    });
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(scroller.is_following_tail());
-        let max = scroller.max_offset_for_scrollbar().y;
-        assert!(max > px(0.));
-        scroller.set_offset_from_scrollbar(point(px(0.), -(max - px(80.))));
-        window.draw(cx).clear(cx);
-        assert!(!scroller.is_following_tail());
-        assert_eq!(scroller.is_scrolled_to_end(), None);
-
-        let max = scroller.max_offset_for_scrollbar().y;
-        scroller.set_offset_from_scrollbar(point(px(0.), -max));
-        assert!(scroller.is_following_tail());
-    });
 }

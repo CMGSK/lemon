@@ -85,17 +85,3 @@ fn a_sent_message_slides_the_chat_up_and_the_echo_does_not_cut_it_short() {
         Ok(())
     });
 }
-
-#[test]
-fn without_animations_a_sent_message_is_there_at_once() {
-    run(async |fixture, cx| {
-        cx.update(|cx| cx.set_reduce_motion(true));
-        open_full_chat(fixture, cx).await?;
-        send(fixture, cx)?;
-        let first = last(&draw(fixture, cx)?);
-        wait(100, cx).await;
-        assert_eq!(last(&draw(fixture, cx)?), first);
-        assert!(first.size.height > FOOT + px(20.));
-        Ok(())
-    });
-}

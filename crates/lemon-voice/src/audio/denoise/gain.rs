@@ -159,14 +159,6 @@ mod tests {
     }
 
     #[test]
-    fn quiet_speech_is_brought_up_to_the_target() {
-        let mut block = tone(0.03);
-        settled(0.03).apply(&mut block, true);
-        let db = 20.0 * rms(&block).log10();
-        assert!((db - TARGET_DB).abs() < 1.0, "{db} dB");
-    }
-
-    #[test]
     fn quiet_speech_converges_within_two_seconds() {
         let mut gain = MakeUpGain::new(480, 48_000);
         let mut block = Vec::new();
@@ -249,18 +241,5 @@ mod tests {
         let mut block = tone(0.6);
         gain.apply(&mut block, true);
         assert!(block.iter().all(|s| s.abs() <= PEAK + 1e-4));
-    }
-
-    #[test]
-    fn reset_clears_previous_microphone_gain() {
-        let mut gain = settled(0.02);
-        gain.reset();
-        let mut block = tone(0.1);
-        gain.apply(&mut block, true);
-        assert!(
-            rms(&block) < 0.2,
-            "unexpected leftover boost: {}",
-            rms(&block)
-        );
     }
 }

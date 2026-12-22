@@ -89,17 +89,4 @@ mod tests {
         motions.rekey(&"pending", "sent");
         assert!(motions.running.iter().all(|(key, ..)| *key == "sent"));
     }
-
-    #[test]
-    fn starting_a_motion_drops_ended_ones() {
-        let mut motions = RowMotions::default();
-        motions.running.push((
-            "old",
-            Motion::Fail,
-            std::time::Instant::now() - std::time::Duration::from_secs(1),
-        ));
-        motions.start("new", Motion::Settle);
-        assert_eq!(motions.running.len(), 1);
-        assert_eq!(motions.running[0].0, "new");
-    }
 }

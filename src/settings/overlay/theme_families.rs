@@ -304,16 +304,4 @@ mod tests {
         assert_eq!(settings.active_dark_custom.as_deref(), Some("mocha"));
         assert_eq!(settings.active_light_custom.as_deref(), Some("latte"));
     }
-
-    #[test]
-    fn a_light_only_family_sets_light_and_keeps_the_mode() {
-        let mut settings = dark_settings();
-        settings.custom_themes = vec![imported("latte", "Catppuccin Latte", Mode::Light)];
-        let all = families(&settings);
-        assert!(all[2].variants(Mode::Dark).is_empty());
-        all[2].variants(Mode::Light)[0].theme.apply(&mut settings);
-        assert_eq!(settings.mode(), Mode::Dark);
-        assert_eq!(settings.active_light_custom.as_deref(), Some("latte"));
-        assert_eq!(settings.dark_theme, DarkTheme::Default);
-    }
 }

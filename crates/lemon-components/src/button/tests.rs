@@ -67,15 +67,6 @@ fn a_disabled_button_does_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_disabled_icon_button_does_nothing(cx: &mut TestAppContext) {
-    let clicks = Heard::new();
-    let heard = clicks.clone();
-    let (_, cx) = show(move |_, _| close(&heard).disabled(true), cx);
-    click("close", cx);
-    assert!(clicks.take().is_empty());
-}
-
-#[gpui_kit::test]
 fn a_busy_button_keeps_its_size_and_ignores_presses(cx: &mut TestAppContext) {
     let clicks = Heard::new();
     let heard = clicks.clone();

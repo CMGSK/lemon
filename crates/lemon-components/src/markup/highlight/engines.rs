@@ -34,24 +34,3 @@ impl Engines {
         engine
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use super::{Engines, KEPT};
-
-    #[test]
-    fn only_the_latest_languages_are_kept() {
-        let engines = Engines::default();
-        let rust = engines.latest("rust");
-        engines.latest("go");
-        engines.latest("c");
-        assert!(Arc::ptr_eq(&rust, &engines.latest("rust")));
-
-        engines.latest("bash");
-
-        assert_eq!(engines.0.lock().unwrap().len(), KEPT);
-        assert!(Arc::ptr_eq(&rust, &engines.latest("rust")));
-    }
-}

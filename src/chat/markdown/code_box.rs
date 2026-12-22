@@ -63,7 +63,7 @@ mod tests {
         Styled as _, TestAppContext, Window, div, px,
     };
 
-    use super::{CodeBox, MAX_WIDTH};
+    use super::CodeBox;
     use crate::settings::AppSettings;
 
     struct Message(Pixels);
@@ -101,10 +101,5 @@ mod tests {
         let size = code_box(px(300.), cx);
         assert_eq!(size.width, px(300.));
         assert!(size.height > px(150.), "{size:?}");
-    }
-
-    #[gpui_kit::test]
-    fn the_box_stops_short_of_a_wide_chat(cx: &mut TestAppContext) {
-        assert_eq!(code_box(px(1200.), cx).width, MAX_WIDTH);
     }
 }

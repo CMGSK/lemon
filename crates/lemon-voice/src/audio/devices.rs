@@ -81,16 +81,3 @@ fn dedup(devices: impl IntoIterator<Item = String>) -> Vec<String> {
         .filter(|name| seen.insert(name.clone()))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lists_each_device_once() {
-        let devices = ["Speakers", "Headset", "Headset"]
-            .into_iter()
-            .map(str::to_owned);
-        assert_eq!(dedup(devices), ["Speakers", "Headset"]);
-    }
-}

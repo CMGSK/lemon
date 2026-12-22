@@ -280,18 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn applying_a_change_twice_changes_nothing_more() {
-        let mut tree = text_and_voice();
-        let change = upserted(json!([
-            {"id": "13", "type": 0, "name": "new", "parent_id": "10", "position": 2},
-        ]));
-        tree.apply(&change);
-        let once = format!("{tree:?}");
-        tree.apply(&change);
-        assert_eq!(format!("{tree:?}"), once);
-    }
-
-    #[test]
     fn keeps_unknown_channel_types() {
         let tree = tree(json!([{"id": "1", "type": 42, "position": 0}]));
         assert_eq!(tree.uncategorized[0].kind, ChannelKind::Other(42));

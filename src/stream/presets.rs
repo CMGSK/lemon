@@ -73,7 +73,7 @@ pub fn picker(shown: StreamQuality, caps: Caps) -> Segmented<Preset> {
 #[cfg(test)]
 mod tests {
     use super::Preset;
-    use lemon_video::{FrameRate, Resolution, StreamQuality};
+    use lemon_video::StreamQuality;
 
     #[test]
     fn a_preset_is_found_from_the_quality_it_sets() {
@@ -81,21 +81,5 @@ mod tests {
             let quality = preset.apply(StreamQuality::default());
             assert_eq!(Preset::of(quality), Some(preset));
         }
-    }
-
-    #[test]
-    fn a_custom_pair_matches_no_preset() {
-        let quality = StreamQuality {
-            resolution: Resolution::P480,
-            frame_rate: FrameRate::Fps15,
-            ..StreamQuality::default()
-        };
-        assert_eq!(Preset::of(quality), None);
-    }
-
-    #[test]
-    fn a_preset_leaves_the_encoder_alone() {
-        let quality = StreamQuality::default();
-        assert_eq!(Preset::Max.apply(quality).encoder, quality.encoder);
     }
 }

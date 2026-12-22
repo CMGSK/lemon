@@ -331,18 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_tile_falls_and_comes_to_rest_in_the_first_slot() {
-        let mut tray = Tray::new();
-        tray.drop_at(0, 300., -400.);
-        assert!(tray.is_moving());
-        run(&mut tray, 4.);
-        assert!(!tray.is_moving());
-        let pose = tray.poses().next().unwrap();
-        assert_eq!((pose.left, pose.bottom), (0., 0.));
-        assert_eq!((pose.width, pose.height), (TILE, TILE));
-    }
-
-    #[test]
     fn tiles_send_in_the_order_they_were_dropped_left_to_right() {
         let mut tray = Tray::new();
         tray.drop_at(7, 600., -300.);

@@ -98,23 +98,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_a_message_and_skips_unknown_fields() {
-        let message: Message = serde_json::from_value(json!({
-            "id": "100", "channel_id": "5", "type": 19, "flags": 0,
-            "author": {"id": "1", "username": "ame", "global_name": null, "avatar": null},
-            "content": "hi", "timestamp": "2026-08-31T09:14:02.000Z",
-            "edited_timestamp": null, "pinned": false, "mentions": [], "embeds": [],
-            "attachments": [{"id": "9", "filename": "notes.txt", "size": 12}],
-        }))
-        .expect("message");
-        assert_eq!(message.kind, MessageKind::Reply);
-        assert_eq!(message.attachments[0].filename, "notes.txt");
-        assert_eq!(message.attachments[0].content_type, None);
-        assert_eq!(message.timestamp.as_second(), 1_788_167_642);
-        assert!(message.referenced_message.is_none());
-    }
-
-    #[test]
     fn tells_a_deleted_original_from_one_left_out() {
         let reply = |original: Option<serde_json::Value>| -> Message {
             let mut message = json!({

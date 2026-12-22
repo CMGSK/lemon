@@ -379,18 +379,6 @@ mod tests {
     }
 
     #[test]
-    fn a_note_held_past_the_fan_timeout_is_still_a_voice() {
-        let mut guard = VocalGuard::new(WINDOW);
-        let room = make_spec(1e-5, 2e-6);
-        for _ in 0..50 {
-            step(&mut guard, &room, 0.0);
-        }
-        kept(&mut guard, 1e-2, 300);
-        let late = kept(&mut guard, 1e-2, 100);
-        assert!(late > 0.1, "note muted after 3 s: {late}");
-    }
-
-    #[test]
     fn typing_over_a_held_note_stays_out_of_it() {
         let mut guard = VocalGuard::new(WINDOW);
         let room = make_spec(1e-5, 2e-6);

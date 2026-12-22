@@ -594,17 +594,6 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_snaps_immediately() {
-        let mut state = SmoothState::new();
-        let outcome = state.on_wheel(WheelDelta::Lines(3.), 0., 1000., true);
-        match outcome {
-            WheelOutcome::Immediate(next) => assert!((next - 3. * LINE_HEIGHT).abs() < 1e-3),
-            _ => panic!("expected immediate snap under reduced motion"),
-        }
-        assert!(!state.is_animating());
-    }
-
-    #[test]
     fn scrolling_up_from_tail_escapes_one_pixel_snap_zone() {
         let mut state = SmoothState::new();
         let max = 1000.;

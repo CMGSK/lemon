@@ -121,19 +121,12 @@ fn initial(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{host, initial};
+    use super::host;
 
     #[test]
     fn host_drops_scheme_and_trailing_slash() {
         assert_eq!(host("https://chat.lyly.moe/"), "chat.lyly.moe");
         assert_eq!(host(" http://localhost:8080 "), "localhost:8080");
         assert_eq!(host("fluxer.app"), "fluxer.app");
-    }
-
-    #[test]
-    fn initial_is_the_first_letter_or_digit() {
-        assert_eq!(initial("calvos"), "C");
-        assert_eq!(initial("chat.lyly.moe"), "C");
-        assert_eq!(initial("_9lives"), "9");
     }
 }

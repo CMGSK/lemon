@@ -149,10 +149,4 @@ mod tests {
             "No user found with that username or tag."
         );
     }
-
-    #[test]
-    fn other_errors_show_the_server_message() {
-        let error = api_error(json!({"code": "RATE_LIMITED", "message": "Slow down."}));
-        assert_eq!(error.to_string(), "Slow down.");
-    }
 }

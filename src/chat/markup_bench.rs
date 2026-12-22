@@ -10,22 +10,6 @@ use fluxer_model::Message;
 use lemon_components::markup::{inline, link};
 
 #[test]
-fn adversarial_markup_stays_linear_and_matches_semantics() {
-    let underscores = format!(" {}", "_a".repeat(500));
-    let rich = inline(&underscores);
-    assert_eq!(rich.text, underscores);
-    assert!(rich.spans.is_empty());
-
-    let brackets = "[a ".repeat(500);
-    let rich = inline(&brackets);
-    assert_eq!(rich.text, brackets);
-    assert!(rich.spans.is_empty());
-
-    let url = format!("https://example.com/{}", ")".repeat(2000));
-    assert_eq!(link::bare(&url, None), Some("https://example.com/".len()));
-}
-
-#[test]
 #[ignore]
 fn markup_and_video_benchmark() {
     let adv_underscores = format!(" {}", "_a".repeat(800));

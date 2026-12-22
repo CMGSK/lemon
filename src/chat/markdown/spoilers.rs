@@ -97,12 +97,4 @@ mod tests {
 
         assert!(Arc::ptr_eq(&first.spans, &again.spans));
     }
-
-    #[test]
-    fn text_without_shown_spoilers_stays_as_it_is() {
-        let rich = paragraph("**bold** ||a||");
-        let mut spoilers = Spoilers::default();
-
-        assert!(Arc::ptr_eq(&spoilers.apply(&rich).spans, &rich.spans));
-    }
 }

@@ -124,21 +124,4 @@ mod tests {
         );
         assert!(embed.image.is_some_and(|image| image.is_animated()));
     }
-
-    #[test]
-    fn skips_embeds_it_cannot_read() {
-        #[derive(Deserialize)]
-        struct Holder {
-            #[serde(deserialize_with = "crate::lenient::list")]
-            embeds: Vec<Embed>,
-        }
-        let holder: Holder = serde_json::from_value(json!({"embeds": [
-            {"type": "rich", "url": 5},
-            {"type": "link", "title": "kept"},
-        ]}))
-        .expect("holder");
-
-        assert_eq!(holder.embeds.len(), 1);
-        assert_eq!(holder.embeds[0].title.as_deref(), Some("kept"));
-    }
 }

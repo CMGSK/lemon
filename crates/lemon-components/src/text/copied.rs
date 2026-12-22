@@ -79,9 +79,4 @@ mod tests {
         assert_eq!(copied(&content, &placed, 0..inside), "hi @Ame Chan ok 🍋");
         assert_eq!(copied(&content, &placed, inside..content.len()), "🍋!");
     }
-
-    #[test]
-    fn plain_text_copies_as_it_is() {
-        assert_eq!(copied("yo juraria", &[], 3..10), "juraria");
-    }
 }

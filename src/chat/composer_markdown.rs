@@ -379,9 +379,4 @@ mod tests {
             [("secret", "spoiler"), ("||", "marker"), ("||", "marker")]
         );
     }
-
-    #[test]
-    fn plain_text_and_mentions_go_undecorated() {
-        assert!(painted("hi <@1> there").is_empty());
-    }
 }

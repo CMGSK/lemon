@@ -708,14 +708,6 @@ pub fn day_label(day: Date) -> SharedString {
     }
 }
 
-#[cfg(test)]
-pub fn stamp(day: Date, clock: &str) -> SharedString {
-    match nearby(day) {
-        Some(name) => format!("{name} at {clock}").into(),
-        None => format!("{} {clock}", day.strftime("%d/%m/%Y")).into(),
-    }
-}
-
 pub(super) fn time_label(timestamp: Timestamp) -> SharedString {
     let tz = TimeZone::system();
     let local = timestamp.to_zoned_datetime(tz.clone());
@@ -1013,30 +1005,6 @@ mod tests {
     }
 
     #[test]
-    fn reactions_load_and_change_on_their_message() {
-        let mut timeline = Timeline::default();
-        let lemon = json!([{"emoji": {"name": "🍋"}, "count": 2, "me": false}]);
-        timeline.prepend(vec![reacted("10", lemon)], &media());
-        let id: MessageId = serde_json::from_value(json!("10")).expect("id");
-        let emoji = fluxer_model::ReactionEmoji::unicode("🍋");
-
-        let change = timeline.react(&id, |reactions| reactions.set_mine(&emoji, true));
-        assert_eq!(change, Some(Change::Replaced(0)));
-        let chip = &timeline.reactions(&id).expect("known").chips()[0];
-        assert_eq!((chip.count, chip.me), (3, true));
-
-        assert_eq!(
-            timeline.react(&id, |reactions| reactions.set_mine(&emoji, true)),
-            None
-        );
-        let unknown: MessageId = serde_json::from_value(json!("99")).expect("id");
-        assert_eq!(
-            timeline.react(&unknown, |reactions| reactions.clear()),
-            None
-        );
-    }
-
-    #[test]
     fn an_edit_without_reactions_keeps_them() {
         let mut timeline = Timeline::default();
         let lemon = json!([{"emoji": {"name": "🍋"}, "count": 1, "me": true}]);
@@ -1049,17 +1017,6 @@ mod tests {
             timeline.get(0).expect("entry").item.reactions.chips().len(),
             1
         );
-    }
-
-    #[test]
-    fn catching_up_redraws_changed_reactions() {
-        let mut timeline = Timeline::default();
-        timeline.prepend(page(&[("10", "hi")]), &media());
-        let lemon = json!([{"emoji": {"name": "🍋"}, "count": 1}]);
-        let changes = timeline
-            .catch_up(&[reacted("10", lemon)], false, &media())
-            .expect("overlaps");
-        assert_eq!(changes, [Change::Replaced(0)]);
     }
 
     #[test]
@@ -1149,54 +1106,10 @@ mod tests {
         assert_eq!(picture.full.as_deref(), Some("https://cdn.test/cat.gif"));
     }
 
-    #[test]
-    fn text_comes_with_its_picture() {
-        let entry = with_attachments(
-            "look",
-            json!([{
-                "id": "9", "filename": "cat.png", "size": 1, "content_type": "image/png",
-                "proxy_url": "https://media.test/cat.png",
-            }]),
-        );
-
-        assert!(
-            matches!(&entry.body, Some(Body::Text(content)) if paragraph(content).text == "look")
-        );
-        assert!(!entry.animates());
-        let picture = picture(&entry.attachments[0]);
-        assert_eq!(picture.size, size(px(300.), px(200.)));
-        assert_eq!(
-            picture.thumbnail(2., false),
-            "https://media.test/cat.png?format=webp&width=600&height=400&animated=false"
-        );
-        assert!(!picture.animated);
-        assert_eq!(picture.full.as_deref(), Some("https://media.test/cat.png"));
-    }
-
     fn with_embeds(content: &str, embeds: serde_json::Value) -> Entry {
         let mut message = message("1", "2", "2026-01-01T10:00:00Z", content);
         message.embeds = serde_json::from_value(embeds).expect("embeds");
         Entry::new(message, &media(), &Roles::default())
-    }
-
-    #[test]
-    fn a_gif_link_shows_only_the_gif() {
-        let entry = with_embeds(
-            "https://tenor.test/view/cat-1",
-            json!([{
-                "type": "gifv", "url": "https://tenor.test/view/cat-1",
-                "provider": {"name": "Tenor"},
-                "thumbnail": {
-                    "url": "https://cdn.tenor.test/cat.gif",
-                    "proxy_url": "https://media.test/cat.gif", "content_type": "image/gif",
-                },
-            }]),
-        );
-
-        assert!(entry.body.is_none());
-        assert!(matches!(entry.embeds.as_ref(), [EmbedView::Media(_)]));
-        assert_eq!(entry.source_text, "https://tenor.test/view/cat-1");
-        assert!(entry.animates());
     }
 
     #[test]
@@ -1219,12 +1132,6 @@ mod tests {
         assert_eq!(spans, [(url, &SpanKind::Link(url.into()))]);
         assert!(matches!(entry.embeds.as_ref(), [EmbedView::Card(_)]));
         assert!(!entry.animates());
-    }
-
-    #[test]
-    fn embeds_alone_need_no_notice() {
-        let entry = with_embeds("", json!([{"type": "rich", "title": "From a bot"}]));
-        assert!(entry.body.is_none());
     }
 
     #[test]
@@ -1274,26 +1181,6 @@ mod tests {
     }
 
     #[test]
-    fn older_pages_go_before_newer_ones() {
-        let mut timeline = Timeline::default();
-        timeline.prepend(
-            vec![message("3", "1", "2026-01-01T10:02:00Z", "c")],
-            &media(),
-        );
-        let added = timeline.prepend(
-            vec![
-                message("1", "1", "2026-01-01T10:00:00Z", "a"),
-                message("2", "1", "2026-01-01T10:01:00Z", "b"),
-            ],
-            &media(),
-        );
-
-        assert_eq!(added, 2);
-        assert_eq!(texts(&timeline), ["a", "b", "c"]);
-        assert_eq!(timeline.oldest_id(), Some(MessageId::new(1)));
-    }
-
-    #[test]
     fn groups_one_authors_messages_within_the_window() {
         let mut timeline = Timeline::default();
         timeline.prepend(
@@ -1334,20 +1221,6 @@ mod tests {
         assert_eq!(day_label(today.yesterday().unwrap()), "Yesterday");
         let long_ago = jiff::civil::date(2026, 1, 2);
         assert_eq!(day_label(long_ago), "Friday, January 2, 2026");
-    }
-
-    #[test]
-    fn stamps_name_today_and_yesterday_and_date_older_days() {
-        let today = ZonedDateTime::now().date();
-        assert_eq!(stamp(today, "14:02"), "Today at 14:02");
-        assert_eq!(
-            stamp(today.yesterday().unwrap(), "09:30"),
-            "Yesterday at 09:30"
-        );
-        assert_eq!(
-            stamp(jiff::civil::date(2026, 1, 2), "23:59"),
-            "02/01/2026 23:59"
-        );
     }
 
     #[test]

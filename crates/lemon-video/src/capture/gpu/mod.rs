@@ -544,44 +544,4 @@ fn gst_video_format(format: PixelFormat) -> gst_video::VideoFormat {
 }
 
 #[cfg(test)]
-pub(crate) fn debug_probe() -> String {
-    use std::fmt::Write as _;
-    let mut out = String::new();
-    let _ = gst::init();
-    let va_avail = vaapi_available();
-    let gl_avail = opengl_available();
-    let _ = writeln!(
-        out,
-        "vaapi_available={va_avail}, opengl_available={gl_avail}"
-    );
-    if va_avail {
-        for fmt in PixelFormat::GPU_ALL {
-            let mods = modifiers(fmt);
-            let hex: Vec<String> = mods.iter().map(|m| format!("0x{m:016x}")).collect();
-            let _ = writeln!(out, "  vaapi {fmt:?}: {} mods {:?}", mods.len(), hex);
-        }
-    }
-    if gl_avail {
-        for (fmt, mods) in opengl_layouts() {
-            let hex: Vec<String> = mods.iter().map(|m| format!("0x{m:016x}")).collect();
-            let _ = writeln!(out, "  opengl {fmt:?}: {} mods {:?}", mods.len(), hex);
-        }
-    }
-    match GpuConverter::new() {
-        Some(gpu) => {
-            let _ = writeln!(
-                out,
-                "selected GpuConverter backend={:?}, formats={}",
-                gpu.backend,
-                gpu.layouts.len()
-            );
-        }
-        None => {
-            let _ = writeln!(out, "selected GpuConverter backend=None");
-        }
-    }
-    out
-}
-
-#[cfg(test)]
 mod tests;

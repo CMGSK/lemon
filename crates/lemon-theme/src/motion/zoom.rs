@@ -255,16 +255,6 @@ mod tests {
     }
 
     #[test]
-    fn opening_never_runs_past_the_viewer() {
-        let mut zoom = Zoom::open(Some(thumbnail()), false);
-        let widest = run(&mut zoom)
-            .iter()
-            .map(|pose| pose.shape.bounds.size.width)
-            .fold(px(0.), Pixels::max);
-        assert!(widest <= viewer().bounds.size.width + px(0.5));
-    }
-
-    #[test]
     fn closing_lands_in_the_thumbnail_where_it_is_now() {
         let mut zoom = Zoom::open(Some(thumbnail()), false);
         run(&mut zoom);

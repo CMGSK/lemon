@@ -89,34 +89,40 @@ impl Recovery {
     }
 }
 
-#[test]
-fn loss_coalesces_requests_and_software_failure_backs_off() {
-    let now = Instant::now();
-    let mut state = Recovery::new(now);
-    state.gap();
-    assert!(state.request_due(now, true, false));
-    assert!(!state.admit(now, false));
-    state.gap();
-    assert!(!state.request_due(now, true, false));
-    assert!(!state.request_due(now + PLI_COOLDOWN, true, true));
-    assert!(state.request_due(now + PLI_COOLDOWN, true, false));
-    assert!(state.admit(now + PLI_COOLDOWN, true));
-    state.failed(now + PLI_COOLDOWN, None);
-    assert!(!state.admit(now + KEYFRAME_RETRY, true));
-    assert!(state.admit(now + PLI_COOLDOWN + KEYFRAME_RETRY, true));
-}
-#[test]
-fn decoder_stall_requires_continuing_input_without_new_output() {
-    let mut progress = DecodeProgress::default();
-    let t = Instant::now();
-    for (s, n, stalled) in [
-        (0, 0, false),
-        (1, 3, false),
-        (10, 3, false),
-        (11, 3, false),
-        (12, 3, true),
-        (13, 4, false),
-    ] {
-        assert_eq!(progress.stalled(t + Duration::from_secs(s), n), stalled);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loss_coalesces_requests_and_software_failure_backs_off() {
+        let now = Instant::now();
+        let mut state = Recovery::new(now);
+        state.gap();
+        assert!(state.request_due(now, true, false));
+        assert!(!state.admit(now, false));
+        state.gap();
+        assert!(!state.request_due(now, true, false));
+        assert!(!state.request_due(now + PLI_COOLDOWN, true, true));
+        assert!(state.request_due(now + PLI_COOLDOWN, true, false));
+        assert!(state.admit(now + PLI_COOLDOWN, true));
+        state.failed(now + PLI_COOLDOWN, None);
+        assert!(!state.admit(now + KEYFRAME_RETRY, true));
+        assert!(state.admit(now + PLI_COOLDOWN + KEYFRAME_RETRY, true));
+    }
+
+    #[test]
+    fn decoder_stall_requires_continuing_input_without_new_output() {
+        let mut progress = DecodeProgress::default();
+        let t = Instant::now();
+        for (s, n, stalled) in [
+            (0, 0, false),
+            (1, 3, false),
+            (10, 3, false),
+            (11, 3, false),
+            (12, 3, true),
+            (13, 4, false),
+        ] {
+            assert_eq!(progress.stalled(t + Duration::from_secs(s), n), stalled);
+        }
     }
 }

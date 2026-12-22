@@ -107,7 +107,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn speaker_handle_marks_active_without_allocating() {
+    fn a_speaker_shows_while_loud_and_goes_when_forgotten() {
         let mut speaking = Speaking::default();
         let handle = speaking.register("conn_1");
         assert!(speaking.changed().is_none());

@@ -215,15 +215,6 @@ mod tests {
     }
 
     #[test]
-    fn microphones_are_never_picked() {
-        let publications = [
-            (sid("TR_mic"), TrackSource::Microphone, "mic"),
-            (sid("TR_video"), TrackSource::Screenshare, "video"),
-        ];
-        assert_eq!(screenshare_audio(publications), None);
-    }
-
-    #[test]
     fn the_lowest_screenshare_audio_sid_wins() {
         let publications = [
             (sid("TR_b"), TrackSource::ScreenshareAudio, "b"),

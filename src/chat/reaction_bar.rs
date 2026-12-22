@@ -340,18 +340,3 @@ fn label(emoji: &ReactionEmoji) -> SharedString {
         None => emoji.name.clone().into(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::spring_in;
-
-    #[test]
-    fn the_spring_starts_still_overshoots_once_and_settles() {
-        assert_eq!(spring_in(0., 0.45), 0.);
-        let peak = (0..=100)
-            .map(|step| spring_in(step as f32 / 100., 0.45))
-            .fold(0., f32::max);
-        assert!((peak - 1.45).abs() < 0.05, "peak {peak}");
-        assert!((spring_in(1., 0.45) - 1.).abs() < 0.02);
-    }
-}

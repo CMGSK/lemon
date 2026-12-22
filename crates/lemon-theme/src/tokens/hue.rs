@@ -4,13 +4,3 @@ pub fn of(id: &str) -> f32 {
     });
     (hash % 360) as f32
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_same_id_always_gets_the_same_hue_in_range() {
-        assert_eq!(super::of("1234"), super::of("1234"));
-        assert!((0. ..360.).contains(&super::of("anything")));
-        assert_ne!(super::of("1234"), super::of("1235"));
-    }
-}

@@ -128,47 +128,52 @@ impl PendingPcm {
     }
 }
 
-#[test]
-fn publication_and_stalls_discard_stale_desktop_pcm() {
-    let now = Instant::now();
-    let mut pcm = PendingPcm::new(now);
-    let chunk = |captured, n| Chunk {
-        captured,
-        samples: vec![n; 2],
-    };
-    pcm.append(chunk(now - Duration::from_millis(5), 1.0), now);
-    assert!(pcm.samples.is_empty());
-    pcm.append(chunk(now, 2.0), now);
-    let later = now + Duration::from_millis(150);
-    pcm.append(chunk(now, 3.0), later);
-    pcm.append(chunk(later, 4.0), later);
-    assert_eq!(pcm.samples, [4.0, 4.0]);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[tokio::test]
-async fn capture_exit_is_observable_and_retires_only_the_audio_worker() {
-    let (room, _ws) = crate::rtc::room::loopback_room().await;
-    let share = CancellationToken::new();
-    let cancel = share.child_token();
-    let (tx, pcm_rx) = mpsc::channel(1);
-    let input = AudioInput {
-        pcm_rx,
-        encoder: OpusEncoder::new(2, AUDIO_BITRATE, false).unwrap(),
-        cancel: cancel.clone(),
-        guard: cancel.clone().drop_guard(),
-    };
-    let track = crate::rtc::room::test_track();
-    let worker = input.start(room.clone(), track).unwrap();
-    drop(tx);
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !worker.is_finished() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(worker.stop().await, track);
-    assert!(cancel.is_cancelled());
-    assert!(!share.is_cancelled());
-    room.close().await;
+    #[test]
+    fn publication_and_stalls_discard_stale_desktop_pcm() {
+        let now = Instant::now();
+        let mut pcm = PendingPcm::new(now);
+        let chunk = |captured, n| Chunk {
+            captured,
+            samples: vec![n; 2],
+        };
+        pcm.append(chunk(now - Duration::from_millis(5), 1.0), now);
+        assert!(pcm.samples.is_empty());
+        pcm.append(chunk(now, 2.0), now);
+        let later = now + Duration::from_millis(150);
+        pcm.append(chunk(now, 3.0), later);
+        pcm.append(chunk(later, 4.0), later);
+        assert_eq!(pcm.samples, [4.0, 4.0]);
+    }
+
+    #[tokio::test]
+    async fn capture_exit_is_observable_and_retires_only_the_audio_worker() {
+        let (room, _ws) = crate::rtc::room::loopback_room().await;
+        let share = CancellationToken::new();
+        let cancel = share.child_token();
+        let (tx, pcm_rx) = mpsc::channel(1);
+        let input = AudioInput {
+            pcm_rx,
+            encoder: OpusEncoder::new(2, AUDIO_BITRATE, false).unwrap(),
+            cancel: cancel.clone(),
+            guard: cancel.clone().drop_guard(),
+        };
+        let track = crate::rtc::room::test_track();
+        let worker = input.start(room.clone(), track).unwrap();
+        drop(tx);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !worker.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(worker.stop().await, track);
+        assert!(cancel.is_cancelled());
+        assert!(!share.is_cancelled());
+        room.close().await;
+    }
 }

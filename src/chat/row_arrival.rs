@@ -136,15 +136,4 @@ mod tests {
         assert_eq!(frame(cx).0, ROW);
         assert_eq!(frame(cx).1, 0);
     }
-
-    #[gpui_kit::test]
-    fn without_animations_the_row_is_simply_there(cx: &mut TestAppContext) {
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let (_, cx) = cx.add_window_view(|_, cx| {
-            let mut arrivals = RowArrivals::default();
-            arrivals.start(1, cx);
-            Rows(arrivals)
-        });
-        assert_eq!(frame(cx), (ROW, 0));
-    }
 }

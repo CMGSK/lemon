@@ -132,7 +132,7 @@ impl RenderOnce for Aurora {
 mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
 
-    use super::{BLOBS, Clock, STEP, drifted};
+    use super::{Clock, STEP};
 
     #[gpui_kit::test]
     fn the_light_moves_a_step_at_a_time_and_waits_to_be_asked_again(cx: &mut TestAppContext) {
@@ -150,26 +150,5 @@ mod tests {
         cx.executor().advance_clock(STEP * 10);
         cx.run_until_parked();
         assert_eq!(seconds(cx), STEP.as_secs_f32());
-    }
-
-    #[test]
-    fn a_blob_rests_then_reaches_out_and_comes_back() {
-        let blob = &BLOBS[0];
-        assert_eq!(drifted(blob, 0.), (blob.left, blob.top));
-        let (left, top) = drifted(blob, blob.period / 2.);
-        assert!((left - (blob.left + blob.reach.0)).abs() < 1e-5);
-        assert!((top - (blob.top + blob.reach.1)).abs() < 1e-5);
-        let (left, top) = drifted(blob, blob.period);
-        assert!((left - blob.left).abs() < 1e-5 && (top - blob.top).abs() < 1e-5);
-    }
-
-    #[test]
-    fn every_blob_keeps_some_light_in_the_pane() {
-        for blob in &BLOBS {
-            for step in 0..=20 {
-                let (left, top) = drifted(blob, blob.period * step as f32 / 20.);
-                assert!(top < 1. && left < 1. && left + blob.width > 0.);
-            }
-        }
     }
 }

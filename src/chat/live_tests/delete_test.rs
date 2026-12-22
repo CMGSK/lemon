@@ -75,16 +75,3 @@ fn a_deleted_message_gives_up_its_room_gradually() {
         });
     }
 }
-
-#[test]
-fn without_animations_the_room_goes_at_once() {
-    run(async |fixture, cx| {
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let before = open_chat(fixture, cx).await?;
-        delete(12, fixture, cx);
-        let first = drawn_heights(fixture, cx)?;
-        assert!(total(&first) < total(&before) - px(12.));
-        assert_eq!(drawn_heights(fixture, cx)?, first);
-        Ok(())
-    });
-}

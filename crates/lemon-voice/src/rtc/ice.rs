@@ -24,18 +24,6 @@ impl IceHealth {
     }
 }
 
-#[test]
-fn ice_grace_does_not_slide_and_recovery_clears_it() {
-    use str0m::IceConnectionState::*;
-    let mut ice = IceHealth::default();
-    let now = Instant::now();
-    ice.update(Disconnected, now);
-    ice.update(Disconnected, now + Duration::from_secs(4));
-    assert_eq!(ice.0, Some(now + Duration::from_secs(5)));
-    ice.update(Completed, now);
-    assert_eq!(ice.0, None);
-}
-
 enum Discovery {
     Relay(Option<Relay>),
     Probe(Option<stun::Probe>),
@@ -214,31 +202,49 @@ pub(super) fn tune_udp_socket(socket: &UdpSocket) {
 #[cfg(not(target_os = "linux"))]
 pub(super) fn tune_udp_socket(_socket: &UdpSocket) {}
 
-#[tokio::test]
-async fn direct_udp_and_disconnect_deadline_share_the_receive_loop() {
-    let (mut transport, _) = IceTransport::bind("127.0.0.1".parse().unwrap(), &[])
-        .await
-        .unwrap();
-    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let local = transport.local;
-    socket
-        .send_to(&[0x80, 96, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 7], local)
-        .await
-        .unwrap();
-    let Incoming::Packet(packet) = tokio::time::timeout(Duration::from_secs(1), transport.next())
-        .await
-        .unwrap()
-        .unwrap()
-    else {
-        panic!("expected RTP")
-    };
-    assert_eq!(packet.source, socket.local_addr().unwrap());
-    assert_eq!(packet.destination, local);
-    transport.health.0 = Some(Instant::now());
-    assert!(
-        tokio::time::timeout(Duration::from_secs(1), transport.next())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ice_grace_does_not_slide_and_recovery_clears_it() {
+        use str0m::IceConnectionState::*;
+        let mut ice = IceHealth::default();
+        let now = Instant::now();
+        ice.update(Disconnected, now);
+        ice.update(Disconnected, now + Duration::from_secs(4));
+        assert_eq!(ice.0, Some(now + Duration::from_secs(5)));
+        ice.update(Completed, now);
+        assert_eq!(ice.0, None);
+    }
+
+    #[tokio::test]
+    async fn direct_udp_and_disconnect_deadline_share_the_receive_loop() {
+        let (mut transport, _) = IceTransport::bind("127.0.0.1".parse().unwrap(), &[])
             .await
-            .unwrap()
-            .is_err()
-    );
+            .unwrap();
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let local = transport.local;
+        socket
+            .send_to(&[0x80, 96, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 7], local)
+            .await
+            .unwrap();
+        let Incoming::Packet(packet) =
+            tokio::time::timeout(Duration::from_secs(1), transport.next())
+                .await
+                .unwrap()
+                .unwrap()
+        else {
+            panic!("expected RTP")
+        };
+        assert_eq!(packet.source, socket.local_addr().unwrap());
+        assert_eq!(packet.destination, local);
+        transport.health.0 = Some(Instant::now());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), transport.next())
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
 }

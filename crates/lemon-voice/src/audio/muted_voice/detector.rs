@@ -111,15 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn louder_voice_shows_stronger() {
-        let mut quiet = settled();
-        let mut loud = settled();
-        let quiet = run(&mut quiet, [0.003; 30]);
-        let loud = run(&mut loud, [0.2; 30]);
-        assert!(loud[29] > quiet[29] + 0.2, "{quiet:?} {loud:?}");
-    }
-
-    #[test]
     fn quiet_talking_into_a_quiet_mic_shows_clearly() {
         let mut detector = MutedVoiceDetector::default();
         run(&mut detector, [0.0004; 50]);

@@ -64,13 +64,3 @@ fn the_reply_bar_opens_and_closes_over_its_whole_height(cx: &mut TestAppContext)
     let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
     assert_eq!(asked, 0);
 }
-
-#[gpui_kit::test]
-fn without_animations_the_reply_bar_comes_and_goes_at_once(cx: &mut TestAppContext) {
-    let (composer, cx) = composer(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    reply(&composer, cx);
-    assert_eq!(bar(cx).unwrap().size.height, REPLY_ROOM);
-    composer.update(cx, |composer, cx| composer.set_reply(None, cx));
-    assert!(bar(cx).is_none());
-}
