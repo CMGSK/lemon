@@ -1,6 +1,7 @@
 pub mod denoise;
 pub(crate) mod desktop_audio;
 pub(crate) mod devices;
+pub(crate) mod error;
 pub(crate) mod io;
 pub(crate) mod mic_test;
 pub(crate) mod muted_voice;

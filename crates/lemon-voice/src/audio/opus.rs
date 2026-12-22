@@ -33,6 +33,14 @@ type OpusDecodeFn =
     unsafe extern "C" fn(*mut c_void, *const u8, c_int, *mut i16, c_int, c_int) -> c_int;
 type OpusStrerrorFn = unsafe extern "C" fn(c_int) -> *const c_char;
 
+#[derive(Debug, thiserror::Error)]
+enum LoadError {
+    #[error("failed to load libopus.so.0 via dlopen")]
+    NotFound,
+    #[error("missing libopus symbol {0:?}")]
+    MissingSymbol(&'static CStr),
+}
+
 struct LibOpus {
     encoder_create: OpusEncoderCreateFn,
     encoder_destroy: OpusEncoderDestroyFn,
@@ -48,13 +56,11 @@ struct LibOpus {
 
 impl LibOpus {
     fn get() -> Result<&'static Self> {
-        static LIB: OnceLock<std::result::Result<LibOpus, String>> = OnceLock::new();
-        LIB.get_or_init(Self::load)
-            .as_ref()
-            .map_err(|err| anyhow!("{err}"))
+        static LIB: OnceLock<Result<LibOpus, LoadError>> = OnceLock::new();
+        Ok(LIB.get_or_init(Self::load).as_ref()?)
     }
 
-    fn load() -> std::result::Result<Self, String> {
+    fn load() -> Result<Self, LoadError> {
         let mut handle = ptr::null_mut();
         for name in [c"libopus.so.0", c"libopus.so"] {
             // SAFETY: `name` is a C string; the handle is never closed.
@@ -65,14 +71,14 @@ impl LibOpus {
             }
         }
         if handle.is_null() {
-            return Err("failed to load libopus.so.0 via dlopen".into());
+            return Err(LoadError::NotFound);
         }
 
-        unsafe fn sym<T>(handle: *mut c_void, name: &CStr) -> std::result::Result<T, String> {
+        unsafe fn sym<T>(handle: *mut c_void, name: &'static CStr) -> Result<T, LoadError> {
             // SAFETY: `handle` is open and `name` is a C string.
             let ptr = unsafe { libc::dlsym(handle, name.as_ptr()) };
             if ptr.is_null() {
-                return Err(format!("missing libopus symbol {}", name.to_string_lossy()));
+                return Err(LoadError::MissingSymbol(name));
             }
             // SAFETY: the caller picks `T` to match `opus.h`.
             Ok(unsafe { std::mem::transmute_copy(&ptr) })

@@ -5,6 +5,8 @@ use std::rc::Rc;
 use pipewire as pw;
 use pw::types::ObjectType;
 
+use super::error::AudioError;
+
 #[derive(Default, Clone, Debug)]
 pub struct AudioDevices {
     pub inputs: Vec<String>,
@@ -12,12 +14,12 @@ pub struct AudioDevices {
 }
 
 impl AudioDevices {
-    pub fn list() -> Result<Self, String> {
+    pub fn list() -> Result<Self, AudioError> {
         pw::init();
-        let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
-        let context = pw::context::ContextRc::new(&mainloop, None).map_err(|e| e.to_string())?;
-        let core = context.connect_rc(None).map_err(|e| e.to_string())?;
-        let registry = core.get_registry_rc().map_err(|e| e.to_string())?;
+        let mainloop = pw::main_loop::MainLoopRc::new(None)?;
+        let context = pw::context::ContextRc::new(&mainloop, None)?;
+        let core = context.connect_rc(None)?;
+        let registry = core.get_registry_rc()?;
 
         let inputs: Rc<RefCell<Vec<String>>> = Rc::default();
         let outputs: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -55,7 +57,7 @@ impl AudioDevices {
             })
             .register();
 
-        let sync_seq = core.sync(0).map_err(|e| e.to_string())?;
+        let sync_seq = core.sync(0)?;
         let _core_listener = core
             .add_listener_local()
             .done({

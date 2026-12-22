@@ -1,4 +1,5 @@
 use super::{ActiveStream, Endpoints, MicFrame, microphone::open_mic_stream, open_playout_stream};
+use crate::audio::error::AudioError;
 use crate::lifecycle::Worker;
 use pipewire::{self as pw, types::ObjectType};
 use std::time::Duration;
@@ -39,7 +40,7 @@ impl DeviceManager {
         output_device: Option<String>,
         shared: Endpoints,
         mic_tx: mpsc::Sender<MicFrame>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, AudioError> {
         let (control, control_rx) = pw::channel::channel();
         let unavailable = DeviceStatus::unavailable(capture_mic);
         let (updates, status) = watch::channel(unavailable);
@@ -71,8 +72,7 @@ impl DeviceManager {
                         break;
                     }
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
         Ok(Self {
             control,
             status,

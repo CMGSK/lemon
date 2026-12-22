@@ -1,7 +1,7 @@
 mod devices;
 mod microphone;
 mod mixer;
-use crate::audio::{muted_voice::MutedVoice, opus::SAMPLE_RATE};
+use crate::audio::{error::AudioError, muted_voice::MutedVoice, opus::SAMPLE_RATE};
 use crate::{lifecycle::MicrophoneGate, types::TrackSid};
 use devices::DeviceManager;
 pub use devices::DeviceStatus;
@@ -31,7 +31,7 @@ impl AudioEngine {
         gate: MicrophoneGate,
         muted_voice: MutedVoice,
         mixer: Arc<PlaybackMixer>,
-    ) -> Result<(Self, mpsc::Receiver<MicFrame>), String> {
+    ) -> Result<(Self, mpsc::Receiver<MicFrame>), AudioError> {
         let endpoints = Endpoints {
             input: Arc::new(MicrophoneInput::new(
                 input_volume_percent,

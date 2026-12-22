@@ -18,7 +18,7 @@ impl AudioInput {
     pub(super) async fn open(cancel: CancellationToken) -> Result<Self> {
         let (capture, pcm_rx) = tokio::select! {
             _ = cancel.cancelled() => anyhow::bail!("share stopped during desktop audio setup"),
-            opened = DesktopAudio::start() => opened.map_err(anyhow::Error::msg)?,
+            opened = DesktopAudio::start() => opened?,
         };
         let capture_stop = cancel.clone();
         let guard = cancel.clone().drop_guard();

@@ -16,6 +16,7 @@ use pw::types::ObjectType;
 use tokio::sync::mpsc;
 
 use self::routing::{Graph, Link, PLAYBACK_STREAM};
+use super::error::AudioError;
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
@@ -32,21 +33,18 @@ pub struct DesktopAudio {
 }
 
 impl DesktopAudio {
-    pub async fn start() -> Result<(Self, mpsc::Receiver<Chunk>), String> {
+    pub async fn start() -> Result<(Self, mpsc::Receiver<Chunk>), AudioError> {
         let (samples, received) = mpsc::channel(QUEUED_CHUNKS);
         let (stop, stopped) = pw::channel::channel();
         let (ready, started) = oneshot::channel();
         let thread = std::thread::Builder::new()
             .name("desktop-audio".into())
-            .spawn(move || run(samples, stopped, ready))
-            .map_err(|error| error.to_string())?;
+            .spawn(move || run(samples, stopped, ready))?;
         let capture = Self {
             stop,
             _worker: crate::lifecycle::Worker::new(thread),
         };
-        started
-            .await
-            .map_err(|_| "the PipeWire thread died".to_owned())??;
+        started.await.map_err(|_| AudioError::ThreadDied)??;
         Ok((capture, received))
     }
 }
@@ -60,13 +58,13 @@ impl Drop for DesktopAudio {
 fn run(
     samples: mpsc::Sender<Chunk>,
     stop: pw::channel::Receiver<()>,
-    ready: oneshot::Sender<Result<(), String>>,
+    ready: oneshot::Sender<Result<(), pw::Error>>,
 ) {
     pw::init();
     let pipewire = match Capture::open(samples) {
         Ok(pipewire) => pipewire,
         Err(error) => {
-            ready.send(Err(error.to_string())).ok();
+            ready.send(Err(error)).ok();
             return;
         }
     };

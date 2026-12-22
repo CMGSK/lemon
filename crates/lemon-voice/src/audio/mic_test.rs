@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use crate::AudioSettings;
 use crate::audio::denoise;
+use crate::audio::error::AudioError;
 use crate::audio::io::{AudioEngine, MicProcessor, PlaybackMixer};
 use crate::audio::opus::{FRAME_SAMPLES, SAMPLE_RATE};
 use crate::audio::playback;
@@ -83,7 +84,7 @@ impl MicTest {
     pub fn start(
         runtime: &tokio::runtime::Handle,
         settings: AudioSettings,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, AudioError> {
         denoise::enable(runtime);
         let gate = MicrophoneGate::new(false);
         let mixer = Arc::new(PlaybackMixer::default());
@@ -151,8 +152,7 @@ impl MicTest {
                         });
                     }
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
 
         Ok(Self {
             stop,

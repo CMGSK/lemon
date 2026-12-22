@@ -11,6 +11,7 @@ mod watch;
 
 pub use audio::denoise::{self, NoiseSuppression};
 pub use audio::devices::AudioDevices;
+pub use audio::error::AudioError;
 pub use audio::io::DeviceStatus;
 pub use audio::mic_test::{MicMeterFrame, MicTest, MicTrace};
 pub use audio::muted_voice::MutedVoice;
