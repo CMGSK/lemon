@@ -41,6 +41,10 @@ This file lists every bug fixed and every measured improvement that came out of 
 | UI | The code copy button, video controls, emoji sections and skin tone, the profile row in settings, the stats badge and "Show call" still ignored the keyboard. They now use the shared control. The copy button also changed width when it said "Copied". Commit `d05dfe3`. | `clicking_it_copies_the_code_and_it_keeps_its_size` |
 | UI | A thin line in the dot's own color ran around the ring of every presence dot. The dot was painted under its border, and its color came through at the smoothed outer edge. The ring is now a disc with the dot on top. Commit `6e23f71`. | pictures of the Design system page, zoomed in before and after |
 | UI | Going back to direct messages from a server always opened Friends. It now opens the direct message that was open last, or Friends if that was open last or the conversation was closed. The choice is saved per instance and account, so it holds after a restart. Commits `dfaad7c`, `fc7368b`. | `chat::live_tests::home_test`: coming back, a restart, and a visit before the list arrives each failed before their fix |
+| Review | Clips longer than an hour showed 75:00. They now show 1:15:00. Commit `918df5a`. | `clock_shows_hours_only_past_one` |
+| Review | The decoder remembered a stream's picture size by the memory address of its format, and a new format can get the address of a freed one. It now keeps the format itself. Found by reading the code, never seen happening. Commit `6018cc8`. | `software_decoding_follows_a_change_of_size` covers size changes, not the reused address |
+| Review | One test read the real clipboard, so it failed while a file was copied on the desktop. Commit `3262494`. | the paste test passes with a file copied |
+| Review | `serde_json` 1.0.154 had three published vulnerabilities (RUSTSEC-2026-0649, -0650, -0659). Commit `c9ae84f`. | 1.0.157 in `Cargo.lock` |
 
 ## Improvements
 
@@ -85,3 +89,7 @@ This file lists every bug fixed and every measured improvement that came out of 
 | UI | Avatars, server icons and custom emoji are shrunk to the exact size they are drawn at, off the main thread, playing ones too. | The graphics card shrank an 80 px avatar to 36 in one step and skipped pixels, so hair looked speckled. |
 | Rust | Every `unsafe` block says why it is safe, and the lint `undocumented_unsafe_blocks` asks for it from now on. Three `unsafe impl`s and a buffer marked as filled before it was are gone. | Writing the notes showed that frame conversion trusted its caller for the length of the colour plane. It now checks, and a test covers it. No caller passed a short one. |
 | Rust | Voice functions that open audio return `AudioError` instead of text. | A caller can tell a missing PipeWire from a thread that would not start. |
+| Review | URLs for the API, media and voice are built with the `url` crate instead of glued from text. Commit `33cab0f`. | Escaping happens in one place. |
+| Review | Copies of the file picker, the clock and the audio device parser became one each. Commit `918df5a`. | A fix lands everywhere at once. |
+| Review | Long files and functions were split by job: channel view, channel list, composer, main window, message row, login scene, stream stats, theme import, theme card, the room driver, encoder and decoder setup, and the viewer's decode loop. Commits `37bb037` to `0265283`. | The channel list's row builder was one 160-line function, and the decode loop one 146-line closure. The 36 settings pictures are identical before and after, and 9 tests against a real LiveKit server pass. |
+| Review | Eight more clippy lints are on for the workspace. Commit `9fd866b`. | The style stays the same without anyone having to remember it. |

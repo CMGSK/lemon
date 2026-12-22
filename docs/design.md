@@ -9,7 +9,7 @@ From back to front:
 1. **Window.** The compositor blurs the desktop behind a translucent `Tokens::window` fill. The window uses client decorations rounded to `WINDOW_RADIUS`. `Settings::rounded_edges` (on by default) controls `Tokens::radius` for chat content only — embeds, photos, media frames, and attachments become cleanly square (`0px`) when off, while the window, sheets, dock, composer, controls, toggles, pills, and bars keep their rounded shape (`sheet_radius`, `card_radius`, `control_radius`). No ambient gradient glow is drawn behind it.
 2. **Sheets** (`surface::sheet`). These are the large panes: chat and voice. Each has a top rim light and a soft shadow, and they are separated by `GUTTER`.
 3. **Raised surfaces** (`surface::raised`). These are nearly opaque cards that float above a sheet: the dock and the composer.
-4. **Capsules, wells, and raised buttons.** A capsule marks a selected or active control. A well is a recessed group of tools. Shared action buttons live in `lemon-theme/src/controls/button.rs` (`raised`, `raised_with_icon`, `primary`, `primary_busy`, `primary_with_icon`, `tinted_with_icon`, and `icon_tile`), sharing `button::RADIUS`, capsule/accent bevel shadows, and `press_guard`.
+4. **Capsules, wells, and raised buttons.** A capsule marks a selected or active control. A well is a recessed group of tools. Shared action buttons are `Button` and `IconButton` in `lemon-components/src/button/`.
 
 Every value comes from `Tokens` (`lemon-theme/src/tokens/mod.rs`). Components never hard-code colors, radii, or shadows.
 
