@@ -1,5 +1,6 @@
 [alias]
 benchmark = "run --quiet --package lemon-bench --bin benchmark --"
+profile-app = "run --quiet --package lemon-bench --bin benchmark -- profile-app"
 build-release = ["build", "--release"]
 run-release = ["run", "--release"]
 

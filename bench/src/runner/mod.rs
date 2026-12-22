@@ -3,6 +3,7 @@ mod case;
 mod codecs;
 mod compare;
 mod execute;
+mod profile;
 mod record;
 mod window;
 
@@ -11,12 +12,13 @@ use std::path::Path;
 use anyhow::{Context as _, Result};
 use serde_json::Value;
 
-use binary::Binary;
+use binary::{Binary, Build};
 use case::Case;
 use compare::numbers;
 use record::Recorder;
 
 pub use compare::compare;
+pub use profile::{profile, profile_app};
 
 pub struct Benchmark {
     pub name: &'static str,
@@ -156,22 +158,22 @@ pub const BENCHMARKS: &[Benchmark] = &[
 ];
 
 impl Benchmark {
-    fn plan(&self) -> Result<(Binary, Vec<Case>)> {
+    fn plan(&self, build: Build) -> Result<(Binary, Vec<Case>)> {
         match self.code {
             Code::Test { package, module } => {
-                let binary = Binary::tests(package)?;
+                let binary = Binary::tests(package, build)?;
                 let case = Case::test(&binary, module)?;
                 Ok((binary, vec![case]))
             }
-            Code::Codecs => codecs::plan(),
-            Code::Window => window::plan(),
+            Code::Codecs => codecs::plan(build),
+            Code::Window => window::plan(build),
         }
     }
 }
 
 pub fn run(benchmark: &Benchmark, runs: usize, folder: &Path) -> Result<()> {
     let mut recorder = Recorder::new(&folder.join(format!("{}.jsonl", benchmark.name)))?;
-    let (binary, mut cases) = benchmark.plan()?;
+    let (binary, mut cases) = benchmark.plan(Build::Release)?;
     for run in 1..=runs {
         for case in &mut cases {
             let title = [benchmark.name, &case.label].join(" ");

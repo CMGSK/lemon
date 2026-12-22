@@ -2,16 +2,18 @@ mod runner;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 
-use runner::{BENCHMARKS, Benchmark, compare, run};
+use runner::{BENCHMARKS, Benchmark, compare, profile, profile_app, run};
 
 const USAGE: &str = "\
 cargo benchmark                              list the benchmarks
 cargo benchmark run <name>... [options]      run some, or `all`
     --runs <count>                           how often, 3 if left out
     --out <folder>                           where results go, target/bench if left out
-cargo benchmark compare <before> <after>     compare two result files";
+cargo benchmark compare <before> <after>     compare two result files
+cargo benchmark profile <name>               record where its time goes, needs samply
+cargo profile-app                            the same for Lemon itself, while you use it";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -20,6 +22,8 @@ fn main() -> Result<()> {
         [] | ["list"] => list(),
         ["run", rest @ ..] => run_named(rest)?,
         ["compare", before, after] => compare(Path::new(before), Path::new(after))?,
+        ["profile", name] => profile(find(name)?)?,
+        ["profile-app"] => profile_app()?,
         _ => bail!("{USAGE}"),
     }
     Ok(())
@@ -46,10 +50,7 @@ fn run_named(args: &[&str]) -> Result<()> {
                 continue;
             }
             (name, _) => {
-                let Some(benchmark) = BENCHMARKS.iter().find(|known| known.name == name) else {
-                    bail!("There is no benchmark `{name}`.\n\n{USAGE}");
-                };
-                chosen.push(benchmark);
+                chosen.push(find(name)?);
                 continue;
             }
         }
@@ -60,4 +61,11 @@ fn run_named(args: &[&str]) -> Result<()> {
         run(benchmark, runs, &folder)?;
     }
     Ok(())
+}
+
+fn find(name: &str) -> Result<&'static Benchmark> {
+    BENCHMARKS
+        .iter()
+        .find(|known| known.name == name)
+        .with_context(|| format!("There is no benchmark `{name}`.\n\n{USAGE}"))
 }

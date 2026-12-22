@@ -5,29 +5,46 @@ use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
+#[derive(Clone, Copy)]
+pub enum Build {
+    Release,
+    Profiling,
+}
+
 pub struct Binary {
     pub path: PathBuf,
     pub digest: String,
 }
 
 impl Binary {
-    pub fn tests(package: &str) -> Result<Self> {
+    pub fn tests(package: &str, build: Build) -> Result<Self> {
         let target = if package == "lemon" {
             ["--bin", "lemon"].as_slice()
         } else {
             &["--lib"]
         };
-        Self::build(&[&["test", "--no-run", "-p", package], target].concat())
+        Self::build(
+            &[&["test", "--no-run", "-p", package], target].concat(),
+            build,
+        )
     }
 
-    pub fn example(name: &str) -> Result<Self> {
-        Self::build(&["build", "-p", "lemon-bench", "--example", name])
+    pub fn example(name: &str, build: Build) -> Result<Self> {
+        Self::build(&["build", "-p", "lemon-bench", "--example", name], build)
     }
 
-    fn build(args: &[&str]) -> Result<Self> {
+    pub fn app(build: Build) -> Result<Self> {
+        Self::build(&["build", "-p", "lemon", "--bin", "lemon"], build)
+    }
+
+    fn build(args: &[&str], build: Build) -> Result<Self> {
+        let profile = match build {
+            Build::Release => "release",
+            Build::Profiling => "profiling",
+        };
         let output = Command::new(env!("CARGO"))
             .args(args)
-            .args(["--release", "--locked"])
+            .args(["--locked", "--profile", profile])
             .arg("--message-format=json-render-diagnostics")
             .stderr(Stdio::inherit())
             .output()

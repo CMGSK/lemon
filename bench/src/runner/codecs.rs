@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
-use super::binary::Binary;
+use super::binary::{Binary, Build};
 use super::case::Case;
 
 const SOFTWARE_ENCODER: &[&str] = &["LK_DISABLE_VAAPI_ENCODER", "LK_DISABLE_NVENC"];
@@ -40,8 +40,8 @@ const SETUPS: [Setup; 8] = [
     Setup::new("av1 gpu-enc cpu-dec", "av1", SOFTWARE_DECODER, true, false),
 ];
 
-pub fn plan() -> Result<(Binary, Vec<Case>)> {
-    let binary = Binary::tests("lemon-voice")?;
+pub fn plan(build: Build) -> Result<(Binary, Vec<Case>)> {
+    let binary = Binary::tests("lemon-voice", build)?;
     let cases = [1080, 1440]
         .into_iter()
         .flat_map(|height| SETUPS.map(|setup| (height, setup)))

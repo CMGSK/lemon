@@ -51,6 +51,7 @@
           pkgs.pkg-config
           pkgs.ffmpeg
           pkgs.livekit
+          pkgs.samply
           pkgs.rustPlatform.bindgenHook
         ];
         buildInputs = runtimeLibs ++ [

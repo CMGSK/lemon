@@ -2,7 +2,7 @@ use std::process::Command;
 
 use anyhow::Result;
 
-use super::binary::Binary;
+use super::binary::{Binary, Build};
 use super::case::Case;
 
 const SCREEN: &[&str] = &[
@@ -21,8 +21,8 @@ const SCREEN: &[&str] = &[
     "60",
 ];
 
-pub fn plan() -> Result<(Binary, Vec<Case>)> {
-    let binary = Binary::example("window")?;
+pub fn plan(build: Build) -> Result<(Binary, Vec<Case>)> {
+    let binary = Binary::example("window", build)?;
     let cases = [1080, 1440]
         .into_iter()
         .flat_map(|height| ["image", "hidden"].map(|path| (height, path)))

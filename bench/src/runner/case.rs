@@ -46,6 +46,10 @@ impl Case {
         self
     }
 
+    pub fn command(&self) -> &Command {
+        &self.command
+    }
+
     pub fn run(&mut self) -> Result<Value> {
         let result = execute(&mut self.command)?;
         if let Some(check) = &self.check {
