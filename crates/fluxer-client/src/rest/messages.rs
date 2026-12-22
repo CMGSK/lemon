@@ -45,7 +45,7 @@ impl Session {
     pub async fn delete_message(&self, channel: &ChannelId, message: &MessageId) -> Result<()> {
         let request = self.request(
             Method::DELETE,
-            &[&"channels", channel, &"messages", message],
+            path!["channels", channel, "messages", message],
         );
         self.send_expecting_nothing(request).await
     }
@@ -71,7 +71,7 @@ impl Session {
     ) -> Result<Message> {
         let uploaded = uploads.iter().map(AttachmentUpload::size).sum();
         let request = self
-            .request(Method::POST, &[&"channels", channel, &"messages"])
+            .request(Method::POST, path!["channels", channel, "messages"])
             .timeout(send_timeout(uploaded));
         let mut payload = message_payload(channel, content, nonce, reply);
         if uploads.is_empty() {
@@ -100,7 +100,7 @@ impl Session {
         limit: usize,
     ) -> RequestBuilder {
         let request = self
-            .request(Method::GET, &[&"channels", channel, &"messages"])
+            .request(Method::GET, path!["channels", channel, "messages"])
             .query(&[("limit", limit)]);
         match page {
             MessagePage::Latest => request,
@@ -119,14 +119,14 @@ impl Session {
     ) -> RequestBuilder {
         self.request(
             method,
-            &[
-                &"channels",
+            path![
+                "channels",
                 channel,
-                &"messages",
+                "messages",
                 message,
-                &"reactions",
-                &emoji.api_name(),
-                &"@me",
+                "reactions",
+                emoji.api_name(),
+                "@me",
             ],
         )
     }

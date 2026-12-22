@@ -28,12 +28,12 @@ impl Media {
     }
 
     pub fn avatar_for(&self, id: &UserId, hash: &str) -> ImageUrls {
-        self.images(&[&"avatars", id], hash, AVATAR_PIXELS)
+        self.images(path!["avatars", id], hash, AVATAR_PIXELS)
     }
 
     pub fn guild_icon(&self, guild: &Guild) -> Option<String> {
         let hash = guild.icon.as_deref()?;
-        Some(self.image(&[&"icons", &guild.id], hash, GUILD_ICON_PIXELS, false))
+        Some(self.image(path!["icons", guild.id], hash, GUILD_ICON_PIXELS, false))
     }
 
     pub fn emoji(&self, emoji: &ReactionEmoji) -> Option<String> {
@@ -41,22 +41,22 @@ impl Media {
     }
 
     pub fn emoji_image(&self, id: &str, animated: bool, pixels: u32) -> String {
-        self.image(&[&"emojis"], id, pixels, animated)
+        self.image(path!["emojis"], id, pixels, animated)
     }
 
     pub fn guild_banner(&self, guild: &Guild) -> Option<String> {
         let hash = guild.banner.as_deref()?;
-        Some(self.image(&[&"banners", &guild.id], hash, GUILD_BANNER_PIXELS, false))
+        Some(self.image(path!["banners", guild.id], hash, GUILD_BANNER_PIXELS, false))
     }
 
     pub fn profile_banner(&self, profile: &Profile, guild: Option<&GuildId>) -> Option<ImageUrls> {
         let user = &profile.user.id;
         Some(match profile.banner()? {
             ProfileBanner::User(hash) => {
-                self.images(&[&"banners", user], hash, PROFILE_BANNER_PIXELS)
+                self.images(path!["banners", user], hash, PROFILE_BANNER_PIXELS)
             }
             ProfileBanner::Guild(hash) => self.images(
-                &[&"guilds", guild?, &"users", user, &"banners"],
+                path!["guilds", guild?, "users", user, "banners"],
                 hash,
                 PROFILE_BANNER_PIXELS,
             ),
@@ -80,7 +80,7 @@ impl Media {
     }
 
     fn file(&self, folder: Path<'_>, file: &str, pixels: u32) -> Url {
-        let mut url = self.0.join(&[folder, &[&file]].concat());
+        let mut url = self.0.join(&[folder, path![file]].concat());
         url.query_pairs_mut()
             .append_pair("size", &pixels.to_string());
         url

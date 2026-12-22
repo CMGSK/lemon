@@ -38,7 +38,7 @@ impl Session {
     }
 
     fn preview(&self, method: Method, stream: &StreamKey) -> RequestBuilder {
-        self.request(method, &[&"streams", &stream.as_str(), &"preview"])
+        self.request(method, path!["streams", stream.as_str(), "preview"])
     }
 }
 

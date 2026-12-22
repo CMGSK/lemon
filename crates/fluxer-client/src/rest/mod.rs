@@ -51,7 +51,7 @@ pub struct Session {
 async fn discover(http: &reqwest::Client, origin: &str) -> Result<WellKnown> {
     let base = BaseUrl::parse(origin).ok_or_else(|| not_an_instance(origin))?;
     let response = http
-        .get(base.join(&[&".well-known", &"fluxer"]))
+        .get(base.join(path![".well-known", "fluxer"]))
         .timeout(Duration::from_secs(15))
         .send()
         .await?;
@@ -69,14 +69,18 @@ fn not_an_instance(origin: &str) -> Error {
     }
 }
 
+fn origin(instance: &str) -> String {
+    let instance = instance.trim().trim_end_matches('/');
+    if instance.contains("://") {
+        instance.to_owned()
+    } else {
+        format!("https://{instance}")
+    }
+}
+
 impl Client {
     pub async fn connect(instance: &str) -> Result<Self> {
-        let instance = instance.trim().trim_end_matches('/');
-        let origin = if instance.contains("://") {
-            instance.to_owned()
-        } else {
-            format!("https://{instance}")
-        };
+        let origin = origin(instance);
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT)
@@ -87,7 +91,7 @@ impl Client {
         let version = format!("v{}", well_known.api_code_version);
         Ok(Self {
             http,
-            api: base(&endpoints.api)?.child(&[&version]),
+            api: base(&endpoints.api)?.child(path![version]),
             gateway: base(&endpoints.gateway)?,
             media: Media::new(&endpoints.media).ok_or_else(|| not_an_instance(&origin))?,
             instance: origin.into(),
@@ -144,7 +148,7 @@ impl Session {
     }
 
     pub(crate) fn gateway_url(&self) -> Url {
-        let mut url = self.client.gateway.join(&[]);
+        let mut url = self.client.gateway.join(path![]);
         url.query_pairs_mut()
             .append_pair("v", "1")
             .append_pair("encoding", "json");
@@ -189,7 +193,7 @@ impl Session {
 
     pub async fn logout(&self) -> Result<()> {
         let response = self
-            .request(Method::POST, &[&"auth", &"logout"])
+            .request(Method::POST, path!["auth", "logout"])
             .timeout(Duration::from_secs(5))
             .send()
             .await?;

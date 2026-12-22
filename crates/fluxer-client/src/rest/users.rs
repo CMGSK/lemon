@@ -8,7 +8,7 @@ use crate::Result;
 
 impl Session {
     pub async fn profile(&self, guild: Option<&GuildId>, user: &UserId) -> Result<Profile> {
-        let mut request = self.request(Method::GET, &[&"users", user, &"profile"]);
+        let mut request = self.request(Method::GET, path!["users", user, "profile"]);
         if let Some(guild) = guild {
             request = request.query(&[("guild_id", guild)]);
         }
@@ -17,19 +17,19 @@ impl Session {
 
     pub async fn open_direct_message(&self, user: &UserId) -> Result<Channel> {
         self.send(
-            self.request(Method::POST, &[&"users", &"@me", &"channels"])
+            self.request(Method::POST, path!["users", "@me", "channels"])
                 .json(&json!({"recipient_id": user})),
         )
         .await
     }
 
     pub async fn close_direct_message(&self, channel: &ChannelId) -> Result<()> {
-        self.send_expecting_nothing(self.request(Method::DELETE, &[&"channels", channel]))
+        self.send_expecting_nothing(self.request(Method::DELETE, path!["channels", channel]))
             .await
     }
 
     pub async fn relationships(&self) -> Result<Vec<Relationship>> {
-        self.get(&[&"users", &"@me", &"relationships"]).await
+        self.get(path!["users", "@me", "relationships"]).await
     }
 
     pub async fn add_friend(
@@ -41,7 +41,7 @@ impl Session {
         if let Some(discriminator) = discriminator {
             body["discriminator"] = json!(discriminator);
         }
-        let request = self.request(Method::POST, &[&"users", &"@me", &"relationships"]);
+        let request = self.request(Method::POST, path!["users", "@me", "relationships"]);
         self.send(request.json(&body)).await
     }
 
@@ -61,7 +61,7 @@ impl Session {
     }
 
     fn relationship(&self, method: Method, user: &UserId) -> RequestBuilder {
-        self.request(method, &[&"users", &"@me", &"relationships", user])
+        self.request(method, path!["users", "@me", "relationships", user])
     }
 }
 
