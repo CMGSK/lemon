@@ -5,7 +5,6 @@ mod door;
 pub(crate) mod layout;
 mod links;
 mod mic_test;
-mod open_vsx;
 mod profile;
 mod profile_preview;
 mod screen_share;
