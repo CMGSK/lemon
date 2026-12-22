@@ -33,7 +33,7 @@ impl MainView {
 
     pub(super) fn pick_share(
         &mut self,
-        call: Entity<VoiceCall>,
+        call: &Entity<VoiceCall>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -43,8 +43,10 @@ impl MainView {
             SharePicker::new(quality, popup, cx)
         });
         if let Some(picker) = picker {
+            let call = call.downgrade();
             cx.subscribe(&picker, move |_, _, picked: &SourcePicked, cx| {
-                call.update(cx, |call, cx| call.share(picked.0.clone(), cx));
+                call.update(cx, |call, cx| call.share(picked.0.clone(), cx))
+                    .ok();
             })
             .detach();
         }

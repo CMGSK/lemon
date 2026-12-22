@@ -233,7 +233,7 @@ impl MainView {
             }),
             cx.observe_global_in::<ShareDoor>(window, |this, window, cx| {
                 if let Some(call) = ShareDoor::call(cx) {
-                    this.pick_share(call, window, cx);
+                    this.pick_share(&call, window, cx);
                 }
             }),
             cx.on_app_quit(|_, _| lemon_video::end_casts()),

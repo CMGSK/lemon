@@ -1,6 +1,8 @@
 use gpui_kit::{App, Context, Entity, FocusHandle, Window};
 
 use super::MainView;
+use crate::call::VoiceCall;
+use crate::call::lobby::LobbyChannel;
 use crate::channel_list::{ChannelSelected, FriendsSelected};
 use crate::chat::ChannelView;
 use crate::prefetch::remembered::Remembered;
@@ -51,6 +53,21 @@ impl MainView {
             .unwrap()
             .read(cx)
             .composer_focus_for_test(cx)
+    }
+
+    pub(crate) fn join_for_test(
+        &mut self,
+        channel: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<VoiceCall> {
+        let channel = LobbyChannel {
+            id: channel.parse().unwrap(),
+            name: "voice".into(),
+            bitrate: None,
+        };
+        self.join(channel, window, cx);
+        self.call.as_ref().unwrap().call.clone()
     }
 
     pub(crate) fn evict_cached_chats_for_test(&mut self) {
