@@ -1,9 +1,9 @@
 use anyhow::{Context as _, Result};
 use gstreamer as gst;
-use gstreamer::glib;
 use gstreamer::prelude::*;
 
 use crate::codec::backend::Backend;
+use crate::codec::elements::{set_if_present, software_threads};
 
 const AV1_KEY_INT_MAX: u32 = 1024;
 
@@ -186,22 +186,12 @@ fn software_av1() -> Result<gst::Element> {
     Ok(encoder)
 }
 
-fn software_threads() -> u32 {
-    std::thread::available_parallelism().map_or(2, |threads| threads.get().clamp(2, 4) as u32)
-}
-
 type Builder<'a> = gst::element_factory::ElementBuilder<'a>;
 
 fn make(factory: &str, configure: impl FnOnce(Builder<'_>) -> Builder<'_>) -> Result<gst::Element> {
     configure(gst::ElementFactory::make(factory).name("vid_enc"))
         .build()
         .with_context(|| format!("create {factory}"))
-}
-
-fn set_if_present(element: &gst::Element, name: &str, value: impl Into<glib::Value>) {
-    if element.has_property(name) {
-        element.set_property(name, value);
-    }
 }
 
 fn caps_filter(caps: &gst::Caps) -> Result<gst::Element> {
