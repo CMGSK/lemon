@@ -10,5 +10,5 @@ pub use gateway::{
 };
 pub use rest::{
     AttachmentUpload, Authenticated, CaptchaError, Client, ImageUrls, LoginOutcome, Media,
-    MessagePage, Session, TotpChallenge,
+    MessagePage, Session, TotpChallenge, login_page,
 };

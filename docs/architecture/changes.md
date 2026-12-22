@@ -45,6 +45,7 @@ This file lists every bug fixed and every measured improvement that came out of 
 | Review | The decoder remembered a stream's picture size by the memory address of its format, and a new format can get the address of a freed one. It now keeps the format itself. Found by reading the code, never seen happening. Commit `6018cc8`. | `software_decoding_follows_a_change_of_size` covers size changes, not the reused address |
 | Review | One test read the real clipboard, so it failed while a file was copied on the desktop. Commit `3262494`. | the paste test passes with a file copied |
 | Review | `serde_json` 1.0.154 had three published vulnerabilities (RUSTSEC-2026-0649, -0650, -0659). Commit `c9ae84f`. | 1.0.157 in `Cargo.lock` |
+| Review | "Forgot your password?" opened an address without `https://` when the server was typed without it. It now builds the address the way signing in does. | `the_login_page_is_on_the_typed_server` |
 
 ## Improvements
 

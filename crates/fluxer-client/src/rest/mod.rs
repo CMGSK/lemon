@@ -78,6 +78,11 @@ fn origin(instance: &str) -> String {
     }
 }
 
+pub fn login_page(instance: &str) -> Option<Url> {
+    let base = BaseUrl::parse(&origin(instance))?;
+    Some(base.join(path!["login"]))
+}
+
 impl Client {
     pub async fn connect(instance: &str) -> Result<Self> {
         let origin = origin(instance);
@@ -240,6 +245,15 @@ mod tests {
         }
         .session("local-test")
         .unwrap()
+    }
+
+    #[test]
+    fn the_login_page_is_on_the_typed_server() {
+        for typed in ["a.test", " https://a.test/ ", "https://a.test"] {
+            let page = login_page(typed).map(String::from);
+            assert_eq!(page.as_deref(), Some("https://a.test/login"), "{typed}");
+        }
+        assert!(login_page("").is_none());
     }
 
     #[test]

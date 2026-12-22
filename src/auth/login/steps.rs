@@ -85,13 +85,17 @@ impl LoginView {
                 .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
                 .into_any_element(),
         ]);
-        let instance = self.instance.read(cx).value();
+        let page = fluxer_client::login_page(&self.instance.read(cx).value());
         Body {
             sheet,
             below: action::below(
-                Button::new("login-forgot", "Forgot your password?").on_click(move |_, _, cx| {
-                    cx.open_url(&format!("{}/login", instance.trim().trim_end_matches('/')));
-                }),
+                Button::new("login-forgot", "Forgot your password?")
+                    .disabled(page.is_none())
+                    .on_click(move |_, _, cx| {
+                        if let Some(page) = &page {
+                            cx.open_url(page.as_str());
+                        }
+                    }),
             ),
         }
     }
