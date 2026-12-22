@@ -18,19 +18,28 @@ image = { workspace = true, features = ["jpeg"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 str0m.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 yuv.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { workspace = true, features = ["async-io", "screencast"] }
+gbm.workspace = true
 gstreamer.workspace = true
 gstreamer-allocators.workspace = true
 gstreamer-app = { workspace = true, features = ["v1_20"] }
 gstreamer-video.workspace = true
 libc.workspace = true
+memmap2.workspace = true
 pipewire.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+wayland-client.workspace = true
+wayland-protocols = { workspace = true, features = ["client", "staging"] }
 x11rb = { workspace = true, features = ["res"] }
 zbus.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-protocols = { workspace = true, features = ["server"] }
+wayland-server.workspace = true
 
 [dev-dependencies]
 lemon-bench.workspace = true

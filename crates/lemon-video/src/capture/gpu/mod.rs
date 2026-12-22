@@ -11,6 +11,8 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 
 use super::cpu::{CapturedFrame, FrameData, PixelFormat};
+use super::fourcc;
+use super::turn::Turn;
 use crate::codec::add_video_meta_probe;
 use crate::settings::Resolution;
 
@@ -23,6 +25,7 @@ pub struct DmaBufImage {
     pub visible: Region,
     pub format: PixelFormat,
     pub modifier: u64,
+    pub turn: Turn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +63,7 @@ fn opengl_available() -> bool {
 }
 
 fn parse_drm_modifiers(caps: &gst::Caps, format: PixelFormat) -> Vec<u64> {
-    let fourcc = drm_fourcc(format);
+    let fourcc = fourcc::name(format);
     let mut mods: Vec<u64> = caps
         .iter_with_features()
         .filter(|(_, features)| features.contains(gst_alloc::CAPS_FEATURE_MEMORY_DMABUF))
@@ -145,6 +148,7 @@ struct PipelineKey {
     resolution: Resolution,
     format: PixelFormat,
     modifier: u64,
+    turn: Turn,
     gpu_out: bool,
 }
 
@@ -222,7 +226,8 @@ impl GpuConverter {
             return None;
         }
         let visible = image.visible;
-        let (out_w, out_h) = resolution.fit(visible.width, visible.height);
+        let (wide, high) = image.turn.upright(visible.width, visible.height);
+        let (out_w, out_h) = resolution.fit(wide, high);
         let cropped = visible.x != 0
             || visible.y != 0
             || visible.width != image.width
@@ -237,6 +242,7 @@ impl GpuConverter {
             resolution,
             format: image.format,
             modifier: image.modifier,
+            turn: image.turn,
             gpu_out: want_gpu && self.backend == GpuBackend::Vaapi,
         };
         if self.active.as_ref().is_none_or(|a| a.key != key) {
@@ -380,9 +386,9 @@ fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
         .build();
 
     let drm_fmt = if key.modifier == 0 {
-        drm_fourcc(key.format).to_owned()
+        fourcc::name(key.format).to_owned()
     } else {
-        format!("{}:0x{:016x}", drm_fourcc(key.format), key.modifier)
+        format!("{}:0x{:016x}", fourcc::name(key.format), key.modifier)
     };
     let src_caps = gst::Caps::builder("video/x-raw")
         .features([gst_alloc::CAPS_FEATURE_MEMORY_DMABUF])
@@ -448,10 +454,18 @@ fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
         });
     }
 
+    let turned = |element: &str| {
+        let element = gst::ElementFactory::make(element).build().ok()?;
+        if key.turn != Turn::Normal {
+            element.find_property("video-direction")?;
+            element.set_property_from_str("video-direction", key.turn.undone_by());
+        }
+        Some(element)
+    };
     let mut va_element = None;
     let chain: Vec<gst::Element> = match key.backend {
         GpuBackend::Vaapi => {
-            let vpp = gst::ElementFactory::make("vapostproc").build().ok()?;
+            let vpp = turned("vapostproc")?;
             va_element = Some(vpp.clone());
             vec![appsrc.clone().upcast(), vpp, appsink.clone().upcast()]
         }
@@ -489,14 +503,12 @@ fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
                 ]
             } else {
                 let scale = gst::ElementFactory::make("glcolorscale").build().ok()?;
-                vec![
-                    appsrc.clone().upcast(),
-                    upload,
-                    scale,
-                    convert,
-                    download,
-                    appsink.clone().upcast(),
-                ]
+                let mut chain = vec![appsrc.clone().upcast(), upload];
+                if key.turn != Turn::Normal {
+                    chain.push(turned("glvideoflip")?);
+                }
+                chain.extend([scale, convert, download, appsink.clone().upcast()]);
+                chain
             }
         }
     };
@@ -522,16 +534,6 @@ fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
         va_context,
         failed,
     })
-}
-
-fn drm_fourcc(format: PixelFormat) -> &'static str {
-    match format {
-        PixelFormat::Bgrx => "XR24",
-        PixelFormat::Bgra => "AR24",
-        PixelFormat::Rgbx => "XB24",
-        PixelFormat::Rgba => "AB24",
-        _ => "",
-    }
 }
 
 fn gst_video_format(format: PixelFormat) -> gst_video::VideoFormat {

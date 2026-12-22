@@ -1,24 +1,11 @@
-use std::collections::HashSet;
-
-use anyhow::Context as _;
-
-use super::niri::{self, Window};
+use super::Owners;
 use super::x11::{self, XWindow};
+use crate::capture::niri::{self, Window};
 
 const X11_BRIDGE: &str = "xwayland-satellite";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WindowApp {
-    pub process: u32,
-    pub others: HashSet<u32>,
-}
-
-pub fn window_app(id: u64) -> anyhow::Result<WindowApp> {
+pub fn owners() -> anyhow::Result<Owners> {
     let windows = niri::windows()?;
-    let shared = windows
-        .iter()
-        .find(|window| window.id == id)
-        .context("the window is gone")?;
     let x11 = if windows.iter().any(through_bridge) {
         x11::windows().unwrap_or_else(|error| {
             eprintln!("voice: couldn't ask X11 for its windows: {error:#}");
@@ -27,13 +14,10 @@ pub fn window_app(id: u64) -> anyhow::Result<WindowApp> {
     } else {
         Vec::new()
     };
-    let process = process(shared, &x11).context("the window doesn't say whose it is")?;
-    let mut others: HashSet<_> = windows
+    Ok(windows
         .iter()
-        .filter_map(|window| self::process(window, &x11))
-        .collect();
-    others.remove(&process);
-    Ok(WindowApp { process, others })
+        .filter_map(|window| Some((window.id.to_string(), process(window, &x11)?)))
+        .collect())
 }
 
 fn process(window: &Window, x11: &[XWindow]) -> Option<u32> {

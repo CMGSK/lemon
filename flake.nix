@@ -34,6 +34,7 @@
         freetype
         openssl
         libopus
+        libgbm
       ]
       ++ gstPackages;
       gstPackages = with pkgs.gst_all_1; [

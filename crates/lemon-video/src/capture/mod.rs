@@ -1,14 +1,24 @@
 #[cfg(target_os = "linux")]
 mod cast;
+#[cfg(target_os = "linux")]
+mod compositor;
 mod cpu;
 mod desktop;
 #[cfg(target_os = "linux")]
 mod formats;
+#[cfg(target_os = "linux")]
+mod fourcc;
 mod frame_buffers;
+#[cfg(target_os = "linux")]
+mod frame_gate;
 #[cfg(target_os = "linux")]
 mod gpu;
 #[cfg(target_os = "linux")]
+mod ipc;
+#[cfg(target_os = "linux")]
 mod niri;
+#[cfg(target_os = "linux")]
+mod owners;
 #[cfg(target_os = "linux")]
 mod portal;
 mod preview_frames;
@@ -18,20 +28,24 @@ mod snapshot;
 mod stream;
 mod target;
 #[cfg(target_os = "linux")]
-mod window_app;
+mod turn;
 #[cfg(target_os = "linux")]
-mod x11;
+mod wayland;
 
+#[cfg(target_os = "linux")]
+use anyhow::Context as _;
 use tokio::sync::{mpsc, watch};
 
+#[cfg(target_os = "linux")]
+use compositor::Compositor;
 pub use cpu::{CapturedFrame, FrameData};
 #[cfg(test)]
 pub(crate) use cpu::{CpuConverter, PixelFormat, RgbImage};
+#[cfg(target_os = "linux")]
+pub use owners::{WindowApp, window_app};
 pub use publisher::LocalVideoSource;
 pub use snapshot::snapshot;
 pub use target::{CaptureSource, CaptureSources, CaptureTarget};
-#[cfg(target_os = "linux")]
-pub use window_app::{WindowApp, window_app};
 
 use crate::settings::{Resolution, ShareSettings};
 use publisher::Publisher;
@@ -76,7 +90,10 @@ fn open_cast(
 }
 
 pub fn can_list_sources() -> bool {
-    cfg!(target_os = "linux") && std::env::var_os("NIRI_SOCKET").is_some()
+    #[cfg(target_os = "linux")]
+    return Compositor::current().is_some();
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 pub async fn end_casts() {
@@ -86,9 +103,11 @@ pub async fn end_casts() {
 
 pub fn sources() -> anyhow::Result<CaptureSources> {
     #[cfg(target_os = "linux")]
-    return niri::sources();
+    return Compositor::current()
+        .context("this desktop doesn't list its windows")?
+        .sources();
     #[cfg(not(target_os = "linux"))]
-    anyhow::bail!("only niri can list its windows")
+    anyhow::bail!("this desktop doesn't list its windows")
 }
 
 impl ScreenCapture {
@@ -111,6 +130,15 @@ impl ScreenCapture {
             .spawn(move || {
                 #[cfg(target_os = "linux")]
                 {
+                    if target != CaptureTarget::Ask
+                        && Compositor::current() == Some(Compositor::Standard)
+                    {
+                        let capture = wayland::run(&target, stopped, publisher);
+                        if let Err(error) = runtime.block_on(capture) {
+                            eprintln!("voice: could not capture the screen ({error:#})");
+                        }
+                        return;
+                    }
                     pipewire::init();
                     match open_cast(&target, &runtime, stopped.clone(), sender.clone()) {
                         Ok(Some(cast)) => {

@@ -262,9 +262,10 @@ impl Publisher {
     }
 
     async fn open_audio(&self) -> Result<AudioInput> {
-        let sound = match self.target {
+        let sound = match &self.target {
             CaptureTarget::Window(id) => {
-                let app = tokio::task::spawn_blocking(move || lemon_video::window_app(id));
+                let id = id.clone();
+                let app = tokio::task::spawn_blocking(move || lemon_video::window_app(&id));
                 SharedSound::App(app.await??)
             }
             CaptureTarget::Ask | CaptureTarget::Screen(_) => SharedSound::AllButVoices,

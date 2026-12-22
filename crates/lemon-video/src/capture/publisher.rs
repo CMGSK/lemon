@@ -94,6 +94,10 @@ impl Publisher {
         *self.settings.borrow()
     }
 
+    pub async fn settings_changed(&mut self) -> bool {
+        self.settings.changed().await.is_ok()
+    }
+
     pub fn finished(&self) -> bool {
         self.ended || self.sink.events.is_closed()
     }

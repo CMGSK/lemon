@@ -65,6 +65,12 @@ pipewire = "0.10"
 ashpd = { version = "0.14.3", default-features = false }
 zbus = { version = "6.6", default-features = false }
 x11rb = { version = "0.13", default-features = false }
+wayland-client = "0.31"
+wayland-protocols = "0.32"
+wayland-server = "0.31"
+gbm = { version = "0.18", default-features = false }
+memmap2 = "0.9"
+rustix = "1"
 yuv = "0.8.23"
 wgpu = { version = "31.0.1", default-features = false }
 raw-window-handle = "0.6"

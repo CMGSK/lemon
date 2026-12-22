@@ -1,6 +1,4 @@
 use std::collections::HashMap;
-use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -12,9 +10,9 @@ use tokio::task::JoinHandle;
 use zbus::{Connection, OwnedObjectPath, Variant};
 
 use super::cast::Cast;
+use super::ipc;
 use super::target::{CaptureSource, CaptureSources, CaptureTarget};
 
-const IPC_TIMEOUT: Duration = Duration::from_secs(1);
 const START_TIMEOUT: Duration = Duration::from_secs(3);
 const CURSOR_EMBEDDED: u32 = 1;
 
@@ -73,7 +71,7 @@ pub fn sources() -> anyhow::Result<CaptureSources> {
         .map(|window| {
             let detail = window.app_id.unwrap_or_default();
             CaptureSource {
-                target: CaptureTarget::Window(window.id),
+                target: CaptureTarget::Window(window.id.to_string()),
                 name: window
                     .title
                     .filter(|title| !title.is_empty())
@@ -105,13 +103,8 @@ pub fn sources() -> anyhow::Result<CaptureSources> {
 
 fn request<T: DeserializeOwned>(name: &str) -> anyhow::Result<T> {
     let path = std::env::var_os("NIRI_SOCKET").context("niri isn't running")?;
-    let mut socket = UnixStream::connect(path)?;
-    socket.set_read_timeout(Some(IPC_TIMEOUT))?;
-    socket.set_write_timeout(Some(IPC_TIMEOUT))?;
-    socket.write_all(format!("\"{name}\"\n").as_bytes())?;
-    let mut line = String::new();
-    BufReader::new(socket).read_line(&mut line)?;
-    match serde_json::from_str(&line)? {
+    let reply = ipc::ask_line(path.as_ref(), &format!("\"{name}\""))?;
+    match serde_json::from_str(&reply)? {
         Reply::Ok(value) => Ok(value),
         Reply::Err(error) => bail!("niri refused {name}: {error}"),
     }
@@ -210,7 +203,7 @@ pub async fn open(
     let mut properties = HashMap::from([("cursor-mode", Variant::from(CURSOR_EMBEDDED))]);
     let stream = match target {
         CaptureTarget::Window(id) => {
-            properties.insert("window-id", Variant::from(*id));
+            properties.insert("window-id", Variant::from(id.parse::<u64>()?));
             proxy.record_window(properties).await?
         }
         CaptureTarget::Screen(name) => proxy.record_monitor(name, properties).await?,

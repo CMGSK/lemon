@@ -51,6 +51,7 @@ fn gpu_frame(pattern: &str) -> GpuFrame {
         },
         format: PixelFormat::Bgrx,
         modifier,
+        turn: Turn::Normal,
     };
     GpuFrame {
         _pipeline: pipeline,

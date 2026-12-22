@@ -2,7 +2,7 @@
 pub enum CaptureTarget {
     #[default]
     Ask,
-    Window(u64),
+    Window(String),
     Screen(String),
 }
 
