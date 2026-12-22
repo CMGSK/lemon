@@ -3,6 +3,7 @@ name = "lemon-components"
 description = "Lemon's reusable widgets: rich text with emoji, avatars, smooth scrolling and overlays, with the markup and emoji they draw. No chat state, no client."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lints]

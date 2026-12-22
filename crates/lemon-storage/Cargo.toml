@@ -3,6 +3,7 @@ name = "lemon-storage"
 description = "What lemon keeps on disk between launches: the SQLite store and the media cache."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lints]

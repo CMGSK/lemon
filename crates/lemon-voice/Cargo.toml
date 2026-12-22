@@ -3,6 +3,7 @@ name = "lemon-voice"
 description = "Voice calls: LiveKit signaling, WebRTC, audio capture, denoising, playback and screen shares."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lints]

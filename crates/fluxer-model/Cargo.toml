@@ -3,6 +3,7 @@ name = "fluxer-model"
 description = "Fluxer wire types: ids, guilds, channels, messages, members and instance limits."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lints]

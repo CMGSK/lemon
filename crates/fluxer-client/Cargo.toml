@@ -3,6 +3,7 @@ name = "fluxer-client"
 description = "Headless Fluxer client: REST API, login, uploads and the gateway connection."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lints]

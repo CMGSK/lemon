@@ -3,6 +3,7 @@ name = "lemon-state"
 description = "Chat state the views render from, kept apart from GPUI: message order, identity and optimistic sends."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lints]

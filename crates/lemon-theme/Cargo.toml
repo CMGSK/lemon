@@ -3,6 +3,7 @@ name = "lemon-theme"
 description = "Lemon's look: design tokens, the glass surfaces drawn with them, fonts, and theme import."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lints]
