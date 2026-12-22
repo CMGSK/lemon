@@ -3,9 +3,10 @@ use std::collections::VecDeque;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{
-    StatsHistory, UNKNOWN, card as well, card_header, fps_bar_color, fps_scale, sparkline,
-};
+use super::cards::{card as well, card_header, fps_color, fps_scale, sparkline};
+use super::format::{UNKNOWN, ms};
+use super::history::StatsHistory;
+use super::mono;
 use lemon_theme::tokens::{TextSize, Tokens};
 use lemon_voice::VideoStats;
 
@@ -65,12 +66,7 @@ struct Stage<'a> {
     health: StageHealth,
 }
 
-pub(super) fn card(
-    video: Option<&VideoStats>,
-    history: &StatsHistory,
-    mono: SharedString,
-    cx: &App,
-) -> Div {
+pub(super) fn card(video: Option<&VideoStats>, history: &StatsHistory, cx: &App) -> Div {
     let t = Tokens::get(cx);
     let ages = video.map_or([None; 4], |v| v.ages);
     let received = video.and_then(|v| v.received_fps);
@@ -115,9 +111,9 @@ pub(super) fn card(
         .map(|decode| decode + video.and_then(|v| v.convert_ms).unwrap_or(0.));
     let subtitle = match (path, latency) {
         _ if status == StageHealth::Stalled => "stalled".to_owned(),
-        (Some(path), Some(ms)) => format!("{path} · {ms:.1} ms"),
+        (Some(path), Some(latency)) => format!("{path} · {}", ms(latency)),
         (Some(path), None) => path.to_owned(),
-        (None, Some(ms)) => format!("{ms:.1} ms"),
+        (None, Some(latency)) => ms(latency),
         (None, None) => UNKNOWN.to_owned(),
     };
 
@@ -128,7 +124,7 @@ pub(super) fn card(
         .min_w_0()
         .text_size(TextSize::Title)
         .line_height(px(20.))
-        .font_family(mono.clone())
+        .font_family(mono(cx))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(shown_health.color(t))
         .child(fps_text(received))
@@ -148,14 +144,14 @@ pub(super) fn card(
         );
 
     well(cx)
-        .child(card_header("Frame pipeline", subtitle, mono.clone(), cx))
+        .child(card_header("Frame pipeline", subtitle, cx))
         .child(
             h_flex()
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
                 .child(value)
-                .child(status_pill(status, mono.clone(), t)),
+                .child(status_pill(status, cx)),
         )
         .child(h_flex().gap(px(8.)).children(stages.iter().map(|stage| {
             let age_color = match stage.health {
@@ -166,13 +162,7 @@ pub(super) fn card(
                 .flex_1()
                 .min_w_0()
                 .gap(px(4.))
-                .child(sparkline(
-                    stage.samples,
-                    STAGE_SLOTS,
-                    scale,
-                    move |v| fps_bar_color(t, v),
-                    cx,
-                ))
+                .child(sparkline(stage.samples, STAGE_SLOTS, scale, fps_color, cx))
                 .child(
                     h_flex()
                         .justify_between()
@@ -180,7 +170,7 @@ pub(super) fn card(
                         .text_size(TextSize::Micro)
                         .child(div().text_color(t.ink_faint).child(stage.label))
                         .child(
-                            div().font_family(mono.clone()).text_color(age_color).child(
+                            div().font_family(mono(cx)).text_color(age_color).child(
                                 stage
                                     .age_ms
                                     .map_or_else(|| UNKNOWN.to_owned(), |ms| format!("{ms}ms")),
@@ -194,8 +184,8 @@ fn fps_text(fps: Option<f64>) -> String {
     fps.map_or_else(|| UNKNOWN.to_owned(), |f| format!("{f:.0}"))
 }
 
-fn status_pill(status: StageHealth, mono: SharedString, t: &Tokens) -> Div {
-    let color = status.color(t);
+fn status_pill(status: StageHealth, cx: &App) -> Div {
+    let color = status.color(Tokens::get(cx));
     h_flex()
         .flex_none()
         .items_center()
@@ -208,7 +198,7 @@ fn status_pill(status: StageHealth, mono: SharedString, t: &Tokens) -> Div {
         .child(
             div()
                 .text_size(TextSize::Micro)
-                .font_family(mono)
+                .font_family(mono(cx))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(status.label()),
