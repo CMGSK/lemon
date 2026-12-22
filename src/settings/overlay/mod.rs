@@ -10,6 +10,7 @@ mod profile_preview;
 mod screen_share;
 #[cfg(test)]
 mod tests;
+mod theme_card;
 mod theme_families;
 mod theme_importer;
 mod theme_picker;

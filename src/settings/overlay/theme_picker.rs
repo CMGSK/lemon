@@ -1,23 +1,21 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Icon, h_flex,
+    h_flex,
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
-    v_flex,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::theme_card::ThemeCard;
 use super::theme_families::{ThemeRef, families};
 use crate::settings::{AppSettings, Settings, ThemeChoice};
-use lemon_components::button::{Button, IconButton};
+use lemon_components::button::Button;
 use lemon_components::card::{Card, SettingRow, card_row, section_label};
 use lemon_components::choice::Segmented;
-use lemon_components::control::{Tone, focusable};
 use lemon_components::feedback::EmptyState;
 use lemon_components::field::TextField;
 use lemon_components::smooth_scroll::SmoothScroll;
-use lemon_theme::tokens::{DarkTheme, LightTheme, Mode, Radius, TextSize, Tokens};
+use lemon_theme::tokens::{DarkTheme, LightTheme, Mode};
 
 const FILTER_THRESHOLD: usize = 6;
 const SCROLL_THRESHOLD: usize = 9;
@@ -65,13 +63,6 @@ pub(super) struct ThemePicker {
 }
 
 impl EventEmitter<OpenThemeImporter> for ThemePicker {}
-
-struct ThemeCard {
-    title: SharedString,
-    theme: ThemeRef,
-    swatches: [Hsla; 4],
-    removable_id: Option<String>,
-}
 
 impl ThemePicker {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -123,231 +114,30 @@ impl ThemePicker {
 
     fn cards(&self, cx: &App) -> Vec<ThemeCard> {
         let settings = AppSettings::get(cx);
-        let mut out = Vec::new();
-        for family in families(settings) {
-            for variant in family.variants(self.mode) {
-                let removable_id = match &variant.theme {
-                    ThemeRef::Custom { id, .. } => Some(id.clone()),
-                    ThemeRef::Dark(_) | ThemeRef::Light(_) => None,
-                };
-                out.push(ThemeCard {
-                    title: family.title(variant),
-                    theme: variant.theme.clone(),
-                    swatches: variant.swatches,
-                    removable_id,
-                });
-            }
-        }
-        out
-    }
-
-    fn render_card(
-        &self,
-        index: usize,
-        card: ThemeCard,
-        active: bool,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let t = Tokens::get(cx);
-        let (ink, muted, faint, accent, hover, hairline) = (
-            t.ink,
-            t.ink_muted,
-            t.ink_faint,
-            t.accent,
-            t.hover,
-            t.hairline,
-        );
-        let [win_bg, sheet_bg, theme_ink, theme_accent] = card.swatches;
-        let group: SharedString = format!("theme-card-{index}").into();
-        let theme = card.theme;
-        let label = card.title;
-        let debug_name = label.clone();
-
-        let preview = h_flex()
-            .m(px(6.))
-            .mb_0()
-            .h(px(52.))
-            .p(px(5.))
-            .gap(px(5.))
-            .rounded(t.radius(Radius::Chip))
-            .bg(win_bg)
-            .border_1()
-            .border_color(theme_ink.opacity(0.08))
-            .overflow_hidden()
-            .child(
-                v_flex()
-                    .w(px(22.))
-                    .h_full()
-                    .flex_none()
-                    .pt(px(2.))
-                    .gap(px(4.))
-                    .child(div().w(px(16.)).h(px(5.)).rounded_full().bg(theme_accent))
-                    .child(
-                        div()
-                            .w(px(18.))
-                            .h(px(3.5))
-                            .rounded_full()
-                            .bg(theme_ink.opacity(0.24)),
-                    )
-                    .child(
-                        div()
-                            .w(px(13.))
-                            .h(px(3.5))
-                            .rounded_full()
-                            .bg(theme_ink.opacity(0.16)),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .p(px(6.))
-                    .gap(px(6.))
-                    .justify_center()
-                    .rounded(t.radius(Radius::Chip))
-                    .bg(sheet_bg)
-                    .child(
-                        h_flex()
-                            .gap(px(5.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .size(px(9.))
-                                    .flex_none()
-                                    .rounded(t.radius_within(Radius::Chip, 2.))
-                                    .bg(theme_accent),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(3.))
-                                    .child(
-                                        div()
-                                            .w(px(36.))
-                                            .h(px(3.5))
-                                            .rounded_full()
-                                            .bg(theme_ink.opacity(0.65)),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(58.))
-                                            .max_w_full()
-                                            .h(px(3.))
-                                            .rounded_full()
-                                            .bg(theme_ink.opacity(0.24)),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(5.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .size(px(9.))
-                                    .flex_none()
-                                    .rounded(t.radius_within(Radius::Chip, 2.))
-                                    .bg(theme_ink.opacity(0.22)),
-                            )
-                            .child(
-                                div()
-                                    .w(px(46.))
-                                    .max_w_full()
-                                    .h(px(3.))
-                                    .rounded_full()
-                                    .bg(theme_ink.opacity(0.28)),
-                            ),
-                    ),
-            );
-
-        let remove_button = card.removable_id.map(|id| {
-            IconButton::new(("remove-theme", index), IconName::Trash, "Remove theme")
-                .small()
-                .tone(Tone::Danger)
-                .reveal_with(group.clone())
-                .on_click(move |_, _, cx| {
-                    AppSettings::update(cx, |s| s.remove_custom_theme(&id));
-                })
-        });
-
-        let footer = h_flex()
-            .w_full()
-            .h(px(34.))
-            .pl(px(9.))
-            .pr(px(4.))
-            .gap(px(6.))
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(TextSize::Body)
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_color(if active { ink } else { muted })
-                    .child(label.clone()),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(4.))
-                    .children(remove_button)
-                    .when(active, |el| {
-                        el.child(
-                            Icon::new(IconName::Check)
-                                .size(px(14.))
-                                .mr(px(5.))
-                                .text_color(accent),
-                        )
-                    }),
-            );
-
-        let card_el = v_flex()
-            .id(("theme-card", index))
-            .role(Role::RadioButton)
-            .aria_label(label.clone())
-            .aria_selected(active)
-            .debug_selector(move || format!("theme-card-{debug_name}"))
-            .group(group)
-            .min_w_0()
-            .rounded(t.radius(Radius::Control))
-            .border_1()
-            .overflow_hidden()
-            .cursor_pointer()
-            .on_click(move |_, _, cx| {
-                let theme = theme.clone();
-                AppSettings::update(cx, |s| theme.apply(s));
+        let active = ThemeRef::active(settings, self.mode);
+        families(settings)
+            .iter()
+            .flat_map(|family| {
+                let variants = family.variants(self.mode);
+                variants
+                    .iter()
+                    .map(move |variant| (family.title(variant), variant))
             })
-            .child(preview)
-            .child(footer);
-
-        if active {
-            let tint = accent.opacity(if t.is_dark() { 0.10 } else { 0.08 });
-            focusable(card_el, t.capsule_shadow(), t.accent_text)
-                .bg(tint)
-                .border_color(accent)
-                .shadow(t.capsule_shadow())
-        } else {
-            focusable(card_el, Vec::new(), t.accent_text)
-                .bg(t.well)
-                .border_color(hairline)
-                .hover(move |s| s.bg(hover).border_color(faint.opacity(0.45)))
-        }
+            .enumerate()
+            .map(|(index, (title, variant))| ThemeCard {
+                index,
+                title,
+                theme: variant.theme.clone(),
+                swatches: variant.swatches,
+                active: variant.theme == active && !settings.lemon,
+            })
+            .collect()
     }
 }
 
 impl Render for ThemePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = AppSettings::get(cx);
-        let active = ThemeRef::active(settings, self.mode);
         let all_cards = self.cards(cx);
         let total = all_cards.len();
         let query = self.query(cx);
@@ -418,12 +208,12 @@ impl Render for ThemePicker {
             .into_any_element()
         } else {
             let needs_scroll = cards.len() > SCROLL_THRESHOLD;
-            let grid = div().w_full().grid().grid_cols(3).gap(px(10.)).children(
-                cards.into_iter().enumerate().map(|(index, card)| {
-                    let is_active = card.theme == active && !settings.lemon;
-                    self.render_card(index, card, is_active, cx)
-                }),
-            );
+            let grid = div()
+                .w_full()
+                .grid()
+                .grid_cols(3)
+                .gap(px(10.))
+                .children(cards);
             if needs_scroll {
                 card_row()
                     .child(
