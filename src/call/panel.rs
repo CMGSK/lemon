@@ -8,6 +8,7 @@ use gpui_kit::*;
 use crate::call::{CallState, VoiceCall};
 use crate::settings::AppSettings;
 use crate::stream::share_split::{Place, share_split};
+use crate::widgets::clock::clock;
 use lemon_components::button::IconButton;
 use lemon_components::control::{Tone, clickable};
 use lemon_components::waveform::Waveform;
@@ -243,28 +244,5 @@ impl Render for VoicePanel {
             .pb(px(8.))
             .child(header)
             .child(div().px(px(4.)).child(actions))
-    }
-}
-
-fn clock(elapsed: Duration) -> String {
-    let seconds = elapsed.as_secs();
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clock;
-    use std::time::Duration;
-
-    #[test]
-    fn clock_shows_hours_only_past_one() {
-        assert_eq!(clock(Duration::from_secs(5)), "0:05");
-        assert_eq!(clock(Duration::from_secs(768)), "12:48");
-        assert_eq!(clock(Duration::from_secs(3725)), "1:02:05");
     }
 }

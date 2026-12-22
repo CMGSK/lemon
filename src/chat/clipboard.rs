@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use clipboard_rs::{Clipboard, ClipboardContext};
 use gpui_kit::ImageFormat;
-use reqwest::Url;
+
+use crate::files::local_path;
 
 const URI_LIST: &str = "text/uri-list";
 
@@ -50,7 +51,7 @@ fn parse_paths(bytes: &[u8]) -> Option<Vec<PathBuf>> {
         .ok()?
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| Url::parse(line).ok()?.to_file_path().ok())
+        .filter_map(local_path)
         .collect();
     (!paths.is_empty()).then_some(paths)
 }

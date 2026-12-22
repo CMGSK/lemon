@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::open_vsx::{OpenVsxExtension, fetch_vsix_themes, search_open_vsx};
+use crate::files::{FileFilter, FilePicker};
 use crate::runtime::{RUNTIME, spawn_cancellable};
 use crate::settings::AppSettings;
 use lemon_components::badge::Badge;
@@ -322,7 +323,7 @@ impl ThemeImporter {
 
         cx.spawn(async move |this, cx| {
             let result = RUNTIME
-                .spawn(async move { pick_theme_files().await })
+                .spawn(THEME_FILES.pick())
                 .await
                 .unwrap_or_else(|e| Err(anyhow::anyhow!("File picker failed: {e}")));
             let _ = this.update(cx, |this, cx| {
@@ -778,37 +779,12 @@ fn format_downloads(count: u64) -> String {
     }
 }
 
-#[cfg(target_os = "linux")]
-async fn pick_theme_files() -> anyhow::Result<Vec<PathBuf>> {
-    use anyhow::Context as _;
-    use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
-
-    let request = OpenFileRequest::default()
-        .title("Import Theme")
-        .accept_label("Import")
-        .modal(true)
-        .multiple(true)
-        .filter(
-            FileFilter::new("Theme files (*.json, *.vsix)")
-                .glob("*.json")
-                .glob("*.vsix"),
-        )
-        .send()
-        .await
-        .context("Couldn't open the file picker")?;
-    let selection = match request.response() {
-        Ok(selection) => selection,
-        Err(ashpd::Error::Response(_)) => return Ok(Vec::new()),
-        Err(error) => return Err(error).context("Couldn't select theme files"),
-    };
-    Ok(selection
-        .uris()
-        .iter()
-        .filter_map(|uri| reqwest::Url::parse(uri.as_str()).ok()?.to_file_path().ok())
-        .collect())
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn pick_theme_files() -> anyhow::Result<Vec<PathBuf>> {
-    anyhow::bail!("There is no file picker here. Drop a file or paste JSON instead.")
-}
+const THEME_FILES: FilePicker = FilePicker {
+    title: "Import Theme",
+    accept: "Import",
+    filter: Some(FileFilter {
+        name: "Theme files (*.json, *.vsix)",
+        mime_types: &[],
+        globs: &["*.json", "*.vsix"],
+    }),
+};

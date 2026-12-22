@@ -2,7 +2,9 @@ use std::time::{Duration, Instant};
 
 use crate::frame::{DmaBufFrame, DmaBufPlane};
 use gstreamer as gst;
+use gstreamer::prelude::*;
 use gstreamer_allocators as gst_alloc;
+use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 
 impl DmaBufFrame {
@@ -88,4 +90,17 @@ fn rejects_bad_plane_layouts() {
     assert_eq!(plane_size(3, 4, 3), None);
     assert_eq!(plane_size(8, 6, 0), None);
     assert_eq!(plane_size(u32::MAX, 6, 2), None);
+}
+
+pub fn add_video_meta_probe(appsink: &gst_app::AppSink) {
+    if let Some(sink_pad) = appsink.static_pad("sink") {
+        sink_pad.add_probe(gst::PadProbeType::QUERY_DOWNSTREAM, |_, info| {
+            if let Some(gst::PadProbeData::Query(query)) = &mut info.data
+                && let gst::QueryViewMut::Allocation(alloc) = query.view_mut()
+            {
+                alloc.add_allocation_meta::<gst_video::VideoMeta>(None);
+            }
+            gst::PadProbeReturn::Ok
+        });
+    }
 }

@@ -6,6 +6,7 @@ mod chat;
 mod community_settings;
 mod context_menu;
 mod emoji;
+mod files;
 mod friends;
 mod lemonade;
 mod media;

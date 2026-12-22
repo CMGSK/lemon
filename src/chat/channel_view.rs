@@ -32,7 +32,7 @@ use crate::members::guild_roles::{ChannelPermissions, GuildRoles};
 use crate::members::member_directory::MemberRolesUpdated;
 use crate::members::profile_trigger::{ProfileRequested, emit_from};
 use crate::prefetch;
-use crate::runtime::{RUNTIME, spawn_mutation, spawn_request};
+use crate::runtime::{RUNTIME, settled, spawn_mutation, spawn_request};
 use fluxer_client::{self as api, MessageEvent, MessagePage, Session};
 use fluxer_model::{
     AttachmentLimits, ChannelId, ChannelKind, Message, MessageId, Permissions, ReactionChange,
@@ -1018,12 +1018,9 @@ impl ChannelView {
 
     pub fn delete(&self, id: &MessageId, cx: &mut Context<Self>) -> Task<api::Result<()>> {
         let (session, channel, id) = (self.session.clone(), self.channel, *id);
-        let request = {
-            let (channel, id) = (channel, id);
-            RUNTIME.spawn(async move { session.delete_message(&channel, &id).await })
-        };
+        let request = RUNTIME.spawn(async move { session.delete_message(&channel, &id).await });
         cx.spawn(async move |this, cx| {
-            let result = request.await.unwrap_or_else(|error| Err(error.into()));
+            let result = settled(request).await;
             if result.is_ok() {
                 this.update(cx, |this, cx| {
                     this.apply_live(

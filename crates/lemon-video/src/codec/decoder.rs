@@ -11,7 +11,7 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use str0m::format::Codec;
 
-use super::dmabuf::{extract_dmabuf_frame, parse_drm_modifier};
+use super::dmabuf::{add_video_meta_probe, extract_dmabuf_frame, parse_drm_modifier};
 use super::keyframe::is_vp9_keyframe;
 use crate::frame::{ColorMatrix, Colorimetry, DmaBufFrame};
 
@@ -200,15 +200,8 @@ impl VideoDecoder {
             .max_buffers(2)
             .build();
 
-        if zero_copy_dmabuf && let Some(sink_pad) = appsink.static_pad("sink") {
-            sink_pad.add_probe(gst::PadProbeType::QUERY_DOWNSTREAM, |_pad, info| {
-                if let Some(gst::PadProbeData::Query(query)) = &mut info.data
-                    && let gst::QueryViewMut::Allocation(alloc) = query.view_mut()
-                {
-                    alloc.add_allocation_meta::<gst_video::VideoMeta>(None);
-                }
-                gst::PadProbeReturn::Ok
-            });
+        if zero_copy_dmabuf {
+            add_video_meta_probe(&appsink);
         }
 
         let in_flight: Arc<Mutex<VecDeque<Submission>>> =

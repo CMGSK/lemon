@@ -1,5 +1,6 @@
 use super::{ActiveStream, Endpoints, MicFrame, microphone::open_mic_stream, open_playout_stream};
 use crate::audio::error::AudioError;
+use crate::audio::node::{AudioNode, Direction};
 use crate::lifecycle::Worker;
 use pipewire::{self as pw, types::ObjectType};
 use std::time::Duration;
@@ -164,24 +165,15 @@ fn run_audio_thread(
                 let Some(props) = global.props else {
                     return;
                 };
-                let class = props.get("media.class").unwrap_or_default();
-                let Some(name) = props.get("node.name") else {
+                let Some(node) = AudioNode::from_props(props) else {
                     return;
                 };
-                let label = props
-                    .get("node.description")
-                    .or_else(|| props.get("node.nick"))
-                    .unwrap_or(name);
-                let mut map = lookup.borrow_mut();
-                match class {
-                    "Audio/Source" | "Audio/Source/Virtual" => {
-                        map.inputs.insert(label.to_owned(), name.to_owned());
-                    }
-                    "Audio/Sink" | "Audio/Sink/Virtual" => {
-                        map.outputs.insert(label.to_owned(), name.to_owned());
-                    }
-                    _ => {}
-                }
+                let mut lookup = lookup.borrow_mut();
+                let devices = match node.direction {
+                    Direction::Input => &mut lookup.inputs,
+                    Direction::Output => &mut lookup.outputs,
+                };
+                devices.insert(node.label.to_owned(), node.name.to_owned());
             }
         })
         .register();

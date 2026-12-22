@@ -1,7 +1,7 @@
 use gpui_kit::Context;
 
 use super::{GuildChanged, GuildRail, GuildSelected, Open, pick_initial_guild};
-use crate::runtime::spawn_cancellable;
+use crate::runtime::{settled, spawn_cancellable};
 use crate::widgets::loadable::Loadable;
 use fluxer_client as api;
 use fluxer_model::{Guild, GuildId};
@@ -11,8 +11,8 @@ impl GuildRail {
         let session = self.session.clone();
         self.announced = Some(Vec::new());
         self.load = cx.spawn(async move |rail, cx| {
-            let answer = spawn_cancellable(async move { session.guilds().await }).await;
-            let answer = answer.unwrap_or_else(|error| Err(error.into()));
+            let request = spawn_cancellable(async move { session.guilds().await });
+            let answer = settled(request).await;
             rail.update(cx, |rail, cx| rail.landed(answer, cx)).ok();
         });
     }

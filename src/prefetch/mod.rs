@@ -7,7 +7,7 @@ use futures::future::{BoxFuture, FutureExt as _, Shared};
 use gpui_kit::{Context, SharedString, Task};
 
 use crate::prefetch::remembered::Remembered;
-use crate::runtime::RUNTIME;
+use crate::runtime::{RUNTIME, settled};
 use fluxer_client as api;
 
 pub type Pending<T> = Shared<BoxFuture<'static, Result<T, SharedString>>>;
@@ -18,9 +18,8 @@ where
 {
     let handle = RUNTIME.spawn(request);
     let pending = async move {
-        handle
+        settled(handle)
             .await
-            .unwrap_or_else(|error| Err(error.into()))
             .map_err(|error| SharedString::from(error.to_string()))
     }
     .boxed()

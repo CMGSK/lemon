@@ -11,6 +11,7 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 
 use super::cpu::{CapturedFrame, FrameData, PixelFormat};
+use crate::codec::add_video_meta_probe;
 use crate::settings::Resolution;
 
 pub struct DmaBufImage {
@@ -524,19 +525,6 @@ fn build_pipeline(key: PipelineKey) -> Option<ActivePipeline> {
         va_context,
         failed,
     })
-}
-
-fn add_video_meta_probe(appsink: &gst_app::AppSink) {
-    if let Some(sink_pad) = appsink.static_pad("sink") {
-        sink_pad.add_probe(gst::PadProbeType::QUERY_DOWNSTREAM, |_, info| {
-            if let Some(gst::PadProbeData::Query(query)) = &mut info.data
-                && let gst::QueryViewMut::Allocation(alloc) = query.view_mut()
-            {
-                alloc.add_allocation_meta::<gst_video::VideoMeta>(None);
-            }
-            gst::PadProbeReturn::Ok
-        });
-    }
 }
 
 fn drm_fourcc(format: PixelFormat) -> &'static str {

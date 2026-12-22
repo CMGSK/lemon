@@ -9,6 +9,7 @@ mod dmabuf;
 mod encoder;
 pub(super) use backend::same_va_display;
 pub use backend::will_encode_on_gpu;
+pub(super) use dmabuf::add_video_meta_probe;
 pub use encoder::VideoEncoder;
 #[cfg(test)]
 mod tests {

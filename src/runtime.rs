@@ -23,6 +23,12 @@ where
     AbortOnDropHandle::new(RUNTIME.spawn(future))
 }
 
+pub async fn settled<T>(
+    request: impl Future<Output = Result<api::Result<T>, JoinError>>,
+) -> api::Result<T> {
+    request.await.unwrap_or_else(|error| Err(error.into()))
+}
+
 pub fn spawn_request<V, T>(
     window: &Window,
     cx: &mut Context<V>,
@@ -60,7 +66,7 @@ where
     T: 'static,
 {
     cx.spawn_in(window, async move |view, cx| {
-        let result = request.await.unwrap_or_else(|error| Err(error.into()));
+        let result = settled(request).await;
         view.update_in(cx, |view, window, cx| apply(view, result, window, cx))
             .ok();
     })

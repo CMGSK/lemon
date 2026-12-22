@@ -6,6 +6,7 @@ use pipewire as pw;
 use pw::types::ObjectType;
 
 use super::error::AudioError;
+use super::node::{AudioNode, Direction};
 
 #[derive(Default, Clone, Debug)]
 pub struct AudioDevices {
@@ -35,23 +36,15 @@ impl AudioDevices {
                     let Some(props) = global.props else {
                         return;
                     };
-                    let class = props.get("media.class").unwrap_or_default();
-                    let label = props
-                        .get("node.description")
-                        .or_else(|| props.get("node.nick"))
-                        .or_else(|| props.get("node.name"))
-                        .unwrap_or_default();
-                    if label.is_empty() {
+                    let Some(node) = AudioNode::from_props(props) else {
                         return;
-                    }
-                    match class {
-                        "Audio/Source" | "Audio/Source/Virtual" => {
-                            inputs.borrow_mut().push(label.to_owned());
-                        }
-                        "Audio/Sink" | "Audio/Sink/Virtual" => {
-                            outputs.borrow_mut().push(label.to_owned());
-                        }
-                        _ => {}
+                    };
+                    let devices = match node.direction {
+                        Direction::Input => &inputs,
+                        Direction::Output => &outputs,
+                    };
+                    if !node.label.is_empty() {
+                        devices.borrow_mut().push(node.label.to_owned());
                     }
                 }
             })

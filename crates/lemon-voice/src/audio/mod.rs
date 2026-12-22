@@ -5,6 +5,7 @@ pub(crate) mod error;
 pub(crate) mod io;
 pub(crate) mod mic_test;
 pub(crate) mod muted_voice;
+pub(crate) mod node;
 pub(crate) mod opus;
 pub(crate) mod playback;
 pub(crate) mod settings;

@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui_kit::{Context, RenderImage, Task};
 use image::ImageFormat;
 
-use crate::runtime::{RUNTIME, spawn_cancellable};
+use crate::runtime::{RUNTIME, settled, spawn_cancellable};
 use fluxer_client::{self as api, Session};
 use fluxer_model::{ChannelId, GuildId, StreamKey};
 use lemon_voice::PreviewSchedule;
@@ -77,9 +77,8 @@ impl StreamPreviews {
         cx.spawn(async move |this, cx| {
             let mut schedule = PreviewSchedule::new(REFRESH, Duration::ZERO);
             loop {
-                let fetched = spawn_cancellable(fetch(session.clone(), stream.clone()))
-                    .await
-                    .unwrap_or_else(|error| Err(error.into()));
+                let fetched =
+                    settled(spawn_cancellable(fetch(session.clone(), stream.clone()))).await;
                 let found = match fetched {
                     Ok(image) => {
                         let found = image.is_some();

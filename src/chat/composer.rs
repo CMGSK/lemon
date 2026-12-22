@@ -3,7 +3,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::Context as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{
@@ -27,6 +26,7 @@ use super::mention_target::MentionTarget;
 use super::quote_continue::{self, NewLine};
 use super::tray_physics::Tray;
 use crate::chat::link_rewrite::rewrite;
+use crate::files::{FileFilter, FilePicker};
 use crate::runtime::spawn_request;
 use crate::settings::AppSettings;
 use fluxer_client::AttachmentUpload;
@@ -1085,49 +1085,23 @@ impl AttachmentPicker {
         }
     }
 
-    #[cfg(target_os = "linux")]
     async fn select(self, staged: usize, max_count: usize) -> anyhow::Result<Vec<PathBuf>> {
-        use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
-
         let remaining = max_count.saturating_sub(staged);
         check_attachment_count(1, remaining, max_count)?;
-
-        let mut request = OpenFileRequest::default()
-            .title("Open File")
-            .accept_label(self.label())
-            .modal(true)
-            .multiple(true);
-        if matches!(self, Self::Media) {
-            request = request.filter(
-                FileFilter::new("Media")
-                    .mimetype("image/*")
-                    .mimetype("video/*"),
-            );
+        let filter = matches!(self, Self::Media).then_some(FileFilter {
+            name: "Media",
+            mime_types: &["image/*", "video/*"],
+            globs: &[],
+        });
+        let paths = FilePicker {
+            title: "Open File",
+            accept: self.label(),
+            filter,
         }
-        let request = request
-            .send()
-            .await
-            .context("Couldn't open the file picker")?;
-        let selection = match request.response() {
-            Ok(selection) => selection,
-            // A failed portal response also counts as a dismissal.
-            Err(ashpd::Error::Response(_)) => return Ok(Vec::new()),
-            Err(error) => return Err(error).context("Couldn't select files"),
-        };
-        let paths: Vec<_> = selection
-            .uris()
-            .iter()
-            .filter_map(|uri| reqwest::Url::parse(uri.as_str()).ok()?.to_file_path().ok())
-            .collect();
+        .pick()
+        .await?;
         check_attachment_count(paths.len(), remaining, max_count)?;
         Ok(paths)
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    async fn select(self, _staged: usize, _max_count: usize) -> anyhow::Result<Vec<PathBuf>> {
-        Err(anyhow::anyhow!(
-            "File picker is not supported on this platform."
-        ))
     }
 }
 

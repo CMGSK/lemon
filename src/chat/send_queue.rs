@@ -5,7 +5,7 @@ use gpui_kit::{Context, EventEmitter, SharedString, Task};
 use jiff::Timestamp;
 
 use super::composer::Submit;
-use crate::runtime::RUNTIME;
+use crate::runtime::{RUNTIME, settled};
 use fluxer_client::{MessageEvent, Session};
 use fluxer_model::{ChannelId, Message, UserId};
 use lemon_state::Nonce;
@@ -160,20 +160,19 @@ impl SendQueue {
                 reply,
                 ..
             } = send.submission;
-            let result = RUNTIME
-                .spawn(async move {
-                    session
-                        .send_message(
-                            &request_channel,
-                            &text,
-                            request_nonce.as_str(),
-                            reply.as_ref(),
-                            &uploads,
-                        )
-                        .await
-                })
+            let request = RUNTIME.spawn(async move {
+                session
+                    .send_message(
+                        &request_channel,
+                        &text,
+                        request_nonce.as_str(),
+                        reply.as_ref(),
+                        &uploads,
+                    )
+                    .await
+            });
+            let result = settled(request)
                 .await
-                .unwrap_or_else(|error| Err(error.into()))
                 .map_err(|error| SharedString::from(error.to_string()));
             this.update(cx, |this, cx| {
                 this.finish(channel, send.nonce, result, cx);

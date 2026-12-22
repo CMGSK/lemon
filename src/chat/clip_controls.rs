@@ -8,6 +8,7 @@ use gpui_kit::*;
 use super::scrub_track::ScrubTrack;
 use super::theater::{Stage, Theater};
 use crate::media::player::{MediaPlayer, PlayerState, Sound};
+use crate::widgets::clock::clock;
 use lemon_components::control::{focusable, pressable};
 use lemon_components::glyph::IconSwap;
 use lemon_theme::motion;
@@ -331,11 +332,6 @@ fn loudness_icon(sound: Sound) -> IconName {
     } else {
         IconName::Volume2
     }
-}
-
-fn clock(time: Duration) -> String {
-    let seconds = time.as_secs();
-    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 #[cfg(test)]
