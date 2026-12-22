@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, ensure};
@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::message::{MessageActions, message_items};
 use super::style::{card, row};
 use crate::chat::clipboard::write_image;
-use crate::runtime::RUNTIME;
+use crate::widgets::save_file::{save_file, show_error};
 
 pub(crate) fn image_menu(
     element: Stateful<Div>,
@@ -80,17 +80,7 @@ fn download_image(url: SharedString, name: SharedString, window: &Window, cx: &A
             let result = async {
                 let (bytes, format) = image.await?;
                 let name = save_name(&name, format);
-                let directory = dirs::download_dir()
-                    .or_else(dirs::home_dir)
-                    .unwrap_or_else(|| PathBuf::from("/"));
-                let selection =
-                    cx.update(|_, cx| cx.prompt_for_new_path(&directory, Some(&name)))?;
-                if let Some(path) = selection.await?? {
-                    RUNTIME
-                        .spawn(async move { tokio::fs::write(path, bytes).await })
-                        .await??;
-                }
-                anyhow::Ok(())
+                save_file(&name, bytes, cx).await
             }
             .await;
             if let Err(error) = result {
@@ -149,19 +139,5 @@ fn save_name(name: &str, format: Option<ImageFormat>) -> String {
     match (Path::new(name).extension(), format) {
         (None, Some(format)) => format!("{name}.{}", format.extension()),
         _ => name.to_owned(),
-    }
-}
-
-async fn show_error(cx: &mut AsyncWindowContext, title: &str, error: &anyhow::Error) {
-    if let Ok(answer) = cx.update(|window, cx| {
-        window.prompt(
-            PromptLevel::Warning,
-            title,
-            Some(&error.to_string()),
-            &["OK"],
-            cx,
-        )
-    }) {
-        let _ = answer.await;
     }
 }

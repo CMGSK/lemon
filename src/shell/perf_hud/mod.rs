@@ -1,3 +1,6 @@
+mod report;
+mod slow_moments;
+
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
@@ -5,6 +8,9 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::profiler::FrameDurationSnapshot;
 use gpui_kit::*;
 
+use self::report::report;
+use self::slow_moments::{SlowMoment, SlowMoments};
+use crate::widgets::save_file::{save_file, show_error};
 use lemon_components::button::IconButton;
 use lemon_theme::surface::raised;
 use lemon_theme::tokens::{GUTTER, Radius, TextSize, Tokens};
@@ -13,6 +19,11 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const HISTORY_BARS: usize = 48;
 const GRAPH_MAX_MS: f32 = 34.0;
 const GRAPH_HEIGHT: f32 = 32.0;
+const MOMENTS_SHOWN: usize = 3;
+
+const INTERVAL: &str = "Interval p50/95/max";
+const DRAW: &str = "Draw CPU p50/95/max";
+const LATENCY: &str = "Dirty→Present p95";
 
 pub(crate) struct PerfHud {
     baseline: FrameDurationSnapshot,
@@ -25,6 +36,7 @@ pub(crate) struct PerfHud {
     latency_line: SharedString,
     history: [f32; HISTORY_BARS],
     history_len: usize,
+    slow: SlowMoments,
     _ticker: Task<()>,
 }
 
@@ -53,6 +65,7 @@ impl PerfHud {
             latency_line: "—".into(),
             history: [0.0; HISTORY_BARS],
             history_len: 0,
+            slow: SlowMoments::new(cx),
             _ticker: ticker,
         }
     }
@@ -83,6 +96,7 @@ impl PerfHud {
         }
 
         self.recompute_summary(&current);
+        self.slow.collect();
         self.previous = current;
         self.previous_at = now;
         cx.notify();
@@ -147,7 +161,28 @@ impl PerfHud {
         self.draw_line = "—".into();
         self.latency_line = "—".into();
         self.history_len = 0;
+        self.slow = SlowMoments::new(cx);
         cx.notify();
+    }
+
+    fn save_report(&self, window: &Window, cx: &App) {
+        let text = report(
+            &[
+                ("Frames", &self.frame_count),
+                (INTERVAL, &self.present_line),
+                (DRAW, &self.draw_line),
+                (LATENCY, &self.latency_line),
+            ],
+            &self.slow,
+        );
+        window
+            .spawn(cx, async move |cx| {
+                let saved = save_file("lemon-performance.txt", text.into_bytes(), cx).await;
+                if let Err(error) = saved {
+                    show_error(cx, "Couldn't save the report", &error).await;
+                }
+            })
+            .detach();
     }
 }
 
@@ -236,6 +271,19 @@ impl Render for PerfHud {
             .small()
             .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx)));
 
+        let save = IconButton::new("perf-hud-save", IconName::Download, "Save report")
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| this.save_report(window, cx)));
+
+        let recent: Vec<_> = self.slow.iter().rev().take(MOMENTS_SHOWN).collect();
+        let slow = v_flex()
+            .gap(px(3.))
+            .child(metric_row(
+                "Slow moments",
+                self.slow.count().to_string().into(),
+            ))
+            .children(recent.into_iter().map(|moment| slow_row(moment, &mono, t)));
+
         let card = raised(cx)
             .w(px(292.))
             .p(px(12.))
@@ -266,16 +314,17 @@ impl Render for PerfHud {
                                     .child(self.frame_count.clone()),
                             ),
                     )
-                    .child(reset),
+                    .child(h_flex().gap(px(4.)).child(save).child(reset)),
             )
             .child(graph)
             .child(
                 v_flex()
                     .gap(px(3.))
-                    .child(metric_row("Interval p50/95/max", self.present_line.clone()))
-                    .child(metric_row("Draw CPU p50/95/max", self.draw_line.clone()))
-                    .child(metric_row("Dirty→Present p95", self.latency_line.clone())),
-            );
+                    .child(metric_row(INTERVAL, self.present_line.clone()))
+                    .child(metric_row(DRAW, self.draw_line.clone()))
+                    .child(metric_row(LATENCY, self.latency_line.clone())),
+            )
+            .child(slow);
 
         div()
             .absolute()
@@ -283,6 +332,35 @@ impl Render for PerfHud {
             .right(px(GUTTER + 12.))
             .child(card)
     }
+}
+
+fn slow_row(moment: &SlowMoment, mono: &SharedString, t: &Tokens) -> impl IntoElement {
+    h_flex()
+        .gap(px(8.))
+        .text_size(TextSize::Caption)
+        .child(
+            div()
+                .w(px(52.))
+                .flex_none()
+                .font_family(mono.clone())
+                .text_color(t.danger)
+                .child(moment.took.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(t.ink)
+                .child(moment.cause.clone()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .font_family(mono.clone())
+                .text_color(t.ink_faint)
+                .child(moment.at.clone()),
+        )
 }
 
 fn ns_to_ms(nanos: f64) -> f32 {

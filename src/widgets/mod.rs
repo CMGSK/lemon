@@ -1,6 +1,7 @@
 pub(crate) mod clock;
 pub(crate) mod loadable;
 pub(crate) mod presence_avatar;
+pub(crate) mod save_file;
 
 use gpui_kit::{App, ClickEvent, Window};
 
