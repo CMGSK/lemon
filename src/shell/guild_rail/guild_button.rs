@@ -4,6 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::widgets::{ClickHandler, HoverHandler};
+use lemon_components::picture::sized;
 use lemon_theme::brand;
 use lemon_theme::tokens::{TextSize, Tokens};
 
@@ -60,7 +61,7 @@ impl GuildButton {
 }
 
 impl RenderOnce for GuildButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Tokens::get(cx);
         let radius = px(RADIUS);
         let tile = match self.face {
@@ -71,7 +72,7 @@ impl RenderOnce for GuildButton {
                     None => vec![t.bevel(), t.edge()],
                 };
                 let picture = match icon {
-                    Some(url) => img(url)
+                    Some(url) => img(sized(&url, px(TILE), window))
                         .id("icon")
                         .size_full()
                         .rounded(radius)

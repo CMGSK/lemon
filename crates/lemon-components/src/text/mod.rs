@@ -18,6 +18,7 @@ use gpui_kit::*;
 
 use crate::emoji::{self, Segment};
 use crate::markup::{Rich, Span, SpanKind};
+use crate::picture::{SizedImage, sized};
 use highlights::{Styles, highlights};
 use layout::{EmojiLayout, SPACE_STRS, SPACES, Sizing, TextMetrics, push_placeholder};
 use lemon_theme::tokens::Tokens;
@@ -751,6 +752,7 @@ fn render_prepared(
                     let animated = animated && !cx.reduce_motion();
                     let url =
                         emoji_url(id, animated, if sizing == Sizing::Jumbo { 128 } else { 64 });
+                    let url = sized(&url, px(layout?.size), window);
                     let image = if animated {
                         let key = ElementId::NamedChild(
                             Arc::new(image_id.clone().unwrap_or_else(|| "emoji".into())),
@@ -758,7 +760,7 @@ fn render_prepared(
                         );
                         crate::picture::frame(key, &url, window, cx)
                     } else {
-                        window.use_asset::<ImgResourceLoader>(&Resource::Uri(url.into()), cx)
+                        window.use_asset::<SizedImage>(&url.into(), cx)
                     };
                     image.and_then(Result::ok).map(|image| (emoji.start, image))
                 })

@@ -6,9 +6,11 @@ use std::time::Duration;
 use std::time::Instant;
 
 use gpui_kit::{
-    App, AppContext as _, Entity, Global, ImageCache, ImageCacheError, ImageCacheItem, ImageSource,
-    RenderImage, Resource, Task, WeakEntity, Window, hash,
+    App, AppContext as _, Entity, Global, ImageCache, ImageCacheError, ImageSource, RenderImage,
+    Resource, Task, WeakEntity, Window, hash,
 };
+
+use super::image_item::Item;
 
 const BUDGET_BYTES: u64 = 8 * 1024 * 1024;
 const ANIMATED_BUDGET_BYTES: u64 = 6 * 1024 * 1024;
@@ -42,7 +44,7 @@ pub fn is_loaded(source: &ImageSource, window: &mut Window, cx: &mut App) -> boo
 
 pub struct ImageLru {
     this: WeakEntity<Self>,
-    items: HashMap<u64, ImageCacheItem>,
+    items: HashMap<u64, Item>,
     pending: HashSet<u64>,
     lru: ByteLru<u64>,
     sweep_scheduled: bool,
@@ -89,7 +91,7 @@ impl ImageLru {
         self.sweep_scheduled = false;
         let (items, lru) = (&self.items, &mut self.lru);
         self.pending
-            .retain(|key| match items.get(key).map(ImageCacheItem::get) {
+            .retain(|key| match items.get(key).map(Item::get) {
                 Some(None) => true,
                 Some(Some(Ok(image))) => {
                     lru.set_entry(*key, decoded_bytes(&image), image.frame_count() > 1);
@@ -193,7 +195,7 @@ impl ImageCache for ImageLru {
         let result = self
             .items
             .entry(key)
-            .or_insert_with(|| ImageCacheItem::new(resource, cx))
+            .or_insert_with(|| Item::new(resource, cx))
             .use_image(window);
         if result.is_none() {
             self.pending.insert(key);
@@ -387,7 +389,13 @@ impl<K: Copy + Eq + Hash> ByteLru<K> {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Context, ImageSource, IntoElement, Render, TestAppContext, Window, div};
+    use std::sync::{Arc, Mutex};
+
+    use gpui_kit::http_client::{FakeHttpClient, Response};
+    use gpui_kit::{
+        Context, ImageCache as _, ImageSource, IntoElement, Render, Resource, TestAppContext,
+        Window, div,
+    };
 
     use super::{ByteLru, ImageLru, is_loaded};
 
@@ -414,6 +422,32 @@ mod tests {
         let answers = asks.read_with(cx, |asks, _| asks.1.clone());
         assert_eq!(answers.first(), Some(&false));
         assert_eq!(answers.last(), Some(&true));
+    }
+
+    #[gpui_kit::test]
+    fn a_sized_picture_arrives_at_the_size_it_is_drawn(cx: &mut TestAppContext) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let mut png = Vec::new();
+        image::RgbaImage::new(80, 80)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        cx.update(|cx| {
+            let asked = asked.clone();
+            cx.set_http_client(FakeHttpClient::create(move |request| {
+                asked.lock().unwrap().push(request.uri().to_string());
+                let body = png.clone().into();
+                async move { Ok(Response::builder().body(body).unwrap()) }
+            }));
+        });
+        let cache = cx.update(ImageLru::shared);
+        let resource = Resource::Uri("https://a.test/b.png?size=80#px=36".into());
+        let (_, cx) =
+            cx.add_window_view(|_, _| Asks(ImageSource::Resource(resource.clone()), Vec::new()));
+        cx.run_until_parked();
+        let image =
+            cx.update(|window, cx| cache.update(cx, |cache, cx| cache.load(&resource, window, cx)));
+        assert_eq!(image.unwrap().unwrap().size(0).width.0, 36);
+        assert_eq!(*asked.lock().unwrap(), ["https://a.test/b.png?size=80"]);
     }
 
     #[gpui_kit::test]

@@ -1,5 +1,6 @@
 use gpui_kit::*;
 
+use crate::picture::sized;
 use lemon_theme::tokens::{Tokens, hue};
 
 mod tint;
@@ -99,7 +100,10 @@ impl RenderOnce for UserAvatar {
             .playing
             .then_some(source.animated)
             .flatten()
-            .and_then(|url| crate::picture::frame("avatar".into(), &url, window, cx)?.ok())
+            .and_then(|url| {
+                let url = sized(&url, size, window);
+                crate::picture::frame("avatar".into(), &url, window, cx)?.ok()
+            })
             .map(|frame| {
                 picture(frame.into())
                     .id("avatar-playing")
@@ -108,7 +112,7 @@ impl RenderOnce for UserAvatar {
                     .into_any_element()
             });
         tile(
-            picture(source.still.into())
+            picture(sized(&source.still, size, window).into())
                 .id("avatar")
                 .with_fallback(initials)
                 .into_any_element(),

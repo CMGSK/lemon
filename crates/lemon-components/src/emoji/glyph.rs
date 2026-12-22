@@ -1,6 +1,7 @@
 use gpui_kit::*;
 
 use crate::emoji::{self, Svg};
+use crate::picture::sized;
 
 #[derive(IntoElement)]
 pub struct EmojiGlyph {
@@ -39,7 +40,7 @@ impl EmojiGlyph {
 }
 
 impl RenderOnce for EmojiGlyph {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
             emoji,
             picture,
@@ -57,7 +58,7 @@ impl RenderOnce for EmojiGlyph {
         match picture {
             Some(url) => frame
                 .child(
-                    img(url.clone())
+                    img(sized(&url, shown, window))
                         .id(url)
                         .size(shown)
                         .flex_none()

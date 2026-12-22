@@ -9,6 +9,8 @@ use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
 use image::{AnimationDecoder, Frame, ImageDecoder, ImageFormat};
 use tokio::sync::mpsc;
 
+use super::sized::{shrink, wanted_pixels};
+
 type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
 
 struct Playback {
@@ -47,6 +49,7 @@ impl Playback {
             }
         })
         .detach();
+        let pixels = wanted_pixels(url);
         let request = cx.http_client().get(url, AsyncBody::empty(), true);
         let task = cx.spawn(async move |this, cx| {
             let (tx, mut rx) = mpsc::channel(1);
@@ -57,7 +60,7 @@ impl Playback {
             {
                 let _ = std::thread::Builder::new()
                     .name("animation-decode".into())
-                    .spawn(move || decode(bytes.get_ref(), play, tx));
+                    .spawn(move || decode(bytes.get_ref(), pixels, play, tx));
             } else {
                 drop(tx);
             }
@@ -119,11 +122,14 @@ fn frames(bytes: &[u8]) -> Result<image::Frames<'_>> {
     }
 }
 
-fn decode(bytes: &[u8], play: bool, tx: mpsc::Sender<Frame>) -> Result<()> {
+fn decode(bytes: &[u8], pixels: Option<u32>, play: bool, tx: mpsc::Sender<Frame>) -> Result<()> {
     loop {
         let mut count = 0;
         for frame in frames(bytes)? {
             let mut frame = frame?;
+            if let Some(small) = pixels.and_then(|pixels| shrink(frame.buffer(), pixels)) {
+                frame = Frame::from_parts(small, 0, 0, frame.delay());
+            }
             for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
@@ -151,12 +157,12 @@ mod tests {
             .encode_frames(colors.map(|pixel| Frame::new(RgbaImage::from_pixel(1, 1, Rgba(pixel)))))
             .unwrap();
         let (tx, mut rx) = mpsc::channel(1);
-        decode(&data, false, tx).unwrap();
+        decode(&data, None, false, tx).unwrap();
         assert!(rx.blocking_recv().is_some());
         assert!(rx.blocking_recv().is_none());
 
         let (tx, mut rx) = mpsc::channel(1);
-        let worker = std::thread::spawn(move || decode(&data, true, tx));
+        let worker = std::thread::spawn(move || decode(&data, None, true, tx));
         for expected in [colors[1], colors[0], colors[1]] {
             let frame = rx.blocking_recv().unwrap();
             assert_eq!(frame.buffer().as_raw(), &expected);

@@ -10,6 +10,7 @@ use lemon_components::badge::Badge;
 use lemon_components::button::{Button, IconButton};
 use lemon_components::card::{Card, SettingRow, card_row};
 use lemon_components::control::Tone;
+use lemon_components::emoji::EmojiGlyph;
 use lemon_components::feedback::{EmptyState, Loading, Note, Notice};
 use lemon_components::field::TextField;
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
@@ -76,11 +77,7 @@ fn row(page: &EmojiPage, emoji: &GuildEmoji, cx: &mut Context<EmojiPage>) -> Any
         .justify_center()
         .rounded(t.radius(Radius::Control))
         .bg(t.well)
-        .child(
-            img(media.emoji_image(&emoji.id, false, 64))
-                .size(px(30.))
-                .object_fit(ObjectFit::Contain),
-        );
+        .child(EmojiGlyph::new("", px(30.)).picture(Some(media.emoji_image(&emoji.id, false, 64))));
 
     let editor = |what: AnyElement, act: Button, cx: &Context<EmojiPage>| {
         h_flex()
