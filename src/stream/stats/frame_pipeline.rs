@@ -3,10 +3,10 @@ use std::collections::VecDeque;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::cards::{card as well, card_header, fps_color, fps_scale, sparkline};
+use super::cards::{fps_color, fps_scale};
 use super::format::{UNKNOWN, ms};
 use super::history::StatsHistory;
-use super::mono;
+use lemon_components::stat::{mono, sparkline, stat_card, stat_header};
 use lemon_theme::tokens::{TextSize, Tokens};
 use lemon_voice::VideoStats;
 
@@ -143,8 +143,9 @@ pub(super) fn card(video: Option<&VideoStats>, history: &StatsHistory, cx: &App)
                 .child("fps"),
         );
 
-    well(cx)
-        .child(card_header("Frame pipeline", subtitle, cx))
+    stat_card(cx)
+        .flex_1()
+        .child(stat_header("Frame pipeline", subtitle, cx))
         .child(
             h_flex()
                 .items_center()

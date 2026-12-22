@@ -5,7 +5,7 @@ mod frame_pipeline;
 mod history;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -15,6 +15,7 @@ use lemon_components::badge::Badge;
 use lemon_components::button::IconButton;
 use lemon_components::control::{Tone, focusable, pressable};
 use lemon_components::smooth_scroll::SmoothScroll;
+use lemon_components::stat::mono;
 use lemon_theme::surface::{Tip as _, raised};
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use lemon_voice::{StreamStats, VideoStats};
@@ -52,7 +53,6 @@ pub fn badge(
     cx: &App,
 ) -> impl IntoElement {
     let t = Tokens::get(cx);
-    let mono = cx.theme().mono_font_family.clone();
     let hardware = video.and_then(|video| video.hardware);
     let (icon, color) = match hardware {
         Some(true) => (IconName::Gpu, t.online),
@@ -79,7 +79,7 @@ pub fn badge(
             "Show stats for nerds"
         })
         .text_size(TextSize::Caption)
-        .font_family(mono)
+        .font_family(mono(cx))
         .child(Icon::new(icon).xsmall().text_color(color))
         .child(
             div()
@@ -206,8 +206,4 @@ fn path_badges(video: &VideoStats) -> impl Iterator<Item = Badge> {
     ]
     .into_iter()
     .flatten()
-}
-
-fn mono(cx: &App) -> SharedString {
-    cx.theme().mono_font_family.clone()
 }

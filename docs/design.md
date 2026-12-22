@@ -148,7 +148,7 @@ The redesign must not cost frames, so:
 - The waveform animates only while someone is talking and is static otherwise. The live dot is static.
 - Blur is done by the compositor, not by the app.
 - Code blocks are coloured on a background thread and drawn plain until then. The three languages used last keep their highlighter, because creating one takes up to 40 ms.
-- **Frame metrics HUD** (`shell/perf_hud.rs`): toggled via **Performance overlay** in Settings → Advanced (`Settings::metrics`). When open, it polls `gpui-fast`'s `window.frame_duration_snapshot()` at 4 Hz to show live FPS, a 48-bar frame-interval sparkline, present interval p50/p95/max, draw CPU p50/p95/max, and dirty-to-present p95, with a reset button for isolated scroll runs. When off, the HUD entity doesn't exist and costs zero frames.
+- **Performance overlay** (`shell/perf_hud/`): toggled in Settings → Advanced (`Settings::metrics`) and drawn above everything, settings and popups included. `pacing.rs` reads GPUI's frame journal four times a second and keeps separate numbers per display: FPS, a graph of the slowest frame in each quarter second measured in refreshes, frame times, and late frames (over 1.5 refreshes) by who held them up. `usage/` reads CPU, memory and GPU use from `/proc` once a second on a background thread, and rows the system doesn't report stay hidden. `card.rs` draws it from the same `lemon_components::stat` pieces as Stats for nerds. It can be collapsed, started over and saved as a text report. When off, the entity doesn't exist and costs nothing.
 
 ## Fetching ahead
 

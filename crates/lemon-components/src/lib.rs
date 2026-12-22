@@ -20,6 +20,7 @@ pub mod picture;
 pub mod reveal;
 pub mod slider;
 pub mod smooth_scroll;
+pub mod stat;
 pub mod text;
 pub mod waveform;
 pub mod window;

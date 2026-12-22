@@ -1,3 +1,4 @@
+use gpui_kit::base::TOP_PRIORITY;
 use gpui_kit::component::window_corner_radii;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -63,9 +64,7 @@ impl Lemon {
                 Err(error) => this.show_login(Some(error.to_string()), window, cx),
             },
         );
-        let settings_sub = cx.observe_global_in::<AppSettings>(window, |this, window, cx| {
-            this.sync_perf_hud(window, cx);
-        });
+        let settings_sub = cx.observe_global::<AppSettings>(Self::sync_perf_hud);
         let unfocused_copy = copy_when_unfocused(window, cx);
         Self {
             screen: Screen::Starting { _task: startup },
@@ -78,11 +77,11 @@ impl Lemon {
         }
     }
 
-    fn sync_perf_hud(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_perf_hud(&mut self, cx: &mut Context<Self>) {
         let show = AppSettings::get(cx).metrics;
         match (show, self.perf_hud.is_some()) {
             (true, false) => {
-                self.perf_hud = Some(cx.new(|cx| PerfHud::new(window, cx)));
+                self.perf_hud = Some(cx.new(PerfHud::new));
                 cx.notify();
             }
             (false, true) => {
@@ -239,6 +238,11 @@ impl Render for Lemon {
             })
             .child(div().relative().size_full().child(content))
             .children(self.reveal.as_ref().map(|(reveal, _)| reveal.clone()))
-            .children(self.perf_hud.clone().map(deferred))
+            .children(self.perf_hud.clone().map(on_top))
     }
+}
+
+// Nested, because clicks follow nesting and painting follows priority.
+fn on_top(hud: Entity<PerfHud>) -> Deferred {
+    deferred(deferred(hud).with_priority(TOP_PRIORITY))
 }

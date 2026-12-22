@@ -23,6 +23,6 @@ pub(super) fn sections(query: &str, cx: &App) -> Vec<AnyElement> {
     let switch = Switch::new("settings-metrics", "Performance overlay", on)
         .on_toggle(|on, _, cx| AppSettings::update(cx, |s| s.metrics = on));
     let row = SettingRow::new("Performance overlay", switch)
-        .description("Shows FPS, frame times and slow moments.");
+        .description("Shows FPS, late frames, CPU and GPU use, and slow moments.");
     vec![Card::new().row(row).into_any_element()]
 }

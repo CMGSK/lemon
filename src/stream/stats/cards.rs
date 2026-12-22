@@ -5,11 +5,9 @@ use gpui_kit::*;
 
 use super::format::{bitrate, known, lost, ms, resolution};
 use super::history::{HISTORY_LEN, StatsHistory};
-use super::mono;
+use lemon_components::stat::{mono, sparkline, stat_card, stat_header};
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
 use lemon_voice::{StreamStats, VideoStats};
-
-const SPARK_HEIGHT: f32 = 28.;
 
 struct Metric<'a> {
     title: &'static str,
@@ -24,8 +22,9 @@ struct Metric<'a> {
 impl Metric<'_> {
     fn render(self, cx: &App) -> Div {
         let color = self.value_color.unwrap_or(Tokens::get(cx).ink_muted);
-        card(cx)
-            .child(card_header(self.title, self.subtitle, cx))
+        stat_card(cx)
+            .flex_1()
+            .child(stat_header(self.title, self.subtitle, cx))
             .child(
                 div()
                     .truncate()
@@ -175,72 +174,6 @@ pub(super) fn fps_scale<'a>(samples: impl IntoIterator<Item = &'a f64>) -> f64 {
 
 fn peak<'a>(samples: impl IntoIterator<Item = &'a f64>, least: f64) -> f64 {
     samples.into_iter().copied().fold(least, f64::max)
-}
-
-pub(super) fn card(cx: &App) -> Div {
-    let t = Tokens::get(cx);
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .p(px(10.))
-        .gap(px(6.))
-        .rounded(t.radius(Radius::Control))
-        .bg(t.well)
-        .shadow(vec![t.edge()])
-}
-
-pub(super) fn card_header(title: &'static str, subtitle: String, cx: &App) -> Div {
-    let t = Tokens::get(cx);
-    h_flex()
-        .items_baseline()
-        .justify_between()
-        .gap(px(6.))
-        .child(
-            div()
-                .text_size(TextSize::Micro)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.ink_faint)
-                .child(title),
-        )
-        .child(
-            div()
-                .truncate()
-                .text_size(TextSize::Micro)
-                .font_family(mono(cx))
-                .text_color(t.ink_muted)
-                .child(subtitle),
-        )
-}
-
-pub(super) fn sparkline(
-    samples: &VecDeque<f64>,
-    slots: usize,
-    scale_max: f64,
-    color: fn(f64, &Tokens) -> Hsla,
-    cx: &App,
-) -> Div {
-    let t = Tokens::get(cx);
-    let shown = samples.len().min(slots);
-    let bar_r = px(2.);
-    let empty_bar = t.ink.opacity(0.08);
-    let scale_max = scale_max.max(f64::EPSILON);
-
-    h_flex()
-        .w_full()
-        .h(px(SPARK_HEIGHT))
-        .items_end()
-        .gap(px(1.5))
-        .children(
-            (shown..slots).map(move |_| div().flex_1().h(px(2.)).rounded(bar_r).bg(empty_bar)),
-        )
-        .children(samples.iter().skip(samples.len() - shown).map(|&sample| {
-            let ratio = (sample / scale_max).clamp(0.0, 1.0) as f32;
-            div()
-                .flex_1()
-                .h(px((ratio * SPARK_HEIGHT).max(2.5)))
-                .rounded(bar_r)
-                .bg(color(sample, t).opacity(0.85))
-        }))
 }
 
 fn counter_chip(label: &'static str, value: String, value_color: Hsla, cx: &App) -> Div {

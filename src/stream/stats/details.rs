@@ -2,7 +2,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::format::{bitrate, known, lost, ms, yes_no};
-use super::mono;
+use lemon_components::stat::mono;
 use lemon_theme::tokens::{TextSize, Tokens};
 use lemon_voice::{StreamStats, VideoStats};
 
