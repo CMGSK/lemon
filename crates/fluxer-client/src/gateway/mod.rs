@@ -16,7 +16,7 @@ mod outbound;
 mod tests;
 mod wanted;
 
-pub use inbound::{GatewayEvent, MessageEvent, VoiceServer};
+pub use inbound::{GatewayEvent, GuildVoiceStates, MessageEvent, VoiceServer};
 
 const EVENT_BUFFER: usize = 256;
 
