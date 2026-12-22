@@ -1,19 +1,88 @@
-use super::*;
-use crate::lifecycle::Worker;
-const SETTLE_FRAMES: u8 = 3;
-const IDLE_INTERVAL: Duration = Duration::from_millis(500);
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
+
+use anyhow::Result;
+use str0m::media::{Frequency, MediaTime};
+use tokio::sync::Notify;
+use tokio_util::sync::{CancellationToken, DropGuard};
+
+use super::frame_pacer::FramePacer;
+use super::rate_controller::RateController;
+use crate::lifecycle::{Transmission, Worker};
+use crate::rtc::room::{LiveKitRoom, PublishedTrack};
+use lemon_video::{CapturedFrame, LocalVideoSource, ShareSettings, VideoEncoder, VideoResolution};
+
+pub(super) struct Controls {
+    pub target_bitrate: AtomicU64,
+    pub force_keyframe: AtomicBool,
+    pub wake: Notify,
+}
+
+impl Controls {
+    pub(super) fn new(bitrate: u64) -> Self {
+        Self {
+            target_bitrate: AtomicU64::new(bitrate),
+            force_keyframe: AtomicBool::new(true),
+            wake: Notify::new(),
+        }
+    }
+}
+
 pub(super) struct VideoWorker {
     track: PublishedTrack,
     size: VideoResolution,
     settings: ShareSettings,
-    target_bitrate: Arc<AtomicU64>,
-    force_keyframe: Arc<AtomicBool>,
-    _stop: DropGuard,
-    wake: Arc<Notify>,
+    controls: Arc<Controls>,
+    stop: DropGuard,
     encode_thread: Worker,
 }
 
 impl VideoWorker {
+    pub(super) fn start(
+        room: LiveKitRoom,
+        track: PublishedTrack,
+        source: LocalVideoSource,
+        settings: ShareSettings,
+        cancel: CancellationToken,
+    ) -> std::io::Result<Self> {
+        let size = source.resolution();
+        let bitrate = settings.bitrate(size.width, size.height);
+        let controls = Arc::new(Controls::new(bitrate));
+        let stop = cancel.clone().drop_guard();
+        let mut pacer = FramePacer::new(
+            source.subscribe(),
+            size,
+            settings.frame_rate.fps(),
+            controls.clone(),
+            cancel.clone(),
+            tokio::runtime::Handle::current(),
+        );
+        let encoding = Encoding {
+            room,
+            track,
+            size,
+            settings,
+            controls: controls.clone(),
+            cancel,
+        };
+        let encode_thread = std::thread::Builder::new()
+            .name("lemon-video-encode".into())
+            .spawn(move || {
+                if let Err(error) = encoding.run(&mut pacer, bitrate) {
+                    eprintln!("voice: screen share encoding stopped: {error:#}");
+                }
+            })?;
+        Ok(Self {
+            track,
+            size,
+            settings,
+            controls,
+            stop,
+            encode_thread: Worker::new(encode_thread),
+        })
+    }
+
     pub(super) fn retune(&mut self, room: &LiveKitRoom, settings: ShareSettings) -> bool {
         if self.settings == settings {
             return true;
@@ -26,9 +95,11 @@ impl VideoWorker {
             return false;
         }
         let bitrate = settings.bitrate(self.size.width, self.size.height);
-        self.target_bitrate.store(bitrate, Ordering::Relaxed);
+        self.controls
+            .target_bitrate
+            .store(bitrate, Ordering::Relaxed);
         room.set_publisher_bwe(0, RateController::probe_target(bitrate));
-        self.wake.notify_one();
+        self.controls.wake.notify_one();
         self.settings = settings;
         true
     }
@@ -36,211 +107,101 @@ impl VideoWorker {
     pub(super) fn is_finished(&self) -> bool {
         self.encode_thread.is_finished()
     }
+
     pub(super) fn request_keyframe(&self, track: PublishedTrack) {
         if self.track == track {
-            self.force_keyframe.store(true, Ordering::Relaxed);
-            self.wake.notify_one();
+            self.controls.force_keyframe.store(true, Ordering::Relaxed);
+            self.controls.wake.notify_one();
         }
     }
+
     pub(super) async fn stop(self) -> PublishedTrack {
-        drop(self._stop);
+        drop(self.stop);
         self.encode_thread.join().await;
         self.track
     }
-    pub(super) fn start(
-        room: LiveKitRoom,
-        track: PublishedTrack,
-        source: LocalVideoSource,
-        settings: ShareSettings,
-        cancel: CancellationToken,
-    ) -> std::io::Result<Self> {
-        let size = source.resolution();
-        let bitrate = settings.bitrate(size.width, size.height);
-        let fps = settings.frame_rate.fps();
-        let target_bitrate = Arc::new(AtomicU64::new(bitrate));
-        let force_keyframe = Arc::new(AtomicBool::new(true));
-        let wake = Arc::new(Notify::new());
+}
 
-        let guard = cancel.clone().drop_guard();
-        let enc_br = target_bitrate.clone();
-        let enc_kf = force_keyframe.clone();
-        let enc_wake = wake.clone();
-        let enc_room = room;
-        let enc_track = track;
-        let mut rx = source.subscribe();
-        let runtime = tokio::runtime::Handle::current();
+struct Encoding {
+    room: LiveKitRoom,
+    track: PublishedTrack,
+    size: VideoResolution,
+    settings: ShareSettings,
+    controls: Arc<Controls>,
+    cancel: CancellationToken,
+}
 
-        let encode_thread = std::thread::Builder::new()
-            .name("lemon-video-encode".into())
-            .spawn(move || {
-                let start = |bitrate, va_ctx: Option<&gstreamer::Context>| {
-                    VideoEncoder::new_with_va_context(
-                        settings.encoder,
-                        size.width,
-                        size.height,
-                        fps,
-                        bitrate,
-                        va_ctx,
-                    )
-                };
-                let software = |bps| {
-                    VideoEncoder::software(settings.encoder, size.width, size.height, fps, bps)
-                };
-                let initial_va = rx.borrow().as_ref().and_then(|f| f.va_context().cloned());
-                let mut encoder = match start(bitrate, initial_va.as_ref()).or_else(|error| {
-                    eprintln!("voice: encoder setup failed ({error}), trying software");
-                    software(bitrate)
-                }) {
-                    Ok(enc) => {
-                        eprintln!("voice: sharing with {}", enc.implementation());
-                        enc
-                    }
-                    Err(e) => {
-                        eprintln!("voice: could not start video encoder: {e}");
-                        return;
-                    }
-                };
-                let mut rate = RateController::new(bitrate, Instant::now());
-                let frame_interval = Duration::from_secs_f64(1.0 / f64::from(fps));
-                let mut next_at = Instant::now();
-                let mut failing = false;
-                let mut last_frame = None;
-                let mut settle_left = 0u8;
-                let epoch = Instant::now();
+impl Encoding {
+    fn run(&self, pacer: &mut FramePacer, bitrate: u64) -> Result<()> {
+        let mut encoder = self.open_encoder(pacer.peek().as_deref(), bitrate)?;
+        eprintln!("voice: sharing with {}", encoder.implementation());
+        let mut rate = RateController::new(bitrate, Instant::now());
+        let mut failing = false;
+        let epoch = Instant::now();
 
-                while !cancel.is_cancelled() {
-                    if let Some(wait) = next_at.checked_duration_since(Instant::now()) {
-                        std::thread::sleep(wait);
-                    }
-                    if cancel.is_cancelled() {
-                        break;
-                    }
-                    let mut now = Instant::now();
-                    let mut frame = rx.borrow_and_update().clone();
-                    let Some(mut current) = frame.take() else {
-                        runtime.block_on(async {
-                            tokio::select! {
-                                _ = cancel.cancelled() => {}
-                                _ = rx.changed() => {}
-                                _ = enc_wake.notified() => {}
-                            }
-                        });
-                        next_at = Instant::now();
-                        continue;
-                    };
-                    if current.width != size.width || current.height != size.height {
-                        next_at = now + frame_interval;
-                        continue;
-                    }
-
-                    let is_same = last_frame
-                        .as_ref()
-                        .is_some_and(|prev| Arc::ptr_eq(prev, &current));
-                    if is_same && !enc_kf.load(Ordering::Relaxed) {
-                        if settle_left > 0 {
-                            settle_left -= 1;
-                        } else {
-                            let idle_until = now + IDLE_INTERVAL;
-                            runtime.block_on(async {
-                                tokio::select! {
-                                    _ = cancel.cancelled() => {}
-                                    _ = rx.changed() => {}
-                                    _ = enc_wake.notified() => {}
-                                    _ = tokio::time::sleep_until(idle_until.into()) => {}
-                                }
-                            });
-                            if cancel.is_cancelled() {
-                                break;
-                            }
-                            now = Instant::now();
-                            next_at = now;
-                            if let Some(fresh) = rx.borrow_and_update().clone()
-                                && fresh.width == size.width
-                                && fresh.height == size.height
-                            {
-                                if !Arc::ptr_eq(&current, &fresh) {
-                                    settle_left = SETTLE_FRAMES;
-                                }
-                                current = fresh;
-                            }
-                        }
-                    } else if !is_same {
-                        settle_left = SETTLE_FRAMES;
-                    }
-                    last_frame = Some(current.clone());
-
-                    next_at = if now.saturating_duration_since(next_at) > frame_interval * 2 {
-                        now + frame_interval
-                    } else {
-                        next_at + frame_interval
-                    };
-
-                    if cancel.is_cancelled() {
-                        break;
-                    }
-                    if !enc_room.video_ready(enc_track) {
-                        continue;
-                    }
-                    let keyframe_due =
-                        enc_kf.swap(false, Ordering::Relaxed) || enc_room.video_needs_sync();
-                    if let Some(bps) = rate.update(
-                        enc_br.load(Ordering::Relaxed),
-                        enc_room.egress_estimate(),
-                        now,
-                        keyframe_due,
-                    ) {
-                        encoder.set_bitrate(bps);
-                    }
-                    if keyframe_due {
-                        encoder.force_keyframe();
-                    }
-                    match encoder.encode_frame(&current) {
-                        Ok(Some(pkt)) => {
-                            failing = false;
-                            let rtp_ts = (now - epoch).as_micros() as u64 * 9 / 100;
-                            enc_room.write_frame(
-                                &enc_track,
-                                MediaTime::new(rtp_ts, Frequency::NINETY_KHZ),
-                                pkt.data,
-                                Transmission::Video(cancel.clone(), pkt.is_keyframe),
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(e) => {
-                            eprintln!("voice: video encode error: {e}");
-                            if failing && encoder.software_only() {
-                                break;
-                            }
-                            let retry = if encoder.software_only() || failing {
-                                software(rate.configured())
-                            } else {
-                                start(rate.configured(), current.va_context())
-                                    .or_else(|_| software(rate.configured()))
-                            };
-                            failing = true;
-                            match retry {
-                                Ok(restarted) => {
-                                    encoder = restarted;
-                                    enc_kf.store(true, Ordering::Relaxed);
-                                }
-                                Err(e) => {
-                                    eprintln!("voice: could not restart the video encoder: {e}");
-                                    break;
-                                }
-                            }
-                        }
-                    }
+        while let Some((frame, now)) = pacer.next() {
+            if !self.room.video_ready(self.track) {
+                continue;
+            }
+            let keyframe_due = self.controls.force_keyframe.swap(false, Ordering::Relaxed)
+                || self.room.video_needs_sync();
+            let target = self.controls.target_bitrate.load(Ordering::Relaxed);
+            let estimate = self.room.egress_estimate();
+            if let Some(bitrate) = rate.update(target, estimate, now, keyframe_due) {
+                encoder.set_bitrate(bitrate);
+            }
+            if keyframe_due {
+                encoder.force_keyframe();
+            }
+            match encoder.encode_frame(&frame) {
+                Ok(packet) => {
+                    failing = false;
+                    let rtp_time = (now - epoch).as_micros() as u64 * 9 / 100;
+                    self.room.write_frame(
+                        &self.track,
+                        MediaTime::new(rtp_time, Frequency::NINETY_KHZ),
+                        packet.data,
+                        Transmission::Video(self.cancel.clone(), packet.is_keyframe),
+                    );
                 }
-            })?;
-        Ok(Self {
-            track,
-            size,
-            settings,
-            target_bitrate,
-            force_keyframe,
-            _stop: guard,
-            wake,
-            encode_thread: Worker::new(encode_thread),
+                Err(error) if failing && encoder.software_only() => return Err(error),
+                Err(error) => {
+                    eprintln!("voice: video encode error: {error}");
+                    encoder = if failing || encoder.software_only() {
+                        self.open_software(rate.configured())?
+                    } else {
+                        self.open_encoder(Some(&frame), rate.configured())?
+                    };
+                    failing = true;
+                    self.controls.force_keyframe.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn open_encoder(&self, frame: Option<&CapturedFrame>, bitrate: u64) -> Result<VideoEncoder> {
+        VideoEncoder::new_with_va_context(
+            self.settings.encoder,
+            self.size.width,
+            self.size.height,
+            self.settings.frame_rate.fps(),
+            bitrate,
+            frame.and_then(CapturedFrame::va_context),
+        )
+        .or_else(|error| {
+            eprintln!("voice: encoder setup failed ({error}), trying software");
+            self.open_software(bitrate)
         })
+    }
+
+    fn open_software(&self, bitrate: u64) -> Result<VideoEncoder> {
+        VideoEncoder::software(
+            self.settings.encoder,
+            self.size.width,
+            self.size.height,
+            self.settings.frame_rate.fps(),
+            bitrate,
+        )
     }
 }

@@ -205,10 +205,7 @@ fn zero_copy_gpu_encodes_with_hardware_encoders() {
                 if i == 14 {
                     enc.set_bitrate(4_000_000);
                 }
-                let pkt = enc
-                    .encode_frame(&frame)
-                    .expect("encode GPU VAMemory frame")
-                    .expect("produced packet");
+                let pkt = enc.encode_frame(&frame).expect("encode GPU VAMemory frame");
                 assert!(!pkt.data.is_empty(), "{setting:?} emitted empty packet");
             }
         }
@@ -276,8 +273,7 @@ async fn gpu_frame_reads_back_for_preview() {
         .expect("start VA-API AV1 encoder");
         let pkt = enc
             .encode_frame(&frame)
-            .expect("encode after preview readback")
-            .expect("produced packet");
+            .expect("encode after preview readback");
         assert!(!pkt.data.is_empty());
     }
 }

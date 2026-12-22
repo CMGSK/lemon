@@ -1,12 +1,10 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::lifecycle::{AudioRetry, Transmission};
 use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
 use str0m::media::{Frequency, MediaTime};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::audio::desktop_audio::DesktopAudio;
@@ -15,12 +13,12 @@ use crate::connection::VoiceEvent;
 use crate::rtc::room::{LiveKitRoom, PublishedTrack};
 use crate::share::rate_controller::RateController;
 use crate::types::TrackSource;
-use lemon_video::VideoEncoder;
-use lemon_video::VideoResolution;
-use lemon_video::{CaptureEvent, LocalVideoSource, PreviewFrames, ScreenCapture};
-use lemon_video::{Resolution, ShareSettings};
+use lemon_video::{
+    CaptureEvent, LocalVideoSource, PreviewFrames, Resolution, ScreenCapture, ShareSettings,
+};
 
 mod audio_worker;
+mod frame_pacer;
 pub(crate) mod rate_controller;
 mod video_worker;
 use audio_worker::{AudioInput, AudioWorker};
