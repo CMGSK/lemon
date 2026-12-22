@@ -18,6 +18,8 @@ mod embed;
 mod embed_card;
 mod embed_media;
 mod external_video;
+#[cfg(test)]
+mod flow_tests;
 mod gif_badge;
 mod history_pill;
 mod hover_link;
@@ -26,8 +28,6 @@ mod hover_toolbar;
 mod image_preview;
 mod lemon_phrase;
 pub(crate) mod link_rewrite;
-#[cfg(test)]
-mod live_tests;
 pub(crate) mod markdown;
 #[cfg(test)]
 pub(crate) mod markup_bench;
