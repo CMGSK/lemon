@@ -1,3 +1,6 @@
+mod color;
+mod jsonc;
+mod palette;
 mod parse;
 mod vsix;
 

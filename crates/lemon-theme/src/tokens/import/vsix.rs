@@ -6,7 +6,8 @@ use flate2::read::DeflateDecoder;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::parse::{parse_theme_value, strip_jsonc};
+use super::jsonc::strip_jsonc;
+use super::parse::{make_id, parse_theme_value};
 use crate::tokens::CustomTheme;
 
 const MAX_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
@@ -86,7 +87,7 @@ pub fn extract_themes_from_vsix(bytes: &[u8], source_id: &str) -> anyhow::Result
                 .filter(|s| !s.is_empty())
             {
                 theme.name = label.to_owned();
-                theme.id = super::parse::make_id(Some(source_id), &theme.name);
+                theme.id = make_id(Some(source_id), &theme.name);
             }
             themes.push(theme);
         }
