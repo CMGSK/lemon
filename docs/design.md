@@ -147,6 +147,7 @@ The redesign must not cost frames, so:
 - The call clock ticks once a second.
 - The waveform animates only while someone is talking and is static otherwise. The live dot is static.
 - Blur is done by the compositor, not by the app.
+- Code blocks are coloured on a background thread and drawn plain until then. The three languages used last keep their highlighter, because creating one takes up to 40 ms.
 - **Frame metrics HUD** (`shell/perf_hud.rs`): toggled via **Performance overlay** in Settings → Advanced (`Settings::metrics`). When open, it polls `gpui-fast`'s `window.frame_duration_snapshot()` at 4 Hz to show live FPS, a 48-bar frame-interval sparkline, present interval p50/p95/max, draw CPU p50/p95/max, and dirty-to-present p95, with a reset button for isolated scroll runs. When off, the HUD entity doesn't exist and costs zero frames.
 
 ## Fetching ahead

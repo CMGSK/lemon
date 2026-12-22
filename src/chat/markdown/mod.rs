@@ -77,6 +77,7 @@ impl RenderOnce for Markdown {
         let look = Look::new(Tokens::get(cx), lemon_theme::fonts::code());
         let size = window.text_style().font_size.to_pixels(window.rem_size());
         let mut draw = Draw {
+            view: window.current_view(),
             id: Arc::new(self.id.clone()),
             spoilers,
             order: self.order,
@@ -126,6 +127,7 @@ impl Look {
 }
 
 struct Draw {
+    view: EntityId,
     id: Arc<ElementId>,
     look: Look,
     spoilers: Option<Entity<Spoilers>>,
@@ -207,7 +209,7 @@ impl Draw {
                 .children(items.iter().map(|item| self.item(item, cx)))
                 .into_any_element(),
             Block::Code { language, text } => {
-                let rich = highlight::cached(language.as_ref(), text, cx);
+                let rich = highlight::cached(language.as_ref(), text, self.view, cx);
                 let id =
                     ElementId::NamedChild(self.id.clone(), format!("code-{}", self.next).into());
                 CodeBox {

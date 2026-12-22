@@ -466,11 +466,35 @@ Not in this table: the screen capture commits `560eef7` and `4da61de`, and the l
 | hidden 1080p | | 0.81 % | 0.84 % | 98.5 MiB | 98.5 MiB |
 | hidden 1440p | | 1.32 % | 1.36 % | 105.4 MiB | 105.3 MiB |
 
+### Frames in the real chat view, and HTTP/2 (after D9)
+
+One release run of a throwaway probe over the live test app, with 50 mixed messages in a headless window. It timed `window.draw`, which is CPU work only, not the graphics card.
+
+| Frame | p50 | p95 |
+| --- | ---: | ---: |
+| scrolling 25 px a frame | 1.18 ms | 1.29 ms |
+| typing | 1.16 ms | 1.37 ms |
+| pointer moving over messages | 1.02 ms | 1.06 ms |
+| switching between kept channels | 2.24 ms | 2.61 ms |
+
+Settings pages, the emoji picker and 60-line messages open in under 12 ms and then draw in about 1 ms. Code blocks were the exception. Each new one compiled its language's rules on the UI thread:
+
+| First frame with | Before | After |
+| --- | ---: | ---: |
+| a TypeScript block | 41.6 ms | 0.8 ms |
+| a Rust block | 17.2 ms | 0.9 ms |
+| a JavaScript block | 16.8 ms | 0.7 ms |
+| the mixed chat, first opened | 39.9 ms | 10.5 ms |
+
+A kept highlighter holds up to 4.1 MiB (Rust), and all ten languages held 11.6 MiB, so only three are kept.
+
+**HTTP/2 (rejected).** 40 small pictures from a public Fluxer host with `reqwest`, three rounds. On fresh clients HTTP/1.1 took 182 to 218 ms and HTTP/2 283 to 289 ms. On clients already connected, 40 to 77 ms against 60 to 61 ms. The feature was not added. The gateways of both servers tried also answer uncompressed when asked for `zstd-stream` or `zlib-stream`.
+
 ## Gaps
 
 These were never measured:
 
 - idle and steady-state RSS of the real app, and task counts. This needs a signed-in session against a real server. The window bench draws no Lemon view, so it cannot stand in for one.
 - gateway event throughput into the real views, end to end. Renders per event are counted for the channel list, the voice member rows and the mute button. The other views were audited by reading the code ([current.md](current.md)).
-- frame times while switching channels and scrolling. They need the real views under a real window.
+- what a frame costs the graphics card. The chat view's CPU cost is measured above.
 - allocations. `heaptrack` and `perf` are not in the dev shell.
