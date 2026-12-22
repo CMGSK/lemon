@@ -1,5 +1,0 @@
-BENCH {"resident":4096,"evicting_puts":12288,"put_us":3.012,"get_ns":33.2}
-BENCH {"resident":4096,"evicting_puts":12288,"put_us":2.994,"get_ns":32.4}
-BENCH {"resident":4096,"evicting_puts":12288,"put_us":3.083,"get_ns":32.9}
-BENCH {"resident":4096,"evicting_puts":12288,"put_us":3.115,"get_ns":33.6}
-BENCH {"resident":4096,"evicting_puts":12288,"put_us":2.967,"get_ns":32.8}
