@@ -15,19 +15,19 @@ use crate::rtc::peer::MediaLease;
 use crate::rtc::room::LiveKitRoom;
 use crate::types::{ParticipantIdentity, TrackSid};
 use crate::watch::stats::{self, LocalCounters, Snapshot};
-use lemon_video::Nv12Frame;
-use lemon_video::VideoDecoder;
+use lemon_video::{Nv12Frame, VideoDecoder};
 
 mod decoder;
 mod delivery;
 mod metrics;
 mod recovery;
+use decoder::{DecodeLoop, Packet};
 pub use delivery::Frame;
 use delivery::Gate;
 pub use delivery::{FrameSize, frame_sizes};
 use metrics::{Counters, Metrics};
 pub(crate) struct VideoForwarder {
-    packet_tx: std::sync::mpsc::SyncSender<(Box<MediaData>, MediaLease)>,
+    packet_tx: std::sync::mpsc::SyncSender<Packet>,
     dropped: AtomicBool,
     pub(crate) metrics: Metrics,
     stop: Arc<AtomicBool>,
@@ -46,20 +46,13 @@ impl VideoForwarder {
         events: UnboundedSender<VoiceEvent>,
     ) -> std::io::Result<Self> {
         // str0m can release a full reordering burst after a resubscribe.
-        let (packet_tx, packet_rx) =
-            std::sync::mpsc::sync_channel::<(Box<MediaData>, MediaLease)>(48);
+        let (packet_tx, packet_rx) = std::sync::mpsc::sync_channel::<Packet>(48);
 
         let metrics = Metrics::default();
         let stop = Arc::new(AtomicBool::new(false));
         let gate = Gate::new(streamer.clone(), frames, metrics.counters.clone());
-        let thread = decoder::spawn(
-            room,
-            mid,
-            packet_rx,
-            stop.clone(),
-            gate.clone(),
-            metrics.clone(),
-        )?;
+        let thread = DecodeLoop::new(room, mid, gate.clone(), metrics.clone())
+            .spawn(packet_rx, stop.clone())?;
         let stats_task = metrics.report(track_sid, streamer, events, stop.clone());
         Ok(Self {
             _decoder: Worker::new(thread),

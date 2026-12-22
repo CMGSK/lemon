@@ -49,6 +49,14 @@ impl Counters {
     pub(super) fn now(&self) -> u64 {
         self.origin.elapsed().as_millis() as u64 + 1
     }
+    pub(super) fn decoded(&self, decode_time: Duration, convert_time: Duration) {
+        self.decoded_at.store(self.now(), Ordering::Relaxed);
+        self.frames.fetch_add(1, Ordering::Relaxed);
+        self.decode_nanos
+            .fetch_add(decode_time.as_nanos() as u64, Ordering::Relaxed);
+        self.convert_nanos
+            .fetch_add(convert_time.as_nanos() as u64, Ordering::Relaxed);
+    }
     fn age(&self, t: &AtomicU64) -> Option<u64> {
         let stamp = t.load(Ordering::Relaxed);
         (stamp != 0).then(|| self.now().saturating_sub(stamp))
@@ -122,6 +130,22 @@ impl Metrics {
             }
         })
     }
+
+    pub(super) fn decoder_opened(&self, codec: Codec, format: &str, decoder: &VideoDecoder) {
+        if let Ok(mut snap) = self.snapshot.lock() {
+            snap.video_codec = Some(stats::codec_label(&codec.to_string(), format));
+            snap.decoder = Some(decoder.implementation().to_owned());
+            snap.hardware = Some(decoder.hardware());
+        }
+    }
+
+    pub(super) fn picture_changed(&self, (size, dmabuf): ((u32, u32), bool)) {
+        if let Ok(mut snap) = self.snapshot.lock() {
+            snap.resolution = Some(size);
+            snap.dmabuf = Some(dmabuf);
+        }
+    }
+
     pub fn update_video_ingress(&self, stats: &MediaIngressStats) {
         if let Ok(mut snap) = self.snapshot.lock() {
             snap.apply_video_ingress(stats);
