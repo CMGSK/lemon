@@ -33,11 +33,11 @@ enum Windows {
 }
 
 #[derive(Deserialize)]
-struct Window {
-    id: u64,
-    title: Option<String>,
-    app_id: Option<String>,
-    pid: Option<u32>,
+pub struct Window {
+    pub id: u64,
+    pub title: Option<String>,
+    pub app_id: Option<String>,
+    pub pid: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -59,11 +59,15 @@ struct Logical {
     y: i32,
 }
 
-pub fn sources() -> anyhow::Result<CaptureSources> {
+pub fn windows() -> anyhow::Result<Vec<Window>> {
     let Windows::Windows(windows) = request("Windows")?;
+    Ok(windows)
+}
+
+pub fn sources() -> anyhow::Result<CaptureSources> {
     let Outputs::Outputs(outputs) = request("Outputs")?;
     let own = std::process::id();
-    let windows = windows
+    let windows = windows()?
         .into_iter()
         .filter(|window| window.pid != Some(own))
         .map(|window| {

@@ -17,6 +17,10 @@ mod snapshot;
 #[cfg(target_os = "linux")]
 mod stream;
 mod target;
+#[cfg(target_os = "linux")]
+mod window_app;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use tokio::sync::{mpsc, watch};
 
@@ -26,6 +30,8 @@ pub(crate) use cpu::{CpuConverter, PixelFormat, RgbImage};
 pub use publisher::LocalVideoSource;
 pub use snapshot::snapshot;
 pub use target::{CaptureSource, CaptureSources, CaptureTarget};
+#[cfg(target_os = "linux")]
+pub use window_app::{WindowApp, window_app};
 
 use crate::settings::{Resolution, ShareSettings};
 use publisher::Publisher;

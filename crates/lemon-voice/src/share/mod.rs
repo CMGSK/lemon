@@ -7,7 +7,7 @@ use str0m::media::{Frequency, MediaTime};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::audio::desktop_audio::DesktopAudio;
+use crate::audio::desktop_audio::{DesktopAudio, SharedSound};
 use crate::audio::opus::{FRAME_SAMPLES, OpusEncoder};
 use crate::connection::VoiceEvent;
 use crate::rtc::room::{LiveKitRoom, PublishedTrack};
@@ -53,9 +53,10 @@ impl Share {
     ) -> Self {
         let (sender, settings_rx) = watch::channel(settings);
         let (keyframe_tx, keyframe_rx) = watch::channel(None);
-        let (capture, captured) = ScreenCapture::start(settings_rx.clone(), target);
+        let (capture, captured) = ScreenCapture::start(settings_rx.clone(), target.clone());
         let publisher = Publisher {
             id,
+            target,
             room,
             events,
             settings: settings_rx,
@@ -93,6 +94,7 @@ impl Share {
 struct Publisher {
     cancel: CancellationToken,
     id: ShareId,
+    target: CaptureTarget,
     room: LiveKitRoom,
     events: UnboundedSender<VoiceEvent>,
     settings: watch::Receiver<ShareSettings>,
@@ -259,8 +261,19 @@ impl Publisher {
             .unbounded_send(VoiceEvent::ShareAudioUnavailable(self.id, true));
     }
 
+    async fn open_audio(&self) -> Result<AudioInput> {
+        let sound = match self.target {
+            CaptureTarget::Window(id) => {
+                let app = tokio::task::spawn_blocking(move || lemon_video::window_app(id));
+                SharedSound::App(app.await??)
+            }
+            CaptureTarget::Ask | CaptureTarget::Screen(_) => SharedSound::AllButVoices,
+        };
+        AudioInput::open(sound, self.cancel.child_token()).await
+    }
+
     async fn publish_audio(&mut self) {
-        let input = match AudioInput::open(self.cancel.child_token()).await {
+        let input = match self.open_audio().await {
             Ok(input) => input,
             Err(error) => {
                 eprintln!("voice: sharing without audio: {error}");

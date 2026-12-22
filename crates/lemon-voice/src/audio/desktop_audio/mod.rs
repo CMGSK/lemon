@@ -2,6 +2,7 @@
 pub(crate) mod routing;
 #[cfg(not(test))]
 mod routing;
+mod sound;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -16,6 +17,7 @@ use pw::types::ObjectType;
 use tokio::sync::mpsc;
 
 use self::routing::{Graph, Link, PLAYBACK_STREAM};
+pub(crate) use self::sound::SharedSound;
 use super::error::AudioError;
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -33,13 +35,13 @@ pub struct DesktopAudio {
 }
 
 impl DesktopAudio {
-    pub async fn start() -> Result<(Self, mpsc::Receiver<Chunk>), AudioError> {
+    pub async fn start(sound: SharedSound) -> Result<(Self, mpsc::Receiver<Chunk>), AudioError> {
         let (samples, received) = mpsc::channel(QUEUED_CHUNKS);
         let (stop, stopped) = pw::channel::channel();
         let (ready, started) = oneshot::channel();
         let thread = std::thread::Builder::new()
             .name("desktop-audio".into())
-            .spawn(move || run(samples, stopped, ready))?;
+            .spawn(move || run(sound, samples, stopped, ready))?;
         let capture = Self {
             stop,
             _worker: crate::lifecycle::Worker::new(thread),
@@ -56,12 +58,13 @@ impl Drop for DesktopAudio {
 }
 
 fn run(
+    sound: SharedSound,
     samples: mpsc::Sender<Chunk>,
     stop: pw::channel::Receiver<()>,
     ready: oneshot::Sender<Result<(), pw::Error>>,
 ) {
     pw::init();
-    let pipewire = match Capture::open(samples) {
+    let pipewire = match Capture::open(sound, samples) {
         Ok(pipewire) => pipewire,
         Err(error) => {
             ready.send(Err(error)).ok();
@@ -90,14 +93,14 @@ struct Capture {
 }
 
 impl Capture {
-    fn open(samples: mpsc::Sender<Chunk>) -> Result<Self, pw::Error> {
+    fn open(sound: SharedSound, samples: mpsc::Sender<Chunk>) -> Result<Self, pw::Error> {
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
         let core = context.connect_rc(None)?;
         let registry = core.get_registry_rc()?;
         let router = Rc::new(RefCell::new(Router {
             core: core.clone(),
-            graph: Graph::default(),
+            graph: Graph::new(sound),
             links: HashMap::new(),
             broken: Rc::default(),
             nodes: HashMap::new(),
@@ -112,6 +115,14 @@ impl Capture {
                             && let Some(registry) = registry.upgrade()
                         {
                             watch_node(&router, &registry, global);
+                        }
+                    }
+                    ObjectType::Client => {
+                        if let Some(dict) = global.props {
+                            router
+                                .borrow_mut()
+                                .graph
+                                .add_client(global.id, dict.get("pipewire.sec.pid"));
                         }
                     }
                     ObjectType::Port => {
@@ -215,7 +226,7 @@ impl Router {
     }
 
     fn relink(&mut self) {
-        let wanted = self.graph.links(&capture_name(), std::process::id());
+        let wanted = self.graph.links(&capture_name());
         let broken = self.broken.borrow();
         self.links
             .retain(|link, _| wanted.contains(link) && !broken.contains(link));
@@ -295,6 +306,7 @@ fn watch_node(
                         dict.get("node.name"),
                         dict.get("media.class"),
                         dict.get("application.process.id"),
+                        dict.get("client.id"),
                     );
                 }
                 router.grew();
@@ -358,6 +370,7 @@ mod tests {
 
     use super::*;
     use crate::audio::io::AudioEngine;
+    use lemon_video::WindowApp;
 
     fn captured_sources() -> Vec<String> {
         let output = Command::new("pw-link")
@@ -388,6 +401,21 @@ mod tests {
         }
     }
 
+    fn play(name: &str) -> Player {
+        let properties = format!(r#"{{ "node.name": "{name}" }}"#);
+        let child = Command::new("pw-cat")
+            .args(["--playback", "--raw", "--format", "s16"])
+            .args(["--rate", "48000", "--channels", "2"])
+            .args(["--properties", &properties, "-"])
+            .stdin(Stdio::from(
+                std::fs::File::open("/dev/zero").expect("opens"),
+            ))
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("pw-cat runs");
+        Player(child)
+    }
+
     #[test]
     #[ignore = "needs PipeWire"]
     fn the_share_carries_other_apps_but_not_the_call() {
@@ -401,35 +429,18 @@ mod tests {
             Default::default(),
         )
         .expect("plays the call");
-        let _other_app = Player(
-            Command::new("pw-cat")
-                .args([
-                    "--playback",
-                    "--raw",
-                    "--format",
-                    "s16",
-                    "--rate",
-                    "48000",
-                    "--channels",
-                    "2",
-                ])
-                .args([
-                    "--properties",
-                    r#"{ "node.name": "lemon-test-other-app" }"#,
-                    "-",
-                ])
-                .stdin(Stdio::from(
-                    std::fs::File::open("/dev/zero").expect("opens"),
-                ))
-                .stdout(Stdio::null())
-                .spawn()
-                .expect("pw-cat runs"),
-        );
+        let other_app = play("lemon-test-other-app");
+        let _third_app = play("lemon-test-third-app");
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        let (_capture, _samples) = runtime.block_on(DesktopAudio::start()).expect("captures");
-        std::thread::sleep(Duration::from_secs(2));
+        let sources_of = |sound| {
+            let (_capture, _samples) = runtime
+                .block_on(DesktopAudio::start(sound))
+                .expect("captures");
+            std::thread::sleep(Duration::from_secs(2));
+            captured_sources()
+        };
 
-        let sources = captured_sources();
+        let sources = sources_of(SharedSound::AllButVoices);
         assert!(
             sources
                 .iter()
@@ -441,6 +452,18 @@ mod tests {
                 .iter()
                 .any(|port| port.starts_with("lemon-voice-playback:")),
             "the call is not shared: {sources:?}"
+        );
+
+        let sources = sources_of(SharedSound::App(WindowApp {
+            process: other_app.0.id(),
+            others: HashSet::new(),
+        }));
+        assert!(!sources.is_empty(), "the app is shared");
+        assert!(
+            sources
+                .iter()
+                .all(|port| port.starts_with("lemon-test-other-app:")),
+            "only the app is shared: {sources:?}"
         );
     }
 }

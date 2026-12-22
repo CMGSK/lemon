@@ -141,7 +141,7 @@ fn denoise_and_mixer_benchmark() {
     }
     let t_route = Instant::now();
     for _ in 0..5_000 {
-        black_box(graph.links("lemon-screen-audio-999", 999));
+        black_box(graph.links("lemon-screen-audio-999"));
     }
     let routing_5k_ms = millis(t_route);
 

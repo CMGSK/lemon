@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use super::sound::SharedSound;
+
 #[cfg(test)]
 pub type Props = HashMap<String, String>;
 
@@ -33,8 +35,7 @@ impl Channel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeInfo {
     pub name: Option<String>,
-    pub is_playback: bool,
-    pub pid: Option<u32>,
+    pub is_shared: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,25 +47,43 @@ struct PortEntry {
 
 #[derive(Default)]
 pub struct Graph {
+    sound: SharedSound,
+    clients: HashMap<u32, u32>,
     nodes: HashMap<u32, NodeInfo>,
     ports_by_node: HashMap<u32, Vec<PortEntry>>,
     port_to_node: HashMap<u32, u32>,
 }
 
 impl Graph {
+    pub fn new(sound: SharedSound) -> Self {
+        Self {
+            sound,
+            ..Self::default()
+        }
+    }
+
+    pub fn add_client(&mut self, id: u32, process: Option<&str>) {
+        if let Some(process) = process.and_then(|process| process.parse().ok()) {
+            self.clients.insert(id, process);
+        }
+    }
+
     pub fn add_node_fields(
         &mut self,
         id: u32,
         name: Option<&str>,
         media_class: Option<&str>,
-        pid: Option<&str>,
+        process: Option<&str>,
+        client: Option<&str>,
     ) {
+        let number = |value: Option<&str>| value?.parse::<u32>().ok();
+        let process = number(process).or_else(|| self.clients.get(&number(client)?).copied());
+        let is_shared = media_class == Some(PLAYBACK_STREAM) && self.sound.carries(name, process);
         self.nodes.insert(
             id,
             NodeInfo {
                 name: name.map(str::to_owned),
-                is_playback: media_class == Some(PLAYBACK_STREAM),
-                pid: pid.and_then(|p| p.parse().ok()),
+                is_shared,
             },
         );
     }
@@ -117,6 +136,7 @@ impl Graph {
             props.get("node.name").map(String::as_str),
             props.get("media.class").map(String::as_str),
             props.get("application.process.id").map(String::as_str),
+            props.get("client.id").map(String::as_str),
         );
     }
 
@@ -133,6 +153,7 @@ impl Graph {
     }
 
     pub fn remove(&mut self, id: u32) {
+        self.clients.remove(&id);
         self.nodes.remove(&id);
         if let Some(ports) = self.ports_by_node.remove(&id) {
             for port in ports {
@@ -149,7 +170,7 @@ impl Graph {
         }
     }
 
-    pub fn links(&self, capture: &str, own_pid: u32) -> HashSet<Link> {
+    pub fn links(&self, capture: &str) -> HashSet<Link> {
         let Some((&capture_id, _)) = self
             .nodes
             .iter()
@@ -162,7 +183,7 @@ impl Graph {
         };
         self.nodes
             .iter()
-            .filter(|(_, info)| info.is_playback && info.pid != Some(own_pid))
+            .filter(|(_, info)| info.is_shared)
             .filter_map(|(&node, _)| Some((node, self.stereo_ports(node, true)?)))
             .flat_map(|(node, (left, right))| {
                 [(left, left_in), (right, right_in)].map(|(output_port, input_port)| Link {
@@ -208,9 +229,10 @@ impl Graph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::io::VOICE_PLAYBACK;
+    use lemon_video::WindowApp;
 
     const CAPTURE: &str = "lemon-screen-audio";
-    const ME: u32 = 100;
 
     fn props(pairs: &[(&str, &str)]) -> Props {
         pairs
@@ -232,7 +254,11 @@ mod tests {
     }
 
     fn graph() -> Graph {
-        let mut graph = Graph::default();
+        sharing(SharedSound::AllButVoices)
+    }
+
+    fn sharing(sound: SharedSound) -> Graph {
+        let mut graph = Graph::new(sound);
         graph.add_node(
             1,
             props(&[
@@ -272,7 +298,7 @@ mod tests {
         port(&mut graph, 21, 2, "out", "FR");
         port(&mut graph, 20, 2, "out", "FL");
         assert_eq!(
-            graph.links(CAPTURE, ME),
+            graph.links(CAPTURE),
             HashSet::from([link(2, 20, 10), link(2, 21, 11)])
         );
     }
@@ -283,7 +309,7 @@ mod tests {
         playback(&mut graph, 2, 7);
         port(&mut graph, 20, 2, "out", "MONO");
         assert_eq!(
-            graph.links(CAPTURE, ME),
+            graph.links(CAPTURE),
             HashSet::from([link(2, 20, 10), link(2, 20, 11)])
         );
     }
@@ -296,18 +322,57 @@ mod tests {
         port(&mut graph, 21, 2, "out", "AUX0");
         port(&mut graph, 23, 2, "out", "AUX2");
         assert_eq!(
-            graph.links(CAPTURE, ME),
+            graph.links(CAPTURE),
             HashSet::from([link(2, 21, 10), link(2, 22, 11)])
         );
     }
 
     #[test]
-    fn our_own_playback_stays_out() {
+    fn a_screen_carries_our_videos_but_not_the_voices() {
         let mut graph = graph();
-        playback(&mut graph, 2, ME);
-        port(&mut graph, 20, 2, "out", "FL");
-        port(&mut graph, 21, 2, "out", "FR");
-        assert!(graph.links(CAPTURE, ME).is_empty());
+        let own = std::process::id();
+        playback(&mut graph, 2, own);
+        port(&mut graph, 20, 2, "out", "MONO");
+        graph.add_node(
+            3,
+            props(&[
+                ("node.name", VOICE_PLAYBACK),
+                ("media.class", PLAYBACK_STREAM),
+                ("application.process.id", &own.to_string()),
+            ]),
+        );
+        port(&mut graph, 30, 3, "out", "MONO");
+        assert_eq!(
+            graph.links(CAPTURE),
+            HashSet::from([link(2, 20, 10), link(2, 20, 11)])
+        );
+    }
+
+    #[test]
+    fn an_app_is_the_only_one_heard_however_it_names_its_process() {
+        let mut graph = sharing(SharedSound::App(WindowApp {
+            process: 7,
+            others: HashSet::new(),
+        }));
+        playback(&mut graph, 2, 7);
+        port(&mut graph, 20, 2, "out", "MONO");
+        playback(&mut graph, 3, 8);
+        port(&mut graph, 30, 3, "out", "MONO");
+        for (client, process, node) in [(50, "7", 4), (51, "8", 5)] {
+            graph.add_client(client, Some(process));
+            let client = client.to_string();
+            graph.add_node(
+                node,
+                props(&[("media.class", PLAYBACK_STREAM), ("client.id", &client)]),
+            );
+            port(&mut graph, node * 10, node, "out", "MONO");
+        }
+        let heard: HashSet<_> = graph
+            .links(CAPTURE)
+            .iter()
+            .map(|link| link.output_node)
+            .collect();
+        assert_eq!(heard, HashSet::from([2, 4]));
     }
 
     #[test]
@@ -324,7 +389,7 @@ mod tests {
                 ("port.monitor", "true"),
             ]),
         );
-        assert!(graph.links(CAPTURE, ME).is_empty());
+        assert!(graph.links(CAPTURE).is_empty());
     }
 
     #[test]
@@ -333,6 +398,6 @@ mod tests {
         playback(&mut graph, 2, 7);
         port(&mut graph, 20, 2, "out", "MONO");
         graph.remove(2);
-        assert!(graph.links(CAPTURE, ME).is_empty());
+        assert!(graph.links(CAPTURE).is_empty());
     }
 }

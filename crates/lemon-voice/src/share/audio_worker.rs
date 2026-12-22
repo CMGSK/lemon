@@ -1,5 +1,5 @@
 use super::*;
-use crate::audio::desktop_audio::Chunk;
+use crate::audio::desktop_audio::{Chunk, SharedSound};
 use crate::lifecycle::Worker;
 const AUDIO_BITRATE: u64 = 128_000;
 
@@ -15,10 +15,10 @@ pub(super) struct AudioWorker {
     thread: Worker,
 }
 impl AudioInput {
-    pub(super) async fn open(cancel: CancellationToken) -> Result<Self> {
+    pub(super) async fn open(sound: SharedSound, cancel: CancellationToken) -> Result<Self> {
         let (capture, pcm_rx) = tokio::select! {
             _ = cancel.cancelled() => anyhow::bail!("share stopped during desktop audio setup"),
-            opened = DesktopAudio::start() => opened?,
+            opened = DesktopAudio::start(sound) => opened?,
         };
         let capture_stop = cancel.clone();
         let guard = cancel.clone().drop_guard();

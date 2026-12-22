@@ -76,6 +76,8 @@ impl AudioEngine {
         self.endpoints.mixer.clone()
     }
 }
+pub const VOICE_PLAYBACK: &str = "lemon-voice-playback";
+
 struct ActiveStream {
     _listener: pw::stream::StreamListener<()>,
     _stream: pw::stream::StreamRc,
@@ -91,7 +93,7 @@ fn open_playout_stream(
         *pw::keys::MEDIA_TYPE => "Audio",
         *pw::keys::MEDIA_CATEGORY => "Playback",
         *pw::keys::MEDIA_ROLE => "Communication",
-        "node.name" => "lemon-voice-playback",
+        "node.name" => VOICE_PLAYBACK,
         "node.latency" => "480/48000",
         "application.process.id" => std::process::id().to_string(),
     };
@@ -99,7 +101,7 @@ fn open_playout_stream(
         props.insert("target.object", target);
     }
 
-    let stream = pw::stream::StreamRc::new(core.clone(), "lemon-voice-playback", props)?;
+    let stream = pw::stream::StreamRc::new(core.clone(), VOICE_PLAYBACK, props)?;
 
     let listener = stream
         .add_local_listener::<()>()

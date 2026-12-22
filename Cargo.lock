@@ -4937,6 +4937,7 @@ dependencies = [
  "serde_json",
  "str0m",
  "tokio",
+ "x11rb",
  "yuv",
  "zbus 6.6.0",
 ]
