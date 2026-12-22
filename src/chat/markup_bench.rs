@@ -39,7 +39,7 @@ fn markup_and_video_benchmark() {
     }
     let markup_adv_ms = t_markup.elapsed().as_secs_f64() * 1e3;
 
-    let media = Media::new("https://media.example.test");
+    let media = Media::new("https://media.example.test").unwrap();
     let pages: Vec<Vec<Message>> = (0..100usize)
         .rev()
         .map(|p| {

@@ -1,5 +1,5 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::json;
 
 use fluxer_model::{ChannelId, StreamKey};
@@ -14,21 +14,16 @@ impl Session {
         channel: &ChannelId,
         jpeg: &[u8],
     ) -> Result<()> {
-        let request = self
-            .request(Method::POST, &preview_path(stream))
-            .json(&json!({
-                "channel_id": channel,
-                "thumbnail": STANDARD.encode(jpeg),
-                "content_type": "image/jpeg",
-            }));
+        let request = self.preview(Method::POST, stream).json(&json!({
+            "channel_id": channel,
+            "thumbnail": STANDARD.encode(jpeg),
+            "content_type": "image/jpeg",
+        }));
         self.send_expecting_nothing(request).await
     }
 
     pub async fn stream_preview(&self, stream: &StreamKey) -> Result<Option<Vec<u8>>> {
-        let response = self
-            .request(Method::GET, &preview_path(stream))
-            .send()
-            .await?;
+        let response = self.preview(Method::GET, stream).send().await?;
         match response.status() {
             StatusCode::UNAUTHORIZED => Err(Error::SessionExpired),
             StatusCode::NOT_FOUND => Ok(None),
@@ -38,13 +33,13 @@ impl Session {
     }
 
     pub async fn delete_stream_preview(&self, stream: &StreamKey) -> Result<()> {
-        let request = self.request(Method::DELETE, &preview_path(stream));
-        self.send_expecting_nothing(request).await
+        self.send_expecting_nothing(self.preview(Method::DELETE, stream))
+            .await
     }
-}
 
-fn preview_path(stream: &StreamKey) -> String {
-    format!("/streams/{}/preview", stream.as_str())
+    fn preview(&self, method: Method, stream: &StreamKey) -> RequestBuilder {
+        self.request(method, &[&"streams", &stream.as_str(), &"preview"])
+    }
 }
 
 #[cfg(test)]

@@ -1,24 +1,15 @@
-use std::sync::Arc;
+use reqwest::Url;
 
 use fluxer_model::{Guild, GuildId, Profile, ProfileBanner, ReactionEmoji, User, UserId};
 
+use crate::base_url::{BaseUrl, Path};
+
 #[derive(Clone)]
-pub struct Media(Arc<str>);
+pub struct Media(BaseUrl);
 
 pub struct ImageUrls {
     pub still: String,
     pub animated: Option<String>,
-}
-
-impl ImageUrls {
-    fn of(base: &str, hash: &str, pixels: u32) -> Self {
-        Self {
-            still: format!("{base}.webp?size={pixels}&animated=false"),
-            animated: hash
-                .starts_with("a_")
-                .then(|| format!("{base}.gif?size={pixels}")),
-        }
-    }
 }
 
 const AVATAR_PIXELS: u32 = 80;
@@ -28,8 +19,8 @@ const GUILD_BANNER_PIXELS: u32 = 640;
 const PROFILE_BANNER_PIXELS: u32 = 600;
 
 impl Media {
-    pub fn new(base: &str) -> Self {
-        Self(base.trim_end_matches('/').into())
+    pub fn new(base: &str) -> Option<Self> {
+        BaseUrl::parse(base).map(Self)
     }
 
     pub fn avatar(&self, user: &User) -> Option<ImageUrls> {
@@ -37,16 +28,12 @@ impl Media {
     }
 
     pub fn avatar_for(&self, id: &UserId, hash: &str) -> ImageUrls {
-        let base = format!("{}/avatars/{}/{hash}", self.0, id);
-        ImageUrls::of(&base, hash, AVATAR_PIXELS)
+        self.images(&[&"avatars", id], hash, AVATAR_PIXELS)
     }
 
     pub fn guild_icon(&self, guild: &Guild) -> Option<String> {
         let hash = guild.icon.as_deref()?;
-        Some(format!(
-            "{}/icons/{}/{hash}.webp?size={GUILD_ICON_PIXELS}&animated=false",
-            self.0, guild.id
-        ))
+        Some(self.image(&[&"icons", &guild.id], hash, GUILD_ICON_PIXELS, false))
     }
 
     pub fn emoji(&self, emoji: &ReactionEmoji) -> Option<String> {
@@ -54,31 +41,49 @@ impl Media {
     }
 
     pub fn emoji_image(&self, id: &str, animated: bool, pixels: u32) -> String {
-        format!(
-            "{}/emojis/{id}.webp?size={pixels}&animated={animated}",
-            self.0
-        )
+        self.image(&[&"emojis"], id, pixels, animated)
     }
 
     pub fn guild_banner(&self, guild: &Guild) -> Option<String> {
         let hash = guild.banner.as_deref()?;
-        Some(format!(
-            "{}/banners/{}/{hash}.webp?size={GUILD_BANNER_PIXELS}&animated=false",
-            self.0, guild.id
-        ))
+        Some(self.image(&[&"banners", &guild.id], hash, GUILD_BANNER_PIXELS, false))
     }
 
     pub fn profile_banner(&self, profile: &Profile, guild: Option<&GuildId>) -> Option<ImageUrls> {
-        let (media, user) = (&self.0, profile.user.id);
-        let (path, hash) = match profile.banner()? {
-            ProfileBanner::User(hash) => (format!("{media}/banners/{user}/{hash}"), hash),
-            ProfileBanner::Guild(hash) => {
-                let guild = guild?;
-                let path = format!("{media}/guilds/{guild}/users/{user}/banners/{hash}");
-                (path, hash)
+        let user = &profile.user.id;
+        Some(match profile.banner()? {
+            ProfileBanner::User(hash) => {
+                self.images(&[&"banners", user], hash, PROFILE_BANNER_PIXELS)
             }
-        };
-        Some(ImageUrls::of(&path, hash, PROFILE_BANNER_PIXELS))
+            ProfileBanner::Guild(hash) => self.images(
+                &[&"guilds", guild?, &"users", user, &"banners"],
+                hash,
+                PROFILE_BANNER_PIXELS,
+            ),
+        })
+    }
+
+    fn images(&self, folder: Path<'_>, hash: &str, pixels: u32) -> ImageUrls {
+        ImageUrls {
+            still: self.image(folder, hash, pixels, false),
+            animated: hash
+                .starts_with("a_")
+                .then(|| self.file(folder, &format!("{hash}.gif"), pixels).into()),
+        }
+    }
+
+    fn image(&self, folder: Path<'_>, name: &str, pixels: u32, animated: bool) -> String {
+        let mut url = self.file(folder, &format!("{name}.webp"), pixels);
+        url.query_pairs_mut()
+            .append_pair("animated", &animated.to_string());
+        url.into()
+    }
+
+    fn file(&self, folder: Path<'_>, file: &str, pixels: u32) -> Url {
+        let mut url = self.0.join(&[folder, &[&file]].concat());
+        url.query_pairs_mut()
+            .append_pair("size", &pixels.to_string());
+        url
     }
 }
 
@@ -98,6 +103,7 @@ mod tests {
         .expect("profile");
         let guild = serde_json::from_value(json!("9")).expect("guild");
         let banner = Media::new("https://media.test/")
+            .expect("a base")
             .profile_banner(&profile, Some(&guild))
             .expect("a banner");
         assert_eq!(

@@ -517,7 +517,7 @@ mod tests {
                 .parse()
                 .unwrap()
         }
-        let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
+        let mut dir = MemberDirectory::new(Media::new("https://media.test/").unwrap());
         let guild = GuildId::new(1);
         let mut user = member("1", "test", None, None);
         let start = anonymous_kib();
@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn fuzzy_search_finds_subsequence_and_ranks_like_fluxer() {
-        let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
+        let mut dir = MemberDirectory::new(Media::new("https://media.test/").unwrap());
         let guild = GuildId::new(1);
         let entry = dir.guilds.entry(guild).or_default();
         for m in [
@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn suggestions_keep_the_best_matches_and_follow_member_edits() {
-        let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
+        let mut dir = MemberDirectory::new(Media::new("https://media.test/").unwrap());
         let guild = GuildId::new(1);
         let entry = dir.guilds.entry(guild).or_default();
         let mut alice = member("1", "ali", Some("Alice"), Some("Zebra"));
@@ -592,7 +592,7 @@ mod tests {
 
     #[test]
     fn matches_diacritics_and_extra_speakers_without_duplicates() {
-        let mut dir = MemberDirectory::new(Media::new("https://media.test/"));
+        let mut dir = MemberDirectory::new(Media::new("https://media.test/").unwrap());
         let guild = GuildId::new(1);
         let entry = dir.guilds.entry(guild).or_default();
         upsert_member(entry, &member("1", "jose", Some("José"), None), false);

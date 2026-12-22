@@ -22,12 +22,11 @@ impl ReactionEmoji {
         }
     }
 
-    pub fn path_segment(&self) -> String {
-        let raw = match &self.id {
+    pub fn api_name(&self) -> String {
+        match &self.id {
             Some(id) => format!("{}:{id}", self.name),
             None => self.name.clone(),
-        };
-        encode_component(&raw)
+        }
     }
 }
 
@@ -142,32 +141,9 @@ impl From<ClearedReactions> for ReactionEvent {
     }
 }
 
-fn encode_component(raw: &str) -> String {
-    let mut encoded = String::with_capacity(raw.len() * 3);
-    for byte in raw.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn encodes_unicode_and_custom_emoji_for_the_path() {
-        assert_eq!(ReactionEmoji::unicode("👍").path_segment(), "%F0%9F%91%8D");
-        let custom = ReactionEmoji {
-            id: Some("123".into()),
-            name: "lemon".into(),
-            animated: false,
-        };
-        assert_eq!(custom.path_segment(), "lemon%3A123");
-    }
 
     #[test]
     fn reads_null_fields_as_empty() {

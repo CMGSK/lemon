@@ -37,7 +37,7 @@ impl Client {
         let mut captcha_token = None;
         let mut captchas_solved = 0;
         loop {
-            let mut request = self.request(Method::POST, "/auth/login").json(&body);
+            let mut request = self.request(Method::POST, &[&"auth", &"login"]).json(&body);
             if let Some(token) = &captcha_token {
                 request = request.header(CAPTCHA_HEADER, token);
             }
@@ -66,7 +66,7 @@ impl Client {
 
     pub async fn resume(&self, token: &str) -> Result<Authenticated> {
         let session = self.session(token)?;
-        let user = session.get("/users/@me").await?;
+        let user = session.get(&[&"users", &"@me"]).await?;
         Ok(Authenticated { session, user })
     }
 
@@ -86,7 +86,7 @@ impl TotpChallenge {
         };
         let response = self
             .client
-            .request(Method::POST, "/auth/login/mfa/totp")
+            .request(Method::POST, &[&"auth", &"login", &"mfa", &"totp"])
             .json(&body)
             .send()
             .await?;

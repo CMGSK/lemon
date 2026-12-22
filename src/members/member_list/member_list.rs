@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn sync_replaces_old_rows_and_uses_groups_for_the_scroll_extent() {
-        let media = Media::new("https://media.test");
+        let media = Media::new("https://media.test").unwrap();
         let mut list = MemberList::default();
         let member = json!({"member": {
             "user": {"id": "42", "username": "aria"},

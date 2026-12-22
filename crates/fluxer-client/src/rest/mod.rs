@@ -10,11 +10,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::{AUTHORIZATION, HeaderValue};
-use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 
 use fluxer_model::{Identity, LimitConfig, WellKnown};
 
+use crate::base_url::{BaseUrl, Path};
 use crate::{ApiError, Error, Result};
 
 pub use auth::{Authenticated, CaptchaError, LoginOutcome, TotpChallenge};
@@ -31,8 +32,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Client {
     http: reqwest::Client,
     instance: Arc<str>,
-    api: Arc<str>,
-    gateway: Arc<str>,
+    api: BaseUrl,
+    gateway: BaseUrl,
     media: Media,
     static_cdn: Option<Arc<str>>,
     limits: Arc<LimitConfig>,
@@ -48,8 +49,9 @@ pub struct Session {
 }
 
 async fn discover(http: &reqwest::Client, origin: &str) -> Result<WellKnown> {
+    let base = BaseUrl::parse(origin).ok_or_else(|| not_an_instance(origin))?;
     let response = http
-        .get(format!("{origin}/.well-known/fluxer"))
+        .get(base.join(&[&".well-known", &"fluxer"]))
         .timeout(Duration::from_secs(15))
         .send()
         .await?;
@@ -58,9 +60,13 @@ async fn discover(http: &reqwest::Client, origin: &str) -> Result<WellKnown> {
     {
         return Ok(document);
     }
-    Err(Error::NotAnInstance {
+    Err(not_an_instance(origin))
+}
+
+fn not_an_instance(origin: &str) -> Error {
+    Error::NotAnInstance {
         origin: origin.to_owned(),
-    })
+    }
 }
 
 impl Client {
@@ -76,22 +82,19 @@ impl Client {
             .connect_timeout(CONNECT_TIMEOUT)
             .build()?;
         let well_known = discover(&http, &origin).await?;
-        let api = format!(
-            "{}/v{}",
-            well_known.endpoints.api.trim_end_matches('/'),
-            well_known.api_code_version
-        );
+        let endpoints = well_known.endpoints;
+        let base = |raw: &str| BaseUrl::parse(raw).ok_or_else(|| not_an_instance(&origin));
+        let version = format!("v{}", well_known.api_code_version);
         Ok(Self {
             http,
+            api: base(&endpoints.api)?.child(&[&version]),
+            gateway: base(&endpoints.gateway)?,
+            media: Media::new(&endpoints.media).ok_or_else(|| not_an_instance(&origin))?,
             instance: origin.into(),
             limits: Arc::new(well_known.limits.unwrap_or_default()),
             self_hosted: well_known.features.self_hosted,
             identity: Arc::new(well_known.app_public.branding.into()),
-            api: api.into(),
-            gateway: well_known.endpoints.gateway.trim_end_matches('/').into(),
-            media: Media::new(&well_known.endpoints.media),
-            static_cdn: well_known
-                .endpoints
+            static_cdn: endpoints
                 .static_cdn
                 .map(|cdn| cdn.trim_end_matches('/').into()),
         })
@@ -101,9 +104,9 @@ impl Client {
         &self.identity
     }
 
-    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+    fn request(&self, method: Method, path: Path<'_>) -> RequestBuilder {
         self.http
-            .request(method, format!("{}{path}", self.api))
+            .request(method, self.api.join(path))
             .timeout(REQUEST_TIMEOUT)
     }
 
@@ -140,8 +143,12 @@ impl Session {
         self.client.static_cdn.as_deref()
     }
 
-    pub(crate) fn gateway_url(&self) -> &str {
-        &self.client.gateway
+    pub(crate) fn gateway_url(&self) -> Url {
+        let mut url = self.client.gateway.join(&[]);
+        url.query_pairs_mut()
+            .append_pair("v", "1")
+            .append_pair("encoding", "json");
+        url
     }
 
     pub fn instance(&self) -> &str {
@@ -152,14 +159,14 @@ impl Session {
         &self.token
     }
 
-    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+    fn request(&self, method: Method, path: Path<'_>) -> RequestBuilder {
         // No "Bearer " prefix for session tokens.
         self.client
             .request(method, path)
             .header(AUTHORIZATION, &self.authorization)
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    async fn get<T: DeserializeOwned>(&self, path: Path<'_>) -> Result<T> {
         self.send(self.request(Method::GET, path)).await
     }
 
@@ -182,7 +189,7 @@ impl Session {
 
     pub async fn logout(&self) -> Result<()> {
         let response = self
-            .request(Method::POST, "/auth/logout")
+            .request(Method::POST, &[&"auth", &"logout"])
             .timeout(Duration::from_secs(5))
             .send()
             .await?;
@@ -214,6 +221,30 @@ mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
+
+    pub(super) fn session() -> Session {
+        Client {
+            http: reqwest::Client::new(),
+            instance: "https://a.test".into(),
+            api: BaseUrl::parse("https://a.test/api/v1").unwrap(),
+            gateway: BaseUrl::parse("wss://a.test/gateway").unwrap(),
+            media: Media::new("https://media.test").unwrap(),
+            static_cdn: None,
+            limits: Arc::default(),
+            self_hosted: false,
+            identity: Arc::default(),
+        }
+        .session("local-test")
+        .unwrap()
+    }
+
+    #[test]
+    fn the_gateway_is_asked_for_json() {
+        assert_eq!(
+            session().gateway_url().as_str(),
+            "wss://a.test/gateway?v=1&encoding=json"
+        );
+    }
 
     #[test]
     fn resumed_session_uses_its_own_instances_limits_and_can_refresh_them() {

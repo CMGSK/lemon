@@ -1159,7 +1159,7 @@ mod bench {
         });
 
         let (tree, voice_ids) = make_tree(10, 30);
-        let media = Media::new("https://media.example.test");
+        let media = Media::new("https://media.example.test").unwrap();
 
         let voice = cx.new(|_| VoiceMembers::default());
         voice.update(&mut cx, |vm, cx| {
@@ -1213,8 +1213,11 @@ mod bench {
         let window_handle: gpui_kit::AnyWindowHandle = cx
             .open_window(size(px(240.), px(800.)), move |window, cx| {
                 let entity = cx.new(|cx| {
-                    let mut list =
-                        ChannelList::new(voice_clone, Media::new("https://media.example.test"), cx);
+                    let mut list = ChannelList::new(
+                        voice_clone,
+                        Media::new("https://media.example.test").unwrap(),
+                        cx,
+                    );
                     list.render_count = Some(renders_view);
                     let tree = Loadable::Loaded(Arc::new(tree));
                     let mut guild = GuildView::new(&big_guild(), tree, None);

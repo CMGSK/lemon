@@ -5,6 +5,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use futures::{SinkExt as _, StreamExt as _};
 use livekit_protocol as proto;
 use prost::Message as _;
+use reqwest::Url;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
@@ -57,11 +58,11 @@ impl SignalClient {
         auto_subscribe: bool,
         sid: &str,
     ) -> Result<(Arc<Self>, SignalEvents)> {
-        let mut url = reqwest::Url::parse(&build_rtc_url(url, auto_subscribe)?)?;
+        let mut url = build_rtc_url(url, auto_subscribe)?;
         url.query_pairs_mut()
             .append_pair("reconnect", "1")
             .append_pair("sid", sid);
-        let mut ws = open(url.into(), token).await?;
+        let mut ws = open(url, token).await?;
         tokio::time::timeout(JOIN_TIMEOUT, read_handshake(&mut ws, true))
             .await
             .context("LiveKit resume timeout")??;
@@ -118,8 +119,9 @@ impl SignalClient {
 type WsStream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn open(ws_url: String, token: &str) -> Result<WsStream> {
-    let mut request = ws_url
+async fn open(url: Url, token: &str) -> Result<WsStream> {
+    let mut request = url
+        .as_str()
         .into_client_request()
         .context("build LiveKit WebSocket request")?;
     let auth = HeaderValue::from_str(&format!("Bearer {token}"))
@@ -293,37 +295,27 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
-fn build_rtc_url(raw: &str, auto_subscribe: bool) -> Result<String> {
-    let raw = raw.trim();
-    let (scheme, rest) = if let Some(r) = raw.strip_prefix("https://") {
-        ("wss://", r)
-    } else if let Some(r) = raw.strip_prefix("http://") {
-        ("ws://", r)
-    } else if let Some(r) = raw.strip_prefix("wss://") {
-        ("wss://", r)
-    } else if let Some(r) = raw.strip_prefix("ws://") {
-        ("ws://", r)
-    } else {
-        bail!("unsupported LiveKit URL scheme: {raw}");
+fn build_rtc_url(raw: &str, auto_subscribe: bool) -> Result<Url> {
+    let mut url = Url::parse(raw.trim()).context("invalid LiveKit URL")?;
+    let scheme = match url.scheme() {
+        "https" | "wss" => "wss",
+        "http" | "ws" => "ws",
+        other => bail!("unsupported LiveKit URL scheme: {other}"),
     };
-
-    let rest = rest.split('#').next().unwrap_or(rest);
-    let (base, existing_query) = match rest.split_once('?') {
-        Some((b, q)) => (b, Some(q)),
-        None => (rest, None),
-    };
-    let base = base.trim_end_matches('/');
-    if base.is_empty() {
-        bail!("missing host in LiveKit URL");
-    }
-
-    let auto_sub = if auto_subscribe { "1" } else { "0" };
-    let params =
-        format!("sdk=rust&protocol={PROTOCOL_VERSION}&auto_subscribe={auto_sub}&adaptive_stream=0");
-    match existing_query.filter(|q| !q.is_empty()) {
-        Some(q) => Ok(format!("{scheme}{base}/rtc?{q}&{params}")),
-        None => Ok(format!("{scheme}{base}/rtc?{params}")),
-    }
+    url.set_scheme(scheme)
+        .and_then(|()| {
+            url.path_segments_mut().map(|mut path| {
+                path.pop_if_empty().push("rtc");
+            })
+        })
+        .map_err(|()| anyhow!("unusable LiveKit URL"))?;
+    url.set_fragment(None);
+    url.query_pairs_mut()
+        .append_pair("sdk", "rust")
+        .append_pair("protocol", &PROTOCOL_VERSION.to_string())
+        .append_pair("auto_subscribe", if auto_subscribe { "1" } else { "0" })
+        .append_pair("adaptive_stream", "0");
+    Ok(url)
 }
 
 #[cfg(test)]
@@ -332,13 +324,25 @@ mod tests {
 
     #[test]
     fn builds_rtc_websocket_url() {
+        let rtc = |raw, auto_subscribe| {
+            build_rtc_url(raw, auto_subscribe)
+                .map(String::from)
+                .unwrap()
+        };
         assert_eq!(
-            build_rtc_url("https://livekit.example.com/", false).unwrap(),
+            rtc("https://livekit.example.com/", false),
             "wss://livekit.example.com/rtc?sdk=rust&protocol=15&auto_subscribe=0&adaptive_stream=0"
         );
         assert_eq!(
-            build_rtc_url("ws://127.0.0.1:7880", true).unwrap(),
+            rtc("ws://127.0.0.1:7880", true),
             "ws://127.0.0.1:7880/rtc?sdk=rust&protocol=15&auto_subscribe=1&adaptive_stream=0"
         );
+        assert_eq!(
+            rtc("wss://a.test/voice/?room=5#x", true),
+            "wss://a.test/voice/rtc?room=5&sdk=rust&protocol=15&auto_subscribe=1&adaptive_stream=0"
+        );
+        for raw in ["", "a.test", "ftp://a.test", "wss://"] {
+            assert!(build_rtc_url(raw, true).is_err(), "{raw}");
+        }
     }
 }

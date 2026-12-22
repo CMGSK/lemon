@@ -7,13 +7,18 @@ use fluxer_model::{ChannelTree, Guild, GuildEmoji, GuildId, GuildRole};
 use super::Session;
 use crate::Result;
 
+const MOST_GUILDS: u32 = 200;
+
 impl Session {
     pub async fn guilds(&self) -> Result<Vec<Guild>> {
-        self.get("/users/@me/guilds?limit=200").await
+        let request = self
+            .request(Method::GET, &[&"users", &"@me", &"guilds"])
+            .query(&[("limit", MOST_GUILDS)]);
+        self.send(request).await
     }
 
     pub async fn guild_emojis(&self, guild: &GuildId) -> Result<Vec<GuildEmoji>> {
-        self.get(&format!("/guilds/{}/emojis", guild)).await
+        self.get(&[&"guilds", guild, &"emojis"]).await
     }
 
     pub async fn create_guild_emoji(
@@ -23,10 +28,9 @@ impl Session {
         mime: &str,
         bytes: &[u8],
     ) -> Result<GuildEmoji> {
-        let path = format!("/guilds/{}/emojis", guild);
         let image = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
         self.send(
-            self.request(Method::POST, &path)
+            self.request(Method::POST, &[&"guilds", guild, &"emojis"])
                 .json(&json!({ "name": name, "image": image })),
         )
         .await
@@ -38,26 +42,24 @@ impl Session {
         id: &str,
         name: &str,
     ) -> Result<GuildEmoji> {
-        let path = format!("/guilds/{}/emojis/{id}", guild);
         self.send(
-            self.request(Method::PATCH, &path)
+            self.request(Method::PATCH, &[&"guilds", guild, &"emojis", &id])
                 .json(&json!({ "name": name })),
         )
         .await
     }
 
     pub async fn delete_guild_emoji(&self, guild: &GuildId, id: &str) -> Result<()> {
-        let path = format!("/guilds/{}/emojis/{id}", guild);
-        self.send_expecting_nothing(self.request(Method::DELETE, &path))
-            .await
+        let request = self.request(Method::DELETE, &[&"guilds", guild, &"emojis", &id]);
+        self.send_expecting_nothing(request).await
     }
 
     pub async fn channels(&self, guild: &GuildId) -> Result<ChannelTree> {
-        let channels = self.get(&format!("/guilds/{}/channels", guild)).await?;
+        let channels = self.get(&[&"guilds", guild, &"channels"]).await?;
         Ok(ChannelTree::new(channels))
     }
 
     pub async fn roles(&self, guild: &GuildId) -> Result<Vec<GuildRole>> {
-        self.get(&format!("/guilds/{}/roles", guild)).await
+        self.get(&[&"guilds", guild, &"roles"]).await
     }
 }

@@ -41,7 +41,7 @@ fn open(
 }
 
 fn media() -> Media {
-    Media::new("https://media.example.test")
+    Media::new("https://media.example.test").unwrap()
 }
 
 fn be_in(

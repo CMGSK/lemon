@@ -253,7 +253,7 @@ mod tests {
     use super::*;
 
     fn media() -> Media {
-        Media::new("https://media.example.test")
+        Media::new("https://media.example.test").unwrap()
     }
 
     fn channel_id(id: u64) -> ChannelId {

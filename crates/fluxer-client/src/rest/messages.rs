@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use reqwest::Method;
 use reqwest::multipart::Form;
+use reqwest::{Method, RequestBuilder};
 use serde_json::json;
 
 use fluxer_model::{ChannelId, Message, MessageId, ReactionEmoji, ReplyTo};
@@ -28,9 +28,8 @@ impl Session {
         message: &MessageId,
         emoji: &ReactionEmoji,
     ) -> Result<()> {
-        let path = reaction_path(channel, message, emoji);
-        self.send_expecting_nothing(self.request(Method::PUT, &path))
-            .await
+        let request = self.own_reaction(Method::PUT, channel, message, emoji);
+        self.send_expecting_nothing(request).await
     }
 
     pub async fn remove_reaction(
@@ -39,13 +38,15 @@ impl Session {
         message: &MessageId,
         emoji: &ReactionEmoji,
     ) -> Result<()> {
-        let path = reaction_path(channel, message, emoji);
-        self.send_expecting_nothing(self.request(Method::DELETE, &path))
-            .await
+        let request = self.own_reaction(Method::DELETE, channel, message, emoji);
+        self.send_expecting_nothing(request).await
     }
 
     pub async fn delete_message(&self, channel: &ChannelId, message: &MessageId) -> Result<()> {
-        let request = self.request(Method::DELETE, &message_path(channel, message));
+        let request = self.request(
+            Method::DELETE,
+            &[&"channels", channel, &"messages", message],
+        );
         self.send_expecting_nothing(request).await
     }
 
@@ -55,7 +56,7 @@ impl Session {
         page: MessagePage<'_>,
         limit: usize,
     ) -> Result<Vec<Message>> {
-        let mut messages: Vec<Message> = self.get(&messages_path(channel, page, limit)).await?;
+        let mut messages: Vec<Message> = self.send(self.message_page(channel, page, limit)).await?;
         messages.reverse();
         Ok(messages)
     }
@@ -70,7 +71,7 @@ impl Session {
     ) -> Result<Message> {
         let uploaded = uploads.iter().map(AttachmentUpload::size).sum();
         let request = self
-            .request(Method::POST, &format!("/channels/{}/messages", channel))
+            .request(Method::POST, &[&"channels", channel, &"messages"])
             .timeout(send_timeout(uploaded));
         let mut payload = message_payload(channel, content, nonce, reply);
         if uploads.is_empty() {
@@ -90,6 +91,44 @@ impl Session {
         self.send(request.multipart(form))
             .await
             .map_err(Error::from_upload_request)
+    }
+
+    fn message_page(
+        &self,
+        channel: &ChannelId,
+        page: MessagePage<'_>,
+        limit: usize,
+    ) -> RequestBuilder {
+        let request = self
+            .request(Method::GET, &[&"channels", channel, &"messages"])
+            .query(&[("limit", limit)]);
+        match page {
+            MessagePage::Latest => request,
+            MessagePage::Before(id) => request.query(&[("before", id)]),
+            MessagePage::After(id) => request.query(&[("after", id)]),
+            MessagePage::Around(id) => request.query(&[("around", id)]),
+        }
+    }
+
+    fn own_reaction(
+        &self,
+        method: Method,
+        channel: &ChannelId,
+        message: &MessageId,
+        emoji: &ReactionEmoji,
+    ) -> RequestBuilder {
+        self.request(
+            method,
+            &[
+                &"channels",
+                channel,
+                &"messages",
+                message,
+                &"reactions",
+                &emoji.api_name(),
+                &"@me",
+            ],
+        )
     }
 }
 
@@ -118,55 +157,52 @@ fn message_payload(
     payload
 }
 
-fn message_path(channel: &ChannelId, message: &MessageId) -> String {
-    format!("/channels/{}/messages/{}", channel, message)
-}
-
-fn reaction_path(channel: &ChannelId, message: &MessageId, emoji: &ReactionEmoji) -> String {
-    format!(
-        "/channels/{}/messages/{}/reactions/{}/@me",
-        channel,
-        message,
-        emoji.path_segment()
-    )
-}
-
-fn messages_path(channel: &ChannelId, page: MessagePage<'_>, limit: usize) -> String {
-    let mut path = format!("/channels/{}/messages?limit={limit}", channel);
-    let (key, id) = match page {
-        MessagePage::Latest => return path,
-        MessagePage::Before(id) => ("before", id),
-        MessagePage::After(id) => ("after", id),
-        MessagePage::Around(id) => ("around", id),
-    };
-    path.push_str(&format!("&{key}={}", id));
-    path
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
+    use super::super::tests::session;
     use super::*;
+
+    fn url(request: RequestBuilder) -> String {
+        request.build().expect("a request").url().to_string()
+    }
 
     #[test]
     fn a_page_of_messages_asks_for_its_side_of_a_message() {
-        let channel: ChannelId = serde_json::from_value(json!("5")).expect("channel");
-        let message: MessageId = serde_json::from_value(json!("7")).expect("message");
-        let path = |page| messages_path(&channel, page, 50);
-        assert_eq!(path(MessagePage::Latest), "/channels/5/messages?limit=50");
+        let (session, channel, message) = (session(), ChannelId::new(5), MessageId::new(7));
+        let page = |page| url(session.message_page(&channel, page, 50));
+        let latest = "https://a.test/api/v1/channels/5/messages?limit=50";
+        assert_eq!(page(MessagePage::Latest), latest);
         assert_eq!(
-            path(MessagePage::Before(&message)),
-            "/channels/5/messages?limit=50&before=7"
+            page(MessagePage::Before(&message)),
+            format!("{latest}&before=7")
         );
         assert_eq!(
-            path(MessagePage::After(&message)),
-            "/channels/5/messages?limit=50&after=7"
+            page(MessagePage::After(&message)),
+            format!("{latest}&after=7")
         );
         assert_eq!(
-            path(MessagePage::Around(&message)),
-            "/channels/5/messages?limit=50&around=7"
+            page(MessagePage::Around(&message)),
+            format!("{latest}&around=7")
         );
+    }
+
+    #[test]
+    fn a_reaction_names_its_emoji_in_the_path() {
+        let (session, channel, message) = (session(), ChannelId::new(5), MessageId::new(7));
+        let reaction = |emoji| url(session.own_reaction(Method::PUT, &channel, &message, &emoji));
+        let base = "https://a.test/api/v1/channels/5/messages/7/reactions";
+        assert_eq!(
+            reaction(ReactionEmoji::unicode("👍")),
+            format!("{base}/%F0%9F%91%8D/@me")
+        );
+        let custom = ReactionEmoji {
+            id: Some("123".into()),
+            name: "lemon".into(),
+            animated: false,
+        };
+        assert_eq!(reaction(custom), format!("{base}/lemon:123/@me"));
     }
 
     #[test]

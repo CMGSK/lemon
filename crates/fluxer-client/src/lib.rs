@@ -1,3 +1,4 @@
+mod base_url;
 mod error;
 mod gateway;
 mod rest;

@@ -1,4 +1,5 @@
 use gpui_kit::{Pixels, SharedString, Size, px, size};
+use reqwest::Url;
 
 const FALLBACK: (u32, u32) = (300, 200);
 
@@ -50,15 +51,20 @@ impl Picture {
         };
         let scale = if animated { 1. } else { scale.clamp(1., 2.) };
         let pixels = |side: u32| (side as f32 * scale).ceil() as u32;
-        let format = if animated { "" } else { "format=webp&" };
-        let separator = if self.source.contains('?') { '&' } else { '?' };
-        format!(
-            "{}{separator}{format}width={}&height={}&animated={animated}",
-            self.source,
-            pixels(width),
-            pixels(height)
-        )
-        .into()
+        let Ok(mut url) = Url::parse(&self.source) else {
+            return self.source.clone();
+        };
+        {
+            let mut query = url.query_pairs_mut();
+            if !animated {
+                query.append_pair("format", "webp");
+            }
+            query
+                .append_pair("width", &pixels(width).to_string())
+                .append_pair("height", &pixels(height).to_string())
+                .append_pair("animated", &animated.to_string());
+        }
+        String::from(url).into()
     }
 
     pub fn new(source: Source<'_>, frame: Frame) -> Option<Self> {

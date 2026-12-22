@@ -752,7 +752,7 @@ mod tests {
     }
 
     fn media() -> Media {
-        Media::new("https://media.test/")
+        Media::new("https://media.test/").unwrap()
     }
 
     fn me() -> Author {

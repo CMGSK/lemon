@@ -46,7 +46,7 @@ fn ms(start: Instant) -> f64 {
 #[test]
 #[ignore]
 fn timeline_traffic_benchmark() {
-    let media = Media::new("https://media.example.test");
+    let media = Media::new("https://media.example.test").unwrap();
     let me = Author {
         id: serde_json::from_value(json!("1")).unwrap(),
         name: "me".into(),

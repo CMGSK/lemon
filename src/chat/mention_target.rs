@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn users_and_roles_insert_as_pills_over_their_wire_text() {
-        let media = Media::new("https://media.test/");
+        let media = Media::new("https://media.test/").unwrap();
         let role: GuildRole =
             serde_json::from_value(json!({"id": "9", "name": "mods", "color": 0, "position": 1}))
                 .expect("role");

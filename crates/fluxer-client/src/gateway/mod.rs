@@ -51,7 +51,7 @@ impl Gateway {
         runtime: &tokio::runtime::Handle,
     ) -> (Self, mpsc::Receiver<GatewayEvent>) {
         Self::start(
-            Endpoint::Url(format!("{}?v=1&encoding=json", session.gateway_url())),
+            Endpoint::Url(session.gateway_url().into()),
             session.token().to_owned(),
             runtime,
         )

@@ -1,4 +1,4 @@
-use reqwest::Method;
+use reqwest::{Method, RequestBuilder};
 use serde_json::json;
 
 use fluxer_model::{Channel, ChannelId, GuildId, Profile, Relationship, UserId};
@@ -8,7 +8,7 @@ use crate::Result;
 
 impl Session {
     pub async fn profile(&self, guild: Option<&GuildId>, user: &UserId) -> Result<Profile> {
-        let mut request = self.request(Method::GET, &format!("/users/{}/profile", user));
+        let mut request = self.request(Method::GET, &[&"users", user, &"profile"]);
         if let Some(guild) = guild {
             request = request.query(&[("guild_id", guild)]);
         }
@@ -17,19 +17,19 @@ impl Session {
 
     pub async fn open_direct_message(&self, user: &UserId) -> Result<Channel> {
         self.send(
-            self.request(Method::POST, "/users/@me/channels")
+            self.request(Method::POST, &[&"users", &"@me", &"channels"])
                 .json(&json!({"recipient_id": user})),
         )
         .await
     }
 
     pub async fn close_direct_message(&self, channel: &ChannelId) -> Result<()> {
-        self.send_expecting_nothing(self.request(Method::DELETE, &format!("/channels/{}", channel)))
+        self.send_expecting_nothing(self.request(Method::DELETE, &[&"channels", channel]))
             .await
     }
 
     pub async fn relationships(&self) -> Result<Vec<Relationship>> {
-        self.get("/users/@me/relationships").await
+        self.get(&[&"users", &"@me", &"relationships"]).await
     }
 
     pub async fn add_friend(
@@ -41,29 +41,27 @@ impl Session {
         if let Some(discriminator) = discriminator {
             body["discriminator"] = json!(discriminator);
         }
-        self.send(
-            self.request(Method::POST, "/users/@me/relationships")
-                .json(&body),
-        )
-        .await
+        let request = self.request(Method::POST, &[&"users", &"@me", &"relationships"]);
+        self.send(request.json(&body)).await
     }
 
     pub async fn accept_friend(&self, user: &UserId) -> Result<Relationship> {
-        let path = format!("/users/@me/relationships/{}", user);
-        self.send(self.request(Method::PUT, &path).json(&json!({"type": 1})))
-            .await
+        let request = self.relationship(Method::PUT, user);
+        self.send(request.json(&json!({"type": 1}))).await
     }
 
     pub async fn send_friend_request(&self, user: &UserId) -> Result<Relationship> {
-        let path = format!("/users/@me/relationships/{}", user);
-        self.send(self.request(Method::POST, &path).json(&json!({})))
-            .await
+        let request = self.relationship(Method::POST, user);
+        self.send(request.json(&json!({}))).await
     }
 
     pub async fn remove_relationship(&self, user: &UserId) -> Result<()> {
-        let path = format!("/users/@me/relationships/{}", user);
-        self.send_expecting_nothing(self.request(Method::DELETE, &path))
+        self.send_expecting_nothing(self.relationship(Method::DELETE, user))
             .await
+    }
+
+    fn relationship(&self, method: Method, user: &UserId) -> RequestBuilder {
+        self.request(method, &[&"users", &"@me", &"relationships", user])
     }
 }
 
