@@ -31,6 +31,7 @@ pub struct VideoEncoder {
     active_caps: Mutex<Option<gst::Caps>>,
     last_gpu_caps_ptr: AtomicU64,
     implementation: String,
+    size: (u32, u32),
     fps: u32,
     pushed_frames: AtomicU64,
 }
@@ -138,6 +139,7 @@ impl VideoEncoder {
             active_caps: Mutex::new(None),
             last_gpu_caps_ptr: AtomicU64::new(0),
             implementation: elements::implementation(backend),
+            size: (width, height),
             fps,
             pushed_frames: AtomicU64::new(0),
         })
@@ -176,8 +178,7 @@ impl VideoEncoder {
                         .context("could not map VA frame for software encoding")?;
                     self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
                     self.ensure_caps(&self.cpu_caps);
-                    let buf = gst::Buffer::from_slice(bytes::Bytes::from(bytes));
-                    return self.encode_buffer(buf);
+                    return self.encode_buffer(self.packed_buffer(bytes)?);
                 }
                 if !same_va_display(self.va_context.as_ref(), Some(va_context)) {
                     return Err(anyhow!("VA-API display context changed"));
@@ -203,8 +204,7 @@ impl VideoEncoder {
             FrameData::Cpu(nv12) => {
                 self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
                 self.ensure_caps(&self.cpu_caps);
-                let buf = gst::Buffer::from_slice(nv12.clone());
-                self.encode_buffer(buf)
+                self.encode_buffer(self.packed_buffer(nv12.clone())?)
             }
         }
     }
@@ -212,13 +212,23 @@ impl VideoEncoder {
     pub fn encode_nv12(&self, nv12_bytes: &[u8]) -> Result<EncodedVideoPacket> {
         self.last_gpu_caps_ptr.store(0, Ordering::Relaxed);
         self.ensure_caps(&self.cpu_caps);
-        let mut buf = gst::Buffer::with_size(nv12_bytes.len())?;
-        {
-            let buf_mut = buf.get_mut().unwrap();
-            let mut map = buf_mut.map_writable()?;
-            map.as_mut_slice().copy_from_slice(nv12_bytes);
-        }
-        self.encode_buffer(buf)
+        self.encode_buffer(self.packed_buffer(nv12_bytes.to_vec())?)
+    }
+
+    // GStreamer pads rows to 4 bytes unless the buffer says otherwise.
+    fn packed_buffer(&self, nv12: impl Into<bytes::Bytes>) -> Result<gst::Buffer> {
+        let (width, height) = self.size;
+        let mut buf = gst::Buffer::from_slice(nv12.into());
+        gst_video::VideoMeta::add_full(
+            buf.get_mut().unwrap(),
+            gst_video::VideoFrameFlags::empty(),
+            gst_video::VideoFormat::Nv12,
+            width,
+            height,
+            &[0, (width * height) as usize],
+            &[width as i32; 2],
+        )?;
+        Ok(buf)
     }
 
     fn encode_buffer(&self, mut buf: gst::Buffer) -> Result<EncodedVideoPacket> {

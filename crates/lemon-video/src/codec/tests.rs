@@ -165,3 +165,41 @@ fn software_decoding_follows_a_change_of_size() {
         }
     }
 }
+
+#[test]
+fn software_encoding_keeps_rows_in_line_at_any_even_width() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use crate::codec::{VideoDecoder, VideoEncoder};
+    use crate::frame::Nv12Frame;
+    use crate::settings::Encoder;
+
+    let (width, height) = (630_usize, 360_usize);
+    let half = |column: usize| if column < 316 { 40 } else { 200 };
+    let mut picture: Vec<u8> = (0..width * height).map(|at| half(at % width)).collect();
+    picture.resize(width * height * 3 / 2, 128);
+
+    for (setting, codec) in [(Encoder::H264Cpu, Codec::H264), (Encoder::Vp9, Codec::Vp9)] {
+        let (tx, rx) = mpsc::channel();
+        let mut decoder = VideoDecoder::open(codec, true, move |frame| {
+            let _ = tx.send(Nv12Frame::from_decoded(frame));
+        })
+        .unwrap();
+        let encoder =
+            VideoEncoder::software(setting, width as u32, height as u32, 30, 4_000_000).unwrap();
+        let packet = encoder.encode_nv12(&picture).unwrap();
+        decoder.push(packet.data, 33_000_000).unwrap();
+        let frame = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(frame.size(), (630, 360), "{codec:?}");
+        let [(luma, stride), _] = frame.planes();
+        for row in [0, 180, 359] {
+            let line = &luma[row * stride as usize..];
+            let ends = [line[100], line[290], line[340], line[600]];
+            assert!(
+                ends[..2].iter().all(|&y| y < 80) && ends[2..].iter().all(|&y| y > 160),
+                "{codec:?} row {row} is out of line: {ends:?}"
+            );
+        }
+    }
+}

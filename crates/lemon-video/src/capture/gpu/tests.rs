@@ -277,3 +277,28 @@ async fn gpu_frame_reads_back_for_preview() {
         assert!(!pkt.data.is_empty());
     }
 }
+
+#[test]
+#[ignore = "needs VA-API"]
+fn rows_line_up_at_widths_the_gpu_pads() {
+    let mut bars = gpu_frame("smpte");
+    let (width, height) = (630, 240);
+    bars.image.visible = Region {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let frame = convert_sync(&bars.image, Resolution::Source, false);
+    assert_eq!((frame.width, frame.height), (width, height));
+    let rows: Vec<_> = frame.cpu_nv12().unwrap()[..(width * height) as usize]
+        .chunks_exact(width as usize)
+        .collect();
+    for (row, line) in rows.iter().enumerate() {
+        let moved = line
+            .iter()
+            .zip(rows[0])
+            .filter(|(a, b)| a.abs_diff(**b) > 40);
+        assert_eq!(moved.count(), 0, "row {row} is out of line");
+    }
+}

@@ -338,11 +338,12 @@ fn sample_to_captured(
             meta.stride()[1] as usize,
         )
     } else {
+        let info = gst_video::VideoInfo::from_caps(sample.caps()?).ok()?;
         (
-            0,
-            (key.out_w * key.out_h) as usize,
-            key.out_w as usize,
-            key.out_w as usize,
+            info.offset()[0],
+            info.offset()[1],
+            info.stride()[0] as usize,
+            info.stride()[1] as usize,
         )
     };
 
