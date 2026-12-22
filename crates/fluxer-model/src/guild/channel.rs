@@ -18,6 +18,12 @@ pub enum ChannelKind {
     Other(u16),
 }
 
+impl ChannelKind {
+    pub fn has_messages(self) -> bool {
+        matches!(self, Self::Text | Self::DirectMessage | Self::Announcement)
+    }
+}
+
 impl From<u16> for ChannelKind {
     fn from(kind: u16) -> Self {
         match kind {

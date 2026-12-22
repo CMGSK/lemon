@@ -98,7 +98,7 @@ fn voices(rows: &[FlatRow]) -> impl Iterator<Item = &VoiceRow> {
 
 fn channel_at(rows: &[FlatRow], channel: &ChannelId) -> Option<usize> {
     rows.iter()
-        .position(|row| matches!(row, FlatRow::Channel { id, .. } if id == channel))
+        .position(|row| matches!(row, FlatRow::Channel { channel: at, .. } if at.id == *channel))
 }
 
 pub(super) fn weave(old: &[FlatRow], rows: &mut Vec<FlatRow>, now: Instant) {
@@ -169,6 +169,7 @@ mod tests {
 
     use super::{Face, FlatRow, VoiceRow, voices, weave};
     use crate::call::members::VoiceMember;
+    use crate::channel_list::ChannelSelected;
     use crate::chat::Author;
     use fluxer_model::{ChannelId, ChannelKind, UserId};
 
@@ -179,12 +180,14 @@ mod tests {
         for (id, names) in channels {
             let id = ChannelId::new(*id);
             rows.push(FlatRow::Channel {
-                id,
+                channel: ChannelSelected {
+                    id,
+                    kind: ChannelKind::Voice,
+                    name: "voice".into(),
+                    bitrate: None,
+                    overwrites: Vec::new().into(),
+                },
                 element_id: "channel".into(),
-                kind: ChannelKind::Voice,
-                name: "voice".into(),
-                bitrate: None,
-                overwrites: Vec::new().into(),
                 selected: false,
             });
             for name in *names {
