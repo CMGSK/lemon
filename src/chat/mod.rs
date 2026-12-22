@@ -45,6 +45,7 @@ pub(crate) mod react_actions;
 pub(crate) mod reaction_bar;
 mod reaction_toggles;
 mod reactions;
+mod row_arrival;
 mod row_gap;
 mod row_motion;
 mod scrub_track;

@@ -1,4 +1,5 @@
 mod app;
+mod arrival_test;
 mod author_color_test;
 mod channel_change_test;
 mod delete_test;

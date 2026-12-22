@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::motion::{Presence, ReducedMotion, Transition, transition};
 use gpui_kit::*;
 
@@ -16,6 +17,7 @@ pub use zoom::{Pose, Shape, Zoom};
 pub const QUICK: Duration = Duration::from_millis(120);
 pub const STANDARD: Duration = Duration::from_millis(180);
 pub const EXPRESSIVE: Duration = Duration::from_millis(240);
+pub const SLIDE: Duration = Duration::from_millis(280);
 
 pub type OnHover = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -25,6 +27,10 @@ pub fn leaving(duration: Duration) -> Duration {
 
 pub fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(3)
+}
+
+pub fn ease_in_out(t: f32) -> f32 {
+    cubic_bezier(0.42, 0., 0.58, 1.)(t)
 }
 
 pub fn ease(

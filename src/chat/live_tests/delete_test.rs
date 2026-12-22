@@ -24,7 +24,10 @@ fn drawn_heights(fixture: &Fixture, cx: &mut AsyncApp) -> Result<Vec<Pixels>> {
         window.draw(cx).clear(cx);
         active_chat(&fixture.main, cx)
             .read(cx)
-            .row_heights_for_test()
+            .rows_for_test()
+            .iter()
+            .map(|row| row.size.height)
+            .collect()
     })
 }
 

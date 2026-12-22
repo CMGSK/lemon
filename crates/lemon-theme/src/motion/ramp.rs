@@ -10,6 +10,7 @@ pub struct Ramp {
     to: f32,
     since: Instant,
     duration: Duration,
+    curve: fn(f32) -> f32,
 }
 
 impl Ramp {
@@ -19,7 +20,12 @@ impl Ramp {
             to,
             since: now,
             duration,
+            curve: ease_out,
         }
+    }
+
+    pub fn eased(self, curve: fn(f32) -> f32) -> Self {
+        Self { curve, ..self }
     }
 
     pub fn turn(&mut self, to: f32, duration: Duration, now: Instant) {
@@ -32,7 +38,7 @@ impl Ramp {
             return self.to;
         }
         let t = elapsed.as_secs_f32() / self.duration.as_secs_f32();
-        self.from + (self.to - self.from) * ease_out(t)
+        self.from + (self.to - self.from) * (self.curve)(t)
     }
 
     pub fn sample(&self, window: &Window, cx: &App) -> f32 {

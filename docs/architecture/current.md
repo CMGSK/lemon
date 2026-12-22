@@ -117,7 +117,7 @@ Taken at `c548359`. `MainView::apply_live` (`components/main_view.rs`) hands eac
 
 A delete still shifts the rows behind it in the log. 500 deletes in a 5 000 message channel take 4.3 ms ([benchmarks](benchmarks.md)), about 9 µs each, so it stays.
 
-Known and not fixed: when the gateway echo of our own message settles a send before the HTTP answer does, `ChannelView` leaves that row's motion keyed by the send's nonce, so the row skips its settle animation. This predates D5.
+The gateway echo of our own message can settle a send before the HTTP answer does. `ChannelView` used to leave that row's motion keyed by the nonce, so it lost its animation. `settle_row` now moves the motion over in both cases (test `a_sent_message_slides_the_chat_up_and_the_echo_does_not_cut_it_short`).
 
 ## Invalidation (D7 audit)
 

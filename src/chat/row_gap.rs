@@ -74,7 +74,7 @@ impl<K: PartialEq, T> RowGaps<K, T> {
         }
     }
 
-    pub fn advance(&mut self, cx: &App, mut resized: impl FnMut(&K)) {
+    pub fn advance(&mut self, cx: &App, resized: impl Fn(&K)) {
         let now = cx.background_executor().now();
         self.0.retain(|gap| {
             resized(&gap.beside);

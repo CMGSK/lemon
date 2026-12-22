@@ -20,6 +20,7 @@ use super::mention_completion::{MentionCompletion, MentionContext};
 use super::mention_query::MAX_MEMBERS;
 use super::message_row::MessageRow;
 use super::reaction_toggles::{ReactionToggles, settle};
+use super::row_arrival::RowArrivals;
 use super::row_gap::{Gone, RowGaps, Side};
 use super::row_motion::{Motion, RowMotions};
 use super::send_queue::{Pending, SendFinished, SendQueue};
@@ -73,6 +74,7 @@ pub struct ChannelView {
     animated_rows: RefCell<HashMap<RowKey, Entity<AnimatedMessageRow>>>,
     row_motions: RowMotions<RowKey>,
     row_gaps: RowGaps<RowKey, Gone>,
+    row_arrivals: RowArrivals<RowKey>,
     reaction_toggles: ReactionToggles,
     jumped: Option<(fluxer_model::MessageId, Task<()>)>,
     _fetching_jump: Option<Task<()>>,
@@ -100,6 +102,16 @@ impl RowKey {
             Delivery::Sending(nonce) | Delivery::Failed { nonce, .. } => {
                 Self::Pending(nonce.clone())
             }
+        }
+    }
+
+    fn index(&self, timeline: &Timeline) -> Option<usize> {
+        match self {
+            Self::Sent(id) => timeline.index_of(id),
+            Self::Pending(nonce) => (0..timeline.len())
+                .rev()
+                .map_while(|index| Some((index, timeline.get(index)?.delivery.nonce()?)))
+                .find_map(|(index, own)| (own == nonce).then_some(index)),
         }
     }
 }
@@ -386,6 +398,7 @@ impl ChannelView {
             animated_rows: RefCell::new(HashMap::new()),
             row_motions: RowMotions::default(),
             row_gaps: RowGaps::default(),
+            row_arrivals: RowArrivals::default(),
             reaction_toggles: ReactionToggles::default(),
             jumped: None,
             _fetching_jump: None,
@@ -691,8 +704,8 @@ impl ChannelView {
         }
         let send = Pending::new(submission);
         self.timeline.push_pending(self.me.clone(), &send);
-        self.row_motions
-            .start(RowKey::Pending(send.nonce.clone()), Motion::Arrive);
+        self.row_arrivals
+            .start(RowKey::Pending(send.nonce.clone()), cx);
         let at = self.scroller.item_count();
         self.splice_scroller(at..at, 1);
         self.scroller.set_follow_mode(FollowMode::Tail);
@@ -795,14 +808,7 @@ impl ChannelView {
                 let change =
                     self.timeline
                         .confirm(&event.nonce, message.clone(), self.session.media());
-                if let Some(Change::Replaced(at) | Change::Moved { to: at, .. }) = change
-                    && let Some(entry) = self.timeline.get(at)
-                {
-                    let sent = RowKey::of(&entry.delivery);
-                    self.row_motions.rekey(&pending, sent.clone());
-                    self.row_gaps.rekey(&pending, sent.clone());
-                    self.row_motions.start(sent, Motion::Settle);
-                }
+                self.settle_row(&pending, change);
                 change
             }
             Err(error) => {
@@ -813,6 +819,18 @@ impl ChannelView {
         if let Some(change) = change {
             self.apply_change(change, cx);
             self.trim_history(cx);
+        }
+    }
+
+    fn settle_row(&mut self, pending: &RowKey, change: Option<Change>) {
+        if let Some(Change::Replaced(at) | Change::Moved { to: at, .. }) = change
+            && let Some(entry) = self.timeline.get(at)
+        {
+            let sent = RowKey::of(&entry.delivery);
+            self.row_motions.rekey(pending, sent.clone());
+            self.row_gaps.rekey(pending, sent.clone());
+            self.row_arrivals.rekey(pending, sent.clone());
+            self.row_motions.start(sent, Motion::Settle);
         }
     }
 
@@ -832,14 +850,21 @@ impl ChannelView {
                 return;
             }
             MessageEvent::Created(message) => {
+                let echoed = message
+                    .nonce
+                    .as_deref()
+                    .map(|nonce| RowKey::Pending(Nonce::new(nonce)))
+                    .filter(|pending| pending.index(&self.timeline).is_some());
                 let change = self.timeline.receive(message, media);
+                if let Some(pending) = echoed {
+                    self.settle_row(&pending, change);
+                }
                 match change {
                     Some(Change::Inserted(at)) if at + 1 == self.timeline.len() => {
                         if !self.scrolled_up
                             && let Some(entry) = self.timeline.get(at)
                         {
-                            self.row_motions
-                                .start(RowKey::of(&entry.delivery), Motion::Arrive);
+                            self.row_arrivals.start(RowKey::of(&entry.delivery), cx);
                         }
                         if self.composer.read(cx).has_mentions()
                             && let Some(speaker) = self
@@ -923,21 +948,17 @@ impl ChannelView {
         }
     }
 
-    fn close_gaps(&mut self, cx: &App) {
+    fn remeasure_moving_rows(&mut self, cx: &App) {
         let (timeline, scroller) = (&self.timeline, &self.scroller);
-        self.row_gaps.advance(cx, |beside| {
-            let index = match beside {
-                RowKey::Sent(id) => timeline.index_of(id),
-                RowKey::Pending(_) => (0..timeline.len()).rev().find(|index| {
-                    timeline
-                        .get(*index)
-                        .is_some_and(|row| RowKey::of(&row.delivery) == *beside)
-                }),
-            };
-            if let Some(index) = index.filter(|index| *index < scroller.item_count()) {
+        let resized = |key: &RowKey| {
+            if let Some(index) = key.index(timeline)
+                && index < scroller.item_count()
+            {
                 scroller.remeasure_items(index..index + 1);
             }
-        });
+        };
+        self.row_gaps.advance(cx, resized);
+        self.row_arrivals.advance(cx, resized);
     }
 
     fn start_reply(
@@ -1279,18 +1300,18 @@ impl ChannelView {
         if self.timeline.is_empty() {
             return self.render_empty(cx);
         }
-        self.close_gaps(cx);
+        self.remeasure_moving_rows(cx);
         let view = cx.entity();
         let item_count = self.timeline.len();
         let message_list = list(self.scroller.clone(), move |index, window, cx| {
-            let (welcome, divider, row, pose, gap) = {
+            let (welcome, divider, row, arrival, gap) = {
                 let this = view.read(cx);
                 let Some(entry) = this.timeline.get(index) else {
                     return div().into_any_element();
                 };
-                let pose = this
-                    .row_motions
-                    .pose(&RowKey::of(&entry.delivery), window, cx);
+                let arrival = this
+                    .row_arrivals
+                    .of(&RowKey::of(&entry.delivery), window, cx);
                 let welcome = (index == 0 && matches!(this.history, History::Complete))
                     .then(|| ChannelWelcome::new(this.name.clone(), this.kind));
                 let divider = this
@@ -1329,7 +1350,7 @@ impl ChannelView {
                     .row_gaps
                     .beside(&RowKey::of(&entry.delivery), window, cx)
                     .map(|(gone, gap)| (still_row(this, &gone.row, gone.continues_group, cx), gap));
-                (welcome, divider, row, pose, gap)
+                (welcome, divider, row, arrival, gap)
             };
             let row = match row {
                 Ok(element) => element,
@@ -1359,23 +1380,21 @@ impl ChannelView {
                     entity.into_any_element()
                 }
             };
-            let row = if pose.arrive < 1. {
-                div()
-                    .relative()
-                    .top(px(8. * (1. - pose.arrive)))
-                    .opacity(pose.arrive)
-                    .child(row)
-                    .into_any_element()
-            } else {
-                row
-            };
             let head = v_flex().w_full().children(welcome).children(divider);
-            match gap {
+            let foot = if index + 1 == item_count {
+                px(16.)
+            } else {
+                px(0.)
+            };
+            let row = match gap {
                 Some((ghost, gap)) => gap.around(head, row, ghost),
                 None => head.child(row),
             }
-            .when(index + 1 == item_count, |this| this.pb_4())
-            .into_any_element()
+            .pb(foot);
+            match arrival {
+                Some(arrival) => arrival.around(row, foot).into_any_element(),
+                None => row.into_any_element(),
+            }
         })
         .size_full()
         .min_h_0();
@@ -1677,9 +1696,9 @@ mod tests {
             self.composer.read(cx).focus_for_test(cx)
         }
 
-        pub(in crate::chat) fn row_heights_for_test(&self) -> Vec<gpui_kit::Pixels> {
+        pub(in crate::chat) fn rows_for_test(&self) -> Vec<Bounds<gpui_kit::Pixels>> {
             (0..self.timeline.len())
-                .filter_map(|index| Some(self.scroller.bounds_for_item(index)?.size.height))
+                .filter_map(|index| self.scroller.bounds_for_item(index))
                 .collect()
         }
 

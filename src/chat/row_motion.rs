@@ -6,7 +6,6 @@ use lemon_theme::motion;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Motion {
-    Arrive,
     Settle,
     Fail,
 }
@@ -14,7 +13,7 @@ pub(super) enum Motion {
 impl Motion {
     fn duration(self) -> Duration {
         match self {
-            Self::Arrive | Self::Fail => motion::STANDARD,
+            Self::Fail => motion::STANDARD,
             Self::Settle => motion::EXPRESSIVE,
         }
     }
@@ -22,14 +21,12 @@ impl Motion {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pose {
-    pub arrive: f32,
     pub settle: f32,
     pub fail: f32,
 }
 
 impl Pose {
     pub const SETTLED: Self = Self {
-        arrive: 1.,
         settle: 1.,
         fail: 1.,
     };
@@ -73,7 +70,6 @@ impl<K: PartialEq> RowMotions<K> {
             }
             let amount = motion::since(*at, kind.duration(), window, cx);
             match kind {
-                Motion::Arrive => pose.arrive = amount,
                 Motion::Settle => pose.settle = amount,
                 Motion::Fail => pose.fail = amount,
             }
@@ -89,7 +85,7 @@ mod tests {
     #[test]
     fn rekeying_carries_a_send_into_its_message() {
         let mut motions = RowMotions::default();
-        motions.start("pending", Motion::Arrive);
+        motions.start("pending", Motion::Fail);
         motions.rekey(&"pending", "sent");
         assert!(motions.running.iter().all(|(key, ..)| *key == "sent"));
     }
@@ -99,10 +95,10 @@ mod tests {
         let mut motions = RowMotions::default();
         motions.running.push((
             "old",
-            Motion::Arrive,
+            Motion::Fail,
             std::time::Instant::now() - std::time::Duration::from_secs(1),
         ));
-        motions.start("new", Motion::Arrive);
+        motions.start("new", Motion::Settle);
         assert_eq!(motions.running.len(), 1);
         assert_eq!(motions.running[0].0, "new");
     }

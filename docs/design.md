@@ -61,10 +61,11 @@ Fluxer gives guilds no accent colour. `lemon_theme::tokens::hue::of` hashes the 
 
 Things that come and go say so in under a quarter of a second, and everything the hand does all day stays instant. The tools live in `lemon-theme/src/motion`, `lemon-components/src/overlay` and `lemon-components/src/reveal`.
 
-- **Lengths.** `QUICK` (120ms) is for small and typed things: hover fades, icon swaps, the mention list. `STANDARD` (180ms) is for a surface or a row. `EXPRESSIVE` (240ms) is for something that crosses the pane, like call tiles.
-- **Curve.** Every timed motion eases out (`motion::ease_out`), so it answers the click at once and lands softly. Springs are kept for the pill, the member drawer and the profile card's entrance. Hovers never bounce.
+- **Lengths.** `QUICK` (120ms) is for small and typed things: hover fades, icon swaps, the mention list. `STANDARD` (180ms) is for a surface or a row. `EXPRESSIVE` (240ms) is for something that crosses the pane, like call tiles. `SLIDE` (280ms) is for a new message.
+- **Curve.** Timed motions ease out (`motion::ease_out`), so they answer the click at once and land softly. A new message is the exception: it moves the whole chat, so it eases in and out (`motion::ease_in_out`). Springs are kept for the pill, the member drawer and the profile card's entrance. Hovers never bounce.
 - **Leaving takes two thirds of arriving** (`motion::leaving`). Nobody waits for something they dismissed.
 - **A closing surface is already closed.** Focus goes back at once, and the fading surface ignores clicks and lets them through around it (`Appear`, `Leaving`, `shield`). Opening it again turns the fade around from where it was.
+- **A new message slides the chat up.** Its room opens at the foot of the list, so it rises from behind the composer and fades in on the same curve while everything above moves with it (`chat/row_arrival.rs`). It only plays while you are at the bottom of the chat.
 - **Rows close their gap.** A deleted message fades while the row beside it holds its height and lets go (`chat/row_gap.rs`). A name under a voice channel opens and closes its own row (`channel_list/voice_row.rs`). Call tiles glide to their new place while the one that left fades where it was (`call/tile_grid.rs`). Resizing the window never animates.
 - **Only what happens in front of you moves.** A channel that just opened, history that loads and messages caught up after a reconnect appear in place. A picture fades in when it had to load, not when it was already there.
 - **Instant on purpose:** the message toolbar, the selection in the mention list, switching channels and button presses.
