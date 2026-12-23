@@ -84,7 +84,7 @@ impl VideoDecoder {
         let result = Self::build(codec, software, move |f| first(f));
         match result {
             Err(error) if !software => {
-                eprintln!("voice: decoder setup failed ({error}), retrying with software");
+                tracing::warn!("voice: decoder setup failed ({error}), retrying with software");
                 Self::build(codec, true, move |f| cb(f))
             }
             result => result,

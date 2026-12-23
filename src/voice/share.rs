@@ -141,7 +141,7 @@ impl Publisher {
                 }
             };
             if let Err(error) = self.configure(source_changed).await {
-                eprintln!("voice: screen share failed: {error}");
+                tracing::error!("voice: screen share failed: {error}");
                 break;
             }
             if self.stopped() {
@@ -268,7 +268,7 @@ impl Publisher {
         let input = match AudioInput::open(self.cancel.child_token()).await {
             Ok(input) => input,
             Err(error) => {
-                eprintln!("voice: sharing without audio: {error}");
+                tracing::info!("voice: sharing without audio: {error}");
                 self.audio_failed();
                 return;
             }
@@ -289,7 +289,7 @@ impl Publisher {
         {
             Ok(track) => track,
             Err(error) => {
-                eprintln!("voice: sharing without audio: {error}");
+                tracing::info!("voice: sharing without audio: {error}");
                 self.audio_failed();
                 return;
             }
@@ -308,7 +308,7 @@ impl Publisher {
                     .unbounded_send(VoiceEvent::ShareAudioUnavailable(self.id, false));
             }
             Err(error) => {
-                eprintln!("voice: desktop audio worker failed: {error}");
+                tracing::error!("voice: desktop audio worker failed: {error}");
                 self.audio_failed();
                 let _ = self.room.unpublish_track(track).await;
             }

@@ -50,7 +50,7 @@ impl Denoiser {
             return false;
         }
         if sample_rate != self.model.sample_rate || samples.len() != self.stft.hop() {
-            eprintln!(
+            tracing::warn!(
                 "voice: noise suppression off: the mic is {} samples at {sample_rate} Hz, \
                  the model takes {} at {} Hz",
                 samples.len(),
@@ -90,7 +90,7 @@ impl Denoiser {
             }
         });
         if let Some(error) = failed {
-            eprintln!("voice: noise suppression off: {error}");
+            tracing::warn!("voice: noise suppression off: {error}");
             self.stopped = true;
             return false;
         }

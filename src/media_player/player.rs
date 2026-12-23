@@ -218,7 +218,7 @@ impl Player {
                 self.pipeline = Some(pipeline);
             }
             Err(error) => {
-                eprintln!("media player: open {}: {error:#}", self.uri);
+                tracing::error!("media player: failed to open media: {error:#}");
                 self.handle(Event::Failed(error.to_string().into()));
             }
         }

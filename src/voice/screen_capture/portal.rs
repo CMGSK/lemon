@@ -35,7 +35,7 @@ impl Drop for CastSession {
         let session = self.session.clone();
         RUNTIME.spawn(async move {
             if let Err(error) = session.close().await {
-                eprintln!("voice: could not end the screen cast: {error}");
+                tracing::warn!("voice: could not end the screen cast: {error}");
             }
         });
     }

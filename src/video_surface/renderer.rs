@@ -108,7 +108,7 @@ impl Renderer {
             .find(|mode| capabilities.present_modes.contains(mode))
             .unwrap_or(wgpu::PresentMode::Fifo);
         let zero_copy = dmabuf::supported(&device);
-        eprintln!(
+        tracing::debug!(
             "stream surface: {} {:?} {format:?} {present_mode:?}, {}",
             adapter.get_info().name,
             adapter.get_info().backend,
@@ -262,7 +262,9 @@ impl Renderer {
                     return 0;
                 }
                 Err(error) => {
-                    eprintln!("stream surface: copying frames, as importing one failed: {error:#}");
+                    tracing::warn!(
+                        "stream surface: copying frames, as importing one failed: {error:#}"
+                    );
                     self.zero_copy = false;
                 }
             }
@@ -457,7 +459,7 @@ impl Drop for Renderer {
     /// Waits for the GPU, so the imported frames go back to the decoder now.
     fn drop(&mut self) {
         if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
-            eprintln!("stream surface: GPU not idle: {error}");
+            tracing::warn!("stream surface: GPU not idle: {error}");
         }
     }
 }

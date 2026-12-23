@@ -548,8 +548,14 @@ impl MainView {
                         this.open(&selection, window, cx);
                         return;
                     }
-                    Ok(_) => "The server returned a direct message without a recipient.".into(),
-                    Err(error) => format!("Couldn't open direct message: {error}"),
+                    Ok(_) => {
+                        tracing::error!("The server returned a direct message without a recipient");
+                        "The server returned a direct message without a recipient.".into()
+                    }
+                    Err(error) => {
+                        tracing::error!("Could not open direct message");
+                        format!("Couldn't open direct message: {error}")
+                    }
                 };
                 window.push_notification(Notification::error(failure), cx);
             },
@@ -863,9 +869,11 @@ impl MainView {
                 .spawn(async move { session.channels(&guild).await })
                 .await;
             let Ok(Ok(tree)) = loaded else {
+                tracing::warn!("Could not refresh channel details after a voice move");
                 return;
             };
             let Some(found) = tree.find(&channel) else {
+                tracing::warn!("Voice move target was missing from the refreshed channel list");
                 return;
             };
             let name = SharedString::from(found.name.clone().unwrap_or_default());
@@ -908,8 +916,12 @@ impl MainView {
                 let session = session.clone();
                 let result = crate::runtime::RUNTIME
                     .spawn(async move { session.refresh_limits().await })
-                    .await;
-                if let Ok(Ok(limits)) = result
+                    .await
+                    .unwrap_or_else(|error| Err(error.into()))
+                    .inspect_err(|_| {
+                        tracing::warn!("Could not refresh instance limits");
+                    });
+                if let Ok(limits) = result
                     && this
                         .update(cx, |this, cx| {
                             this.limits.set_rules(limits);

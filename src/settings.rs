@@ -11,6 +11,7 @@ use crate::design::{
     self,
     tokens::{AvatarShape, CustomTheme, DarkTheme, LightTheme, Look, Mode, Palette, Radius},
 };
+use crate::logging::{LogLevel, Logger};
 use crate::voice::{NoiseSuppression, StreamQuality, UserAudio, denoise};
 use crate::{link_rewrite::LinkSettings, runtime::RUNTIME, store::Store};
 
@@ -63,6 +64,7 @@ pub(crate) struct Settings {
     pub(crate) members_open: bool,
     /// Shows the live FPS and frame-time metrics HUD.
     pub(crate) metrics: bool,
+    pub(crate) log_level: LogLevel,
     pub(crate) audio: AudioSettings,
     /// How screen shares look, lowered per call to what its server allows.
     pub(crate) stream: StreamQuality,
@@ -255,6 +257,7 @@ impl Default for Settings {
             sidebar_width: crate::components::sidebar_resize::DEFAULT_WIDTH,
             members_open: true,
             metrics: false,
+            log_level: LogLevel::default(),
             audio: AudioSettings::default(),
             stream: StreamQuality::default(),
             links: LinkSettings::default(),
@@ -269,6 +272,8 @@ impl Default for Settings {
 pub(crate) struct AppSettings {
     current: Settings,
     writer: Option<(watch::Sender<Settings>, JoinHandle<()>)>,
+    logger: Option<Logger>,
+    log_override: Option<LogLevel>,
 }
 
 impl Global for AppSettings {}
@@ -277,26 +282,41 @@ impl AppSettings {
     pub(crate) fn init(cx: &mut App) {
         Self::default().install(cx);
         cx.on_app_quit(|cx| {
-            let writer = cx.global_mut::<Self>().writer.take();
+            let settings = cx.global_mut::<Self>();
+            let writer = settings.writer.take();
+            let logger = settings.logger.take();
             async move {
                 if let Some((pending, task)) = writer {
                     drop(pending);
                     let _ = task.await;
+                }
+                tracing::info!("Lemon shutting down");
+                if let Some(logger) = logger {
+                    let _ = RUNTIME.spawn_blocking(move || drop(logger)).await;
                 }
             }
         })
         .detach();
     }
 
-    pub(crate) async fn load(store: Option<Store>) -> Self {
+    pub(crate) async fn load(store: Option<Store>, log_override: Option<LogLevel>) -> Self {
+        let mut logger = None;
         let Some(store) = store else {
-            return Self::default();
+            Logger::set_level(&mut logger, log_override.unwrap_or_default());
+            return Self {
+                logger,
+                log_override,
+                ..Self::default()
+            };
         };
-        let current = store
-            .settings()
-            .await
-            .inspect_err(|error| eprintln!("lemon: couldn't load settings: {error}"))
-            .unwrap_or_default();
+        let (current, read_error) = match store.settings().await {
+            Ok(settings) => (settings, None),
+            Err(error) => (Settings::default(), Some(error)),
+        };
+        Logger::set_level(&mut logger, log_override.unwrap_or(current.log_level));
+        if let Some(error) = read_error {
+            tracing::warn!(%error, "couldn't load settings");
+        }
         let (sender, mut pending) = watch::channel(current.clone());
         // Coalesce rapid updates (e.g. volume slider drags) into a single
         // SQLite transaction while flushing immediately on shutdown.
@@ -307,13 +327,15 @@ impl AppSettings {
                 while let Ok(Ok(())) = tokio::time::timeout_at(deadline, pending.changed()).await {}
                 let settings = pending.borrow_and_update().clone();
                 if let Err(error) = store.save_settings(&settings).await {
-                    eprintln!("lemon: couldn't save settings: {error}");
+                    tracing::error!("lemon: couldn't save settings: {error}");
                 }
             }
         });
         Self {
             current,
             writer: Some((sender, task)),
+            logger,
+            log_override,
         }
     }
 
@@ -331,6 +353,21 @@ impl AppSettings {
 
     pub(crate) fn try_get(cx: &App) -> Option<&Settings> {
         cx.try_global::<Self>().map(|settings| &settings.current)
+    }
+
+    pub(crate) fn log_level(cx: &App) -> LogLevel {
+        let settings = cx.global::<Self>();
+        settings.log_override.unwrap_or(settings.current.log_level)
+    }
+
+    pub(crate) fn set_log_level(cx: &mut App, level: LogLevel) {
+        let previous = Self::log_level(cx);
+        Self::update(cx, |settings| settings.log_level = level);
+        let settings = cx.global_mut::<Self>();
+        settings.log_override = None;
+        if level != previous {
+            Logger::set_level(&mut settings.logger, level);
+        }
     }
 
     /// Saves and applies a change. A running call follows it too.

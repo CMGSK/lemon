@@ -91,15 +91,15 @@ impl VideoWorker {
                 };
                 let initial_va = rx.borrow().as_ref().and_then(|f| f.va_context().cloned());
                 let mut encoder = match start(bitrate, initial_va.as_ref()).or_else(|error| {
-                    eprintln!("voice: encoder setup failed ({error}), trying software");
+                    tracing::warn!("voice: encoder setup failed ({error}), trying software");
                     software(bitrate)
                 }) {
                     Ok(enc) => {
-                        eprintln!("voice: sharing with {}", enc.implementation());
+                        tracing::info!("voice: sharing with {}", enc.implementation());
                         enc
                     }
                     Err(e) => {
-                        eprintln!("voice: could not start video encoder: {e}");
+                        tracing::error!("voice: could not start video encoder: {e}");
                         return;
                     }
                 };
@@ -217,7 +217,7 @@ impl VideoWorker {
                         }
                         Ok(None) => {}
                         Err(e) => {
-                            eprintln!("voice: video encode error: {e}");
+                            tracing::warn!("voice: video encode error: {e}");
                             if failing && encoder.software_only() {
                                 break;
                             }
@@ -234,7 +234,9 @@ impl VideoWorker {
                                     enc_kf.store(true, Ordering::Relaxed);
                                 }
                                 Err(e) => {
-                                    eprintln!("voice: could not restart the video encoder: {e}");
+                                    tracing::error!(
+                                        "voice: could not restart the video encoder: {e}"
+                                    );
                                     break;
                                 }
                             }

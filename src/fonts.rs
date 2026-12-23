@@ -92,7 +92,7 @@ pub fn init(cx: &mut App) {
     find_code_font();
     let primary = PRIMARY_FILES.into_iter().map(Cow::Borrowed).collect();
     if let Err(error) = cx.text_system().add_fonts(primary) {
-        eprintln!("fonts: couldn't load IBM Plex, using the system font: {error}");
+        tracing::warn!("fonts: couldn't load IBM Plex, using the system font: {error}");
         return;
     }
     let lemon = cx

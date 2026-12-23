@@ -134,6 +134,7 @@ mod tests {
         AvatarShape, CustomPalette, CustomTheme, DarkTheme, LightTheme, Mode,
     };
     use crate::link_rewrite::{LinkSettings, Replacement};
+    use crate::logging::LogLevel;
     use crate::settings::{AudioSettings, DeviceSettings, LastChat, ThemeChoice};
     use crate::voice::{Encoder, FrameRate, Resolution, StreamQuality};
 
@@ -195,7 +196,16 @@ mod tests {
                 .execute(&store.pool)
                 .await
                 .expect("save settings without a theme");
-            assert_eq!(store.settings().await.expect("read"), Settings::default());
+            let defaults = store.settings().await.expect("read");
+            assert_eq!(defaults, Settings::default());
+            assert_eq!(defaults.log_level, LogLevel::Error);
+            store.save_settings(&defaults).await.expect("save defaults");
+            let saved_level: String =
+                sqlx::query_scalar("SELECT json_extract(data, '$.log_level') FROM settings")
+                    .fetch_one(&store.pool)
+                    .await
+                    .expect("read saved log level");
+            assert_eq!(saved_level, "error");
 
             let settings = Settings {
                 theme: ThemeChoice::Light,
@@ -234,6 +244,7 @@ mod tests {
                 sidebar_width: 320,
                 members_open: false,
                 metrics: true,
+                log_level: LogLevel::Debug,
                 audio: AudioSettings {
                     input: DeviceSettings {
                         device: Some("Headset".into()),

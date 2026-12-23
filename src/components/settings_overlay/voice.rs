@@ -109,7 +109,7 @@ pub(super) fn sections(
 fn refresh(cx: &mut Context<AudioDevices>) {
     let listed = RUNTIME.spawn_blocking(|| {
         AudioDevices::list()
-            .inspect_err(|error| eprintln!("lemon: couldn't list audio devices: {error}"))
+            .inspect_err(|error| tracing::warn!("lemon: couldn't list audio devices: {error}"))
     });
     cx.spawn(async move |this, cx| {
         if let Ok(Ok(devices)) = listed.await {

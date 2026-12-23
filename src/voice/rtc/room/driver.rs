@@ -74,7 +74,7 @@ pub(super) async fn run(
                                     None => {
                                         decrypt_failures += 1;
                                         if decrypt_failures.is_power_of_two() {
-                                            eprintln!(
+                                            tracing::warn!(
                                                 "voice: {decrypt_failures} frames failed to decrypt (last: {codec:?}, {} bytes from {})",
                                                 data.data.len(),
                                                 pub_info.sid.0,

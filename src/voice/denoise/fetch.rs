@@ -25,7 +25,7 @@ pub async fn model() -> anyhow::Result<PathBuf> {
     if cached_valid {
         return Ok(path);
     }
-    eprintln!("voice: downloading {URL}");
+    tracing::info!("voice: downloading {URL}");
     let bytes = reqwest::get(URL).await?.error_for_status()?.bytes().await?;
     let verify = bytes.clone();
     let ok = tokio::task::spawn_blocking(move || matches(&verify))

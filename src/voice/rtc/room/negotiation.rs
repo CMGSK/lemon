@@ -207,7 +207,7 @@ pub(super) async fn accept_offer(shared: &RoomShared, desc: proto::SessionDescri
             )
             .await;
         }
-        Err(e) => eprintln!("voice: subscriber accept_offer failed: {e}"),
+        Err(e) => tracing::warn!("voice: subscriber accept_offer failed: {e}"),
     }
 }
 

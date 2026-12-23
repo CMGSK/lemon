@@ -62,7 +62,7 @@ impl Relay {
             }
         }
         if configured {
-            eprintln!("voice: TURN allocation unavailable, using direct ICE candidates");
+            tracing::warn!("voice: TURN allocation unavailable, using direct ICE candidates");
         }
         None
     }

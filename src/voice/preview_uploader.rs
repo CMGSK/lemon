@@ -53,7 +53,7 @@ impl PreviewUploader {
                         .upload_stream_preview(&stream, &channel, &jpeg)
                         .await
                         .inspect_err(|error| {
-                            eprintln!("voice: couldn't upload the stream preview: {error}")
+                            tracing::warn!("voice: couldn't upload the stream preview: {error}")
                         })
                         .is_ok()
                 } else {
@@ -65,7 +65,7 @@ impl PreviewUploader {
                 }
             }
             if let Err(error) = session.delete_stream_preview(&stream).await {
-                eprintln!("voice: couldn't delete the stream preview: {error}");
+                tracing::warn!("voice: couldn't delete the stream preview: {error}");
             }
             let mut pending = CLEANUP.lock().unwrap();
             let _ = done.send(());
@@ -83,14 +83,14 @@ impl PreviewUploader {
 /// Waits for the share's next frame, which on a still screen may be a while.
 async fn prepare(frames: &PreviewFrames) -> Option<Vec<u8>> {
     let Some(frame) = frames.next().await else {
-        eprintln!("voice: no frame for the stream preview");
+        tracing::debug!("voice: no frame for the stream preview");
         return None;
     };
     let Ok(Some(jpeg)) = RUNTIME
         .spawn_blocking(move || preview_image::encode(&frame))
         .await
     else {
-        eprintln!("voice: couldn't encode the stream preview");
+        tracing::warn!("voice: couldn't encode the stream preview");
         return None;
     };
     Some(jpeg)

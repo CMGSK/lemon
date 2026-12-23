@@ -27,7 +27,7 @@ impl Sessions {
             Ok(Some(saved)) => saved,
             Ok(None) => return signed_out,
             Err(error) => {
-                eprintln!("lemon: couldn't read your saved session: {error}");
+                tracing::warn!("lemon: couldn't read your saved session: {error}");
                 return signed_out;
             }
         };
@@ -35,7 +35,7 @@ impl Sessions {
             Ok(auth) => Startup::SignedIn(Box::new(auth)),
             Err(error @ (api::Error::SessionExpired | api::Error::InvalidToken(_))) => {
                 if let Err(error) = self.forget(&saved.instance, &saved.token).await {
-                    eprintln!("lemon: couldn't forget your session: {error}");
+                    tracing::warn!("lemon: couldn't forget your session: {error}");
                 }
                 Startup::SignIn {
                     notice: Some(error.to_string()),
@@ -57,7 +57,7 @@ impl Sessions {
             token: session.token().to_owned(),
         };
         if let Err(error) = store.save_session(&saved).await {
-            eprintln!("lemon: couldn't save your session: {error}");
+            tracing::error!("lemon: couldn't save your session: {error}");
         }
     }
 

@@ -66,10 +66,8 @@ impl Worker {
     fn reap(&mut self) -> Option<tokio::task::JoinHandle<()>> {
         let thread = self.0.take()?;
         Some(crate::runtime::RUNTIME.spawn_blocking(move || {
-            let name = thread.thread().name().unwrap_or("voice worker").to_owned();
-            if thread.join().is_err() {
-                eprintln!("voice: {name} panicked");
-            }
+            // The process panic hook already records worker panics.
+            let _ = thread.join();
         }))
     }
 

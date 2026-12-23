@@ -150,7 +150,9 @@ impl Screenshare {
                             .ok();
                     }
                     None => {
-                        eprintln!("voice: ignoring a stream from unrecognized identity {identity}");
+                        tracing::warn!(
+                            "voice: ignoring a stream from unrecognized identity {identity}"
+                        );
                     }
                 }
             }
@@ -222,7 +224,7 @@ impl Screenshare {
                     ) {
                         Ok(fwd) => self.forwarder = Some((sid, fwd)),
                         Err(error) => {
-                            eprintln!("voice: starting video decoder thread: {error}");
+                            tracing::error!("voice: starting video decoder thread: {error}");
                             pending.extend(self.subscriptions.select(None, Instant::now()));
                             pending.push_back(Effect::End(streamer));
                         }

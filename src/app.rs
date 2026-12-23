@@ -12,6 +12,7 @@ use crate::components::perf_hud::PerfHud;
 use crate::components::sign_out_button::{SignOutButton, SignOutRequested};
 use crate::design::tokens::Tokens;
 use crate::design::window_chrome::drag_region;
+use crate::logging::LogLevel;
 use crate::runtime::{RUNTIME, spawn_request};
 use crate::settings::AppSettings;
 use crate::store::Store;
@@ -42,18 +43,23 @@ enum Screen {
 }
 
 impl Lemon {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        log_override: Option<LogLevel>,
+    ) -> Self {
         let startup = spawn_request(
             window,
             cx,
-            async {
-                let store = Store::open()
-                    .await
+            async move {
+                let store = Store::open().await;
+                let settings = AppSettings::load(store.as_ref().ok().cloned(), log_override).await;
+                let store = store
                     .inspect_err(|error| {
-                        eprintln!("lemon: can't open preferences database: {error}")
+                        tracing::warn!(%error, "couldn't open preferences database; using defaults");
                     })
                     .ok();
-                let settings = AppSettings::load(store.clone()).await;
+                tracing::info!("Lemon settings loaded");
                 Ok((store, settings))
             },
             |this, result, window, cx| match result {
@@ -61,7 +67,10 @@ impl Lemon {
                     settings.install(cx);
                     this.restore_session(Sessions::new(store), window, cx);
                 }
-                Err(error) => this.show_login(Some(error.to_string()), window, cx),
+                Err(error) => {
+                    tracing::warn!(%error, "startup task failed; showing sign-in");
+                    this.show_login(Some(error.to_string()), window, cx);
+                }
             },
         );
         let settings_sub = cx.observe_global_in::<AppSettings>(window, |this, window, cx| {
@@ -103,7 +112,10 @@ impl Lemon {
             |this, result, window, cx| match result {
                 Ok(Startup::SignedIn(auth)) => this.show_main(&auth, window, cx),
                 Ok(Startup::SignIn { notice }) => this.show_login(notice, window, cx),
-                Err(error) => this.show_login(Some(error.to_string()), window, cx),
+                Err(error) => {
+                    tracing::warn!(%error, "session restore failed; showing sign-in");
+                    this.show_login(Some(error.to_string()), window, cx);
+                }
             },
         );
         self.screen = Screen::Starting { _task: task };
