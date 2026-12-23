@@ -257,8 +257,7 @@ impl Driver {
             let mut session = self.shared.session.lock().unwrap();
             *session = Session::joined(&connection.join, std::mem::take(&mut session.token));
         }
-        self.tracks.clear();
-        *self.shared.participants.write().await = participants;
+        self.tracks.replace(&self.shared, participants).await;
         self.incoming = connection.events;
         Ok(())
     }
