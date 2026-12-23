@@ -43,7 +43,7 @@ dirs = "7.0.0"
 sha2 = "0.10"
 ort = { version = "2.0.0-rc.15", default-features = false }
 realfft = "3.5.1"
-str0m = { version = "0.26.0", default-features = false }
+str0m = { git = "https://github.com/algesten/str0m", rev = "6cdf2efdfeefcf1d3c96493369339aba8b8f72de", default-features = false }
 turn = "0.17.3"
 async-trait = "0.1"
 arc-swap = "1"
