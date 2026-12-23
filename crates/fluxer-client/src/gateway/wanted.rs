@@ -6,6 +6,7 @@ use super::{JoinId, VoiceFlags, VoiceJoin};
 pub(super) struct Wanted {
     pub(super) focus: Option<GuildId>,
     pub(super) members: Option<(ChannelId, Vec<MemberRange>)>,
+    pub(super) members_asked: u64,
     pub(super) voice: Option<VoiceJoin>,
     pub(super) search: Option<Search>,
 }
@@ -33,7 +34,7 @@ impl Wanted {
         if refocus && let Some(guild) = next.focus {
             commands.push(Command::Focus(guild));
         }
-        if refocus || next.members != self.members {
+        if refocus || next.members != self.members || next.members_asked != self.members_asked {
             commands.push(Command::SubscribeMembers(next.members.clone()));
         }
         match (&self.voice, &next.voice) {
