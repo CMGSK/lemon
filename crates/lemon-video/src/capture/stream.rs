@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ pub enum Control {
     SettingsChanged,
 }
 
-// A still window sends nothing by itself, so new settings have to ask for a picture.
+// A still window sends nothing by itself, so new settings can't wait for its next frame.
 pub async fn follow_settings(
     mut settings: watch::Receiver<ShareSettings>,
     control: pw::channel::Sender<Control>,
@@ -54,6 +54,7 @@ pub fn run(
         fps: settings.frame_rate.fps(),
         resolution: settings.resolution,
         gate: FrameGate::default(),
+        last: None,
         mapped_buffers: false,
         reconnecting: false,
     }));
@@ -76,8 +77,11 @@ pub fn run(
                     return mainloop.quit();
                 }
                 Control::Reconnect => {}
-                Control::SettingsChanged if state.borrow().outdated() => {}
-                Control::SettingsChanged => return,
+                Control::SettingsChanged => {
+                    if state.borrow_mut().apply_settings() == Next::Continue {
+                        return;
+                    }
+                }
             }
             if let Err(error) = reconnect(&stream, node, &state) {
                 eprintln!("voice: could not read the screen cast: {error}");
@@ -97,6 +101,7 @@ struct State {
     fps: u32,
     resolution: Resolution,
     gate: FrameGate,
+    last: Option<LastPicture>,
     mapped_buffers: bool,
     reconnecting: bool,
 }
@@ -157,6 +162,25 @@ impl FrameGate {
     }
 }
 
+struct LastPicture {
+    image: DmaBufImage,
+    _memory: OwnedFd,
+}
+
+impl LastPicture {
+    fn keep(mut image: DmaBufImage) -> Option<Self> {
+        // SAFETY: the caller holds the PipeWire buffer that owns `fd` until this returns.
+        let memory = unsafe { BorrowedFd::borrow_raw(image.fd) }
+            .try_clone_to_owned()
+            .ok()?;
+        image.fd = memory.as_raw_fd();
+        Some(Self {
+            image,
+            _memory: memory,
+        })
+    }
+}
+
 // Fields drop in order: listeners before what they listen to.
 struct Capture {
     _listener: pw::stream::StreamListener<()>,
@@ -210,11 +234,12 @@ impl Capture {
                             );
                         }
                         StreamState::Unconnected if !state.reconnecting => {}
-                        StreamState::Unconnected => return,
-                        _ => {
+                        // Disconnecting pauses the stream first, so only a new connection ends it.
+                        StreamState::Connecting => {
                             state.reconnecting = false;
                             return;
                         }
+                        _ => return,
                     }
                     state.publisher.end();
                     mainloop.quit();
@@ -312,9 +337,39 @@ impl State {
         Next::Continue
     }
 
-    fn outdated(&self) -> bool {
+    fn apply_settings(&mut self) -> Next {
         let settings = self.publisher.settings();
-        settings.frame_rate.fps() != self.fps || settings.resolution != self.resolution
+        if settings.resolution != self.resolution {
+            self.resolution = settings.resolution;
+            let last = self.last.take();
+            let resent = last
+                .as_ref()
+                .is_some_and(|last| self.convert(&last.image) == SendOutcome::Sent);
+            self.last = last;
+            if !resent {
+                return Next::Reconnect;
+            }
+        }
+        if settings.frame_rate.fps() == self.fps {
+            Next::Continue
+        } else {
+            Next::Reconnect
+        }
+    }
+
+    fn convert(&mut self, image: &DmaBufImage) -> SendOutcome {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return SendOutcome::Skipped;
+        };
+        let settings = self.publisher.settings();
+        let want_gpu = crate::codec::will_encode_on_gpu(settings.encoder);
+        let Some(frame) = gpu.convert(image, settings.resolution, want_gpu) else {
+            eprintln!("voice: the GPU could not convert the screen; using the CPU");
+            self.gpu = None;
+            return SendOutcome::Reconnect;
+        };
+        self.publisher.send(settings.resolution, frame);
+        SendOutcome::Sent
     }
 
     fn send(&mut self, buffer: &mut pw::buffer::Buffer<'_>, format: Format) -> SendOutcome {
@@ -369,14 +424,10 @@ impl State {
         {
             return SendOutcome::Skipped;
         }
-        let settings = self.publisher.settings();
-        let resolution = settings.resolution;
         if data.type_() == DataType::DmaBuf {
-            let (Some(gpu), Some(modifier), Some(dmabuf_offset)) = (
-                self.gpu.as_mut(),
-                format.modifier,
-                data.as_raw().mapoffset.checked_add(offset),
-            ) else {
+            let (Some(modifier), Some(dmabuf_offset)) =
+                (format.modifier, data.as_raw().mapoffset.checked_add(offset))
+            else {
                 return SendOutcome::Skipped;
             };
             let image = DmaBufImage {
@@ -394,14 +445,11 @@ impl State {
                 format: format.pixels,
                 modifier,
             };
-            let want_gpu = crate::codec::will_encode_on_gpu(settings.encoder);
-            let Some(frame) = gpu.convert(&image, resolution, want_gpu) else {
-                eprintln!("voice: the GPU could not convert the screen; using the CPU");
-                self.gpu = None;
-                return SendOutcome::Reconnect;
-            };
-            self.publisher.send(resolution, frame);
-            SendOutcome::Sent
+            let outcome = self.convert(&image);
+            if outcome == SendOutcome::Sent {
+                self.last = LastPicture::keep(image);
+            }
+            outcome
         } else {
             let Some(bytes) = data.data() else {
                 if !self.mapped_buffers {
@@ -430,6 +478,7 @@ impl State {
                 height,
                 format: format.pixels,
             };
+            let resolution = self.publisher.settings().resolution;
             let Some(buffer) = self.cpu.convert(&image, resolution) else {
                 return SendOutcome::Skipped;
             };
