@@ -271,7 +271,7 @@ async fn missing_track_ack_keeps_subscriptions_and_allows_microphone_retry() {
             assert!(matches!(next(&mut ws).await, Request::Subscription(_)));
             add.cid
         });
-        assert!(result.unwrap_err().is::<TrackPublishTimeout>());
+        assert!(result.unwrap_err().to_string().contains("timed out"));
         let (result, ()) = tokio::join!(publish_mic(), async {
             let Request::AddTrack(retry) = next(&mut ws).await else {
                 panic!("expected microphone retry");

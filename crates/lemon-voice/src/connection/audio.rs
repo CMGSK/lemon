@@ -1,13 +1,12 @@
 use super::*;
 use crate::lifecycle::{AudioRetry, Worker};
-use crate::rtc::room::TrackPublishTimeout;
 use futures::future::BoxFuture;
 
 type MicReceiver = tokio_mpsc::Receiver<crate::audio::io::MicFrame>;
 
 struct PendingMicrophone {
     pcm: MicReceiver,
-    can_retry: bool,
+    retry: AudioRetry,
 }
 
 pub(super) struct MicrophonePublication {
@@ -121,6 +120,7 @@ pub(super) struct SessionAudio {
     mic_bitrate: Arc<AtomicU64>,
     pending_mic: Option<PendingMicrophone>,
     mic_publication: Option<BoxFuture<'static, MicrophonePublication>>,
+    mic_warning: bool,
     device_status: Option<DeviceStatus>,
     device_warning_after: Instant,
     pending_decoders: HashMap<TrackSid, (RemotePublication, AudioRetry)>,
@@ -191,12 +191,13 @@ impl SessionAudio {
             pending_mic: if capture_mic {
                 mic_pcm_rx.map(|pcm| PendingMicrophone {
                     pcm,
-                    can_retry: true,
+                    retry: AudioRetry::default(),
                 })
             } else {
                 None
             },
             mic_publication: None,
+            mic_warning: false,
             device_status: None,
             device_warning_after: Instant::now() + Duration::from_millis(500),
             pending_decoders: Default::default(),
@@ -245,6 +246,11 @@ impl SessionAudio {
                 }
             }
             RoomEvent::Reconnecting => self.stop_remote_audio(),
+            RoomEvent::Reconnected => {
+                if let Some(microphone) = &mut self.pending_mic {
+                    microphone.retry = AudioRetry::default();
+                }
+            }
             _ => {}
         }
     }
@@ -331,7 +337,8 @@ impl SessionAudio {
     }
 
     fn publish_pending_microphone(&mut self) {
-        let Some(microphone) = self.pending_mic.take() else {
+        let now = Instant::now();
+        let Some(microphone) = self.pending_mic.take_if(|mic| mic.retry.can_start(now)) else {
             return;
         };
         let room = self.room.clone();
@@ -376,12 +383,23 @@ impl SessionAudio {
                 }
                 self.mic =
                     start_microphone(&self.room, track, microphone.pcm, &self.mic_bitrate).await;
+                self.warn_microphone(self.mic.is_none());
             }
-            Err(error) if microphone.can_retry && error.is::<TrackPublishTimeout>() => {
-                microphone.can_retry = false;
+            Err(error) => {
+                eprintln!("voice: couldn't send the microphone: {error:#}");
+                microphone.retry.failed(Instant::now());
+                self.warn_microphone(microphone.retry.exhausted());
                 self.pending_mic = Some(microphone);
             }
-            Err(error) => eprintln!("voice: listening only: {error}"),
+        }
+    }
+
+    fn warn_microphone(&mut self, failed: bool) {
+        if self.mic_warning != failed {
+            self.mic_warning = failed;
+            let _ = self
+                .events
+                .unbounded_send(VoiceEvent::MicrophoneUnheard(failed));
         }
     }
 
@@ -418,10 +436,11 @@ impl SessionAudio {
     }
 
     fn update_speaking(&mut self) {
-        if let (Some(_), Some(audio)) = (&self.mic, &self.audio)
-            && !self.gate.muted()
-        {
-            self.speaking.note_local_rms(&self.me, audio.mic_rms());
+        if let (Some(_), Some(audio)) = (&self.mic, &self.audio) {
+            let level = audio.take_mic_rms();
+            if !self.gate.muted() {
+                self.speaking.note_local_rms(&self.me, level);
+            }
         }
         if let Some(speaking) = self.speaking.changed() {
             self.events
@@ -546,6 +565,7 @@ mod tests {
             mic_bitrate: Default::default(),
             pending_mic: None,
             mic_publication: None,
+            mic_warning: false,
             device_status: None,
             device_warning_after: Instant::now(),
             pending_decoders: Default::default(),

@@ -38,6 +38,7 @@ pub enum VoiceEvent {
     ShareEnded(ShareId),
     ShareAudioUnavailable(ShareId, bool),
     RemoteAudioUnavailable(bool),
+    MicrophoneUnheard(bool),
     Devices(DeviceStatus),
     Disconnected(String),
 }

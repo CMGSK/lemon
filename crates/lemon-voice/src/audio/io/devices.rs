@@ -180,6 +180,7 @@ fn run_audio_thread(
 
     let mut input: Option<ActiveStream> = None;
     let mut output: Option<ActiveStream> = None;
+    let streams = core.clone();
     let refresh = Rc::new(RefCell::new(move |command: Option<Control>| {
         let mut selected = selection.borrow_mut();
         match command {
@@ -194,13 +195,15 @@ fn run_audio_thread(
             _ => {}
         }
         let lookup = lookup.borrow();
-        if capture_mic && !healthy(&input) {
+        let source = lookup.resolve_input(selected.0.as_deref());
+        let sink = lookup.resolve_output(selected.1.as_deref());
+        if capture_mic && !(healthy(&input) && settled(&input, &selected.0, &source)) {
             input.take();
             updates.send_modify(|s| s.input = Some(false));
             shared.input.invalidate();
             input = open_mic_stream(
-                &core,
-                lookup.resolve_input(selected.0.as_deref()),
+                &streams,
+                source,
                 shared.input.clone(),
                 mic_tx.clone(),
                 updates.clone(),
@@ -208,20 +211,26 @@ fn run_audio_thread(
             .inspect_err(|e| eprintln!("voice: microphone failed: {e}"))
             .ok();
         }
-        if !healthy(&output) {
+        if !(healthy(&output) && settled(&output, &selected.1, &sink)) {
             output.take();
             updates.send_modify(|s| s.output = false);
-            output = open_playout_stream(
-                &core,
-                lookup.resolve_output(selected.1.as_deref()),
-                shared.mixer.clone(),
-                updates.clone(),
-            )
-            .inspect_err(|e| eprintln!("voice: playback failed: {e}"))
-            .ok();
+            output = open_playout_stream(&streams, sink, shared.mixer.clone(), updates.clone())
+                .inspect_err(|e| eprintln!("voice: playback failed: {e}"))
+                .ok();
         }
     }));
-    refresh.borrow_mut()(None);
+    let listed = core.sync(0)?;
+    let _listed = core
+        .add_listener_local()
+        .done({
+            let refresh = refresh.clone();
+            move |id, seq| {
+                if id == pw::core::PW_ID_CORE && seq == listed {
+                    refresh.borrow_mut()(None);
+                }
+            }
+        })
+        .register();
     let timer = mainloop.loop_().add_timer({
         let refresh = refresh.clone();
         move |_| refresh.borrow_mut()(None)
@@ -253,6 +262,17 @@ fn healthy(stream: &Option<ActiveStream>) -> bool {
             pw::stream::StreamState::Error(_) | pw::stream::StreamState::Unconnected
         )
     })
+}
+
+// A stream opened before its device appeared is playing on the default one.
+fn settled(
+    stream: &Option<ActiveStream>,
+    selected: &Option<String>,
+    target: &Option<String>,
+) -> bool {
+    stream
+        .as_ref()
+        .is_some_and(|s| s.target == *target || s.target != *selected)
 }
 
 #[cfg(test)]

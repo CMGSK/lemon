@@ -56,6 +56,7 @@ pub struct Live {
     sharing: Sharing,
     share_audio_failed: bool,
     remote_audio_failed: bool,
+    microphone_unheard: bool,
     devices: Option<DeviceStatus>,
     share_id: ShareId,
     preview: Option<Box<PreviewUploader>>,
@@ -161,6 +162,9 @@ impl Live {
                 (_, false) => return Some("Speakers unavailable"),
                 _ => {}
             }
+        }
+        if self.microphone_unheard {
+            return Some("Others can't hear you");
         }
         if self.share_audio_failed {
             return Some("Sharing without audio");
@@ -389,6 +393,7 @@ impl VoiceCall {
                 sharing: Sharing::Off,
                 share_audio_failed: false,
                 remote_audio_failed: false,
+                microphone_unheard: false,
                 devices: None,
                 share_id: ShareId::default(),
                 preview: None,
@@ -579,6 +584,7 @@ impl VoiceCall {
             }
             VoiceEvent::ShareAudioUnavailable(_, failed) => live.share_audio_failed = failed,
             VoiceEvent::RemoteAudioUnavailable(failed) => live.remote_audio_failed = failed,
+            VoiceEvent::MicrophoneUnheard(failed) => live.microphone_unheard = failed,
             VoiceEvent::Devices(status) => live.devices = Some(status),
             VoiceEvent::Speaking(speaking) => {
                 self.speaking

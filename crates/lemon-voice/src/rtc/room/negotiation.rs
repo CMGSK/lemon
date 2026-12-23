@@ -11,12 +11,6 @@ enum Pending {
     Answer(oneshot::Sender<String>),
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("timed out waiting for LiveKit to publish {name}")]
-pub(crate) struct TrackPublishTimeout {
-    name: String,
-}
-
 #[derive(Default)]
 pub(super) struct Negotiation {
     pending: std::sync::Mutex<Option<Pending>>,
@@ -115,8 +109,11 @@ impl Negotiation {
             .await?;
         let track_info = tokio::time::timeout(TRACK_ACK_TIMEOUT, track_rx)
             .await
-            .map_err(|_| TrackPublishTimeout {
-                name: request.name().to_owned(),
+            .with_context(|| {
+                format!(
+                    "timed out waiting for LiveKit to publish {}",
+                    request.name()
+                )
             })?
             .context("publication reply channel closed")??;
 

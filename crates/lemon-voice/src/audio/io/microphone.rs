@@ -56,8 +56,8 @@ impl MicrophoneInput {
         f32::from_bits(self.input_gain_bits.load(Ordering::Relaxed))
     }
 
-    pub fn mic_rms(&self) -> f64 {
-        f64::from(f32::from_bits(self.mic_rms_bits.load(Ordering::Relaxed)))
+    pub fn take_mic_rms(&self) -> f64 {
+        f64::from(f32::from_bits(self.mic_rms_bits.swap(0, Ordering::Relaxed)))
     }
 }
 
@@ -254,8 +254,8 @@ pub(super) fn open_mic_stream(
         "node.name" => "lemon-microphone",
         "node.latency" => "480/48000",
     };
-    if let Some(target) = target_object {
-        props.insert("target.object", target);
+    if let Some(target) = &target_object {
+        props.insert("target.object", target.as_str());
     }
 
     let stream = pw::stream::StreamRc::new(core.clone(), "lemon-microphone", props)?;
@@ -294,6 +294,7 @@ pub(super) fn open_mic_stream(
     Ok(ActiveStream {
         _listener: listener,
         _stream: stream,
+        target: target_object,
     })
 }
 
@@ -353,7 +354,7 @@ mod tests {
         shared.set_input_volume(0);
         let at_0 = frame(&shared, 0.03).process(&mut processor).unwrap();
         assert!(at_0.iter().all(|&s| s == 0.0));
-        assert_eq!(shared.mic_rms(), 0.0);
+        assert_eq!(shared.take_mic_rms(), 0.0);
     }
 
     #[test]

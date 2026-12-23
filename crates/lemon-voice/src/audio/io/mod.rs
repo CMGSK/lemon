@@ -56,8 +56,8 @@ impl AudioEngine {
     pub fn set_input_volume(&self, percent: u8) {
         self.endpoints.input.set_input_volume(percent);
     }
-    pub fn mic_rms(&self) -> f64 {
-        self.endpoints.input.mic_rms()
+    pub fn take_mic_rms(&self) -> f64 {
+        self.endpoints.input.take_mic_rms()
     }
     pub fn set_input_device(&self, device: Option<String>) {
         self.endpoints.input.switch_device();
@@ -79,6 +79,7 @@ impl AudioEngine {
 struct ActiveStream {
     _listener: pw::stream::StreamListener<()>,
     _stream: pw::stream::StreamRc,
+    target: Option<String>,
 }
 
 fn open_playout_stream(
@@ -95,8 +96,8 @@ fn open_playout_stream(
         "node.latency" => "480/48000",
         "application.process.id" => std::process::id().to_string(),
     };
-    if let Some(target) = target_object {
-        props.insert("target.object", target);
+    if let Some(target) = &target_object {
+        props.insert("target.object", target.as_str());
     }
 
     let stream = pw::stream::StreamRc::new(core.clone(), "lemon-voice-playback", props)?;
@@ -152,6 +153,7 @@ fn open_playout_stream(
     Ok(ActiveStream {
         _listener: listener,
         _stream: stream,
+        target: target_object,
     })
 }
 
