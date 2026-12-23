@@ -6,8 +6,8 @@ use gpui_kit::*;
 
 use lemon_theme::tokens::Tokens;
 
-const MIN_WIDTH: f32 = 220.;
-const ROW_PADDING_Y: f32 = 7.;
+const MIN_WIDTH: f32 = 204.;
+const ROW_PADDING_Y: f32 = 4.;
 const ICON_SIZE: f32 = 16.;
 
 pub(crate) fn card(menu: PopupMenu) -> PopupMenu {
