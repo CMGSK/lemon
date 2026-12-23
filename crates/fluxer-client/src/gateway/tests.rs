@@ -543,6 +543,37 @@ async fn commands_wait_until_the_session_starts() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn subscribing_to_the_same_member_ranges_again_resends_them() {
+    bounded(async {
+        let (mut server, gateway, _events) = Server::start().await;
+        gateway.focus_guild(GuildId::new(7));
+        let (mut peer, _) = server.greet(QUIET).await;
+        peer.ready(1, "s1");
+        assert_eq!(
+            peer.recv().await,
+            json!({"op": 14, "d": {"subscriptions": {"7": {"active": true}}}})
+        );
+
+        let members = Some((ChannelId::new(8), vec![[0, 99]]));
+        gateway.subscribe_members(members.clone());
+        let first = timeout(SECOND, peer.recv())
+            .await
+            .expect("the first member subscription never reached the server");
+        assert_eq!(
+            first,
+            json!({"op": 14, "d": {"subscriptions": {"7": {"member_list_channels": {"8": [[0, 99]]}}}}})
+        );
+
+        gateway.subscribe_members(members);
+        let retry = timeout(SECOND, peer.recv())
+            .await
+            .expect("the identical member subscription never reached the server");
+        assert_eq!(retry, first);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stalled_consumer_stays_connected_and_loses_nothing() {
     const MESSAGES: u64 = 2_000;
     bounded(async {

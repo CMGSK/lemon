@@ -21,7 +21,7 @@ use crate::markup::{Rich, Span, SpanKind};
 use crate::picture::{SizedImage, sized};
 use highlights::{Styles, highlights};
 use layout::{EmojiLayout, SPACE_STRS, SPACES, Sizing, TextMetrics, push_placeholder};
-use lemon_theme::tokens::Tokens;
+use lemon_theme::tokens::{Look, Tokens};
 use link_color::link_color;
 use paint::{Draw, Placed, paint};
 use pill::{Pill, PillColors};
@@ -86,13 +86,14 @@ struct PreparedKey {
     glyph_epoch: u64,
 }
 
+#[derive(Default)]
 struct SpanMetadata {
     pills: Arc<[Pill]>,
     links: Arc<[Range<usize>]>,
     urls: Arc<[SharedString]>,
     mono: Arc<[(Range<usize>, SharedString)]>,
     spoilers: Arc<[(Range<usize>, usize)]>,
-    highlights_dark: bool,
+    look: Option<Look>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
 }
 
@@ -115,17 +116,17 @@ struct SpanOnlyCache {
 impl Global for SpanOnlyCache {}
 
 impl SpanOnlyCache {
-    fn get(&mut self, spans: &Arc<[Span]>, is_dark: bool) -> Option<Arc<SpanMetadata>> {
+    fn get(&mut self, spans: &Arc<[Span]>, look: Option<Look>) -> Option<Arc<SpanMetadata>> {
         let ptr = Arc::as_ptr(spans) as *const () as usize;
         if let Some((cached_spans, meta)) = self.current.get(&ptr)
             && Arc::ptr_eq(cached_spans, spans)
-            && meta.highlights_dark == is_dark
+            && meta.look == look
         {
             return Some(meta.clone());
         }
         if let Some((cached_spans, meta)) = self.previous.get(&ptr)
             && Arc::ptr_eq(cached_spans, spans)
-            && meta.highlights_dark == is_dark
+            && meta.look == look
         {
             let entry = (cached_spans.clone(), meta.clone());
             let meta = entry.1.clone();
@@ -156,16 +157,15 @@ impl PreparedCache {
         &mut self,
         key: &PreparedKey,
         spans: &Arc<[Span]>,
-        is_dark: bool,
+        look: Option<Look>,
     ) -> Option<Arc<Prepared>> {
         if let Some(entry) = self.current.get(key) {
-            return (spans_match(&entry.source_spans, spans)
-                && (entry.spans.is_empty() || entry.meta.highlights_dark == is_dark))
+            return (spans_match(&entry.source_spans, spans) && entry.meta.look == look)
                 .then(|| entry.clone());
         }
         if let Some(entry) = self.previous.get(key)
             && spans_match(&entry.source_spans, spans)
-            && (entry.spans.is_empty() || entry.meta.highlights_dark == is_dark)
+            && entry.meta.look == look
         {
             let entry = entry.clone();
             self.insert(key.clone(), entry.clone());
@@ -244,6 +244,7 @@ impl RenderOnce for EmojiText {
             spans,
         } = self.rich;
         let selection = self.id.clone().zip(self.order);
+        let look = (!spans.is_empty()).then(|| Tokens::get(cx).look);
 
         let custom = self.emoji_url.is_some()
             && spans
@@ -255,10 +256,9 @@ impl RenderOnce for EmojiText {
             }
             let style = window.text_style();
             let font_size = style.font_size.to_pixels(window.rem_size());
-            let is_dark = PillColors::is_dark(cx);
             let meta = cx
                 .default_global::<SpanOnlyCache>()
-                .get(&spans, is_dark)
+                .get(&spans, look)
                 .unwrap_or_else(|| {
                     let meta = Arc::new(extract_span_metadata(&spans, cx));
                     let ptr = Arc::as_ptr(&spans) as *const () as usize;
@@ -290,11 +290,6 @@ impl RenderOnce for EmojiText {
             Kind::Name => emoji::metrics_epoch(cx),
             Kind::Message | Kind::Prose => 0,
         };
-        let is_dark = if spans.is_empty() {
-            false
-        } else {
-            PillColors::is_dark(cx)
-        };
         let key = PreparedKey {
             source: source.clone(),
             kind: self.kind,
@@ -309,7 +304,7 @@ impl RenderOnce for EmojiText {
 
         let prepared = cx
             .default_global::<PreparedCache>()
-            .get(&key, &spans, is_dark)
+            .get(&key, &spans, look)
             .unwrap_or_else(|| {
                 let prepared = Arc::new(prepare(
                     self.kind,
@@ -526,15 +521,7 @@ fn prepare(
 
 fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
     if spans.is_empty() {
-        return SpanMetadata {
-            pills: Arc::default(),
-            links: Arc::default(),
-            urls: Arc::default(),
-            mono: Arc::default(),
-            spoilers: Arc::default(),
-            highlights_dark: false,
-            highlights: Vec::new(),
-        };
+        return SpanMetadata::default();
     }
     let mut pills = Vec::new();
     let mut links = Vec::new();
@@ -612,7 +599,7 @@ fn extract_span_metadata(spans: &[Span], cx: &App) -> SpanMetadata {
         urls: urls.into(),
         mono: mono.into(),
         spoilers: spoilers.into(),
-        highlights_dark: is_dark,
+        look: Some(t.look),
         highlights: highlights(spans, &styles),
     }
 }
@@ -942,9 +929,11 @@ mod tests {
     use std::sync::Arc;
 
     use gpui_kit::{FontStyle, FontWeight, SharedString};
+    use lemon_theme::tokens::{AvatarShape, DarkTheme, Look, Palette, Radius};
 
     use super::{
-        Kind, PREPARED_GENERATION_LIMIT, Prepared, PreparedCache, PreparedKey, Sizing, SpanMetadata,
+        Kind, PREPARED_GENERATION_LIMIT, Prepared, PreparedCache, PreparedKey, Sizing,
+        SpanMetadata, SpanOnlyCache,
     };
     use crate::markup::{Span, SpanKind};
 
@@ -962,7 +951,7 @@ mod tests {
         }
     }
 
-    fn prepared(content: &str, spans: Arc<[Span]>) -> Arc<Prepared> {
+    fn prepared(content: &str, spans: Arc<[Span]>, look: Option<Look>) -> Arc<Prepared> {
         Arc::new(Prepared {
             source_spans: spans.clone(),
             content: SharedString::from(content.to_owned()),
@@ -971,20 +960,25 @@ mod tests {
             sizing: Sizing::Text,
             spans,
             meta: SpanMetadata {
-                pills: Arc::default(),
-                links: Arc::default(),
-                urls: Arc::default(),
-                mono: Arc::default(),
-                spoilers: Arc::default(),
-                highlights_dark: true,
-                highlights: Vec::new(),
+                look,
+                ..SpanMetadata::default()
             },
         })
     }
 
     #[test]
-    fn prepared_cache_hits_promotes_and_respects_spans_and_epoch() {
+    fn text_caches_respect_palette_changes() {
         let mut cache = PreparedCache::default();
+        let look = Look {
+            palette: Palette::Dark(DarkTheme::Default),
+            glass: false,
+            corner_radius: Radius::DEFAULT_SCALE,
+            avatar_shape: AvatarShape::default(),
+        };
+        let gruvbox = Look {
+            palette: Palette::Dark(DarkTheme::GruvboxHard),
+            ..look
+        };
         let spans_a: Arc<[Span]> = Arc::from([Span {
             range: 0..4,
             kind: SpanKind::Bold,
@@ -994,18 +988,38 @@ mod tests {
             kind: SpanKind::Italic,
         }]);
 
+        let mut plain = SpanOnlyCache::default();
+        plain.insert(
+            Arc::as_ptr(&spans_a) as *const () as usize,
+            spans_a.clone(),
+            Arc::new(SpanMetadata {
+                look: Some(look),
+                ..SpanMetadata::default()
+            }),
+        );
+        assert!(plain.get(&spans_a, Some(look)).is_some());
+        assert!(plain.get(&spans_a, Some(gruvbox)).is_none());
+
         let k0 = key("😳general", 1);
-        cache.insert(k0.clone(), prepared("out0", spans_a.clone()));
-        assert!(cache.get(&k0, &spans_a, true).is_some());
-        assert!(cache.get(&k0, &spans_a, false).is_none());
-        assert!(cache.get(&k0, &spans_b, true).is_none());
-        assert!(cache.get(&key("😳general", 2), &spans_a, true).is_none());
+        cache.insert(k0.clone(), prepared("out0", spans_a.clone(), Some(look)));
+        assert!(cache.get(&k0, &spans_a, Some(look)).is_some());
+        assert!(cache.get(&k0, &spans_a, Some(gruvbox)).is_none());
+        assert!(cache.get(&k0, &spans_b, Some(look)).is_none());
+        assert!(
+            cache
+                .get(&key("😳general", 2), &spans_a, Some(look))
+                .is_none()
+        );
 
         for i in 0..PREPARED_GENERATION_LIMIT {
-            cache.insert(key(&format!("chan-{i}"), 1), prepared("x", Arc::default()));
+            cache.insert(
+                key(&format!("chan-{i}"), 1),
+                prepared("x", Arc::default(), None),
+            );
         }
         assert!(cache.previous.contains_key(&k0));
-        assert!(cache.get(&k0, &spans_a, true).is_some());
+        assert!(cache.get(&k0, &spans_a, Some(gruvbox)).is_none());
+        assert!(cache.get(&k0, &spans_a, Some(look)).is_some());
         assert!(cache.current.contains_key(&k0));
     }
 }

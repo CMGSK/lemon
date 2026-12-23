@@ -35,6 +35,10 @@ impl MainView {
         self.guild.as_ref().map(|guild| guild.name.as_ref())
     }
 
+    pub(crate) fn emoji_settings_shown_for_test(&self, cx: &App) -> bool {
+        self.channels.read(cx).emoji_settings_shown_for_test()
+    }
+
     pub(crate) fn open_role_for_test(&self, role: RoleId, cx: &App) -> Option<String> {
         let roles = self.roles.as_ref()?.read(cx).roles();
         roles.get(role).map(|role| role.name.clone())

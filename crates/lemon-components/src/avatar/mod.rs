@@ -59,23 +59,51 @@ impl RenderOnce for UserAvatar {
         };
         let name = self.name;
         let initials = move || {
+            let font_size = size * 0.42;
             let initial: SharedString = name
                 .chars()
                 .find(|c| c.is_alphanumeric())
                 .map_or_default(|c| c.to_uppercase().collect::<String>())
                 .into();
             div()
-                .flex()
                 .flex_none()
-                .items_center()
-                .justify_center()
                 .size(size)
                 .rounded(radius)
                 .bg(fill)
-                .text_size(size * 0.42)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(ink)
-                .child(initial)
+                .child(
+                    canvas(
+                        move |_, window, _| {
+                            let mut style = window.text_style();
+                            style.font_weight = FontWeight::SEMIBOLD;
+                            style.color = ink;
+                            let run = style.to_run(initial.len());
+                            window
+                                .text_system()
+                                .shape_line(initial, font_size, &[run], None)
+                        },
+                        move |bounds, line, window, cx| {
+                            let mut origin = bounds.origin;
+                            if let Some(cap_height) = line
+                                .runs
+                                .first()
+                                .map(|run| window.text_system().cap_height(run.font_id, font_size))
+                                .filter(|height| *height > px(0.))
+                            {
+                                origin.y += (cap_height - line.ascent + line.descent) / 2.;
+                            }
+                            line.paint(
+                                origin,
+                                bounds.size.height,
+                                TextAlign::Center,
+                                Some(bounds.size.width),
+                                window,
+                                cx,
+                            )
+                            .ok();
+                        },
+                    )
+                    .size_full(),
+                )
                 .into_any_element()
         };
         let tile = move |face: AnyElement, playing: Option<AnyElement>| {

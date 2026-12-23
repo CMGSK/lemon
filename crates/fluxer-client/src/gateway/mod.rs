@@ -87,7 +87,11 @@ impl Gateway {
     }
 
     pub fn subscribe_members(&self, members: Option<(ChannelId, Vec<MemberRange>)>) {
-        self.wanted.send_modify(|wanted| wanted.members = members);
+        self.wanted.send_modify(|wanted| {
+            wanted.members = members;
+            // A retry can request the same ranges.
+            wanted.members_asked = wanted.members_asked.wrapping_add(1);
+        });
     }
 
     pub fn member_search(&self, guild: GuildId) -> MemberSearch {

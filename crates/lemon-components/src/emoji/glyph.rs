@@ -58,7 +58,7 @@ impl RenderOnce for EmojiGlyph {
         match picture {
             Some(url) => frame
                 .child(
-                    img(sized(&url, shown, window))
+                    img(sized(&url, size * headroom, window))
                         .id(url)
                         .size(shown)
                         .flex_none()

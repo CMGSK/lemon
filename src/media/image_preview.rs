@@ -11,7 +11,7 @@ use crate::chat::ImagePreview;
 use crate::media::image_lru::ImageLru;
 use lemon_components::overlay::OverlayCloseRequested;
 use lemon_components::picture::{self, Placement};
-use lemon_theme::motion::{Shape, Zoom};
+use lemon_theme::motion::{self, Ramp, Shape, Zoom};
 use lemon_theme::tokens::{Radius, Tokens};
 
 const IMAGE_DRAG_THRESHOLD: f64 = 4.0;
@@ -22,12 +22,13 @@ pub(crate) struct ImagePreviewOverlay {
     image: ImagePreview,
     images: Entity<ImageLru>,
     natural: Size<Pixels>,
+    resize: Option<(Size<Pixels>, Ramp)>,
     zoomed: bool,
     pan_offset: Point<Pixels>,
     drag: Option<ImageDrag>,
     focus: FocusHandle,
     zoom: Zoom,
-    last_frame: Instant,
+    last_frame: Option<Instant>,
     gone: bool,
 }
 
@@ -49,6 +50,7 @@ impl ImagePreviewOverlay {
         let zoom = Zoom::open(image.origin.shape(cx), cx.reduce_motion());
         Self {
             natural: image.size,
+            resize: None,
             image,
             images,
             zoomed: false,
@@ -56,7 +58,7 @@ impl ImagePreviewOverlay {
             drag: None,
             focus,
             zoom,
-            last_frame: Instant::now(),
+            last_frame: None,
             gone: false,
         }
     }
@@ -77,7 +79,8 @@ impl ImagePreviewOverlay {
         }
         self.zoomed = !self.zoomed;
         self.pan_offset = if self.zoomed {
-            picture::magnify_at(self.natural, window.viewport_size(), pointer)
+            let now = cx.background_executor().now();
+            picture::magnify_at(self.natural_at(now), window.viewport_size(), pointer)
         } else {
             Point::default()
         };
@@ -115,17 +118,45 @@ impl ImagePreviewOverlay {
         }
     }
 
-    fn step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        self.zoom.advance(now - self.last_frame);
-        self.last_frame = now;
-        if !self.zoom.settled() {
+    fn step(&mut self, now: Instant, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(last) = self.last_frame.replace(now) {
+            self.zoom.advance(now - last);
+        }
+        if self
+            .resize
+            .is_some_and(|(_, ramp)| cx.reduce_motion() || !ramp.moving(now))
+        {
+            self.resize = None;
+        }
+        if !self.zoom.settled() || self.resize.is_some() {
             window.request_animation_frame();
         }
         if self.zoom.closed() && !self.gone {
             self.gone = true;
             cx.defer_in(window, |_, _, cx| cx.emit(OverlayCloseRequested));
         }
+    }
+
+    fn natural_at(&self, now: Instant) -> Size<Pixels> {
+        let Some((from, ramp)) = self.resize else {
+            return self.natural;
+        };
+        let progress = ramp.at(now);
+        size(
+            from.width + (self.natural.width - from.width) * progress,
+            from.height + (self.natural.height - from.height) * progress,
+        )
+    }
+
+    fn set_natural(&mut self, natural: Size<Pixels>, now: Instant, cx: &App) {
+        if self.natural == natural || self.zoom.is_closing() {
+            return;
+        }
+        self.resize = (self.last_frame.is_some() && !cx.reduce_motion()).then(|| {
+            let ramp = Ramp::new(0., 1., motion::STANDARD, now).eased(motion::ease_in_out);
+            (self.natural_at(now), ramp)
+        });
+        self.natural = natural;
     }
 
     fn load(
@@ -143,7 +174,7 @@ impl ImagePreviewOverlay {
 
 impl Render for ImagePreviewOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.step(window, cx);
+        let now = cx.background_executor().now();
         let decoded = if self.image.animated {
             lemon_components::picture::frame(
                 "preview".into(),
@@ -162,16 +193,16 @@ impl Render for ImagePreviewOverlay {
             self.load(&self.image.still, window, cx)
         };
         let failed = matches!(decoded, Some(Err(_))) && still.is_none();
-        self.natural = match &decoded {
-            Some(Ok(decoded)) => decoded.size(0).map(|side| px(side.0 as f32)),
-            _ => self.image.size,
-        };
+        if let Some(Ok(decoded)) = &decoded {
+            self.set_natural(decoded.size(0).map(|side| px(side.0 as f32)), now, cx);
+        }
+        self.step(now, window, cx);
         let Placement {
             bounds,
             pan,
             pan_limit,
         } = picture::place(
-            self.natural,
+            self.natural_at(now),
             window.viewport_size(),
             self.zoomed,
             self.pan_offset,
@@ -182,6 +213,7 @@ impl Render for ImagePreviewOverlay {
             radius: t.radius(Radius::Sheet),
         });
         let (shape, radius) = (pose.shape.bounds, pose.shape.radius);
+        let content_bounds = snap_edges(shape, window);
         let open = !self.zoom.is_closing();
 
         let mut backdrop = div()
@@ -194,25 +226,36 @@ impl Render for ImagePreviewOverlay {
             .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
 
         let picture = |source: Arc<RenderImage>| {
+            // Fit to the animation's unrounded rectangle, then snap the painted edges once.
+            let fitted = ObjectFit::Contain.get_bounds(shape, source.size(0));
+            let fitted = snap_edges(fitted, window);
+            let offset = fitted.origin - content_bounds.origin;
             img(source)
                 .absolute()
-                .inset_0()
-                .size_full()
-                .object_fit(ObjectFit::Contain)
+                .left(offset.x)
+                .top(offset.y)
+                .w(fitted.size.width)
+                .h(fitted.size.height)
+                .object_fit(ObjectFit::Fill)
                 .rounded(radius)
         };
+        let full_opacity = if still.is_some() {
+            self.resize.map_or(1., |(_, ramp)| ramp.at(now))
+        } else {
+            1.
+        };
         let full = match decoded {
-            Some(Ok(decoded)) => Some(picture(decoded).id("preview-image")),
+            Some(Ok(decoded)) => Some(picture(decoded).id("preview-image").opacity(full_opacity)),
             _ => None,
         };
         let loading = full.is_none() && !failed && open;
         let mut content = div()
             .id("image-preview-content")
             .absolute()
-            .left(shape.origin.x)
-            .top(shape.origin.y)
-            .w(shape.size.width)
-            .h(shape.size.height)
+            .left(content_bounds.origin.x)
+            .top(content_bounds.origin.y)
+            .w(content_bounds.size.width)
+            .h(content_bounds.size.height)
             .occlude()
             .opacity(pose.opacity)
             .children(still.map(|still| picture(still).id("preview-still")))
@@ -313,4 +356,11 @@ impl Render for ImagePreviewOverlay {
         )
         .with_priority(1)
     }
+}
+
+fn snap_edges(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    Bounds::from_corners(
+        window.pixel_snap_point(bounds.origin),
+        window.pixel_snap_point(bounds.bottom_right()),
+    )
 }

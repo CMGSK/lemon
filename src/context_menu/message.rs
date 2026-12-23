@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -10,6 +11,7 @@ use super::style::{card, row};
 use crate::chat::react_actions::ReactActions;
 use crate::emoji::picker::recents;
 use fluxer_model::ReactionEmoji;
+use lemon_components::control::clickable;
 use lemon_components::emoji::EmojiGlyph;
 use lemon_theme::tokens::{Radius, Tokens};
 
@@ -74,9 +76,11 @@ pub(super) fn message_items(menu: PopupMenu, actions: &MessageActions) -> PopupM
 fn reaction_items(menu: PopupMenu, react: &ReactActions, window: &Window, cx: &App) -> PopupMenu {
     let quick = recents::quick(QUICK, cx);
     let at = Bounds::new(window.mouse_position(), size(px(1.), px(1.)));
+    let menu_focus = menu.focus_handle(cx);
     let row_react = react.clone();
     let picker = react.clone();
-    menu.item(PopupMenuItem::element(move |_, cx| {
+    // The emoji buttons handle interaction for the strip.
+    let shortcuts = PopupMenuItem::element(move |_, cx| {
         let t = Tokens::get(cx);
         let hover = t.hover;
         h_flex()
@@ -84,25 +88,37 @@ fn reaction_items(menu: PopupMenu, react: &ReactActions, window: &Window, cx: &A
             .justify_between()
             .children(quick.iter().enumerate().map(|(index, emoji)| {
                 let react = row_react.clone();
+                let menu_focus = menu_focus.clone();
                 let reaction = ReactionEmoji::unicode(emoji.clone());
-                div()
-                    .id(("menu-react", index))
-                    .size(QUICK_TILE)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(t.radius(Radius::Control))
-                    .bg(t.well)
-                    .hover(move |el| el.bg(hover))
-                    .on_click(move |_, window, cx| react.toggle(reaction.clone(), window, cx))
-                    .child(EmojiGlyph::new(emoji.clone(), QUICK_GLYPH))
+                clickable(
+                    div()
+                        .id(("menu-react", index))
+                        .size(QUICK_TILE)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(t.radius(Radius::Control))
+                        .bg(t.well)
+                        .hover(move |el| el.bg(hover))
+                        .child(EmojiGlyph::new(emoji.clone(), QUICK_GLYPH)),
+                    emoji.clone(),
+                    cx,
+                    move |_, window, cx| {
+                        react.toggle(reaction.clone(), window, cx);
+                        menu_focus.dispatch_action(&Cancel, window, cx);
+                    },
+                )
             }))
-    }))
-    .item(
-        row("Add reaction", IconName::FaceSlightlySmilingPlus).on_click(move |_, window, cx| {
-            let picker = picker.clone();
-            window.defer(cx, move |window, cx| picker.pick(at, window, cx));
-        }),
-    )
-    .separator()
+    })
+    .disabled(true);
+    menu.item(shortcuts)
+        .item(
+            row("Add reaction", IconName::FaceSlightlySmilingPlus).on_click(
+                move |_, window, cx| {
+                    let picker = picker.clone();
+                    window.defer(cx, move |window, cx| picker.pick(at, window, cx));
+                },
+            ),
+        )
+        .separator()
 }

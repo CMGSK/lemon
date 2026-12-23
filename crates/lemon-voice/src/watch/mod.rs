@@ -169,10 +169,11 @@ impl Screenshare {
         if self.subscriptions.selected() == streamer.as_ref() {
             return;
         }
+        let previous = self.subscriptions.selected().cloned();
         let effects = self.subscriptions.select(streamer.clone(), Instant::now());
         self.apply(room, effects).await;
-        if let Some(streamer) = streamer {
-            self.sync(room, &streamer).await;
+        for streamer in previous.iter().chain(&streamer) {
+            self.sync(room, streamer).await;
         }
     }
     pub(crate) async fn show(&mut self, room: &LiveKitRoom, shown: bool) {

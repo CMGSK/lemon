@@ -3,6 +3,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use fluxer_client::{GatewayEvent, MessageEvent};
 use fluxer_model::{ChannelId, MessageId, ReactionChange, ReactionEmoji, ReactionEvent, UserId};
+use futures::channel::oneshot;
 use gpui_kit::{AsyncApp, Entity};
 
 use super::app::{Fixture, active_chat, run, select_channel, sent, wait_for_deliveries};
@@ -47,6 +48,55 @@ async fn wait_until_shown(on: bool, main: &Entity<MainView>, cx: &mut AsyncApp) 
             .await;
     }
     panic!("the reaction never showed as {on}");
+}
+
+#[test]
+fn a_delayed_catch_up_keeps_a_reaction_made_while_waiting() {
+    run(async |fixture, cx| {
+        open_chat(fixture, cx).await;
+        let (deliver, snapshot) = oneshot::channel();
+        let newest =
+            crate::prefetch::request(async move { Ok(snapshot.await.expect("history response")) });
+        cx.update(|cx| {
+            let chat = active_chat(&fixture.main, cx).clone();
+            chat.update(cx, |chat, cx| chat.catch_up(newest, cx));
+        });
+
+        click(fixture, cx)?;
+        let request = fixture
+            .reactions
+            .recv()
+            .await
+            .context("no reaction request")?;
+        assert_eq!(request.method, "PUT");
+        let echo = GatewayEvent::Message(MessageEvent::Reacted(ReactionEvent {
+            channel_id: ChannelId::new(10),
+            message_id: MESSAGE,
+            changes: vec![ReactionChange::Added {
+                user: UserId::new(1),
+                emoji: lemon(),
+            }],
+        }));
+        cx.update(|cx| {
+            fixture
+                .main
+                .update(cx, |main, cx| main.apply_live_for_test(echo, cx));
+        });
+
+        let page = [
+            sent("11", "10", "hello", ""),
+            sent("12", "10", "missed", ""),
+        ];
+        let page = page
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<_, _>>()?;
+        deliver.send(page).expect("catch-up listens for history");
+        wait_for_deliveries(&fixture.main, &["sent", "sent"], cx).await;
+        assert!(shown(&fixture.main, cx));
+        request.respond(204)?;
+        Ok(())
+    });
 }
 
 #[test]

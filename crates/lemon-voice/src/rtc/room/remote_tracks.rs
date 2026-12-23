@@ -26,8 +26,21 @@ impl RemoteTracks {
         self.by_mid.get(&mid)
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(super) async fn replace(
+        &mut self,
+        shared: &RoomShared,
+        next: HashMap<ParticipantIdentity, RemoteParticipant>,
+    ) {
         self.by_mid.clear();
+        let previous = std::mem::replace(&mut *shared.participants.write().await, next.clone());
+        for (identity, participant) in &previous {
+            let current = next.get(identity);
+            for (sid, publication) in &participant.publications {
+                if !current.is_some_and(|current| current.publications.contains_key(sid)) {
+                    self.unpublished(current.unwrap_or(participant), publication);
+                }
+            }
+        }
     }
 
     pub(super) async fn added(&mut self, shared: &RoomShared, info: AddedMediaInfo) {

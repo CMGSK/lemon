@@ -22,6 +22,9 @@ use tokio::sync::{mpsc, oneshot};
 use super::ice::{IceTransport, Incoming};
 use super::sdp::parse_offer_media_lines;
 
+// One screen share keyframe alone outgrows str0m's default of 100 packets.
+const VIDEO_NACK_WINDOW: usize = 2048;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerRole {
     Publisher,
@@ -363,6 +366,7 @@ async fn drain_outputs(
                 }
                 Event::MediaAdded(added) => {
                     event_tx.lost.remove(&added.mid);
+                    widen_nack_window(rtc, added.mid, added.kind);
                     let (stream_id, track_id) = rtc.media(added.mid).map_or_default(|media| {
                         (media.stream_id().to_owned(), media.track_id().to_owned())
                     });
@@ -374,6 +378,11 @@ async fn drain_outputs(
                     }));
                 }
                 Event::MediaChanged(changed) => {
+                    if changed.direction.is_receiving()
+                        && let Some(kind) = rtc.media(changed.mid).map(|media| media.kind())
+                    {
+                        widen_nack_window(rtc, changed.mid, kind);
+                    }
                     let event = match rtc.media(changed.mid) {
                         Some(media) if changed.direction.is_receiving() => {
                             event_tx.lost.remove(&changed.mid);
@@ -422,6 +431,14 @@ async fn drain_outputs(
                 _ => {}
             },
         }
+    }
+}
+
+fn widen_nack_window(rtc: &mut Rtc, mid: Mid, kind: MediaKind) {
+    if kind.is_video()
+        && let Some(stream) = rtc.direct_api().stream_rx_by_mid(mid, None)
+    {
+        stream.set_nack_window(VIDEO_NACK_WINDOW);
     }
 }
 

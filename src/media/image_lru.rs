@@ -393,9 +393,10 @@ mod tests {
 
     use gpui_kit::http_client::{FakeHttpClient, Response};
     use gpui_kit::{
-        Context, ImageCache as _, ImageSource, IntoElement, Render, Resource, TestAppContext,
-        Window, div,
+        Context, Entity, ImageCache as _, ImageSource, IntoElement, ParentElement as _, Render,
+        Resource, TestAppContext, Window, div, px,
     };
+    use lemon_components::emoji::EmojiGlyph;
 
     use super::{ByteLru, ImageLru, is_loaded};
 
@@ -424,8 +425,7 @@ mod tests {
         assert_eq!(answers.last(), Some(&true));
     }
 
-    #[gpui_kit::test]
-    fn a_sized_picture_arrives_at_the_size_it_is_drawn(cx: &mut TestAppContext) {
+    fn serve_test_picture(cx: &mut TestAppContext) -> Arc<Mutex<Vec<String>>> {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let mut png = Vec::new();
         image::RgbaImage::new(80, 80)
@@ -439,6 +439,12 @@ mod tests {
                 async move { Ok(Response::builder().body(body).unwrap()) }
             }));
         });
+        asked
+    }
+
+    #[gpui_kit::test]
+    fn a_sized_picture_arrives_at_the_size_it_is_drawn(cx: &mut TestAppContext) {
+        let asked = serve_test_picture(cx);
         let cache = cx.update(ImageLru::shared);
         let resource = Resource::Uri("https://a.test/b.png?size=80#px=36".into());
         let (_, cx) =
@@ -448,6 +454,42 @@ mod tests {
             cx.update(|window, cx| cache.update(cx, |cache, cx| cache.load(&resource, window, cx)));
         assert_eq!(image.unwrap().unwrap().size(0).width.0, 36);
         assert_eq!(*asked.lock().unwrap(), ["https://a.test/b.png?size=80"]);
+    }
+
+    struct CustomEmoji {
+        cache: Entity<ImageLru>,
+        scale: f32,
+    }
+
+    impl Render for CustomEmoji {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().image_cache(self.cache.clone()).child(
+                EmojiGlyph::new("lemon", px(16.))
+                    .picture(Some("https://a.test/emoji.png"))
+                    .scale(self.scale)
+                    .headroom(1.6),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_custom_emoji_keeps_one_image_as_it_scales(cx: &mut TestAppContext) {
+        let asked = serve_test_picture(cx);
+        let cache = cx.update(ImageLru::shared);
+        let (glyph, cx) = cx.add_window_view(|_, _| CustomEmoji { cache, scale: 1. });
+        cx.run_until_parked();
+        for scale in [1.4, 0.6, 1.] {
+            glyph.update(cx, |glyph, cx| {
+                glyph.scale = scale;
+                cx.notify();
+            });
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(*asked.lock().unwrap(), ["https://a.test/emoji.png"]);
     }
 
     fn lru_with(budget: u64, sizes: &[(u32, u64)]) -> ByteLru<u32> {
