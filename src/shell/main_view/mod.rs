@@ -40,7 +40,7 @@ use crate::lemonade::flood::LemonFlood;
 use crate::lemonade::juice::LemonJuice;
 use crate::media::image_lru::ImageLru;
 use crate::members::guild_roles::GuildRoles;
-use crate::members::member_directory::MemberDirectory;
+use crate::members::member_directory::{MemberDirectory, MemberRolesUpdated};
 use crate::members::member_drawer::MemberDrawer;
 use crate::members::profile_card::ProfileCard;
 use crate::prefetch::lookahead::Lookahead;
@@ -110,7 +110,7 @@ pub struct MainView {
     aim: Intent<Aim>,
     last_channels: HashMap<GuildId, ChannelId>,
     _live: Task<()>,
-    _subscriptions: [Subscription; 19],
+    _subscriptions: [Subscription; 20],
     emoji_permissions_changed: Option<Subscription>,
 }
 
@@ -170,6 +170,11 @@ impl MainView {
                     this.open_community_settings(window, cx);
                 },
             ),
+            cx.subscribe(&directory, |this, _, MemberRolesUpdated(guild), cx| {
+                if this.guild.as_ref().is_some_and(|open| open.id == *guild) {
+                    this.sync_emote_menu(cx);
+                }
+            }),
             cx.observe(&friends, |this, _, cx| {
                 this.channels
                     .update(cx, |channels, cx| channels.refresh_presences(cx));

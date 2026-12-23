@@ -14,6 +14,12 @@ use lemon_theme::motion;
 
 const ROW: Pixels = px(30.);
 
+impl ChannelList {
+    pub(crate) fn emoji_settings_shown_for_test(&self) -> bool {
+        self.emoji_settings
+    }
+}
+
 fn open(
     cx: &mut TestAppContext,
 ) -> (

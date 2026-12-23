@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use fluxer_client::GatewayEvent;
-use fluxer_model::{GuildId, RoleChange, RoleId};
+use fluxer_model::{GuildId, Permissions, RoleChange, RoleId};
 use gpui_kit::{AsyncApp, Entity};
 use serde_json::{Value, json};
 
@@ -115,6 +115,42 @@ fn a_server_keeps_up_with_its_roles_before_and_after_it_opens() {
         let removed = RoleChange::Removed(RoleId::new(7));
         apply(GatewayEvent::GuildRoles(GuildId::new(1), removed), main, cx);
         assert_eq!(shown(cx), None);
+        Ok(())
+    });
+}
+
+#[test]
+fn community_emoji_settings_follow_roles_from_the_member_directory() {
+    run(async |fixture, cx| {
+        let main = &fixture.main;
+        fixture.guilds.set(vec![guild("1", "Grove")]);
+        let snapshot = serde_json::from_value(json!({
+            "id": "1",
+            "roles": [{
+                "id": "7", "name": "artists", "color": 0, "position": 1,
+                "permissions": Permissions::CREATE_EXPRESSIONS.bits().to_string()
+            }]
+        }))?;
+        apply(GatewayEvent::GuildVoiceStates(snapshot), main, cx);
+        wait_for_servers(&["Grove"], Some("Grove"), main, cx).await;
+
+        let shown =
+            |cx: &mut AsyncApp| cx.update(|cx| main.read(cx).emoji_settings_shown_for_test(cx));
+        let members = |roles: &[&str]| {
+            GatewayEvent::MembersChunk(
+                serde_json::from_value(json!({
+                    "guild_id": "1",
+                    "members": [{"user": {"id": "1", "username": "fixture"}, "roles": roles}]
+                }))
+                .expect("member chunk"),
+            )
+        };
+
+        assert!(!shown(cx));
+        apply(members(&["7"]), main, cx);
+        assert!(shown(cx));
+        apply(members(&[]), main, cx);
+        assert!(!shown(cx));
         Ok(())
     });
 }
