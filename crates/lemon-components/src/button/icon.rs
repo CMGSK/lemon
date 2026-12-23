@@ -196,7 +196,7 @@ impl Paint {
                 fill: t.raised,
                 hover: over(t.raised, t.hover),
                 text: t.ink,
-                shadows: t.float_shadow(),
+                shadows: t.floating_control_shadow(),
                 ..plain
             },
             Look::Solid => Self {

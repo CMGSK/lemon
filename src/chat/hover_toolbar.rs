@@ -85,7 +85,7 @@ impl RenderOnce for HoverToolbar {
             .right(px(16.))
             .p(px(PAD))
             .bg(t.raised)
-            .shadow(vec![t.bevel(), t.edge()])
+            .shadow(vec![t.control_bevel(), t.edge()])
             .rounded(t.radius_around(Radius::Control, PAD))
             .occlude();
         if let Some(on_hover) = self.on_hover {

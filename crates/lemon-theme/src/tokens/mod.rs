@@ -376,6 +376,13 @@ impl Tokens {
         }
     }
 
+    pub fn control_bevel(&self) -> BoxShadow {
+        BoxShadow {
+            color: self.rim_light.alpha(self.rim_light.a + 0.06),
+            ..self.bevel()
+        }
+    }
+
     pub fn edge(&self) -> BoxShadow {
         BoxShadow {
             color: if self.is_dark() {
@@ -411,29 +418,27 @@ impl Tokens {
     }
 
     pub fn float_shadow(&self) -> Vec<BoxShadow> {
+        self.float_shadow_with_bevel(self.bevel())
+    }
+
+    pub fn floating_control_shadow(&self) -> Vec<BoxShadow> {
+        self.float_shadow_with_bevel(self.control_bevel())
+    }
+
+    fn float_shadow_with_bevel(&self, bevel: BoxShadow) -> Vec<BoxShadow> {
         if self.is_lemon() {
             return lemon::sticker(5.);
         }
-        let strength = if self.is_dark() { 0.38 } else { 0.14 };
-        vec![
-            self.bevel(),
-            self.edge(),
-            shadow(0., 2., 5., 0., strength * 0.5),
-            shadow(0., 10., 24., -6., strength),
-        ]
+        let strength = if self.is_dark() { 0.18 } else { 0.10 };
+        vec![bevel, self.edge(), shadow(0., 3., 3., -1., strength)]
     }
 
     pub fn card_shadow(&self) -> Vec<BoxShadow> {
         if self.is_lemon() {
             return lemon::sticker(3.);
         }
-        let strength = if self.is_dark() { 0.24 } else { 0.08 };
-        vec![
-            self.bevel(),
-            self.edge(),
-            shadow(0., 1., 3., 0., strength * 0.6),
-            shadow(0., 4., 10., -2., strength),
-        ]
+        let strength = if self.is_dark() { 0.12 } else { 0.07 };
+        vec![self.bevel(), self.edge(), shadow(0., 2., 2., -1., strength)]
     }
 
     pub fn capsule_shadow(&self) -> Vec<BoxShadow> {
