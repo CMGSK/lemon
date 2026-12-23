@@ -1,7 +1,7 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::format::{bitrate, known, lost, ms, yes_no};
+use super::format::{bitrate, known, ms, percent, yes_no};
 use lemon_components::stat::mono;
 use lemon_theme::tokens::{TextSize, Tokens};
 use lemon_voice::{StreamStats, VideoStats};
@@ -44,11 +44,8 @@ fn detail_groups(stats: Option<&StreamStats>, streamer: &str) -> Vec<Group> {
                 ("Codec", known(audio.codec.clone())),
                 ("Bitrate", known(audio.bitrate.map(bitrate))),
                 ("Jitter", ms(audio.jitter_ms)),
-                ("Packets lost", lost(audio.packets_lost, audio.loss_percent)),
-                (
-                    "Concealed",
-                    known(audio.concealed_percent.map(|p| format!("{p:.2}%"))),
-                ),
+                ("Packet loss", known(audio.loss_percent.map(percent))),
+                ("Concealed", known(audio.concealed_percent.map(percent))),
             ],
         });
     }
