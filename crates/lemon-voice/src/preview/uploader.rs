@@ -28,7 +28,7 @@ impl PreviewUploader {
         session: Session,
         stream: StreamKey,
         channel: ChannelId,
-        frames: PreviewFrames,
+        mut frames: PreviewFrames,
     ) -> Self {
         let (stop, mut stopped) = oneshot::channel();
         let (done, cleanup) = oneshot::channel();
@@ -42,7 +42,7 @@ impl PreviewUploader {
                 let jpeg = tokio::select! {
                     biased;
                     _ = &mut stopped => break,
-                    jpeg = prepare(&frames) => jpeg,
+                    jpeg = prepare(&mut frames) => jpeg,
                 };
                 let uploaded = if let Some(jpeg) = jpeg {
                     session
@@ -76,7 +76,7 @@ impl PreviewUploader {
     }
 }
 
-async fn prepare(frames: &PreviewFrames) -> Option<Vec<u8>> {
+async fn prepare(frames: &mut PreviewFrames) -> Option<Vec<u8>> {
     let Some(frame) = frames.next().await else {
         eprintln!("voice: no frame for the stream preview");
         return None;

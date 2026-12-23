@@ -24,9 +24,6 @@ pub(super) fn yes_no(value: bool) -> String {
     if value { "yes" } else { "no" }.to_owned()
 }
 
-pub(super) fn lost(packets: i64, percent: Option<f64>) -> String {
-    match percent {
-        Some(percent) => format!("{packets} ({percent:.2}%)"),
-        None => packets.to_string(),
-    }
+pub(super) fn percent(value: f64) -> String {
+    format!("{value:.2}%")
 }

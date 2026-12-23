@@ -50,7 +50,6 @@ pub struct VideoStats {
     pub convert_ms: Option<f64>,
     pub jitter_ms: f64,
     pub jitter_buffer_ms: Option<f64>,
-    pub packets_lost: i64,
     pub loss_percent: Option<f64>,
     pub nacks: u32,
     pub plis: u32,
@@ -63,7 +62,6 @@ pub struct AudioStats {
     pub codec: Option<String>,
     pub bitrate: Option<f64>,
     pub jitter_ms: f64,
-    pub packets_lost: i64,
     pub loss_percent: Option<f64>,
     pub concealed_percent: Option<f64>,
 }
@@ -211,7 +209,6 @@ pub fn derive(
         .map(|s| s * 1000.0),
         jitter_ms: current.video_jitter_ms,
         jitter_buffer_ms: current.local.jitter_buffer_ms,
-        packets_lost: 0,
         loss_percent: current.video_loss_percent,
         nacks: current.video_nacks,
         plis: current.video_plis,
@@ -228,7 +225,6 @@ pub fn derive(
             codec: Some("opus".to_owned()),
             bitrate: per_sec(d_ab).map(|b| b * 8.0),
             jitter_ms: current.audio_jitter_ms,
-            packets_lost: 0,
             loss_percent: current.audio_loss_percent,
             concealed_percent: None,
         }

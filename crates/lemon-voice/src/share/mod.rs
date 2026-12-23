@@ -25,6 +25,8 @@ mod video_worker;
 use audio_worker::{AudioInput, AudioWorker};
 use video_worker::VideoWorker;
 const STREAM: &str = "screen_share";
+const RESIZE_SETTLES: Duration = Duration::from_millis(250);
+const RESIZE_SHOWN_WITHIN: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShareId(u64);
@@ -65,6 +67,7 @@ impl Share {
             preview: capture.preview_frames(),
             keyframe_rx,
             source: None,
+            resizing: None,
             video: None,
             audio: None,
             audio_retry: Default::default(),
@@ -102,9 +105,34 @@ struct Publisher {
     preview: PreviewFrames,
     keyframe_rx: watch::Receiver<Option<PublishedTrack>>,
     source: Option<(Resolution, LocalVideoSource)>,
+    resizing: Option<Resizing>,
     video: Option<VideoWorker>,
     audio: Option<AudioWorker>,
     audio_retry: AudioRetry,
+}
+
+// Each new size restarts the stream, so a window being dragged waits until it rests.
+#[derive(Clone, Copy)]
+struct Resizing {
+    began: Instant,
+    settles: Instant,
+}
+
+impl Resizing {
+    fn next(previous: Option<Self>, now: Instant) -> Self {
+        let began = previous.map_or(now, |resizing| resizing.began);
+        Self {
+            began,
+            settles: (now + RESIZE_SETTLES).min(began + RESIZE_SHOWN_WITHIN),
+        }
+    }
+
+    async fn settled(resizing: Option<Self>) {
+        match resizing {
+            Some(resizing) => tokio::time::sleep_until(resizing.settles.into()).await,
+            None => std::future::pending().await,
+        }
+    }
 }
 
 impl Publisher {
@@ -121,11 +149,18 @@ impl Publisher {
                 }
                 event = self.captured.recv() => match event {
                     Some(CaptureEvent::Started(resolution, source)) => {
+                        let resized = self.video.is_some()
+                            && self.source.as_ref().is_some_and(|(old, _)| *old == resolution);
                         self.source = Some((resolution, source));
+                        if resized {
+                            self.resizing = Some(Resizing::next(self.resizing, Instant::now()));
+                            continue;
+                        }
                         true
                     }
                     Some(CaptureEvent::Ended) | None => break,
                 },
+                () = Resizing::settled(self.resizing) => true,
                 changed = self.settings.changed() => match changed {
                     Ok(()) => false,
                     Err(_) => break,
@@ -168,23 +203,28 @@ impl Publisher {
 
     async fn configure(&mut self, source_changed: bool) -> Result<()> {
         let settings = *self.settings.borrow_and_update();
+        if source_changed {
+            self.resizing = None;
+        }
+        let Some((resolution, source)) = self.source.clone() else {
+            return Ok(());
+        };
+        // Viewers keep the old picture until the capture catches up.
+        if resolution != settings.resolution {
+            return Ok(());
+        }
         if !source_changed
             && let Some(video) = &mut self.video
             && video.retune(&self.room, settings)
         {
             return Ok(());
         }
+        self.resizing = None;
         self.unpublish_video().await;
         if self.stopped() {
             return Ok(());
         }
-        let Some((resolution, source)) = &self.source else {
-            return Ok(());
-        };
-        if *resolution == settings.resolution {
-            self.publish_video(source.clone(), settings).await?;
-        }
-        Ok(())
+        self.publish_video(source, settings).await
     }
 
     async fn publish_video(

@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::format::{bitrate, known, lost, ms, resolution};
+use super::format::{bitrate, known, ms, percent, resolution};
 use super::history::{HISTORY_LEN, StatsHistory};
 use lemon_components::stat::{mono, sparkline, stat_card, stat_header};
 use lemon_theme::tokens::{Radius, TextSize, Tokens};
@@ -134,8 +134,8 @@ pub(super) fn losses(video: Option<&VideoStats>, cx: &App) -> Div {
         ))
         .child(counter_chip(
             "Packet loss",
-            known(video.map(|v| lost(v.packets_lost, v.loss_percent))),
-            tint(video.map(|v| v.packets_lost > 0), t.idle),
+            known(video.and_then(|v| v.loss_percent).map(percent)),
+            tint(video.and_then(|v| v.loss_percent).map(|p| p > 0.), t.idle),
             cx,
         ))
 }

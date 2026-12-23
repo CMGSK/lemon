@@ -62,7 +62,7 @@ impl FrameSink {
         };
         drop(slot);
         let frame = Arc::new(frame);
-        self.preview.answer(&frame);
+        self.preview.show(&frame);
         source.push(frame);
     }
 }

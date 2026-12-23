@@ -1,6 +1,6 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::watch;
 
 use super::cpu::{CapturedFrame, FrameData};
 
@@ -17,46 +17,30 @@ impl PreviewFrame {
     }
 }
 
-type Request = oneshot::Sender<PreviewFrame>;
-
 #[derive(Debug, Clone)]
-pub struct PreviewFrames(mpsc::Sender<Request>);
+pub struct PreviewFrames(watch::Receiver<Option<PreviewFrame>>);
 
 impl PreviewFrames {
-    pub async fn next(&self) -> Option<PreviewFrame> {
-        let (request, frame) = oneshot::channel();
-        self.0.send(request).await.ok()?;
-        frame.await.ok()
+    // A new handle starts with the frame on screen, since a still window sends no other.
+    pub async fn next(&mut self) -> Option<PreviewFrame> {
+        self.0.changed().await.ok()?;
+        let frame = self.0.borrow_and_update().clone();
+        frame.filter(|frame| is_readable(frame.captured()))
     }
 }
 
 #[derive(Clone)]
-pub struct PreviewTap(Arc<Mutex<mpsc::Receiver<Request>>>);
+pub struct PreviewTap(watch::Sender<Option<PreviewFrame>>);
 
 pub fn channel() -> (PreviewFrames, PreviewTap) {
-    let (requests, received) = mpsc::channel(4);
-    (
-        PreviewFrames(requests),
-        PreviewTap(Arc::new(Mutex::new(received))),
-    )
+    let (tap, frames) = watch::channel(None);
+    (PreviewFrames(frames), PreviewTap(tap))
 }
 
 impl PreviewTap {
-    pub fn answer(&self, frame: &Arc<CapturedFrame>) {
-        let Ok(mut rx) = self.0.lock() else {
-            return;
-        };
-        let mut readable = None;
-        while let Ok(request) = rx.try_recv() {
-            if request.is_closed() {
-                continue;
-            }
-            if *readable.get_or_insert_with(|| is_readable(frame)) {
-                request
-                    .send(PreviewFrame::from_captured(Arc::clone(frame)))
-                    .ok();
-            }
-        }
+    pub fn show(&self, frame: &Arc<CapturedFrame>) {
+        self.0
+            .send_replace(Some(PreviewFrame::from_captured(Arc::clone(frame))));
     }
 }
 
@@ -82,6 +66,8 @@ fn is_readable(frame: &CapturedFrame) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn pattern(width: u32, height: u32) -> Arc<CapturedFrame> {
@@ -103,38 +89,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answers_a_request_with_the_next_frame() {
+    async fn a_new_handle_starts_with_the_frame_on_screen() {
         let (frames, tap) = channel();
         let source = pattern(34, 18);
-        let next = tokio::spawn(async move { frames.next().await });
-        while !next.is_finished() {
-            tap.answer(&source);
-            tokio::task::yield_now().await;
+        tap.show(&source);
+        for mut handle in [frames.clone(), frames] {
+            let frame = handle.next().await.expect("a handle to the frame");
+            assert_eq!(frame.captured().cpu_nv12(), source.cpu_nv12());
+            let next = tokio::time::timeout(Duration::from_millis(20), handle.next());
+            assert!(next.await.is_err(), "the same frame came twice");
         }
-        let frame = next.await.unwrap().expect("a handle to the frame");
-        assert_eq!((frame.captured().width, frame.captured().height), (34, 18));
-        assert_eq!(frame.captured().cpu_nv12(), source.cpu_nv12());
     }
 
     #[tokio::test]
     async fn an_unreadable_frame_answers_none() {
-        let (frames, tap) = channel();
-        let unreadable = Arc::new(CapturedFrame {
+        let (mut frames, tap) = channel();
+        tap.show(&Arc::new(CapturedFrame {
             width: 64,
             height: 64,
             data: FrameData::Cpu(bytes::Bytes::new()),
-        });
-        let next = tokio::spawn(async move { frames.next().await });
-        while !next.is_finished() {
-            tap.answer(&unreadable);
-            tokio::task::yield_now().await;
-        }
-        assert!(next.await.unwrap().is_none());
+        }));
+        assert!(frames.next().await.is_none());
     }
 
     #[tokio::test]
     async fn ends_with_the_capture() {
-        let (frames, tap) = channel();
+        let (mut frames, tap) = channel();
         drop(tap);
         assert!(frames.next().await.is_none());
     }

@@ -83,7 +83,6 @@ mod tests {
             bitrate: Some(4_250_000.0),
             decode_ms: Some(3.5),
             jitter_ms: 8.2,
-            packets_lost: 3,
             loss_percent: Some(0.25),
             ..VideoStats::default()
         }

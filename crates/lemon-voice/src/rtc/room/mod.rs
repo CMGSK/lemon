@@ -29,7 +29,6 @@ use crate::types::{ParticipantIdentity, TrackKind, TrackSid, TrackSource};
 use connection::Connection;
 use driver::Driver;
 use lemon_video::VideoResolution;
-pub(crate) use negotiation::TrackPublishTimeout;
 use publisher::PublicationManager;
 
 #[derive(Debug, Clone)]
