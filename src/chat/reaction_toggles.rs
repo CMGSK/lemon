@@ -3,10 +3,18 @@ use std::collections::HashMap;
 use tokio::sync::watch;
 
 use fluxer_client::{self as api, Session};
-use fluxer_model::{ChannelId, MessageId, ReactionEmoji};
+use fluxer_model::{ChannelId, Message, MessageId, Reaction, ReactionEmoji};
 
 #[derive(Default)]
-pub struct ReactionToggles(HashMap<Key, watch::Sender<bool>>);
+pub struct ReactionToggles {
+    pending: HashMap<Key, Toggle>,
+    catching_up: Option<Vec<(MessageId, ReactionEmoji)>>,
+}
+
+struct Toggle {
+    emoji: ReactionEmoji,
+    wanted: watch::Sender<bool>,
+}
 
 type Key = (MessageId, String);
 
@@ -16,7 +24,7 @@ fn key(message: &MessageId, emoji: &ReactionEmoji) -> Key {
 
 impl ReactionToggles {
     pub fn pending(&self, message: &MessageId, emoji: &ReactionEmoji) -> bool {
-        self.0.contains_key(&key(message, emoji))
+        self.pending.contains_key(&key(message, emoji))
     }
 
     pub fn want(
@@ -25,19 +33,77 @@ impl ReactionToggles {
         emoji: &ReactionEmoji,
         on: bool,
     ) -> Option<watch::Receiver<bool>> {
+        if let Some(reactions) = &mut self.catching_up
+            && !reactions
+                .iter()
+                .any(|(id, saved)| id == message && saved == emoji)
+        {
+            reactions.push((*message, emoji.clone()));
+        }
         let key = key(message, emoji);
-        if let Some(wanted) = self.0.get(&key) {
-            wanted.send_replace(on);
+        if let Some(toggle) = self.pending.get(&key) {
+            toggle.wanted.send_replace(on);
             return None;
         }
         let (wanted, latest) = watch::channel(on);
-        self.0.insert(key, wanted);
+        self.pending.insert(
+            key,
+            Toggle {
+                emoji: emoji.clone(),
+                wanted,
+            },
+        );
         Some(latest)
     }
 
     pub fn finish(&mut self, message: &MessageId, emoji: &ReactionEmoji) -> Option<bool> {
-        let wanted = self.0.remove(&key(message, emoji))?;
-        Some(*wanted.borrow())
+        let toggle = self.pending.remove(&key(message, emoji))?;
+        Some(*toggle.wanted.borrow())
+    }
+
+    pub fn start_catch_up(&mut self) {
+        self.catching_up.get_or_insert_with(|| {
+            self.pending
+                .iter()
+                .map(|((id, _), toggle)| (*id, toggle.emoji.clone()))
+                .collect()
+        });
+    }
+
+    pub fn finish_catch_up(
+        &mut self,
+        page: &mut [Message],
+        mine: impl Fn(&MessageId, &ReactionEmoji) -> Option<bool>,
+    ) {
+        for (id, emoji) in self.catching_up.take().into_iter().flatten() {
+            if let Some(message) = page.iter_mut().find(|message| message.id == id)
+                && let Some(mine) = mine(&id, &emoji)
+            {
+                set_snapshot_mine(&mut message.reactions, emoji, mine);
+            }
+        }
+    }
+}
+
+fn set_snapshot_mine(reactions: &mut Vec<Reaction>, emoji: ReactionEmoji, mine: bool) {
+    if let Some(reaction) = reactions
+        .iter_mut()
+        .find(|reaction| reaction.emoji == emoji)
+    {
+        if reaction.me != mine {
+            reaction.me = mine;
+            reaction.count = if mine {
+                reaction.count.saturating_add(1)
+            } else {
+                reaction.count.saturating_sub(1)
+            };
+        }
+    } else if mine {
+        reactions.push(Reaction {
+            emoji,
+            count: 1,
+            me: true,
+        });
     }
 }
 
@@ -69,4 +135,35 @@ pub async fn settle(
 pub struct Settled {
     pub on: bool,
     pub refused: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn catch_up_keeps_a_removal_that_finished_while_waiting() {
+        let id = MessageId::new(11);
+        let lemon = ReactionEmoji::unicode("🍋");
+        let mut toggles = ReactionToggles::default();
+        let _request = toggles.want(&id, &lemon, false).expect("first toggle");
+        toggles.start_catch_up();
+        assert_eq!(toggles.finish(&id, &lemon), Some(false));
+
+        let mut page = [serde_json::from_value(json!({
+            "id": "11", "channel_id": "10", "type": 0, "content": "hello",
+            "timestamp": "2026-01-01T10:00:00Z", "author": {"id": "2", "username": "kit"},
+            "reactions": [{"emoji": {"name": "🍋"}, "count": 3, "me": true}]
+        }))
+        .expect("history message")];
+        toggles.finish_catch_up(&mut page, |message, emoji| {
+            assert_eq!(message, &id);
+            assert_eq!(emoji, &lemon);
+            Some(false)
+        });
+        assert_eq!(page[0].reactions[0].count, 2);
+        assert!(!page[0].reactions[0].me);
+    }
 }

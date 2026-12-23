@@ -190,10 +190,23 @@ impl ChannelView {
             (History::Failed(_), None) => return self.load(newest, cx),
             _ => {}
         }
+        self.reaction_toggles.start_catch_up();
         self._catching_up = prefetch::deliver(self, newest, cx, Self::caught_up);
     }
 
-    fn caught_up(&mut self, newest: Result<Vec<Message>, SharedString>, cx: &mut Context<Self>) {
+    fn caught_up(
+        &mut self,
+        mut newest: Result<Vec<Message>, SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reaction_toggles.finish_catch_up(
+            newest.as_deref_mut().unwrap_or_default(),
+            |id, emoji| {
+                self.timeline
+                    .reactions(id)
+                    .map(|reactions| reactions.mine(emoji))
+            },
+        );
         let Ok(page) = newest else { return };
         self.acknowledge(&page, cx);
         let whole = page.len() < PAGE_SIZE;
