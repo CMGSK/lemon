@@ -15,13 +15,13 @@ use fluxer_model::ReactionEmoji;
 use lemon_components::button::IconButton;
 use lemon_components::control::Tone;
 use lemon_components::emoji::EmojiGlyph;
-use lemon_theme::surface::{press_guard, raised};
+use lemon_theme::surface::press_guard;
 use lemon_theme::tokens::{ControlSize, Radius, Tokens};
 
 const QUICK: usize = 3;
 const GLYPH: Pixels = px(20.);
 const PAD: f32 = 3.;
-const RISE: Pixels = px(16.);
+const RISE: Pixels = px(24.);
 
 pub fn share_hover(
     key: ElementId,
@@ -78,12 +78,14 @@ impl RenderOnce for HoverToolbar {
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let measured = bounds.clone();
         let picker = self.actions.clone();
-        let mut bar = raised(cx)
+        let mut bar = div()
             .id("hover-toolbar")
             .absolute()
             .top(-RISE)
             .right(px(16.))
             .p(px(PAD))
+            .bg(t.raised)
+            .shadow(vec![t.bevel(), t.edge()])
             .rounded(t.radius_around(Radius::Control, PAD))
             .occlude();
         if let Some(on_hover) = self.on_hover {
