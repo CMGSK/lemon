@@ -63,9 +63,11 @@ impl ScreenCapture {
         #[cfg(target_os = "linux")]
         let sender = control.clone();
         let (preview, tap) = preview_frames::channel();
-        let publisher = Publisher::new(events.clone(), settings, tap);
         #[cfg(target_os = "linux")]
         let runtime = tokio::runtime::Handle::current();
+        #[cfg(target_os = "linux")]
+        runtime.spawn(stream::follow_settings(settings.clone(), control.clone()));
+        let publisher = Publisher::new(events.clone(), settings, tap);
         let spawned = std::thread::Builder::new()
             .name("screen-capture".into())
             .spawn(move || {

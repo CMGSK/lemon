@@ -11,16 +11,31 @@ use spa::buffer::meta::{MetaHeader, MetaHeaderFlags, MetaVideoCrop};
 use spa::buffer::{ChunkFlags, DataType};
 use spa::param::ParamType;
 use spa::pod::Pod;
+use tokio::sync::watch;
 
 use super::cpu::{CpuConverter, PixelFormat, RgbImage};
 use super::formats::{self, Format};
 use super::gpu::{DmaBufImage, GpuConverter, Region};
 use super::publisher::Publisher;
+use crate::settings::{Resolution, ShareSettings};
 
 pub enum Control {
     Stop,
     Ended,
     Reconnect,
+    SettingsChanged,
+}
+
+// A still window sends nothing by itself, so new settings have to ask for a picture.
+pub async fn follow_settings(
+    mut settings: watch::Receiver<ShareSettings>,
+    control: pw::channel::Sender<Control>,
+) {
+    while settings.changed().await.is_ok() {
+        if control.send(Control::SettingsChanged).is_err() {
+            return;
+        }
+    }
 }
 
 pub fn run(
@@ -30,13 +45,14 @@ pub fn run(
     control: pw::channel::Receiver<Control>,
     publisher: Publisher,
 ) {
-    let fps = publisher.settings().frame_rate.fps();
+    let settings = publisher.settings();
     let state = Rc::new(RefCell::new(State {
         publisher,
         gpu: GpuConverter::new(),
         cpu: CpuConverter::default(),
         format: None,
-        fps,
+        fps: settings.frame_rate.fps(),
+        resolution: settings.resolution,
         gate: FrameGate::default(),
         mapped_buffers: false,
         reconnecting: false,
@@ -52,18 +68,21 @@ pub fn run(
     let _control = control.attach(capture.mainloop.loop_(), {
         let (mainloop, stream) = (capture.mainloop.clone(), capture.stream.clone());
         let (node, state) = (capture.node, state);
-        move |message| match message {
-            Control::Stop => mainloop.quit(),
-            Control::Ended => {
+        move |message| {
+            match message {
+                Control::Stop => return mainloop.quit(),
+                Control::Ended => {
+                    state.borrow_mut().publisher.end();
+                    return mainloop.quit();
+                }
+                Control::Reconnect => {}
+                Control::SettingsChanged if state.borrow().outdated() => {}
+                Control::SettingsChanged => return,
+            }
+            if let Err(error) = reconnect(&stream, node, &state) {
+                eprintln!("voice: could not read the screen cast: {error}");
                 state.borrow_mut().publisher.end();
                 mainloop.quit();
-            }
-            Control::Reconnect => {
-                if let Err(error) = reconnect(&stream, node, &state) {
-                    eprintln!("voice: could not read the screen cast: {error}");
-                    state.borrow_mut().publisher.end();
-                    mainloop.quit();
-                }
             }
         }
     });
@@ -76,6 +95,7 @@ struct State {
     cpu: CpuConverter,
     format: Option<Format>,
     fps: u32,
+    resolution: Resolution,
     gate: FrameGate,
     mapped_buffers: bool,
     reconnecting: bool,
@@ -289,11 +309,12 @@ impl State {
                 SendOutcome::Reconnect => return Next::Reconnect,
             }
         }
-        if self.publisher.settings().frame_rate.fps() != self.fps {
-            Next::Reconnect
-        } else {
-            Next::Continue
-        }
+        Next::Continue
+    }
+
+    fn outdated(&self) -> bool {
+        let settings = self.publisher.settings();
+        settings.frame_rate.fps() != self.fps || settings.resolution != self.resolution
     }
 
     fn send(&mut self, buffer: &mut pw::buffer::Buffer<'_>, format: Format) -> SendOutcome {
@@ -424,7 +445,9 @@ fn reconnect(stream: &Stream, node: u32, state: &RefCell<State>) -> Result<(), p
         state.reconnecting = true;
         state.format = None;
         state.gate.reset();
-        state.fps = state.publisher.settings().frame_rate.fps();
+        let settings = state.publisher.settings();
+        state.fps = settings.frame_rate.fps();
+        state.resolution = settings.resolution;
         let dmabuf = state.dmabuf_layouts();
         state.mapped_buffers = dmabuf.is_empty();
         (state.fps, dmabuf)

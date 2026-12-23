@@ -36,7 +36,7 @@ impl SelfView {
         self.wanted.notify_one();
     }
 
-    pub fn start(&mut self, frames: PreviewFrames, cx: &mut Context<Self>) {
+    pub fn start(&mut self, mut frames: PreviewFrames, cx: &mut Context<Self>) {
         let wanted = self.wanted.clone();
         let converter = Arc::new(Mutex::new(PreviewConverter::default()));
         self._frames = Some(cx.spawn(async move |this, cx| {

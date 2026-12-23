@@ -219,13 +219,9 @@ async fn gpu_frame_reads_back_for_preview() {
     let frame = Arc::new(convert_sync(&blue.image, Resolution::Source, true));
     assert!(matches!(frame.data, FrameData::Gpu { .. }));
 
-    let (frames, tap) = super::super::preview_frames::channel();
-    let next = tokio::spawn(async move { frames.next().await });
-    while !next.is_finished() {
-        tap.answer(&frame);
-        tokio::task::yield_now().await;
-    }
-    let preview = next.await.unwrap().expect("GPU preview handle");
+    let (mut frames, tap) = super::super::preview_frames::channel();
+    tap.show(&frame);
+    let preview = frames.next().await.expect("GPU preview handle");
     assert_eq!(
         (preview.captured().width, preview.captured().height),
         (WIDTH, HEIGHT)
