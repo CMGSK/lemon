@@ -181,8 +181,11 @@ impl EmojiPicker {
     }
 
     fn current_section(&self) -> usize {
-        let offset = self.scroll.0.borrow().base_handle.offset().y;
-        let top = (-offset / TILE).max(0.) as usize;
+        let scroll = self.scroll.0.borrow();
+        let top = scroll.deferred_scroll_to_item.map_or_else(
+            || scroll.base_handle.logical_scroll_top().0,
+            |target| target.item_index,
+        );
         self.layout
             .starts
             .iter()
@@ -248,7 +251,8 @@ impl EmojiPicker {
                         this.rebuild(cx);
                     }
                     if let Some(start) = this.layout.starts.get(index) {
-                        this.scroll.scroll_to_item(*start, ScrollStrategy::Top);
+                        this.scroll
+                            .scroll_to_item_strict(*start, ScrollStrategy::Top);
                         cx.notify();
                     }
                 });
