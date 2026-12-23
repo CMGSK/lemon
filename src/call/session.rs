@@ -320,6 +320,8 @@ impl VoiceCall {
     pub fn moved(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.channel = channel;
         self.set_state(CallState::Joining, cx);
+        self.previews
+            .update(cx, |previews, _| previews.set_channel(channel));
     }
 
     pub fn rename(&mut self, name: SharedString, cx: &mut Context<Self>) {

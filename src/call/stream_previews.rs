@@ -49,6 +49,10 @@ impl StreamPreviews {
         }
     }
 
+    pub fn set_channel(&mut self, channel: ChannelId) {
+        self.channel = channel;
+    }
+
     pub fn preview(&self, connection_id: &str) -> Option<Arc<RenderImage>> {
         self.previews.get(connection_id)?.image.clone()
     }
