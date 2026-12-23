@@ -350,15 +350,6 @@ impl Render for Composer {
                                     },
                                 )),
                             ),
-                    )
-                    .child(
-                        IconButton::new("mention", IconName::AtSign, "Mention someone").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.input
-                                    .update(cx, |input, cx| input.insert("@", window, cx));
-                                this.focus(window, cx);
-                            }),
-                        ),
                     ),
             )
             .when(show_tray, |input| input.addon(self.render_attachments()));
